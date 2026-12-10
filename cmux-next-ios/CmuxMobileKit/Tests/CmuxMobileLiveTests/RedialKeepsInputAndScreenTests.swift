@@ -83,20 +83,20 @@ import Testing
         #expect(daemon.typed.isEmpty)
     }
 
-    /// Before: `bind(nil)` (the link dropped while the app was away) cleared
+    /// Before: `unbind()` (the link dropped while the app was away) cleared
     /// every surface's activity time, so the list's "active" times were lost
     /// until each surface spoke again.
     @Test func aRedialKeepsActivityMarkedStaleUntilTheNewLinkAnswers() async throws {
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let first = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
-        await sync.bind(first, macID: "mac")
+        await sync.bind(first, macID: "mac", owner: MockMacLink())
         #expect(sync.tree?.workspaces.count == 3)
         #expect(!sync.isStale)
         sync.handle(.titleChanged(surface: 1, title: "vim"))
         let seen = try #require(sync.activity[1])
 
         // The link goes with the app: what is shown stays, marked stale.
-        await sync.bind(nil, macID: "")
+        await sync.unbind()
         #expect(sync.isStale)
         #expect(sync.activity[1] == seen)
         #expect(sync.tree?.workspaces.count == 3)
@@ -104,7 +104,7 @@ import Testing
         // The redial to the same Mac answers: no longer stale, the times kept.
         let second = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { second.finish() }
-        await sync.bind(second, macID: "mac")
+        await sync.bind(second, macID: "mac", owner: MockMacLink())
         #expect(!sync.isStale)
         #expect(sync.activity[1] == seen)
         #expect(sync.tree?.workspaces.count == 3)
@@ -112,8 +112,8 @@ import Testing
         // Another Mac never inherits them.
         let other = KnownDaemonChannel(workspaces: 2, advertisesKnown: false)
         defer { other.finish() }
-        await sync.bind(other, macID: "other")
+        await sync.bind(other, macID: "other", owner: MockMacLink())
         #expect(sync.activity[1] == nil)
-        await sync.bind(nil, macID: "")
+        await sync.unbind()
     }
 }

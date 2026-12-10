@@ -684,14 +684,31 @@ public final class AgentTurnStateStore {
                         titles: [String: String], generatedTitles: [String: String] = [:], sessionNames: [String: String] = [:],
                         identities: [String: AgentSessionIdentity] = [:], details: [String: AgentChatDetail],
                         source: String = AgentTurnStateStore.localSource, peers: [String: [String: AgentPeerRow]] = [:], keeping: Set<String> = [],
-                        keepingPeers: [String: Set<String>] = [:]) {
-        let own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
-        let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
-            .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
-        let ids = listed.union(own)
+                        keepingPeers: [String: Set<String>] = [:], only: Set<String>? = nil) {
+        let own: [String]
+        let ids: Set<String>
+        let isListed: (String) -> Bool
+        if let only {
+            // A follow on an open watch: only the rows it changed are laid over the store, which
+            // already holds every other row as the list has it. Re-laying all of them cost a pass
+            // over every session (11k on a busy Mac, 80 to 190 ms on the main thread) per follow.
+            own = only.filter { sessions[$0]?.source == source }
+            ids = only
+            isListed = { id in
+                states[id] != nil || lastMessages[id] != nil || muted.contains(id) || titles[id] != nil
+                    || generatedTitles[id] != nil || sessionNames[id] != nil || identities[id] != nil
+                    || details[id] != nil || peers[id] != nil
+            }
+        } else {
+            own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
+            let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
+                .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
+            ids = listed.union(own)
+            isListed = listed.contains
+        }
         defer {
             // A session of this watch that its whole list no longer has: acpmux dropped it.
-            for id in own where !listed.contains(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
+            for id in own where !isListed(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
         }
         for id in ids.union(keepingPeers.keys) {
             if !keeping.contains(id), keepingPeers[id] == nil {

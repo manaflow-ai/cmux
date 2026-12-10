@@ -544,3 +544,16 @@ fn offline_needs_two_failed_dials_and_a_silent_hub() {
     restart.restarting(now - 5_000);
     assert!(!offline_verdict(&restart, None, now), "a daemon restart is not offline");
 }
+
+#[test]
+fn a_young_outage_keeps_a_wanted_peer_on_the_fast_cap() {
+    let young = Some(Backoff::WANTED_FAST_OUTAGE - Duration::from_secs(1));
+    let old = Some(Backoff::WANTED_FAST_OUTAGE);
+    assert_eq!(Backoff::outage_failures(12, young), 0);
+    assert_eq!(Backoff::wanted_cap(Backoff::outage_failures(12, young)), Backoff::WANTED_CAP);
+    assert_eq!(Backoff::outage_failures(12, old), 12);
+    assert_eq!(Backoff::outage_failures(12, None), 12);
+    // A 60 s blackout: the doubling delay is bounded by the 1 s cap through all of it.
+    let wait = Backoff::wanted_after(Backoff::CAP, 0.999_999, Backoff::outage_failures(9, young));
+    assert!(wait <= Backoff::WANTED_CAP, "{wait:?}");
+}

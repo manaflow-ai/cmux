@@ -149,6 +149,8 @@ const ARM_METRICS = [
   "to_paint_p99",
   "to_work_p50",
   "to_work_p95",
+  "to_before_input_p95",
+  "to_edited_p95",
   "script_ms",
   "task_ms",
   "longest_task_ms",
@@ -703,8 +705,14 @@ async function measure(
       to_listener_p95: typing.to_listener?.p95_ms,
       to_work_p50: typing.to_work?.p50_ms,
       to_work_p95: typing.to_work?.p95_ms,
+      // #64641's split of to_work: the key's keydown/keypress handlers done, then the engine's edit done.
+      to_before_input_p95: typing.to_before_input?.p95_ms,
+      to_edited_p95: typing.to_edited?.p95_ms,
       to_frame_p50: typing.to_frame?.p50_ms,
       to_frame_p95: typing.to_frame?.p95_ms,
+      to_tick_p50: typing.to_tick?.p50_ms,
+      to_tick_p95: typing.to_tick?.p95_ms,
+      ahead_p95: typing.tick_to_callback?.p95_ms,
       to_frame_max: typing.to_frame?.max_ms,
       // Key to its painted frame (perf.ts's post-paint mark, what the perf watch's composer.key_paint judges), the
       // frames the keys dropped against the measured frame interval, and the longest prompt a key landed in.

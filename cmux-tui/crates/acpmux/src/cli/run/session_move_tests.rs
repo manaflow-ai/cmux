@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_cli)]
 use super::*;
 
 fn host(name: &str, ok: bool, load: bool, room: f64, live: u64) -> Value {

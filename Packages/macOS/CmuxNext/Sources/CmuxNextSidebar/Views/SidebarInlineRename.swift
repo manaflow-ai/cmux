@@ -90,23 +90,21 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         let titleFrame = NSRect(origin: titleOrigin, size: view.titleFrame.size)
         let pen = view.titlePenOrigin.map { toList($0.pointValue) }
         let maxX = toList(NSPoint(x: view.titleEditMaxX, y: 0)).x
-        // A group's name sits on its bar: the editor draws no fill over it.
-        let onBar: Bool = if case .group = key { true } else { false }
+        // The row or group bar already owns the fill: the editor draws no second fill over it.
         // Follows theme changes while open (ThemedTextField).
         let field = ThemedTextField(string: original)
         // theme-scoped: ThemedTextField resolves its fill and ink inside performWithTheme.
-        if onBar { field.fill = { .clear } } else { field.fill = { Palette.hoverFill } }
+        field.fill = { .clear }
         field.ink = { @MainActor [weak view] in view?.titleInk ?? Palette.textPrimary }
         field.font = view.titleFont
         field.isBordered = false
-        field.drawsBackground = !onBar
+        field.drawsBackground = false
         field.focusRingType = .none
         field.usesSingleLineMode = true
         field.lineBreakMode = .byClipping
         field.cell?.isScrollable = true
         field.delegate = self
         field.wantsLayer = true
-        field.layer?.cornerRadius = Metrics.insetCornerRadius
         let height = ceil(field.intrinsicContentSize.height)
         let x = titleFrame.minX - Metrics.space1
         field.frame = NSRect(x: x, y: titleFrame.midY - height / 2, width: max(0, maxX - x), height: height)

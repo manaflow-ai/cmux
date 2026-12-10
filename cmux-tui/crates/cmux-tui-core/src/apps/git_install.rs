@@ -281,7 +281,7 @@ impl Supervisor {
             owner: reference.owner.clone(),
             repo: reference.repo.clone(),
             path: reference.path.clone(),
-            git_ref: reference.git_ref.clone(),
+            git_ref: reference.git_ref,
             commit,
             tag,
             version: package.version.clone(),

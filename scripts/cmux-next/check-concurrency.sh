@@ -634,6 +634,17 @@ if ONLY != "synchronization":
         print(f"concurrency: {finding}")
         failures += 1
 
+# A temp file per call or per child (fseventsd, 2026-11-30): every one is a new path fseventsd records, and the app's
+# per-child `mkstemp` output files reached 400+ a minute. check-per-call-temp-files.py is the one detector.
+if ONLY != "synchronization":
+    _spec = importlib.util.spec_from_file_location(
+        "check_per_call_temp_files", os.path.join(os.path.dirname(sys.argv[2]), "check-per-call-temp-files.py"))
+    check_per_call_temp_files = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(check_per_call_temp_files)
+    for finding in check_per_call_temp_files.check([root]):
+        print(f"concurrency: {finding}")
+        failures += 1
+
 # A pending file with fewer hits than its count (fixed, maybe by another PR) is a note, never a failure:
 # lower its count, or drop it at zero, in caller-isolated-blocking-pending.json.
 for key, count in sorted(CALLER_PENDING.items()) if not ONLY else []:

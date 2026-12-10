@@ -103,9 +103,11 @@ private func spec(_ v: Vectors) -> MailboxItemSpec {
     }
 
     @Test func anEnumInARecordRoundTrips() {
-        let filter = PaneFilter(scope: .agentsAndTerminals, showBrowsers: true)
-        #expect(paneFilterDecode(saved: paneFilterEncode(filter: filter)) == filter)
-        #expect(paneFilterDecode(saved: "not a saved filter") == paneFilterDefault())
+        // A record holding a plain enum and an optional enum with a payload, both ways across.
+        let running = MacRecoveryAttemptState(step: .mac, result: nil)
+        #expect(macRecoveryTimedOut(attempt: running) == MacRecoveryAttemptState(step: .mac, result: .failed(step: .mac)))
+        let connected = MacRecoveryAttemptState(step: .session, result: .connected)
+        #expect(macRecoveryTimedOut(attempt: connected) == connected)
     }
 
     @Test func aU64ComesBackStable() {

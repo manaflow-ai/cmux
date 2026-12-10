@@ -146,6 +146,15 @@ def _api(method: str, path: str, token: str, body: Mapping[str, Any] | None = No
     return json.loads(raw) if raw else None
 
 
+def _refused(error: BaseException) -> str:
+    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
+    try:
+        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return str(error)
+    return describe(error)
+
+
 def refused_until(error: BaseException, now: float) -> float | None:
     """The reset time of a rate-limit refusal (403 or 429 with x-ratelimit-remaining 0, or a retry-after), else
     None. Pure."""
@@ -180,18 +189,18 @@ def watch(env: Mapping[str, str], api: Callable[..., Any] = _api, clock: Callabl
                 until = time.strftime('%H:%M:%SZ', time.gmtime(reset))
                 if reset - now <= RESCUE_MINUTES * 60 and reset < start + WATCH_MINUTES * 60:
                     # A reset this close still leaves time to rescue: one sleep to it, no reads spent meanwhile.
-                    out(f"jobs unread ({type(error).__name__}: {error}), rate-limited until {until}: next read then")
+                    out(f"jobs unread ({type(error).__name__}: {_refused(error)}), rate-limited until {until}: next read then")
                     job_deadline.sleep(reset - now + 1, "GitHub read (rate limit)", sleep=sleep)
                     continue
-                out(f"::warning::jobs unread ({type(error).__name__}: {error}), rate-limited until {until}: the "
+                out(f"::warning::jobs unread ({type(error).__name__}: {_refused(error)}), rate-limited until {until}: the "
                     f"watch cannot read or dispatch on this token before then, so it ends instead of holding the runner")
                 return WAIT
             unread += 1
             if unread >= BLIND_READS:
-                out(f"::warning::jobs unread ({type(error).__name__}: {error}), {unread} reads in a row unread: the "
+                out(f"::warning::jobs unread ({type(error).__name__}: {_refused(error)}), {unread} reads in a row unread: the "
                     f"watch cannot read or dispatch on this token, so it ends instead of holding the runner")
                 return WAIT
-            out(f"jobs unread ({type(error).__name__}: {error}); next read in {POLL_S:.0f} s")
+            out(f"jobs unread ({type(error).__name__}: {_refused(error)}); next read in {POLL_S:.0f} s")
         if jobs is not None:
             unread = 0
             verdict, queued_since = decide(build_job(jobs), queued_since, now)

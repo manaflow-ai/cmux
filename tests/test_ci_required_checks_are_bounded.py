@@ -22,6 +22,7 @@ stops matching any job fails this test rather than quietly guarding nothing.
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -55,6 +56,35 @@ OWN_SUPERSESSION = {
 }
 # Every context whose workflows must be bounded. Tests patch this name.
 REQUIRED_CONTEXTS = tuple(dict.fromkeys((*_required_status_checks.REQUIRED_CHECKS, *ALWAYS_BOUNDED)))
+
+
+# A job whose `if` is `github.event_name == 'workflow_dispatch' && ...` (no top-level ||) never runs on a pull
+# request, so it leaves no superseded pull request run; its group is keyed by its dispatch inputs (cmux#63833
+# verify-fleet keys on inputs.pr), which a pull request context cannot evaluate.
+DISPATCH_ONLY = re.compile(r"^\$\{\{\s*github\.event_name == 'workflow_dispatch' && ")
+
+
+def pull_request_jobs(workflow: dict) -> dict:
+    def dispatch_only(job) -> bool:
+        cond = " ".join(str((job or {}).get("if") or "").split())
+        return bool(DISPATCH_ONLY.match(cond)) and "||" not in _top_level(cond)
+    jobs = {job_id: job for job_id, job in (workflow.get("jobs") or {}).items() if not dispatch_only(job)}
+    return {**workflow, "jobs": jobs}
+
+
+def _top_level(cond: str) -> str:
+    """COND with every parenthesized and quoted part removed."""
+    out, depth, quoted = [], 0, False
+    for char in cond.strip()[3:-2] if cond.strip().startswith("${{") else cond:
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char == "(":
+            depth += 1
+        elif not quoted and char == ")":
+            depth -= 1
+        elif not quoted and depth == 0:
+            out.append(char)
+    return "".join(out)
 
 
 def load(path: Path) -> dict:
@@ -157,7 +187,8 @@ def main() -> int:
         # the explicitly preserved short gate, rather than exempt the whole workflow.
         from test_ci_pr_runs_cancel_superseded import job_groups_problem
 
-        if not workflow.get("concurrency") and job_groups_problem(workflow, path.name, "pull_request") is None:
+        if not workflow.get("concurrency") and job_groups_problem(
+                pull_request_jobs(workflow), path.name, "pull_request") is None:
             continue
         if not workflow.get("concurrency") and path.name not in OWN_SUPERSESSION:
             failures.append(

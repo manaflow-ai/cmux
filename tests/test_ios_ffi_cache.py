@@ -21,6 +21,7 @@ import io
 import tarfile
 import threading
 import time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py turns off git's background maintenance in the temp repos; loaded by path for python3 -I.
 _git_fixture_env = importlib.util.spec_from_file_location(
@@ -130,6 +131,23 @@ class FFICacheTest(FFIRepoCase):
         self.assertEqual((self.checkout / XCF / "ios-arm64-simulator/F.framework/F").read_text(), "built")
         self.assertEqual((self.checkout / SWIFT).read_text(), "// generated built\n")
         self.assertTrue((entry / "used").exists())
+
+    def test_a_simulator_only_build_is_never_stored(self):
+        # build-xcframework.sh --simulator-only (the ios fast verdict's Mac fallback) builds one slice under the same
+        # input key as the full framework; stored, a worker, the fleet store or the R2 seed would hand it to a reader
+        # that needs the device slice too.
+        key = self.key()
+        self.build()
+        write(self.checkout / XCF / "simulator-only", "ios-arm64-simulator only\n")
+        p = self.probe_and_store()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("not stored, a simulator-only build", p.stdout)
+        self.assertFalse((self.cache / "ios-ffi" / key).exists())
+        # The full build of the same inputs is stored as before.
+        (self.checkout / XCF / "simulator-only").unlink()
+        p = self.probe_and_store()
+        self.assertIn("stored", p.stdout, p.stdout + p.stderr)
+        self.assertTrue((self.cache / "ios-ffi" / key / "manifest.json").is_file())
 
     def test_key_follows_inputs_and_toolchain_only(self):
         key = self.key()

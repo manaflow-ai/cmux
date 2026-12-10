@@ -145,3 +145,32 @@ fn workspace_list_documents_the_machine_argument() {
         v2_tools::find("workspace_get").unwrap().input_schema()["properties"]["machine"].is_null()
     );
 }
+
+/// "stop having unreliable machines": a machine missing from an unloaded list, a list with the
+/// app's `last_error`, or a failed read is unread (retryable), never `selector.not_found`.
+#[test]
+fn a_machine_missing_from_a_degraded_list_is_unread_not_gone() {
+    for (name, fake) in [
+        (
+            "unloaded",
+            Fake { cloud_machines: Some(json!({"loaded": false, "machines": []})), ..fake() },
+        ),
+        (
+            "last_error",
+            Fake {
+                cloud_machines: Some(
+                    json!({"loaded": true, "last_error": "HTTP 503", "machines": []}),
+                ),
+                ..fake()
+            },
+        ),
+        ("read failed", Fake { fail_apps: true, ..fake() }),
+    ] {
+        let mut server = Server::new(fake, None);
+        let unread = call(&mut server, "workspace_list", json!({"machine": "vm-aaa"}));
+        assert_eq!(unread["isError"], true, "{name}");
+        let error = &unread["structuredContent"]["error"];
+        assert_eq!(error["code"], "cloud.list_unread", "{name}: {error}");
+        assert_eq!(error["retryable"], true, "{name}");
+    }
+}

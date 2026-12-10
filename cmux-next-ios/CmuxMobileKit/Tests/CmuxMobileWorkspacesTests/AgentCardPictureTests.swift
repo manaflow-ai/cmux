@@ -375,5 +375,65 @@ import CmuxTabsKit
         let cg = try #require(thumbnail.cgImage)
         #expect(cg.bitsPerComponent == 8 && cg.bitsPerPixel == 32, "a plain bitmap: \(cg.bitsPerComponent) bits, \(cg.bitsPerPixel) per pixel")
     }
+
+    /// Whether every pixel of `image` is within a few levels of its first one (a card with nothing drawn).
+    static func isOneColour(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage, cg.width > 0, cg.height > 0 else { return false }
+        let width = cg.width, height = cg.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return false }
+        for i in Swift.stride(from: 0, to: bytes.count, by: 4) {
+            for c in 0..<4 where abs(Int(bytes[i + c]) - Int(bytes[c])) > 6 { return false }
+        }
+        return true
+    }
+
+    /// A chat shorter than its page rests on the composer, below the part of the page a card
+    /// shows: its card was one flat colour and was never kept (Leo, 2026-11-24: "there are too
+    /// many empty previews in the safari grid thing"; measured on the fleet simulator, 402x566,
+    /// 0 pixels off the background, while the whole page drew its text). In a card its rows sit
+    /// inside the slice.
+    @Test func aShortChatsCardShowsItsRows() throws {
+        var turn = AgentTurn(id: "t", prompt: "Card", promptAt: Date(timeIntervalSince1970: 0))
+        turn.items = [.message(id: "m", markdown: "Reply")]
+        turn.status = .completed
+        let feed = AgentCardFeed(store: AgentChatStore(source: Silent()))
+        let page = CGSize(width: 402, height: 874)
+        for scheme in [ColorScheme.dark, .light] {
+            let key = AgentCardRasterKey.current(feed, turns: [turn], colorScheme: scheme, page: page, visibleHeight: 566,
+                                                 topInset: 70, bottomInset: 110, scale: 1)
+            let image = try #require(AgentCardRasterizer.render(feed, key))
+            #expect(!Self.isOneColour(image), "a short chat's card is one flat colour (\(scheme))")
+        }
+    }
+
+    /// Where a card's rows rest: on the slice's bottom edge when the page would rest them below
+    /// it, under the header when they are taller than the slice, and as the page (no move on
+    /// open) once they fill the page.
+    @Test func aCardsRowsRestInsideItsSlice() {
+        func top(_ rows: CGFloat, slice: CGFloat? = 566) -> CGFloat {
+            AgentChatPreviewPlacement.rowsTop(pageHeight: 874, rowsHeight: rows, topInset: 70, bottomInset: 110, cardSlice: slice)
+        }
+        // The page at rest (no slice): on the composer's gap.
+        #expect(top(100, slice: nil) == 664)
+        // A short chat: wholly inside the slice, on its bottom edge.
+        #expect(top(100) + 100 <= 566 && top(100) >= 70)
+        let onTheSlicesEdge: CGFloat = 566 - 8 - 100
+        #expect(top(100) == onTheSlicesEdge)
+        // Taller than the slice: from under the header.
+        #expect(top(600) == 70)
+        // Filling the page: as the page rests it.
+        #expect(top(700) == 64)
+        #expect(top(3000) == top(3000, slice: nil))
+        // No step between the cases.
+        #expect(abs(top(487) - top(489)) <= 2 && abs(top(693) - top(695)) <= 2)
+    }
 }
 #endif

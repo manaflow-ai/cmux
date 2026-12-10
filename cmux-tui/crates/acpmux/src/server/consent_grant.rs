@@ -210,6 +210,6 @@ fn no_carrier() -> Value {
         "error": "this acpmux was built without the hub carrier"})
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "consent_grant_tests.rs"]
 mod tests;

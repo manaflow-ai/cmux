@@ -6,7 +6,8 @@
 #   /tmp/cmux-<tag>/                                       (build scratch)
 #   /tmp/cmux-debug-<tag>.sock                             (control socket)
 #   /tmp/cmux-debug-<tag>.log                              (debug log)
-#   /tmp/cmux-reload-<tag>.log                             (build log)
+#   <user temp>/cmux-reload-logs-<uid>/<tag>.log           (build log: scripts/lib/reload-log-path.sh;
+#                                                           /tmp/cmux-reload-<tag>.log before it moved there)
 #   ~/Library/Application Support/cmux/cmuxd-dev-<tag>.sock (cmuxd socket)
 #
 # This script removes those artifacts for tags that are safe to clean.
@@ -34,6 +35,8 @@
 #   ./scripts/cleanup-dev-builds.sh --keep sidebar-lazy --keep txtbox --apply
 
 set -euo pipefail
+# shellcheck source=scripts/lib/reload-log-path.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/reload-log-path.sh"
 
 DERIVED_DATA_ROOT="$HOME/Library/Developer/Xcode/DerivedData"
 APP_SUPPORT_DIR="$HOME/Library/Application Support/cmux"
@@ -90,6 +93,7 @@ artifact_paths_for_tag() {
         "/tmp/cmux-${tag}.tar" \
         "/tmp/cmux-debug-${tag}.sock" \
         "/tmp/cmux-debug-${tag}.log" \
+        "$(cmux_reload_log_path "$tag")" \
         "/tmp/cmux-reload-${tag}.log" \
         "$APP_SUPPORT_DIR/cmuxd-dev-${tag}.sock"
 }

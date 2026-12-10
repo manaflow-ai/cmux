@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { bakeOptionsFromArgv } from "../scripts/cmux-vm-image/bake";
@@ -18,9 +18,6 @@ type Workflow = {
 const workflowText = readFileSync(new URL("../../.github/workflows/cloud-vm-image-bake.yml", import.meta.url), "utf8");
 // Bun's YAML parser; web/tests are typed by tests/bun-test.d.ts, which has no Bun global.
 const { YAML } = (globalThis as unknown as { Bun: { YAML: { parse(text: string): unknown } } }).Bun;
-const { spawnSync } = (globalThis as unknown as {
-  Bun: { spawnSync(cmd: string[], opts: { cwd: string }): { exitCode: number; stdout: { toString(): string }; stderr: { toString(): string } } };
-}).Bun;
 const workflow = YAML.parse(workflowText) as Workflow;
 const job = workflow.jobs.bake;
 const step = (name: string) => {
@@ -153,13 +150,13 @@ describe("cloud-vm-image-bake.yml", () => {
   // The pre-merge canary (cloud-vm-image-canary.yml) runs this trusted base checkout and takes from the PR head
   // only the lock and the guest payload, regular files only; runner code stays the base's.
   describe("Take the PR's guest payload (pre-merge canary)", () => {
-    const git = (cwd: string, ...args: string[]) => {
-      const r = spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
-      if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
-      return r.stdout.toString().trim();
+    const git = async (cwd: string, ...args: string[]) => {
+      const r = await runChild("git", ["-c", "user.name=t", "-c", "user.email=t@invalid", "-c", "init.defaultBranch=main", ...args], { cwd });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.error?.message ?? r.stderr}`);
+      return r.stdout.trim();
     };
     /** A base checkout with origin holding refs/pull/7/head; `change` edits the PR head's tree. */
-    function setup(change: (head: string) => void) {
+    async function setup(change: (head: string) => void) {
       const dir = mkdtempSync(path.join(tmpdir(), "cmux-canary-"));
       dirs.push(dir);
       const work = path.join(dir, "work");
@@ -169,19 +166,19 @@ describe("cloud-vm-image-bake.yml", () => {
       writeFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "base\n");
       writeFileSync(path.join(work, "images/cmux-vm/guest/gone.py"), "base\n");
       writeFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "base\n");
-      git(dir, "init", "-q", "work");
-      git(work, "add", "-A");
-      git(work, "commit", "-q", "-m", "base");
-      const base = git(work, "rev-parse", "HEAD");
-      git(dir, "clone", "-q", "--bare", "work", "origin.git");
-      git(dir, "clone", "-q", "origin.git", "head");
+      await git(dir, "init", "-q", "work");
+      await git(work, "add", "-A");
+      await git(work, "commit", "-q", "-m", "base");
+      const base = await git(work, "rev-parse", "HEAD");
+      await git(dir, "clone", "-q", "--bare", "work", "origin.git");
+      await git(dir, "clone", "-q", "origin.git", "head");
       const head = path.join(dir, "head");
       change(head);
-      git(head, "add", "-A");
-      git(head, "commit", "-q", "-m", "pr");
-      const sha = git(head, "rev-parse", "HEAD");
-      git(head, "push", "-q", "origin", "HEAD:refs/pull/7/head");
-      git(work, "remote", "add", "origin", path.join(dir, "origin.git"));
+      await git(head, "add", "-A");
+      await git(head, "commit", "-q", "-m", "pr");
+      const sha = await git(head, "rev-parse", "HEAD");
+      await git(head, "push", "-q", "origin", "HEAD:refs/pull/7/head");
+      await git(work, "remote", "add", "origin", path.join(dir, "origin.git"));
       return { dir, work, base, sha };
     }
     async function run(work: string, env: Record<string, string>) {
@@ -203,7 +200,7 @@ describe("cloud-vm-image-bake.yml", () => {
     });
 
     test("takes the PR's lock and guest files, deletions included, and keeps the base's runner code", async () => {
-      const { work, base, sha } = setup((head) => {
+      const { work, base, sha } = await setup((head) => {
         writeFileSync(path.join(head, "images/cmux-vm/inputs.lock.json"), '{"v":2}\n');
         writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n");
         rmSync(path.join(head, "images/cmux-vm/guest/gone.py"));
@@ -214,20 +211,20 @@ describe("cloud-vm-image-bake.yml", () => {
       });
       const r = await run(work, { HEAD_SHA: sha });
       expect(r.status).toBe(0);
-      expect(git(work, "rev-parse", "HEAD~1")).toBe(base);
+      expect(await git(work, "rev-parse", "HEAD~1")).toBe(base);
       expect(readFileSync(path.join(work, "images/cmux-vm/inputs.lock.json"), "utf8")).toBe('{"v":2}\n');
       expect(readFileSync(path.join(work, "images/cmux-vm/guest/clean.py"), "utf8")).toBe("pr\n");
-      expect(git(work, "ls-files", "images/cmux-vm/guest")).toBe("images/cmux-vm/guest/clean.py");
+      expect(await git(work, "ls-files", "images/cmux-vm/guest")).toBe("images/cmux-vm/guest/clean.py");
       expect(readFileSync(path.join(work, "web/scripts/cmux-vm-image/bake.ts"), "utf8")).toBe("base\n");
       expect(readFileSync(path.join(work, "images/cmux-vm/net-baseline/new.sh"), "utf8")).toBe("added\n");
       expect(existsSync(path.join(work, "images/cmux-vm/chief-not-payload"))).toBe(false);
-      expect(git(work, "status", "--porcelain")).toBe("");
+      expect(await git(work, "status", "--porcelain")).toBe("");
     });
 
     test("refuses a symlink in the payload", async () => {
-      const { work, sha } = setup((head) => {
+      const { work, sha } = await setup((head) => {
         rmSync(path.join(head, "images/cmux-vm/guest/clean.py"));
-        spawnSync(["ln", "-s", "/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py")], { cwd: head });
+        symlinkSync("/proc/self/environ", path.join(head, "images/cmux-vm/guest/clean.py"));
       });
       const r = await run(work, { HEAD_SHA: sha });
       expect(r.status).not.toBe(0);
@@ -235,7 +232,7 @@ describe("cloud-vm-image-bake.yml", () => {
     });
 
     test("refuses a head the PR moved past, a kept or rolled image, and a bad sha", async () => {
-      const { work, sha } = setup((head) => writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n"));
+      const { work, sha } = await setup((head) => writeFileSync(path.join(head, "images/cmux-vm/guest/clean.py"), "pr\n"));
       expect((await run(work, { HEAD_SHA: "f".repeat(40) })).status).not.toBe(0);
       expect((await run(work, { HEAD_SHA: sha, KEEP: "true" })).status).not.toBe(0);
       expect((await run(work, { HEAD_SHA: sha, ROLL: "true" })).status).not.toBe(0);

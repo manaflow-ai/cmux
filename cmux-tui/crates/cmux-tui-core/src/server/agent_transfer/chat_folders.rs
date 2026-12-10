@@ -26,6 +26,8 @@ use serde_json::{Map, Value, json};
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
 use crate::server::agent_session_attach::agent_session_link::AcpmuxLink;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::gate::COMMAND_PARAMS;
 use crate::server::responses::send_response_with_details;
 use crate::server::{MessageWriter, Response};
@@ -159,7 +161,7 @@ pub(super) fn try_handle(
         _ => return None,
     }
     let id = object.remove("id");
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Refusal::NotTrusted)));
     }
     if !mux.on_cloud_host() {
@@ -174,7 +176,7 @@ pub(super) fn try_handle(
         Ok(add) => add,
         Err(refusal) => return Some(reply(writer, id, Err(refusal))),
     };
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Refusal::Unavailable)));
     };
     let worker_writer = writer.clone();

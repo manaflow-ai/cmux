@@ -273,7 +273,7 @@ class SidebarItemRowView: NSView {
                 return info.isActive || style == .tile ? Palette.pressedFill : Palette.selectionFill
             }
             // In the multi-selection (Shift- or Cmd-click), as a selected list row draws.
-            if info.isSecondarySelected, !isPressed { return Palette.secondarySelectionFill }
+            if let fill = !isPressed && info.isSecondarySelected ? Palette.secondarySelectionFill : renameFill { return fill }
             guard style == .tile else { return ChromeHover.fillColor(state) }
             return ChromeHover.fillColor(state, rest: Palette.hoverFill)
         }
@@ -338,7 +338,7 @@ class SidebarItemRowView: NSView {
             : bare && !showsSwatchDot ? .zero : iconFrame
         pin.isHidden = !showsPin
         pin.frame = pinFrame
-        layoutPinToggle(over: pinFrame, shows: showsPin)
+        layoutPinToggle(over: pinFrame, shows: showsPin && !isRenaming)
         // Icon-only items keep their pill around the glyph (a full-width fill reads
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)

@@ -1,0 +1,10 @@
+{
+  "date": "2026-11-28",
+  "row": "observer_sites",
+  "allow": 4,
+  "why": "PerfRecording, the flight recorder's one per-app adapter, observes app active/inactive and window key/resign-key once per app to stamp activation marks, so the first resize gesture after an activation is flagged and the first-resize-after-focus lag can be measured. DEBUG and bench builds only; it tells no subscriber, it only appends a record.",
+  "author": "perf-recorder lane (claude opus)",
+  "owner": "perf-recorder lane (moves the recorder's state into an instance AppServices injects into ResizeStepTimes' callers when the resize call sites get an injection path)",
+  "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at 5335b0e90edc2cddb630c403e762bd058a330ae5",
+  "expiry": "2026-12-28"
+}

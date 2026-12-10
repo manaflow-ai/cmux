@@ -78,10 +78,11 @@ There are two kinds of browser in cmux, with different ids:
 
 In the app, use the `tab_…` form. Page commands accept a tab id or any unique
 prefix of one. `page` means the browser nearest you: one in your own workspace,
-then one in your sidebar group, then one in your window, never the person's
-focused tab in another window, and never one in another session. With none near
-you it fails (`page new-tab URL` opens your first one instead); list every tab
-with `cmux browser page tabs --all` and name one. `cmux --json identify` reports it
+then one in your sidebar group, never the person's focused tab elsewhere, a
+workspace that is merely next to yours in the sidebar (another task's), or one
+in another session. With none near you it fails: `page new-tab URL` opens your
+own beside you; to use another tab, list every tab with
+`cmux browser page tabs --all` and name one. `cmux --json identify` reports it
 as `browser`.
 
 ## Open a browser tab
@@ -159,6 +160,32 @@ in the background, never focused. For an agent, `cmux window|pane|tab screenshot
 masks every browser pane in gray, its toolbar included, and refuses a browser tab no window shows
 ([cmux skill](../cmux/SKILL.md)): only the REPL's `page.screenshot()` hides
 the secrets a page shows.
+
+### Agent screenshots go through the REPL
+
+From an agent, `cmux browser TAB|page|right screenshot` is refused with "Only
+a person in cmux can run this action", and that includes the background tab
+the agent opened itself (`browser right`). The refusal is a security rule, not
+a focus rule (`unguardedCaptureRefusal`, fix(security) 45fe246e). The app's
+control plane takes raw pixels. Only the browser host knows the vault, TOTP and
+per-tab typed-secret values it must mask before pixels reach an agent, and a
+tab an agent opened can still show a secret (the person signs in there, or
+`secret` fills a field). The CLI capture answers only a person, or a loopback
+page in a CI test build. Agents use the browser host's guarded capture on the
+`cef` engine, which reaches the app's own tabs. It is a background read and
+moves no focus:
+
+```bash
+BH="$(dirname "$(command -v cmux)")/cmux-browser-host"   # the app's Contents/Resources/bin
+TAB=$(cmux browser right navigate "$URL" --agent "$NAME" | awk '$1=="tab"{print $2}')
+"$BH" eval --engine cef --session "$NAME" \
+  "await screenshot(await tabs.get('$TAB'), { path: 'page.png' })"
+```
+
+The PNG is written to the directory you ran the command in (the REPL's files
+are limited to it and the system temp dir). `{ fullPage: true }`, a locator or
+a ref work as in `screenshot()`. Without `--engine cef`, the REPL drives its
+own headless tabs and `tabs.get` does not find the app's tab.
 
 ## Prove a local preview
 

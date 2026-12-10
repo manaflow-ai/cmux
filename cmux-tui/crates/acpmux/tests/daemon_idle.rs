@@ -239,11 +239,30 @@ fn canary_switches(
 
 #[test]
 fn acpmux_daemon_idle_has_no_periodic_wakeups() {
-    let dir = scratch("daemon");
+    idle_daemon("daemon", true);
+}
+
+/// The same idle daemon with its store on disk, as the app's and Chief's daemons run (no
+/// `--memory`): its journal and the writers behind it. Both daemons of an idle app woke in a burst
+/// every 30 s (cmux20-bench, 2026-12-01, 5 s windows: 11-19 wakes in each 6th window, 1-4 between)
+/// while no client asked either anything (`_acpmux/callers`: none in 4 minutes), and the
+/// in-memory daemon above never did.
+#[test]
+fn acpmux_daemon_idle_on_disk_has_no_periodic_wakeups() {
+    idle_daemon("disk", false);
+}
+
+fn idle_daemon(name: &str, memory: bool) {
+    let dir = scratch(name);
     write_chats(&daemon_env::home(&dir));
     let socket = dir.join("s.sock");
+    let mut args = vec!["daemon", "run"];
+    if memory {
+        args.push("--memory");
+    }
+    args.extend(["--ready-fd", "1", "--log", "warn"]);
     let mut child = daemon_env::acpmux(&dir)
-        .args(["daemon", "run", "--memory", "--ready-fd", "1", "--log", "warn"])
+        .args(args)
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_SOCKET", &socket)
         .env("ACPMUX_LOGIN_ENV", "0")

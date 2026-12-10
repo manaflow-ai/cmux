@@ -9,10 +9,14 @@ export type WebHostStart =
   | { open: "chat"; route: Extract<WebRoute, { kind: "agent" }> }
   | { open: "nothing"; reason: string };
 
+// The address carries no machine to open (no usable `#endpoint=…&token=…`): a wrong address, not a link that is
+// down, so it names what is missing rather than a connection state.
+export const NO_MACHINE_REASON = "This address names no machine to open (its #endpoint and token are missing).";
+
 export function webHostStart(address: string, hash: string): WebHostStart {
   const parsed = parseWebRoute(address);
   if (!parsed.ok) return { open: "nothing", reason: `This address names no chat (${parsed.error}).` };
   if (parsed.route.kind === "workspace") return { open: "nothing", reason: "Workspaces don't open on the web yet." };
-  if (!devHostParams(hash)) return { open: "nothing", reason: "No connection to a machine was given." };
+  if (!devHostParams(hash)) return { open: "nothing", reason: NO_MACHINE_REASON };
   return { open: "chat", route: parsed.route };
 }

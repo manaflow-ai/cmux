@@ -216,10 +216,6 @@ extension WindowRules {
         public var open: ChatHostOpen
     }
 
-    public func chatHostPlan(_ facts: ChatHostFacts) -> ChatHostPlan? {
-        call("window_chat_agent_host_plan", facts, as: ChatHostPlan.self)
-    }
-
     /// What a script's New Agent Chat aimed at a pane or workspace does.
     public nonisolated enum ChatTargetedRoute: Decodable, Equatable, Sendable {
         /// Not this path.
@@ -271,33 +267,6 @@ extension WindowRules {
         return call("window_chat_agent_inspector_anchor",
                     Request(targeted: targeted, paneInHome: paneInHome, scopeWorkspace: scopeWorkspace, workspaces: workspaces),
                     as: InspectorAnchor.self)
-    }
-
-    /// The persisted route of `server`'s Chief, else Chief `chief` on this Mac, else this Mac's default Chief.
-    public func memoryRoute(server: String?, chief: String?) -> String? {
-        struct Request: Encodable { var server: String?, chief: String? }
-        struct Reply: Decodable { var route: String }
-        return call("window_chat_agent_memory_route", Request(server: server, chief: chief), as: Reply.self)?.route
-    }
-
-    /// The Chief a persisted route names; nil for a route this build cannot read (or no answer).
-    public func memoryPlace(_ route: String) -> ChiefPlace? {
-        struct Request: Encodable { var route: String }
-        struct Reply: Decodable { var place: ChiefPlace? }
-        return call("window_chat_agent_memory_place", Request(route: route), as: Reply.self)?.place
-    }
-
-    /// The model picker's catalog by harness name, each harness also under its id's last `/` component (none when two
-    /// harnesses share it).
-    public func modelCatalog(_ harnesses: [HarnessModels]) -> [HarnessChoices]? {
-        struct Request: Encodable { var harnesses: [HarnessModels] }
-        struct Reply: Decodable { var harnesses: [HarnessChoices] }
-        return call("window_chat_agent_model_catalog", Request(harnesses: harnesses), as: Reply.self)?.harnesses
-    }
-
-    public func sessionPlacement(group: Bool, top: Bool) -> SessionPlacement? {
-        struct Request: Encodable { var group, top: Bool }
-        return call("window_chat_agent_session_placement", Request(group: group, top: top), as: SessionPlacement.self)
     }
 }
 

@@ -69,7 +69,7 @@ const specs: Record<EdgeFadeVariant, { curve: Curve; top: number; bottom: number
 const titles = [
   "Sidebar edge fade: eased bottom",
   "Fix flaky reconnect after sleep",
-  "Resume swarm lane after VM restart on huge-blue",
+  "Resume swarm lane after VM restart on build-box",
   "Land project caps sticky header",
   "Profile scroll jank in long chats",
   "Review Lawrence's daemon PR",

@@ -572,6 +572,6 @@ fn api_url(named: Option<String>) -> String {
         .unwrap_or_else(|| "https://api.github.com".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ci_wait_tests.rs"]
 mod tests;

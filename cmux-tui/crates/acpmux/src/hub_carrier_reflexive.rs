@@ -114,7 +114,13 @@ pub fn pop_first(on: bool, pops: &[String], udp: &[String]) -> Vec<String> {
 fn servers(var: &str, defaults: &[&str]) -> Vec<String> {
     match std::env::var(var) {
         Ok(named) if !named.trim().is_empty() => {
-            named.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect()
+            let named: Vec<String> =
+                named.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+            // The person named these servers: the gate lets them through (docs/privacy.md "hosts you name").
+            for server in &named {
+                cmux_egress::allow_named(server);
+            }
+            named
         }
         _ => defaults.iter().map(|s| (*s).to_owned()).collect(),
     }
@@ -188,7 +194,9 @@ pub fn reflexive_ok(ip: IpAddr) -> bool {
     }
 }
 
+/// The egress gate checks `server` (`host:port`) before DNS: this raw lookup is one of its sites.
 async fn first_v4(server: &str) -> Option<SocketAddr> {
+    cmux_egress::check(server, "acpmux::hub_carrier_reflexive::first_v4").ok()?;
     tokio::net::lookup_host(server).await.ok()?.find(SocketAddr::is_ipv4)
 }
 

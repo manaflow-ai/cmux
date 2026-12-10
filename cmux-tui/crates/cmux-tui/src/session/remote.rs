@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use cmux_daemon_conn_core::handshake::Verdict;
 use cmux_tui_core::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 use cmux_tui_core::server::{VIEWPORT_COLUMN_RESIZE_CAPABILITY, VIEWPORT_SPLITS_CAPABILITY};
 use cmux_tui_core::sizing_policy::TerminalSizingState;
@@ -154,14 +155,33 @@ fn validate_remote_identity(ident: &Value) -> anyhow::Result<()> {
     } else {
         None
     };
-    let client_too_old = protocol > SUPPORTED_PROTOCOL_VERSION
+    // The protocol window, the app's rule (cmux-daemon-conn-core handshake):
+    // any server protocol from PROTOCOL_MIN up connects unless the server's
+    // `min_protocol` is past ours; features gate on capabilities.
+    let window = protocol_window_verdict(ident, protocol);
+    let client_too_old = matches!(window, Some(Verdict::AppTooOld { .. }))
         || theirs_min.is_some_and(|min| min > u64::from(ours));
-    if protocol != SUPPORTED_PROTOCOL_VERSION || revision_error.is_some() || client_too_old {
+    if window.is_some() || revision_error.is_some() || client_too_old {
         anyhow::bail!("{}", skew_refusal(ident, protocol, client_too_old));
     }
     parse_identity_capabilities(ident)
         .map_err(|reason| anyhow::anyhow!("invalid identity capabilities: {reason}"))?;
     Ok(())
+}
+
+/// `cmux_daemon_conn_core::handshake::protocol_verdict` on this reply's
+/// `protocol` and `min_protocol`; `None` when the window accepts it.
+fn protocol_window_verdict(ident: &Value, protocol: u64) -> Option<Verdict> {
+    let identity = cmux_daemon_conn_core::identity::Identity {
+        app: "cmux-tui".to_owned(),
+        protocol: i64::try_from(protocol).unwrap_or(i64::MAX),
+        min_protocol: ident
+            .get("min_protocol")
+            .and_then(Value::as_u64)
+            .map(|min| i64::try_from(min).unwrap_or(i64::MAX)),
+        ..Default::default()
+    };
+    cmux_daemon_conn_core::handshake::protocol_verdict(&identity)
 }
 
 /// The refusal for a version skew, naming the exact update command of the

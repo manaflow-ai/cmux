@@ -57,6 +57,12 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
 # ephemeral vendor label, a provenance job on GitHub-hosted Ubuntu. MARK names which comment admits which kind.
 EPHEMERAL_MARK = re.compile(r"#.*\b(?:ephemeral-required|owned-pool-unfit|frozen-label):")
 HOSTED_MARK = re.compile(r"#.*\bgithub-hosted-required:")
+# `# ephemeral-required: why` alone (not owned-pool-unfit / frozen-label) admits a GitHub-hosted one-job label: #68244
+# retired the Blacksmith one-job labels, and #69303 put root / fresh-host jobs on hosted macos-15 / macos-26 /
+# ubuntu-24.04 (.github/live-runner-labels.txt). The one mark every hosted-label guard reads
+# (check_no_hosted_runs_on.py, tests/test_ci_no_github_hosted_macos.py ONE_JOB_MAC).
+ONE_JOB_MARK = re.compile(r"\s#\s+ephemeral-required:\s*\S")
+HOSTED_ONE_JOB = re.compile(r"^(?:ubuntu|macos)-[\w.-]+$")
 JOB_HEADER = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 RUNS_ON_LINE = re.compile(r"^    runs-on:")
 
@@ -201,11 +207,13 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         marked = marked_jobs(text, EPHEMERAL_MARK) | marked_jobs(text, HOSTED_MARK)
+        one_job = marked_jobs(text, ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
             if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))]
+                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))
+                      and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))
     return found

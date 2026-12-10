@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! The owner's phone drives a chat started on this machine in the mode it has, one that does not
 //! ask included (`Hub::owner_phone_full_access`, D13 in `web_control.rs`). Its running turn must
 //! stop going on the moment the phone is removed or its Full access turned off: Claude Code's

@@ -367,6 +367,23 @@ pub fn route_arrives() -> bool {
     arrives_within(&hosts, wait, resolves, std::thread::sleep, || began.elapsed())
 }
 
+/// Whether an explicit Claude team start's origin `host` resolves, waiting for it on a young
+/// machine as a failed turn does ([`route_arrives`]): the same machine-wide wait, fresh lookups.
+/// A single lookup refused the start of a machine made a moment ago, before the provider's edge
+/// rule for it came, and the start deleted the machine (`claude.team.host_unresolved`: production
+/// replies probe runs 46263726369 and 46318143325, 2026-11-29, `chat-78b7d832b08e45d9`), while the
+/// team and primed rows' older machines resolved the same origin in the same run.
+pub async fn start_host_resolves(host: String) -> bool {
+    tokio::task::spawn_blocking(move || {
+        let began = Instant::now();
+        let since = *missing_since().get_or_insert(began);
+        let wait = wait_left(Some(since), began, route_wait_for(machine_uptime()));
+        arrives_within(&[host], wait, lookup_now, std::thread::sleep, || began.elapsed())
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// Claude's half of the route: the pair an own-mode Claude must never get from it.
 pub const CLAUDE_PAIR: [&str; 2] = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"];
 
@@ -469,6 +486,6 @@ pub fn fill_map(env: &mut BTreeMap<String, String>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cloud_model_plane_tests.rs"]
 mod tests;

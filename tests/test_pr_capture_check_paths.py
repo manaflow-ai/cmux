@@ -156,7 +156,9 @@ class CapturePathsTests(MergeCommitFixture):
             (self.clone / path).write_text((ROOT / path).read_text())
         result, _ = self.run_step("Check the description for a real capture", LISTED="",
                                   BODY="", LABELS="", PR="1", REPOSITORY="o/r", HEAD_SHA="a" * 40,
-                                  GH_FILES="docs/readme.md")
+                                  GH_FILES="docs/readme.md",
+                                  # The step's env (#66207): the read takes READ_TOKEN, else github.token.
+                                  GH_TOKEN="github-token", READ_TOKEN="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.gh_calls()), 1)
         self.assertIn("pulls/1/files", self.gh_calls()[0])

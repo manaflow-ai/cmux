@@ -98,7 +98,7 @@ struct SidebarStructuralSpliceTests {
     @Test(arguments: [[0, 1], [3, 4, 5], [0, 13], [10, 12], [2, 11, 14]])
     func aBatchShowsTheFullLayout(at indices: [Int]) {
         for byComputer in [false, true] {
-            let h = Insert.make(10, extra: Close.extra(), groupsByComputer: byComputer)
+            let h = Insert.make(10, extra: Close.extra(), groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             var nodes = Self.adding(indices, to: h.rows)
             Close.set(h, nodes)

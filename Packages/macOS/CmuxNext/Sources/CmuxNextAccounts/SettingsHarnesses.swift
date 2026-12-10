@@ -1,5 +1,6 @@
 public import CmuxNextAgentPane
 import CmuxNextAgentUpdates
+import CmuxNextCompat
 import CmuxNextDaemonService
 public import CmuxNextPages
 public import CmuxNextSettings
@@ -212,9 +213,33 @@ public final class SettingsHarnesses {
         try await typeLine(line)
     }
 
+    static let antigravity = "antigravity"
+
+    /// The longest line typed as is. A terminal's input line holds at most 1024 bytes (macOS
+    /// MAX_CANON) while the shell is still starting, and the rest is dropped: Install and Connect
+    /// for Antigravity typed 1377 bytes on a NIGHTLY (acpmux's environment, twice) and ran nothing.
+    static let typedLineLimit = 900
+
     /// `line` in a new terminal tab on this Mac; fails when none opened (no local pane, no daemon).
+    /// A line over `typedLineLimit` goes into a script only this user can read, and the tab types
+    /// the short line that runs it (the script removes itself first).
     func typeLine(_ line: String) async throws {
-        guard await openTerminal(line) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+        let typed = line.utf8.count > Self.typedLineLimit ? try await Self.scriptLine(for: line) : line
+        guard await openTerminal(typed) else { throw PageError.unavailable("no terminal tab could be opened on this Mac") }
+    }
+
+    /// `/bin/sh 'PATH'` for a 0700 script in this user's temporary folder that runs `line`, written
+    /// off the main actor. The lines are acpmux's single-quoted words (`AcpmuxEnvironment.shellLine`),
+    /// which sh reads as bash and zsh do; the short line runs in fish too.
+    nonisolated static func scriptLine(for line: String, folder: URL = FileManager.default.temporaryDirectory) async throws -> String {
+        let script = folder.appending(path: "cmux-sign-in-\(UUID().uuidString.lowercased()).sh", directoryHint: .notDirectory)
+        guard !script.path.contains("'") else { throw PageError.invalidParams("this sign-in cannot be typed into a shell") }
+        let body = "#!/bin/sh\nrm -f \"$0\"\n" + line + "\n"
+        guard FileManager.checked.createFile(atPath: script.path, contents: Data(body.utf8),
+                                             attributes: [.posixPermissions: 0o700]) else {
+            throw PageError.unavailable("the sign-in script could not be written")
+        }
+        return "/bin/sh '\(script.path)'"
     }
 
     /// One page gesture (`cmux.settings.harnesses.run`): `refresh` (`recheck`: the daemon checks
@@ -245,6 +270,16 @@ public final class SettingsHarnesses {
                 health = read
                 healthAnswered = true
             }
+        case "signIn" where params["id"]?.stringValue == Self.antigravity
+            && !rows.contains(where: { $0.id == Self.antigravity && $0.problem == nil }):
+            // Antigravity's CLI isn't here yet (Leo, 2026-11-30: "cmux needs to be able to install agy for you"):
+            // acpmux installs agy (Google's installer, `harness_install.rs`), then agy's own sign-in, in one tab.
+            guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }
+            guard let install = environment.shellLine(["harness", "install", Self.antigravity]),
+                  let login = environment.shellLine(["harness", "login", "--", Self.antigravity]) else {
+                throw PageError.invalidParams("this acpmux path cannot be typed into a shell")
+            }
+            try await typeLine(install + " && " + login)
         case "signIn", "check":
             guard let id = params["id"]?.stringValue, rows.contains(where: { $0.id == id && $0.kind != "terminal" }) else { throw PageError.invalidParams("id must be a listed harness") }
             guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }

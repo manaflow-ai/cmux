@@ -747,6 +747,7 @@ machine list
 machine <selector> show
 machine <selector> session list
 machine <selector> session <selector> open
+machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for "why" [--until DONE|2h] [--json]
 
 session list
 session <selector> open|show|snapshot|events|ping|shutdown

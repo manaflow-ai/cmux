@@ -64,6 +64,28 @@ pub(super) fn locked_keys_reach_target(target: u32, app_windows: &[ServerWindow]
     visible.len() == 1 && visible[0].id == target && visible[0].layer == 0
 }
 
+/// How a press is aimed right before its post ([`super::roles::Aiming`]),
+/// with the screen's lock read too. On a locked screen the front-app
+/// readings name the lock screen (or nothing), and an unaddressed press
+/// reached no window (cmux-ci step bbc84147, macOS 26: a locked click at
+/// TextEdit's first line moved no caret, and the text typed after it went
+/// where the caret already was). The reason a background press is
+/// unaddressed (it orders the target's window over the person's) does not
+/// hold while the screen is locked: nothing of theirs is on screen to
+/// cover. So a locked press names its window.
+pub(super) fn press_aiming_now(
+    locked: bool,
+    active: Option<i32>,
+    keyboard: Option<i32>,
+    target: i32,
+) -> super::roles::Aiming {
+    if locked {
+        super::roles::Aiming::Addressed
+    } else {
+        super::roles::press_aiming(active, keyboard, target)
+    }
+}
+
 #[cfg(test)]
 #[path = "locked_keys_tests.rs"]
 mod tests;

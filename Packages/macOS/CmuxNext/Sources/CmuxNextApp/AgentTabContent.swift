@@ -35,7 +35,9 @@ struct AgentTabContent {
             return nil
         }
         guard let view = services.agentTabs.view(for: chat, machine: machine, leaving: pane.stripModel.selectedID?.rawValue == key ? pane : nil) else { // the pane leaves the tab that it shows only for its selected tab (a hover load leaves nothing); for a Cloud chat in place `leaving` has no effect: only a New Tab tab of this Mac takes an idle page
-            if let notice = services.agentTabs.notice(for: chat, machine: machine) { return .notice(notice) }; drawLastPage(key, until: nil); return nil // no view yet (the first frame, before the daemon's tree): its last page, which the view that comes keeps
+            if let notice = services.agentTabs.notice(for: chat, machine: machine) { return .notice(notice) }
+            if let front { return .notice(CloudFrontedChats.unavailableNotice(for: AgentTabKey(machine: pane.daemon.machineID, key: key), front: front, services: services)) }
+            drawLastPage(key, until: nil); return nil // no view yet (the first frame, before the daemon's tree): its last page, which the view that comes keeps
         }
         // Set on each show, so a tab moved to another pane opens files there.
         // A file or preview the person clicks in the chat opens beside it (LinkOpener,
@@ -90,19 +92,13 @@ struct AgentTabContent {
         }
         guard let imageView = paneView.launchImageView, let view else { return }
         view.standOverPicture(); view.holdChromiumPageUntilPainted(rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) // a Chromium New Tab page, or a chat built again for its renderer, draws over the picture only whole, once it painted
-        // The image's limit takes it only once the page has drawn. A chat read at launch can take
-        // longer than that limit (acpmux's attach, and the page holds its first frame until the
-        // chat is read), and the frame it would hand the pane to is empty.
-        paneView.launchImageMayClear = { [weak view] in view?.model.hasPainted ?? true }
         paneView.onLaunchImageCleared = { [weak view] in
             view?.pictureBelowWent()
         }
-        // Once the page has faded in over it (`AgentPaneLoadingView.leave`).
-        view.loadingView.whenRevealed { [weak paneView, weak imageView] in
-            guard let imageView else { return }
-            paneView?.clearLaunchImage(ifShowing: imageView)
-        }
-        view.whenPagePainted { [weak paneView, weak imageView] in
+        view.whenPageShowsOverPicture { [weak paneView, weak imageView] in if let imageView { paneView?.raiseLaunchImage(ifShowing: imageView) } } // over the page as it shows, until the window drew it
+        // The image's limit takes it only once the page has drawn (a chat read at launch can take longer: the frame it would hand the pane
+        // to is empty) and the window shows it in place (the frames after the page's paint showed an empty pane).
+        paneView.launchImageMayClear = view.clearPictureWhenShown(limit: paneLaunchImageLimit) { [weak paneView, weak imageView] in
             guard let imageView else { return }
             paneView?.clearLaunchImage(ifShowing: imageView)
         }

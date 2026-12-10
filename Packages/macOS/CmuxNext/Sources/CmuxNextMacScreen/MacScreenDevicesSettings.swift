@@ -379,7 +379,7 @@ public final class MacScreenDevicesSettings {
                                                                       tone: "neutral", device: "—", host: "—", scope: "—", detail: "", duration: "")
     }
 
-    static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
+    nonisolated static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
         guard let encoded = try? JSONEncoder().encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
         return zip(entries, rows).map { entry, row in
@@ -390,7 +390,7 @@ public final class MacScreenDevicesSettings {
     }
 
     /// "Oct 19, 9:12:04 PM": short enough for a narrow History table.
-    static func timeText(_ date: Date) -> String {
+    nonisolated static func timeText(_ date: Date) -> String {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
     }
 
@@ -526,7 +526,7 @@ public final class MacScreenDevicesSettings {
         draft.urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
+    nonisolated private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
         guard let encoded = try? JSONEncoder().encode(draft), let object = try? JSONSerialization.jsonObject(with: encoded) else { return nil }
         let secret = existing.flatMap { try? JSONEncoder().encode($0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) }
         return MacScreenRules.rdDevices(operation, ["draft": object, "existing": secret as Any], as: type)

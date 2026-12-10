@@ -389,12 +389,12 @@ fn create_surface_with_receipt(
         rows,
     } = request;
     anyhow::ensure!(
-        mux.control_clients.supports_capability(client, CREATION_RECEIPTS_CAPABILITY),
+        mux.control_clients().supports_capability(client, CREATION_RECEIPTS_CAPABILITY),
         "client did not negotiate {CREATION_RECEIPTS_CAPABILITY}"
     );
     anyhow::ensure!(
         idempotency_key.is_none()
-            || mux.control_clients.supports_capability(client, CREATION_ATTEMPT_KEYS_CAPABILITY),
+            || mux.control_clients().supports_capability(client, CREATION_ATTEMPT_KEYS_CAPABILITY),
         "client did not negotiate {CREATION_ATTEMPT_KEYS_CAPABILITY}"
     );
     let actor = origin_gate::connection_actor(mux, client);
@@ -541,7 +541,7 @@ fn create_surface_with_receipt(
     anyhow::ensure!(
         selector_fallbacks.is_empty()
             || mux
-                .control_clients
+                .control_clients()
                 .supports_capability(client, CREATION_SELECTOR_FALLBACKS_CAPABILITY),
         "client did not negotiate {CREATION_SELECTOR_FALLBACKS_CAPABILITY}"
     );

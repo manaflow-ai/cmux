@@ -3,6 +3,7 @@
  * The staging agent test account's leftover sweep: delete its machines that have sat paused or idle for a day.
  *
  *   bun scripts/cmux-next/cloud-test-sweep.ts --backend staging [--min-age-hours 24] [--dry-run] [--out DIR]
+ *   bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account [--min-age-hours 6] ...
  *
  * Every Cloud check that signs in as the staging agent test account (CMUX_DOGFOOD_STACK_EMAIL and _PASSWORD:
  * cloud-harness-matrix.yml, cloud-claude-matrix.yml, the count probe, start benches, hand runs with --keep) shares its
@@ -17,7 +18,8 @@
  * created_at, a running machine with recent or unknown activity, and a deleting or deleted row are kept. It sweeps
  * the account's personal scope and every team user.teams.list returns; on a shared team, only machines whose `creator` is
  * the test account itself (another member's machine is never touched, and a shared team is skipped when the account's
- * own user id is unknown). Production is refused.
+ * own user id is unknown). Production is refused, except the production probe account with --production-probe-account
+ * (productionAllowed).
  *
  * It also takes the journey-owned leftovers younger than the window, by the journey's own sweep rule
  * (staleJourneyMachines: a name only a run that deletes its machine gives, past that run's bound, in any state), with
@@ -234,13 +236,31 @@ export async function deleteMachine(send: () => Promise<Answer>, recheck: () => 
   if (status === null || status === "deleting" || status === "deleted") return { ok: true, error: null };
   return { ok: false, error: `${error} (still ${status || "?"})` };
 }
+/** No sweep takes a machine younger than this: a running check never loses its machine. */
+export const MIN_AGE_FLOOR_HOURS = 6;
+/** The flag that lets the sweep act on production: only on the production probe account, the one the hourly journey signs in as. */
+export const PRODUCTION_FLAG = "--production-probe-account";
+
+/**
+ * Production is refused unless the run says --production-probe-account and runs in GitHub Actions in the
+ * cmux-next-cloud-journey environment (CMUX_SWEEP_ENVIRONMENT, set by cloud-prod-test-sweep.yml), whose
+ * CMUX_DOGFOOD_STACK_* pair is the production probe account the hourly journey signs in as. That account belongs to
+ * tests only, so the staging rule holds there too; a run on a laptop or with another pair never sweeps production.
+ * 2026-12-01 01:3xZ: journey-production failed its capacity preflight (quota_headroom used 6/5, 19 live machines on the
+ * probe account), and nothing swept production.
+ */
+export function productionAllowed(argv: string[], env: Record<string, string | undefined>): void {
+  if (!argv.includes(PRODUCTION_FLAG)) throw new Error(`production is out of scope without ${PRODUCTION_FLAG} (the production probe account only)`);
+  if (env.GITHUB_ACTIONS !== "true" || env.CMUX_SWEEP_ENVIRONMENT !== "cmux-next-cloud-journey") throw new Error(`${PRODUCTION_FLAG}: only in GitHub Actions in the cmux-next-cloud-journey environment (the production probe account)`);
+}
 const argValue = (flag: string, argv: string[]) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   const backend = resolveBackend(argValue("--backend", argv) ?? "staging", argValue("--api", argv), argValue("--stack", argv));
-  if (backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api)) throw new Error("production is out of scope: this sweeps the staging agent test account only");
+  const production = backend.name === "prod" || backend.stack === "prod" || /^https:\/\/cloud-api\.cmux\.dev\b/.test(backend.api);
+  if (production) productionAllowed(argv, process.env);
   const hours = Number(argValue("--min-age-hours", argv) ?? DEFAULT_MIN_AGE_HOURS);
-  if (!Number.isFinite(hours) || hours < 6) throw new Error(`--min-age-hours ${hours}: at least 6, so a running check never loses its machine`);
+  if (!Number.isFinite(hours) || hours < MIN_AGE_FLOOR_HOURS) throw new Error(`--min-age-hours ${hours}: at least ${MIN_AGE_FLOOR_HOURS}, so a running check never loses its machine`);
   const dryRun = argv.includes("--dry-run");
   const outDir = argValue("--out", argv) ? path.resolve(argValue("--out", argv)!) : null;
   if (outDir) mkdirSync(outDir, { recursive: true });

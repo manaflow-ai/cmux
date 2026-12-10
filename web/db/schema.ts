@@ -502,11 +502,11 @@ export const accountDeletionTombstones = pgTable(
     startedAt: timestamp("started_at", { withTimezone: true }),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     analyticsDeletedAt: timestamp("analytics_deleted_at", { withTimezone: true }),
-    legacySubrouterRetiredTenantIds: jsonb("legacy_subrouter_retired_tenant_ids")
+    legacyModelPoolRetiredTenantIds: jsonb("legacy_subrouter_retired_tenant_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
-    hostedSubrouterDeletedTeamIds: jsonb("hosted_subrouter_deleted_team_ids")
+    hostedModelPoolDeletedTeamIds: jsonb("hosted_subrouter_deleted_team_ids")
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
@@ -1532,9 +1532,9 @@ export const notificationSendEvents = pgTable(
   ],
 );
 
-// Hosted Subrouter owns live tenant state. This legacy mapping remains only so
+// Hosted model pool gateway owns live tenant state. This legacy mapping remains only so
 // account deletion can purge credential-bearing rows retained for recovery.
-export const subrouterTenants = pgTable(
+export const modelPoolTenants = pgTable(
   "subrouter_tenants",
   {
     teamId: text("team_id").primaryKey(),
@@ -1754,7 +1754,7 @@ export const coderouterVaultLeases = pgTable(
  * here pins one agent session (the Codex CLI `session_id` header) to one
  * account. Placement of a new session spreads across the least-loaded usable
  * accounts under FOR UPDATE SKIP LOCKED, so concurrent session starts cannot
- * herd onto a single account (port of subrouter PR #228).
+ * herd onto a single account (port of model pool gateway PR #228).
  */
 export const coderouterSessionAccounts = pgTable(
   "coderouter_session_accounts",

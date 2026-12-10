@@ -153,8 +153,8 @@
     "_acpmux/agent_home": {"params": ["sessionId"]},
     "_acpmux/agent_home_resolve": {"params": ["sessionId", "accept", "drop"]},
     "_acpmux/subagents": {"params": ["sessionId", "ended"]},
-    "_acpmux/account/sign_in": {"params": ["family", "sessionId"]},
-    "_acpmux/account/sign_in.finish": {"params": ["loginId", "sessionId"]},
+    "_acpmux/account/sign_in": {"params": ["family", "name", "sessionId"]},
+    "_acpmux/account/sign_in.finish": {"params": ["loginId", "code", "sessionId"]},
     "_acpmux/account/sign_in.cancel": {"params": ["loginId", "sessionId"]},
     "_acpmux/pull_request_action": {"params": ["sessionId", "url", "headSha", "action"]}
   }

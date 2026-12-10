@@ -261,14 +261,28 @@ impl Store {
         if longest.as_os_str().len() > MAX_PATH_BYTES {
             return Err(PublishError::PathTooLong);
         }
+        // The window's newest image already holds these bytes (an idle window recaptured with
+        // nothing changed): the new name links that file, so the publish keeps its generation and
+        // recency but writes and syncs no image data (goal idle-gpu-disk).
+        let same = self
+            .current(window_id)
+            .filter(|image| image.bytes == bytes)
+            .filter(|image| fs::read(&image.path).is_ok_and(|held| held == png))
+            .map(|image| image.path);
         fs::create_dir_all(&self.dir)?;
         static NONCE: AtomicU64 = AtomicU64::new(0);
         let nonce = NONCE.fetch_add(1, Ordering::Relaxed);
         let tmp = self.dir.join(format!(".{key}.{}.{nonce}{TMP_SUFFIX}", std::process::id()));
-        if let Err(error) = write_synced(&tmp, png) {
-            let _ = fs::remove_file(&tmp);
-            return Err(error.into());
-        }
+        let source = match same {
+            Some(path) => path,
+            None => {
+                if let Err(error) = write_synced(&tmp, png) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(error.into());
+                }
+                tmp.clone()
+            }
+        };
         // Naming, linking and capping run under the folder's lock (the costly write above does
         // not), so this publish's generation is the newest its window has when it links, and no
         // other publish's caps run between that link and the return.
@@ -289,7 +303,7 @@ impl Store {
         for offset in 0..PUBLISH_ATTEMPTS {
             let generation = first.saturating_add(offset);
             let path = self.dir.join(format!("{key}.{generation}.{EXTENSION}"));
-            match fs::hard_link(&tmp, &path) {
+            match fs::hard_link(&source, &path) {
                 Ok(()) => {
                     published = Some((generation, path));
                     break;

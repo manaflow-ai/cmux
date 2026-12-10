@@ -49,33 +49,40 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let session = format!("sim-claude-{}", std::process::id());
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?.display().to_string();
     let (tx, rx) = mpsc::channel::<Value>();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let Ok(line) = line else { break };
-            if let Ok(v) = serde_json::from_str::<Value>(&line)
-                && tx.send(v).is_err()
-            {
-                break;
+    // The stdin reader is scoped to this call: it ends with stdin (the host closes it with the stand-in).
+    std::thread::scope(|sc| {
+        sc.spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                let Ok(line) = line else { break };
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && tx.send(v).is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let mut out = std::io::stdout().lock();
+        let mut s = Stand {
+            hooks: HashMap::new(),
+            queued: VecDeque::new(),
+            answers: HashMap::new(),
+            next: 0,
+        };
+        loop {
+            let msg = match s.queued.pop_front() {
+                Some(m) => m,
+                None => match rx.recv() {
+                    Ok(m) => m,
+                    Err(_) => return Ok(()),
+                },
+            };
+            match msg["type"].as_str() {
+                Some("control_request") => s.control(&mut out, &msg, &session)?,
+                Some("user") => s.turn(&mut out, &rx, &session, &cwd, every, turn)?,
+                _ => {}
             }
         }
-    });
-    let mut out = std::io::stdout().lock();
-    let mut s =
-        Stand { hooks: HashMap::new(), queued: VecDeque::new(), answers: HashMap::new(), next: 0 };
-    loop {
-        let msg = match s.queued.pop_front() {
-            Some(m) => m,
-            None => match rx.recv() {
-                Ok(m) => m,
-                Err(_) => return Ok(()),
-            },
-        };
-        match msg["type"].as_str() {
-            Some("control_request") => s.control(&mut out, &msg, &session)?,
-            Some("user") => s.turn(&mut out, &rx, &session, &cwd, every, turn)?,
-            _ => {}
-        }
-    }
+    })
 }
 
 struct Stand {

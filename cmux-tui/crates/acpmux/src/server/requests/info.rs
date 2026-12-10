@@ -88,6 +88,26 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         if !names.is_empty() {
             obj.insert("manifestEnv".into(), json!({"names": names, "preset": m.preset}));
         }
+        // The tool settings its manifest holds (`session_manifest::tools_shown`): no env, no
+        // value, and only with the manifest on, so a move's check can compare both sides.
+        if let Some(tools) = crate::session_manifest::tools_shown(m.manifest.as_ref()) {
+            obj.insert("manifestTools".into(), tools);
+        }
+        // How many ports its manifest holds and how many starts found one taken
+        // (`session_manifest::ports_shown`): counts only, never a port, only with the manifest on.
+        if let Some(ports) = crate::session_manifest::ports_shown(m.manifest.as_ref()) {
+            obj.insert("manifestPorts".into(), ports);
+        }
+        // How many files its working set holds (`session_manifest::prefetched_shown`): a count,
+        // never a path, only with the manifest on.
+        if let Some(set) = crate::session_manifest::prefetched_shown(m.manifest.as_ref()) {
+            obj.insert("manifestPrefetch".into(), set);
+        }
+        // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
+        // with the manifest on, so a move's check can tell the target re-derived nothing.
+        if let Some(derives) = crate::session_manifest::derives_shown() {
+            obj.insert("manifestDerives".into(), derives);
+        }
     }
     // One message carries it whole, its largest fields trimmed if need be: a detail refused
     // as too large is refused again on every read (`hub/reply_fit.rs`).
@@ -196,6 +216,6 @@ fn rows_reply(
     Ok(json!({"rows": rows, "missing": missing, "rest": rest}))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "info_rows_tests.rs"]
 mod tests;

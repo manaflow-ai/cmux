@@ -23,6 +23,7 @@ pub(crate) const BACKGROUND: &[Duration] = &[
 ];
 
 /// The waits of a read a decision waits on (a host ticket on the socket thread): one more try.
+// timeout: a retry pause for a read a decision waits on (one more try), not a deadline.
 pub(crate) const WAITED_ON: &[Duration] = &[Duration::from_millis(500)];
 
 /// Whether `e` is the network's (a timeout, a reset, a cut-off answer) or the hub being briefly
@@ -130,6 +131,6 @@ impl DeviceReads {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_read_tests.rs"]
 mod tests;

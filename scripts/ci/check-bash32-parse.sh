@@ -1,89 +1,313 @@
 #!/usr/bin/env bash
-# Parse shell scripts with the macOS /bin/bash (3.2) before a job runs them.
+# Check shell scripts against the macOS /bin/bash (3.2) before a job runs them.
 #
-# Usage: scripts/ci/check-bash32-parse.sh [workflow.yml ...]
+# Usage: scripts/ci/check-bash32-parse.sh [--no-parse] [FILE ...]
+#        scripts/ci/check-bash32-parse.sh --every [--no-parse]
 #
-# Parses every scripts/ci/**/*.sh and scripts/measure/*.sh file, and every
-# scripts/**.sh path that a scripts/ci file or a named workflow file mentions. Exits 1 and names each file
-# that does not parse.
+# Default (the nightly's and stable's signing steps): parses every scripts/ci/**/*.sh and scripts/measure/*.sh file,
+# and every scripts/**.sh path that a scripts/ci file or a FILE (a workflow) mentions; a script named for the Mac
+# must not call mapfile or readarray.
 #
-# Why: bash 3.2 rejects some scripts that bash 5 (Linux CI) accepts, and when a
-# script has an EXIT trap, bash 3.2 exits 0 on that parse error. nightly-next
-# runs 39014131817 and 39014922771 "notarized" without a staple that way, and
-# only the syspolicy gate stopped them. CMUX_PARSE_BASH picks another bash.
+# --every (the bash 3.2 guard: signing-keychain-macos.yml's bash32-syntax job and the step table's bash32-scripts
+# step): every tracked *.sh file, whoever runs it and however (by path, through $SCRIPT_DIR, by `source`). Each must
+# parse, and must use nothing bash 3.2 lacks (the awk program below: mapfile, readarray, declare -A, ${x,,}, |&, &>>,
+# wait -n, ...): those parse under 3.2 and fail only when the line runs. A tracked script missing from disk (a sparse
+# checkout) fails the check, since passing without it says nothing. Not read: a script whose #! names zsh, ksh or
+# fish; web/services/vms/images (the Linux VM images: a line added there rebakes the devbox image); and code inside a
+# workflow's or composite action's `run:` block (a known gap: most run on Linux, and a run: block's runner is an
+# expression this check cannot evaluate).
+# Why not by default: the nightly signs with this file from its own commit but checks the build's tree, which can be
+# older (nightly.yml "Parse signing and notarize scripts"), and an older tree has no skip lines.
+#
+# --no-parse leaves the parse out (a Linux runner with no bash 3.2; CMUX_PARSE_BASH picks the bash that parses).
+# Exits 1 and names each file (and line) that fails.
+#
+# A script that never runs under macOS /bin/bash (a Linux-only job, a cmux-vmd host) or needs bash 4 on purpose says
+# so on a line of its own, and is skipped:
+#   # bash32-parse: skip (WHY)
+# A line only Linux reaches (behind /proc, flock or a Linux runner's variable) ends with `# bash32-parse: ok (WHY)`.
+# A script that needs bash 4 and may be started on a Mac also checks BASH_VERSINFO and says what to run instead.
+#
+# Why: bash 3.2 rejects some scripts that bash 5 (Linux CI) accepts, and when a script has an EXIT trap, bash 3.2
+# exits 0 on that parse error. nightly-next runs 39014131817 and 39014922771 "notarized" without a staple that way,
+# and only the syspolicy gate stopped them. A bash 4 builtin parses and then fails: cmux#68321 put mapfile in
+# scripts/ci/ios_fast_verdict.sh, and from then on the ios-fast job reran no failed kit case on a Mac (run
+# 46529920060: "mapfile: command not found"). This check read mapfile then only in scripts named for the Mac, and
+# its job skips a feat-cmux-next pull request. A check that follows script names misses a script one names through
+# $SCRIPT_DIR or `source`, and goes red on the pull request that only mentions another (cmux#71998's review): so
+# --every reads them all.
 set -euo pipefail
 
+every=0
+parse=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --every) every=1; shift ;;
+    --no-parse) parse=0; shift ;;
+    *) break ;;
+  esac
+done
 PARSE_BASH="${CMUX_PARSE_BASH:-/bin/bash}"
 ROOT_DIR="${CMUX_PARSE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$ROOT_DIR"
 
-echo "Parsing with $PARSE_BASH: $("$PARSE_BASH" -c 'echo "$BASH_VERSION"')"
-
-list="$(mktemp)"
-trap 'rm -f "$list"' EXIT
-if [ -d scripts/ci ]; then
-  # Tracked files only when this is a checkout: a stale untracked file in a
-  # reused self-hosted workspace is not this commit's script.
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files 'scripts/ci/*.sh' 'scripts/ci/**/*.sh' >>"$list"
-  else
-    find scripts/ci -type f -name '*.sh' -print >>"$list"
-  fi
-  # Scripts that scripts/ci calls by path (for example
-  # scripts/verify-app-bundle-channel-metadata.sh from notarize-nightly-dmg.sh).
-  grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci >>"$list" || true
+if [ "$parse" = 1 ]; then
+  echo "Parsing with $PARSE_BASH: $("$PARSE_BASH" -c 'echo "$BASH_VERSION"')"
 fi
-# scripts/measure runs on fleet Macs under /bin/bash 3.2 too (cmux-ci steps). A
-# script that needs bash 4 on purpose says so on a line of its own:
-#   # bash32-parse: skip (WHY)
-if [ -d scripts/measure ]; then
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git ls-files 'scripts/measure/*.sh' >>"$list"
-  else
-    find scripts/measure -type f -name '*.sh' -print >>"$list"
-  fi
+if [ "$every" = 1 ] && [ $# -gt 0 ]; then
+  echo "::error::--every reads every tracked shell script and takes no FILE" >&2
+  exit 2
 fi
-for workflow in "$@"; do
-  if [ ! -f "$workflow" ]; then
-    echo "::error::workflow file $workflow does not exist" >&2
+for file in "$@"; do
+  if [ ! -f "$file" ]; then
+    echo "::error::$file does not exist" >&2
     exit 1
   fi
-  grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$workflow" >>"$list" || true
 done
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# Tracked files only when this is a checkout: a stale untracked file in a reused self-hosted workspace is not this
+# commit's script.
+in_git=0
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then in_git=1; fi
+
+if [ "$every" = 0 ]; then
+  {
+    if [ -d scripts/ci ]; then
+      if [ "$in_git" = 1 ]; then git ls-files 'scripts/ci/*.sh' 'scripts/ci/**/*.sh'
+      else find scripts/ci -type f -name '*.sh' -print; fi
+      # Scripts that scripts/ci calls by path (for example scripts/verify-app-bundle-channel-metadata.sh from
+      # notarize-nightly-dmg.sh).
+      grep -rhoE 'scripts/[A-Za-z0-9_./-]+\.sh' scripts/ci || true
+    fi
+    # scripts/measure runs on fleet Macs under /bin/bash 3.2 too (cmux-ci steps).
+    if [ -d scripts/measure ]; then
+      if [ "$in_git" = 1 ]; then git ls-files 'scripts/measure/*.sh'
+      else find scripts/measure -type f -name '*.sh' -print; fi
+    fi
+    for file in "$@"; do grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$file" || true; done
+  } | LC_ALL=C sort -u >"$work/scripts"
+else
+  # Every tracked shell script, symlinks aside (the file they point at is read in its own right).
+  if [ "$in_git" = 1 ]; then git ls-files -s -- '*.sh' | awk -F'\t' '$1 !~ /^120000 / { print $2 }'
+  else find . -name .git -prune -o -type f -name '*.sh' -print | sed 's|^\./||'; fi | LC_ALL=C sort -u >"$work/scripts"
+fi
+
+# On disk (a workflow can name a script only another branch has, and a sparse checkout leaves some out; the step
+# that runs it fails on its own) and not marked as never run under macOS /bin/bash.
+: >"$work/present"
+: >"$work/missing"
+while IFS= read -r script; do
+  if [ -z "$script" ]; then continue; fi
+  if [ -f "$script" ]; then printf '%s\n' "$script" >>"$work/present"; else printf '%s\n' "$script" >>"$work/missing"; fi
+done <"$work/scripts"
+: >"$work/skips"
+if [ -s "$work/present" ]; then
+  tr '\n' '\0' <"$work/present" | xargs -0 grep -m1 -HE '^# bash32-parse: skip \(.+\)' -- >"$work/skips" || true
+  # Not bash: a #! that names zsh, ksh or fish. Not run under macOS bash: the Linux VM images.
+  while IFS= read -r script; do
+    case "$script" in
+      web/services/vms/images/*)
+        echo "$script:(the Linux VM images; a line added here rebakes the devbox image)" >>"$work/skips"; continue ;;
+    esac
+    first="$(head -n 1 "$script" 2>/dev/null || true)"
+    case "$first" in
+      '#!'*zsh*|'#!'*ksh*|'#!'*fish*) echo "$script:(not bash: ${first%%[[:space:]]})" >>"$work/skips" ;;
+    esac
+  done <"$work/present"
+fi
+while IFS= read -r skip; do
+  echo "Skipped ${skip%%:*}: ${skip#*:}"
+done <"$work/skips"
+cut -d: -f1 "$work/skips" | LC_ALL=C sort -u >"$work/skipped"
+LC_ALL=C sort -u "$work/present" | LC_ALL=C comm -23 - "$work/skipped" >"$work/check"
 
 failed=0
 checked=0
+if [ "$every" = 1 ] && [ -s "$work/missing" ]; then
+  echo "::error::$(wc -l <"$work/missing" | tr -d ' ') tracked shell script(s) are not on disk (a sparse checkout?), and a check without them passes without reading them:" >&2
+  head -n 20 "$work/missing" | sed 's/^/  /' >&2
+  failed=1
+fi
 while IFS= read -r script; do
-  [ -n "$script" ] || continue
-  if [ ! -f "$script" ]; then
-    # A workflow can name a script that only another branch has; the step that
-    # runs it fails on its own.
-    continue
-  fi
-  if grep -qE '^# bash32-parse: skip \(.+\)' "$script"; then
-    echo "Skipped $script: $(grep -m1 -E '^# bash32-parse: skip' "$script")"
-    continue
-  fi
   checked=$((checked + 1))
-  if ! "$PARSE_BASH" -n "$script"; then
+  if [ "$parse" = 1 ] && ! "$PARSE_BASH" -n "$script"; then
     echo "::error file=$script::does not parse under $PARSE_BASH" >&2
     failed=1
   fi
   # bash 4 builtins parse under 3.2 but fail when run (exit 127): the kit's simulator step died on mapfile from
-  # #60888 on. A script named for the Mac runs on its /bin/bash.
-  case "$script" in
-    *mac*|*Mac*)
-      if grep -nE '^[[:space:]]*(mapfile|readarray)[[:space:]]' "$script" >&2; then
-        echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have" >&2
-        failed=1
-      fi
-      ;;
-  esac
-done < <(LC_ALL=C sort -u "$list")
+  # #60888 on. A script named for the Mac runs on its /bin/bash. (--every reads every script for more, below.)
+  if [ "$every" = 0 ]; then
+    case "$script" in
+      *mac*|*Mac*)
+        if grep -nE '^[[:space:]]*(mapfile|readarray)[[:space:]]' "$script" >&2; then
+          echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have" >&2
+          failed=1
+        fi
+        ;;
+    esac
+  fi
+done <"$work/check"
 
-echo "Parsed $checked script(s)"
+if [ "$every" = 1 ]; then
+  # What bash 3.2 lacks, each named with the bash that added it. A comment, a line marked `# bash32-parse: ok (WHY)`
+  # and the body of a quoted heredoc (<<'X': data, such as a Python program) are not read; an unquoted heredoc's
+  # body is read for expansions only; a heredoc fed to bash or sh (`bash <<'X'`, `bash -s <<X`) is code. A heredoc
+  # that never ends (a `<<` misread) is read as code after all. The |&, &>> and printf rules ignore quoted text
+  # (`echo "use 2>&1 | for |&"`); a `bash -c '...'` string is code.
+  cat >"$work/bash4.awk" <<'AWK'
+function hit(file, n, what, raw,   t) {
+  t = raw; sub(/^[ \t]+/, "", t)
+  printf "%s:%d: %s: %s\n", file, n, what, t
+}
+# mask(LINE): LINE with the text inside quotes blanked (same length) and a comment cut off. Quote state carries from
+# line to line (a single-quoted awk or Python program, a "$(awk '...')" over several lines): insq and indq, and dqsub
+# counts the $( ... ) opened inside double quotes, whose own quoting starts afresh, with pdepth its open parens.
+function mask(line,   out, i, c, n) {
+  if (!insq && !indq && !dqsub && line !~ /['"\\#]/) return line
+  out = ""; n = length(line)
+  for (i = 1; i <= n; i++) {
+    c = substr(line, i, 1)
+    if (insq) { if (c == "'") { insq = 0; out = out c } else out = out " "; continue }
+    if (indq) {
+      if (c == "\\") { out = out "  "; i++; continue }
+      if (c == "$" && substr(line, i + 1, 1) == "(" && substr(line, i + 2, 1) != "(") {
+        indq = 0; dqsub++; pd[dqsub] = 0; out = out "$("; i++; continue
+      }
+      if (c == "\"") { indq = 0; out = out c } else out = out " "
+      continue
+    }
+    if (c == "\\") { out = out substr(line, i, 2); i++; continue }
+    if (c == "$" && substr(line, i + 1, 1) == "'") {
+      # $'...': ANSI-C quoting, where \' does not end it.
+      out = out "$'"; i += 2
+      while (i <= n && substr(line, i, 1) != "'") { if (substr(line, i, 1) == "\\") { out = out " "; i++ } out = out " "; i++ }
+      if (i <= n) out = out "'"
+      continue
+    }
+    if (c == "'") { insq = 1; out = out c; continue }
+    if (c == "\"") { indq = 1; out = out c; continue }
+    if (dqsub && c == "(") pd[dqsub]++
+    if (dqsub && c == ")") {
+      if (pd[dqsub] > 0) pd[dqsub]--
+      else { dqsub--; indq = 1; out = out c; continue }
+    }
+    if (c == "#" && (i == 1 || substr(line, i - 1, 1) ~ /[ \t;&|(]/)) break
+    out = out c
+  }
+  return out
+}
+function check(file, n, raw, q, body,   s, e) {
+  if (raw ~ /#[ \t]*bash32-parse:[ \t]*ok[ \t]*[(][^)]+[)]/) return
+  if (raw ~ /^[ \t]*#/) return
+  s = raw
+  sub(/[ \t]#.*$/, "", s)
+  # e: s without escaped dollars (`\$EPOCHREALTIME` in an unquoted heredoc is text, not an expansion).
+  e = s
+  gsub(/\\[$]/, "", e)
+  # Expansions: these work in an unquoted heredoc's body too. NAME is a variable, a positional ($1) or $@ / $*.
+  if (e ~ /[$][{]([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])([[][^]]*[]])?[,^]/) hit(file, n, "${var,,} / ${var^^} case change (bash 4.0)", raw)
+  if (e ~ /[$][{]([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])([[][^]]*[]])?@[QEPAaKkUuL][}]/) hit(file, n, "${var@Q} transformation (bash 4.4)", raw)
+  if (e ~ /[$][{]#?[A-Za-z_][A-Za-z0-9_]*[[]-[0-9]/) hit(file, n, "negative array index ${a[-1]} (bash 4.3)", raw)
+  if (e ~ /[$][{]([A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*])([[][^]]*[]])?:[^:}+=?-][^:}]*:[ \t]*-/) hit(file, n, "negative substring length ${x:0:-1} (bash 4.2)", raw)
+  if (e ~ /[$](EPOCHSECONDS|EPOCHREALTIME|BASHPID|SRANDOM|BASH_ARGV0)([^A-Za-z0-9_]|$)/ || e ~ /[$][{](EPOCHSECONDS|EPOCHREALTIME|BASHPID|SRANDOM|BASH_ARGV0)[}]/) hit(file, n, "a variable bash 3.2 does not set ($EPOCHSECONDS, $BASHPID, ...)", raw)
+  if (body) return
+  # Commands and syntax.
+  # A command word: at the start, after ; & | ( { ! $( or a keyword, after `builtin` or `command`, after VAR=value
+  # prefixes (IFS= mapfile), or first in a `bash -c '...'` string.
+  if (s ~ /(^|[;&|({!]|[$][(]|(^|[^A-Za-z0-9_-])(then|do|else|if|elif|while|until|time|builtin|command)[ \t]|-c[ \t]+['"])[ \t]*([A-Za-z_][A-Za-z0-9_]*=[^ \t;]*[ \t]+)*(mapfile|readarray|coproc)([ \t]|$)/) hit(file, n, "mapfile / readarray / coproc (bash 4.0)", raw)
+  if (s ~ /(^|[;&|({ \t])(declare|typeset|local|readonly)[ \t]+-[A-Za-z]*[Aglnu]/) hit(file, n, "declare -A / -g / -n / -l / -u (bash 4.0 to 4.3)", raw)
+  if (s ~ /(^|[;&|({ \t])local[ \t]+-([ \t;]|$)/) hit(file, n, "local - (bash 4.4)", raw)
+  if (s ~ /(^|[;&|({ \t])[A-Za-z_][A-Za-z0-9_]*[[]-[0-9]+[]][+]?=/) hit(file, n, "negative array index a[-1]=x (bash 4.3)", raw)
+  if (q ~ /(^|[^|])[|]&/) hit(file, n, "|& (bash 4.0)", raw)
+  if (q ~ /&>>/) hit(file, n, "&>> (bash 4.0)", raw)
+  if (s ~ /(^|[ \t])[{][A-Za-z_][A-Za-z0-9_]*[}](<|>)/) hit(file, n, "{fd}> named descriptor (bash 4.1)", raw)
+  if (s ~ /(^|[;&|({!]|[ \t])wait[ \t]+-[A-Za-z]*[nfp]/) hit(file, n, "wait -n / -f / -p (bash 4.3)", raw)
+  if (s ~ /([[][[]?|(^|[^A-Za-z0-9_-])test)[ \t]+(![ \t]+)?-v[ \t]/ || s ~ /[[][[][^]]*(&&|[|][|]|!)[ \t]+-v[ \t]+[A-Za-z_]/) hit(file, n, "test -v (bash 4.2)", raw)
+  if (s ~ /(^|[;&|({!]|[ \t])read[ \t]([^;|&]*[ \t])?-[A-Za-z]*t[ \t]*[0-9]*[.][0-9]/) hit(file, n, "read -t with a fraction (bash 4.0)", raw)
+  if (s ~ /(^|[;&|({!]|[ \t])read[ \t]([^;|&]*[ \t])?-[A-Za-z]*N([ \t0-9]|$)/) hit(file, n, "read -N (bash 4.1)", raw)
+  if (s ~ /shopt[ \t][^;|&]*(globstar|lastpipe|autocd|checkjobs|direxpand|dirspell|globasciiranges|inherit_errexit|localvar_inherit|localvar_unset|assoc_expand_once|patsub_replacement|varredir_close)/) hit(file, n, "a shopt option bash 3.2 does not have", raw)
+  if (q ~ /(^|[;&|({!]|[ \t])printf([ \t]|$)/ && s ~ /printf[^;|&]*%[(][^)]*[)]T/) hit(file, n, "printf %(...)T (bash 4.2)", raw)
+  if (s ~ /[{]-?[0-9]+[.][.]-?[0-9]+[.][.]-?[0-9]+[}]/) hit(file, n, "{a..b..step} brace step (bash 4.0)", raw)
+  if (s ~ /[{]-?0[0-9]+[.][.]-?[0-9]+[}]/) hit(file, n, "{01..10} zero-padded brace range (bash 4.0)", raw)
+  if (s ~ /(;;&|[^;&];&)([ \t]|$)/) hit(file, n, ";& / ;;& case fall-through (bash 4.0)", raw)
+}
+function flush(   i) { for (i = 1; i <= nbody; i++) check(bodyfile, bodyline[i], bodytext[i], bodymask(bodytext[i]), 0); nbody = 0 }
+# A heredoc body's own quotes, with no state carried from the script around it.
+function bodymask(line,   s1, s2, s3, m) {
+  s1 = insq; s2 = indq; s3 = dqsub; insq = 0; indq = 0; dqsub = 0
+  m = mask(line); insq = s1; indq = s2; dqsub = s3; return m
+}
+FNR == 1 { if (nbody) flush(); delim = ""; nq = 0; insq = 0; indq = 0; dqsub = 0 }
+{
+  if (delim != "") {
+    line = $0
+    if (dash) sub(/^\t+/, "", line)
+    if (line == delim) {
+      nbody = 0; delim = ""
+      if (nq > 0) {
+        delim = hq[1]; dash = qd[1]; quoted = qq[1]; code = qc[1]
+        for (i = 1; i < nq; i++) { hq[i] = hq[i + 1]; qd[i] = qd[i + 1]; qq[i] = qq[i + 1]; qc[i] = qc[i + 1] }
+        nq--
+      }
+      next
+    }
+    if (code) { check(FILENAME, FNR, $0, bodymask($0), 0); next }
+    if (!quoted) { check(FILENAME, FNR, $0, bodymask($0), 1); next }
+    bodyfile = FILENAME; nbody++; bodyline[nbody] = FNR; bodytext[nbody] = $0
+    next
+  }
+  m = mask($0)
+  check(FILENAME, FNR, $0, m, 0)
+  if ($0 ~ /^[ \t]*#/) next
+  rest = substr($0, 1, length(m))
+  seen = ""; off = 0
+  while (match(rest, /<<-?[ \t]*(['"]|\\)?[A-Za-z_][A-Za-z0-9_]*/)) {
+    pos = off + RSTART
+    before = seen substr(rest, 1, RSTART - 1); op = substr(rest, RSTART, RLENGTH)
+    seen = before op; rest = substr(rest, RSTART + RLENGTH); off = pos + RLENGTH - 1
+    if (before ~ /<$/) continue
+    # A `<<` inside quotes (an awk program, an echo) starts no heredoc.
+    if (substr(m, pos, 2) != "<<") continue
+    # A shift inside $(( )) or (( )) is not a heredoc.
+    opened = gsub(/[(][(]/, "&", before); closed = gsub(/[)][)]/, "&", before)
+    if (opened > closed) continue
+    d = op; sub(/^<<-?[ \t]*/, "", d)
+    isq = (d ~ /^['"\\]/); gsub(/['"\\]/, "", d)
+    isdash = (op ~ /^<<-/)
+    # Fed to bash or sh (`bash <<'X'`, `bash -euo pipefail <<X`, `bash -s -- a <<X`): the body is a script.
+    isc = (before ~ /(^|[^A-Za-z0-9_.\/-])(bash|sh)([ \t]+-[-A-Za-z]+)*[ \t]*$/ || before ~ /(^|[^A-Za-z0-9_.\/-])(bash|sh)[ \t]+(-[A-Za-z]+[ \t]+)*-s([ \t][^|;&]*)?$/)
+    if (delim == "") { delim = d; dash = isdash; quoted = isq; code = isc; nbody = 0 }
+    else { nq++; hq[nq] = d; qd[nq] = isdash; qq[nq] = isq; qc[nq] = isc }
+  }
+}
+END { if (nbody) flush() }
+AWK
+  : >"$work/bash4"
+  if [ -s "$work/check" ]; then
+    tr '\n' '\0' <"$work/check" | xargs -0 awk -f "$work/bash4.awk" >"$work/bash4"
+  fi
+  if [ -s "$work/bash4" ]; then
+    while IFS= read -r found; do
+      file="${found%%:*}"
+      rest="${found#*:}"
+      echo "::error file=$file,line=${rest%%:*}::${rest#*: }" >&2
+    done <"$work/bash4"
+    echo "Each line above fails when a Mac job runs it: macOS /bin/bash is 3.2. Rewrite it for bash 3.2 (a while-read" >&2
+    echo "loop for mapfile, tr for a case change, 2>&1 | for |&). A script no Mac runs: a line '# bash32-parse: skip" >&2
+    echo "(WHY)'; a line only Linux reaches: end it with '# bash32-parse: ok (WHY)'." >&2
+    failed=1
+  fi
+fi
+
+if [ "$parse" = 1 ]; then
+  echo "Parsed $checked script(s)"
+else
+  echo "Checked $checked script(s), not parsed (--no-parse)"
+fi
 if [ "$checked" -eq 0 ]; then
-  echo "::error::no script to parse under $ROOT_DIR" >&2
+  echo "::error::no script to check under $ROOT_DIR" >&2
   exit 1
 fi
 exit "$failed"

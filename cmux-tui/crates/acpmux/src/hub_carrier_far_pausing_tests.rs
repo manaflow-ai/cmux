@@ -156,3 +156,42 @@ async fn the_serving_machine_tells_each_kept_circuit_it_serves() {
     drop(mux);
     assert!(gone.upgrade().is_none());
 }
+
+/// A held circuit (`hub_carrier_hold.rs`) with no stream is pinged every period like a busy one,
+/// so a far end that went away is closed here (and reopened) before a dial hedges on it; an
+/// unheld idle one keeps the 9 min ping.
+#[tokio::test]
+async fn a_held_idle_circuit_is_pinged_and_closed_when_silent() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    mux.hold();
+    tokio::time::sleep(EVERY * 6).await;
+    assert!(far.pings.load(Ordering::SeqCst) >= 2, "a held circuit is pinged");
+    assert!(mux.is_closed(), "unanswered pings on a held circuit close it");
+    assert!(mux.wants_reopen(), "and the reopen loop opens it again");
+}
+
+#[tokio::test]
+async fn an_unheld_idle_circuit_keeps_the_slow_ping() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    // Past the opening busy window (two periods), then four more.
+    tokio::time::sleep(EVERY * 3).await;
+    let before = far.pings.load(Ordering::SeqCst);
+    tokio::time::sleep(EVERY * 4).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "no fast ping to an idle unheld circuit");
+    assert!(!mux.is_closed());
+}
+
+#[tokio::test]
+async fn a_held_circuit_whose_far_machine_pauses_gets_no_ping() {
+    let owner = Arc::new(());
+    let (mux, far) = dialer(&owner).await;
+    mux.hold();
+    far.push.send(Some(record(PONG, 0, PAUSING_NOTE))).unwrap();
+    settle().await;
+    let before = far.pings.load(Ordering::SeqCst);
+    tokio::time::sleep(EVERY * 10).await;
+    assert_eq!(far.pings.load(Ordering::SeqCst), before, "holding never wakes a paused machine");
+    assert!(!mux.is_closed());
+}

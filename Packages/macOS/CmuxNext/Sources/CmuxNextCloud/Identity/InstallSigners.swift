@@ -405,6 +405,13 @@ extension Data {
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
     }
+
+    /// Decodes base64url with or without padding.
+    public init?(base64URLEncoded text: String) {
+        var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while base.count % 4 != 0 { base += "=" }
+        self.init(base64Encoded: base)
+    }
 }
 
 /// One HTTP exchange; the app supplies a redirect-refusing session.

@@ -735,11 +735,10 @@ fn registry_base() -> String {
 fn named_registry_base(value: Option<String>) -> String {
     value
         .filter(|base| base.starts_with("https://") || base.starts_with("http://127.0.0.1"))
-        .map(|base| {
+        .inspect(|base| {
             // The person named this host (CMUX_EXTENSIONS_REGISTRY); a redirect off it is
             // still checked.
-            cmux_egress::allow_named(&base);
-            base
+            cmux_egress::allow_named(base);
         })
         .unwrap_or_else(|| DEFAULT_REGISTRY.to_string())
 }

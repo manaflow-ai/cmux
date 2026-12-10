@@ -1,0 +1,12 @@
+[step.next-acpmux-test-shards]
+job = "linux"
+timeout = 300
+title = "acpmux test modules carry their shard gate"
+about = "test_ci_acpmux_test_shards.py: no new acpmux lib test module or test fn without its shard's cfg (build.rs test_shards)"
+land_gate = true
+inputs = [
+  "cmux-tui/crates/acpmux/src/**/*.rs",
+  "cmux-tui/crates/acpmux/build.rs",
+  "tests/test_ci_acpmux_test_shards.py",
+]
+run = 'python3 -I tests/test_ci_acpmux_test_shards.py'

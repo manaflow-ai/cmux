@@ -84,6 +84,9 @@ pub(super) const WARM_EVERY: Duration = Duration::from_secs(25);
 /// 2026-11-27). A dead server is still found within this, not the link's
 /// 45 s keepalive timeout; it is the TURN dial's own UDP answer wait.
 pub(super) const TURN_SERVER_CHECK_FLOOR: Duration = Duration::from_secs(2);
+// A fast server check (`TurnCarrier::fast_server_bound`) is never longer than this one.
+const _: () =
+    assert!(TURN_SERVER_CHECK_FLOOR.as_millis() == super::super::turn::FAST_CHECK_CEILING.as_millis());
 
 /// The phone app is in the background ([`set_app_backgrounded`]). False
 /// until it says (and always on the Mac), so nothing changes for a side

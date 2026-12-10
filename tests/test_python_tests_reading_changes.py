@@ -26,6 +26,18 @@ def selected(root: Path, *changed: str) -> dict[str, str]:
 
 
 class ReadsSelectTests(unittest.TestCase):
+    def test_only_tracked_paths_count_so_the_derived_list_is_the_same_on_every_machine(self) -> None:
+        """A `.build/` folder or `.git/HEAD` (a CI checkout's `.git` is a folder, a worktree's a file) is on one
+        machine's disk only; counting it made ci/test-reads.txt drift between CI and a lane (2026-12-01)."""
+        root = tree({"docs/privacy.md": "x", "tests/test_gate.py":
+                     'DOC = ROOT / "docs" / "privacy.md"\nHEAD = ROOT / ".git" / "HEAD"\n'
+                     'OUT = sorted((ROOT / "Pkg" / ".build").glob("*"))\n'})
+        (root / "Pkg" / ".build").mkdir(parents=True)
+        (root / "Pkg" / ".build" / "x.o").write_text("x")
+        corpus = {"tests/test_gate.py": (root / "tests/test_gate.py").read_text()}
+        reads = focused_tests.test_reads(root, corpus, {})["tests/test_gate.py"]
+        self.assertEqual(reads, {"docs/privacy.md"})
+
     def test_a_path_chain_and_a_markdown_file_select_the_reader(self) -> None:
         root = tree({"docs/privacy.md": "x", "tests/test_gate.py": 'DOC = ROOT / "docs" / "privacy.md"\n'})
         self.assertIn("tests/test_gate.py", selected(root, "docs/privacy.md"))

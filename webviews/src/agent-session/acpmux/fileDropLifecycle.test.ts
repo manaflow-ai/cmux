@@ -71,9 +71,9 @@ test("a drag that leaves, drops or is torn down stops its check", () => {
 });
 
 test("a landing waits for its fade plus a margin, ends now with no animation, and never waits long", () => {
-  expect(landingDeadlineMs("acpmux-drop-land", "0.18s")).toBe(430);
-  expect(landingDeadlineMs("acpmux-drop-land", "180ms")).toBe(430);
-  expect(landingDeadlineMs("a, b", "0.1s, 240ms")).toBe(490);
+  expect(landingDeadlineMs("acpmux-drop-land", "0.18s")).toBe(430); // motion-allow: parser input, not a duration this file chooses
+  expect(landingDeadlineMs("acpmux-drop-land", "180ms")).toBe(430); // motion-allow: parser input, not a duration this file chooses
+  expect(landingDeadlineMs("a, b", "0.1s, 240ms")).toBe(490); // motion-allow: parser input, not a duration this file chooses
   expect(landingDeadlineMs("none", "0s")).toBeNull();
   expect(landingDeadlineMs("", "")).toBeNull();
   expect(landingDeadlineMs("acpmux-drop-land", "30s")).toBe(2000);

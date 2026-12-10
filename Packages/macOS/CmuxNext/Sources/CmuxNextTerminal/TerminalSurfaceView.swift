@@ -575,13 +575,13 @@ public final class TerminalSurfaceView: NSView {
     }
 
     /// Whether a key resize drives this view's size (``updateSurfaceSize(forceReport:justShown:drawingAhead:)``): its host
-    /// follows its pane's key hold, or the key's turn drew the press's first size ahead or the hold's end asked its final
-    /// size (``TerminalHostView`` `aheadOfKeyResize`, never a snapped split's, close's or zoom's) and that size is with
+    /// follows its pane's key hold, or a press drew its size ahead or its snap asked it (``TerminalHostView``
+    /// `aheadOfKeyResize`, `frameOwnership.keyResize`; never a split's, close's or zoom's) and that size is with
     /// Ghostty. A drag that began meanwhile is not a key resize (it sends the same asked grid, ``isFollowingResizeGesture``).
     var followsKeyResize: Bool {
         guard !isFollowingResizeGesture, let host = superview as? TerminalHostView else { return false }
         return host.surfaceFollowsArea
-            || (host.aheadOfKeyResize && (frameOwnership.ahead != nil || frameOwnership.inFlight != nil))
+            || frameOwnership.followsKeyResize(hostMark: host.aheadOfKeyResize)
     }
 
     /// The grid Ghostty fits to the size it was given; nil when no whole cell fits.

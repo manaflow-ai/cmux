@@ -528,25 +528,25 @@ export interface WalkBundle {
 
 /** The six bundles the walk's look step offers (House is the control: today's defaults). */
 export const WALK_BUNDLES: readonly WalkBundle[] = [
-  { id: "house", name: "House", line: "Today's cmux, as it ships.", sets: [], traits: {} },
+  { id: "house", name: "House", line: "cmux as it ships.", sets: [], traits: {} },
   {
     id: "codex",
     name: "Desktop Agent",
-    line: "The desktop coding agent look: one line per chat, a round composer.",
+    line: "One line per chat, round composer.",
     sets: ["agentPane.display.presentation: messages", "agentPane.composerLook: studio", "sidebar.groupBy: folder"],
     traits: { messages: true, round: true },
   },
   {
     id: "glasshouse",
     name: "Glasshouse",
-    line: "Glass panes over a painting that shows through.",
+    line: "Clear glass over your desktop.",
     sets: ["appearance.backgroundImage", "appearance.backgroundBlur: glass", "appearance.backgroundOpacity: 60%"],
     traits: { glass: true },
   },
   {
     id: "studio",
     name: "Studio",
-    line: "A black sidebar of threads by project and one round composer.",
+    line: "Dark sidebar, one round composer.",
     sets: [
       "agentPane.composerLook: studio",
       "agentPane.emptyChatComposerPosition: center",
@@ -558,14 +558,14 @@ export const WALK_BUNDLES: readonly WalkBundle[] = [
   {
     id: "quietSolid",
     name: "Quiet Solid",
-    line: "Opaque, no picture and no glass: the calmest window.",
+    line: "Opaque and calm.",
     sets: ["appearance.backgroundImage: none", "appearance.backgroundBlur: none"],
     traits: { solid: true },
   },
   {
     id: "denseOperator",
     name: "Dense Operator",
-    line: "Compact rows, so many sessions fit at once.",
+    line: "Compact rows.",
     sets: ["appearance.density: compact"],
     traits: { dense: true },
   },

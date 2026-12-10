@@ -1000,7 +1000,16 @@ class PlanTest(unittest.TestCase):
     def test_a_second_run_from_another_app_clones_afresh(self):
         self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None):
+    def test_a_second_run_into_a_running_copy_of_web_only_keeps_it_running(self):
+        # goal team-dev-build-is-swap: a web-only re-try reloads the running copy's pages, no stop or relaunch.
+        stops = self.assert_run_app_case(swift=False, kept=True, running=True)
+        self.assertEqual(stops, [])
+
+    def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=False)
+        self.assertEqual(len(stops), 1)
+
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1012,6 +1021,7 @@ class PlanTest(unittest.TestCase):
         built = Path(self.tmp.name) / "cmux DEV.app"
         (built / "Contents").mkdir(parents=True)
         calls = []
+        stops = []
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1039,7 +1049,11 @@ class PlanTest(unittest.TestCase):
                 return Path(tmp) / "try-test.app"
 
             def stop(self, keep_dev_server_of=None):
+                stops.append(keep_dev_server_of)
                 return []
+
+            def running_pid(self):
+                return 123 if running else None
 
         scratch_paths = []
 
@@ -1068,6 +1082,8 @@ class PlanTest(unittest.TestCase):
             apply_web.assert_not_called()
         elif kept and not kept_from:
             self.assertTrue(result["copy_reused"])
+            self.assertEqual(result.get("copy_kept_running", False), running)
+            self.assertIn("launch", [c[0] for c in calls])
             self.assertNotIn("make", [c[0] for c in calls])
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
@@ -1083,6 +1099,7 @@ class PlanTest(unittest.TestCase):
             app_build.assert_not_called()
             apply_web.assert_called_once()
             self.assertFalse(scratch_paths[0].exists())
+        return stops
 
     def test_run_needs_an_app(self):
         code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
@@ -2427,6 +2444,34 @@ class LaunchFailureTest(unittest.TestCase):
         said = hv.launch_failure(os.getpid(), [])
         self.assertEqual(said, "app launch: running True\nno output from the copy")
 
+    def test_a_settings_writer_that_never_connects_names_the_copys_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            err = root / "app.stderr.log"
+            err.write_text("cmux: daemon start refused: socket path too long\n")
+            home = root / "local" / "home"
+            home.mkdir(parents=True)
+            (home / "daemon.log").write_text("acpmux: bind /tmp/x.sock: Address already in use\n")
+            bundled = root / "cmux.app" / "Contents"
+            bundled.mkdir(parents=True)
+            (bundled / "daemon.log").write_text("inside the bundle\n")
+            side = unittest.mock.Mock()
+            side.logs.return_value = [str(err)]
+            side.dir.return_value = root
+            gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
+                       "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
+            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+                    unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
+                with self.assertRaises(hv.LookError) as caught:
+                    hv.set_theme("/tmp/look.sock", "light", side, os.getpid())
+        text = str(caught.exception)
+        self.assertIn("settings are not available", text)
+        self.assertIn("app launch: running True", text)
+        self.assertIn("socket path too long", text)
+        self.assertIn("Address already in use", text)
+        self.assertNotIn("inside the bundle", text)
+        self.assertGreater(hv.error_chars(hv.LookError(text)), 500)
+
     def test_the_socket_wait_raises_the_why_and_the_receipt_keeps_it(self):
         side = unittest.mock.Mock()
         side.logs.return_value = []
@@ -2452,6 +2497,21 @@ class LaunchFailureTest(unittest.TestCase):
         self.assertIn('--stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log"', script)
         self.assertIn("\n  logs)\n", script)
 
+
+
+class FinishLogsErrors(unittest.TestCase):
+    """A failed look prints each receipt error, not only its phases: a fleet step keeps no receipt.json when it fails
+    (cmux#64610's look, 2026-11-29, said only "look plan 4.5, side 30.1 ... (exit 1)")."""
+
+    def test_errors_reach_stderr(self):
+        phases = hv.hot().Phases()
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = {"errors": ["LookError: side-instance.sh launch said no pid: boom"], "phases": {}}
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

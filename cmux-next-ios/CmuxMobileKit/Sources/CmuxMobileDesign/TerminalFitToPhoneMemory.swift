@@ -1,3 +1,4 @@
+import CmuxMobileDesignCore
 import Foundation
 
 /// Fit to Phone remembered per foreground program (Leo, 2026-11-21: projection is the
@@ -7,12 +8,8 @@ import Foundation
 /// menu keeps its own choice. Keyed by the session's `programName` ("zsh", "claude",
 /// "terminal" for a shell titled with its folder).
 public struct TerminalFitToPhoneMemory {
-    public static var title: String {
-        String(localized: "mobile.terminal.fitToPhone", defaultValue: "Fit to Phone", bundle: .module)
-    }
-
     /// One `UserDefaults` key per program: this prefix and the program's name.
-    public static let keyPrefix = "cmuxMobile.terminal.fitToPhone."
+    public static let keyPrefix = TerminalFitDefault.programKeyPrefix
 
     private let defaults: UserDefaults
 

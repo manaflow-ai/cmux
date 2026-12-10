@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop always ends its turn as stopped (`cancel.rs`), so clients offer Continue on it: also a
 //! Stop while the chat has no agent (it starts, or a failover's fallback does), which used to be
 //! refused with "session has no live agent" while the turn ran on, and a Stop its adapter

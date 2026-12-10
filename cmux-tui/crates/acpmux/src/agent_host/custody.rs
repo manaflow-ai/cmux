@@ -609,6 +609,6 @@ pub(crate) fn inherited(
     Ok((stdin, stdout, stderr, Ring::from_fd(ring), pidfd))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "custody_ring_tests.rs"]
 mod ring_tests;

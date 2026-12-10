@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+@testable import CmuxNextApp
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
@@ -49,24 +50,24 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 0)
     }
 
-    /// A start's early read beside its connect (`cacheBusy: false`) keeps no busy answer: the read after the connect asks
-    /// again and keys a daemon that went idle meanwhile, where a kept answer would start the chat unkeyed for a minute.
-    @Test func anEarlyBusyReadIsAskedAgainAfterTheConnect() async {
+    /// A start's early read beside its connect keeps its busy answer: the read after the connect (cmux's start used to ask
+    /// again, a second 1 to 3 s provider exec) reads nothing and starts unkeyed.
+    @Test func anEarlyBusyReadIsNotAskedAgainAfterTheConnect() async {
         let machine = "cloud-approvals-early-\(UUID().uuidString)"
         let starts = Counter(), reads = Counter()
         let early = await RemoteApprovalPreparations.shared.prepare(
             machine: machine, daemonSaidSafe: false, held: false,
             idle: { await reads.increment(); return false },
-            restart: { await starts.increment(); return true }, cacheBusy: false)
+            restart: { await starts.increment(); return true })
         let after = await RemoteApprovalPreparations.shared.prepare(
             machine: machine, daemonSaidSafe: false, held: false,
             idle: { await reads.increment(); return true },
             restart: { await starts.increment(); return true })
 
         #expect(!early)
-        #expect(after)
-        #expect(await reads.read() == 2)
-        #expect(await starts.read() == 1)
+        #expect(!after)
+        #expect(await reads.read() == 1)
+        #expect(await starts.read() == 0)
     }
 
     /// The kept answer (the default): a second start within the minute reads nothing and starts unkeyed.
@@ -98,6 +99,55 @@ struct CloudApprovalsPrepareTests {
 
         #expect(!prepared)
         #expect(await starts.read() == 1)
+    }
+
+    /// A sign-out, account change or deleted machine disconnects this session. The next
+    /// person to view the shared-team machine must not inherit the creator's signer.
+    @MainActor
+    @Test func disconnectRevokesTheCloudMachineApprovalSigner() throws {
+        let session = CloudLinkEndedHeaderTests.session(status: .paused)
+        defer { session.disconnect() }
+        let key = try #require(AcpmuxSecretKey())
+        let instance = "creator-daemon"
+        AcpmuxRemotePersonKeys.shared.bind(machine: session.machineID, instance: instance, key: key)
+        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) === key)
+
+        session.disconnect() // the same session retirement used on Cloud account teardown
+        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) == nil)
+    }
+
+    /// The backend can finish keyed-start and person_holds *after* the Cloud account switched.
+    /// A second switch back to the same account must also reject that earlier in-flight work.
+    @MainActor
+    @Test func anOldAccountOrAnOldEpochCannotBindAnApprovalKey() throws {
+        let machine = "cloud-approvals-scope-\(UUID().uuidString)"
+        let instance = "creator-daemon"
+        let key = try #require(AcpmuxSecretKey())
+        defer { AcpmuxRemotePersonKeys.shared.drop(machine: machine) }
+        let originalAccount: [String?] = ["creator", "shared-team"]
+        var currentAccount = originalAccount
+        var epoch = 1
+        let epochAtStart = epoch
+        var connected = true
+        let stillCurrent = {
+            currentAccount == originalAccount && epoch == epochAtStart && connected
+        }
+
+        currentAccount = ["teammate", "shared-team"]
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
+        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
+
+        currentAccount = originalAccount
+        epoch += 1 // the original person came back after the other account
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
+        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) == nil)
+
+        epoch = epochAtStart
+        connected = false // the originating machine session was retired
+        #expect(!AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
+        connected = true
+        #expect(AcpmuxRemotePersonKeys.shared.bind(machine: machine, instance: instance, key: key, if: stillCurrent))
+        #expect(AcpmuxRemotePersonKeys.shared.key(machine: machine, instance: instance) === key)
     }
 
     /// A start turning approvals on ahead of its chat, on a machine whose run already holds this app's key: nothing restarts.
@@ -228,8 +278,8 @@ struct CloudApprovalsPrepareTests {
         #expect(await later.read() == 0)
     }
 
-    /// The early prep's yes stands; its no (or no early prep) runs the later one beside the body.
-    @MainActor @Test(arguments: [true, false]) func theLaterPrepRunsOnlyWhenTheEarlyOneSaidNo(earlyAnswer: Bool) async throws {
+    /// The early prep's answer stands, its no too (the status is read once per start); only no early prep runs the later one beside the body.
+    @MainActor @Test(arguments: [true, false]) func theEarlyPrepsAnswerStands(earlyAnswer: Bool) async throws {
         let later = Counter(), order = Counter()
         let value = try await RemoteApprovalPreparations.owned(early: true, connect: { await Task.yield() }, prepare: { early in
             if early { await order.increment(); return earlyAnswer }
@@ -237,7 +287,7 @@ struct CloudApprovalsPrepareTests {
         }) { 7 }
         #expect(value == 7)
         #expect(await order.read() == 1)
-        #expect(await later.read() == (earlyAnswer ? 0 : 1))
+        #expect(await later.read() == 0)
         let none = Counter()
         _ = try await RemoteApprovalPreparations.owned(early: false, connect: {}, prepare: { early in #expect(!early); await none.increment(); return true }) { 0 }
         #expect(await none.read() == 1)

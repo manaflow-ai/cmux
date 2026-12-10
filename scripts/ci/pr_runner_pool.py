@@ -1234,6 +1234,17 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} names owned pools only for Xcode {', '.join(versions)}, but "
                             f"{PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, so no owned pool routes; "
                             "move the pin back or give the pin's labels their machines")
+        # The media tour needs a session or gui runner (cmux_next_media_runner.py), so a pin whose version
+        # has only plain slots leaves it none: runs 46407060369 and 46409970234 (2026-11-30) had one
+        # glaeda-std-xcode-27.2 slot for the 27.2 pin, every gui label on xcode-26.6, and no tour.
+        # Slots naming no gui or session label at all predate those roles and say nothing about them.
+        elif not any(label.endswith(suffix) and _role_name(label) in ("gui", "session") for label in counted) \
+                and (versions := sorted({label.rsplit("-xcode-", 1)[1] for label in counted
+                                         if "-xcode-" in label and _role_name(label) in ("gui", "session")})):
+            where = f"only for Xcode {', '.join(versions)}"
+            problems.append(f"{SLOTS_VARIABLE} names session or gui runners {where}, but {PR_XCODE_VARIABLE} "
+                            f"pins Xcode {match.group(1)}, so the media tour takes another Xcode or none; give "
+                            f"the pin's gui labels their minis (cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh)")
     return counted, problems
 
 

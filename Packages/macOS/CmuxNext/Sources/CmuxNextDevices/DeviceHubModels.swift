@@ -175,18 +175,22 @@ public struct HubSession: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var state: SessionState?
     public var scope: SessionScope?
+    /// How the hub approved the request (`POST /v1/sessions`): `permission` (a stored permission covered
+    /// the scope, no one on the host acted) or `requested` (the host is asked). Nil from an older hub.
+    public var hubApproval: String?
 
-    public init(id: String, state: SessionState? = nil, scope: SessionScope? = nil) {
-        self.id = id; self.state = state; self.scope = scope
+    public init(id: String, state: SessionState? = nil, scope: SessionScope? = nil, hubApproval: String? = nil) {
+        self.id = id; self.state = state; self.scope = scope; self.hubApproval = hubApproval
     }
 
-    enum CodingKeys: String, CodingKey { case id, state, scope }
+    enum CodingKeys: String, CodingKey { case id, state, scope, hubApproval }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         state = c.lenient(SessionState.self, .state)
         scope = c.lenient(SessionScope.self, .scope)
+        hubApproval = c.lenient(String.self, .hubApproval)
     }
 }
 

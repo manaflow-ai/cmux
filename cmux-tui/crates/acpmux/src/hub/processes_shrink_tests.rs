@@ -230,3 +230,19 @@ async fn a_fold_shrunk_as_it_reads_is_the_whole_fold_shrunk() {
     assert_eq!(shrunk.dropped.count, whole.dropped.count);
     hub.shutdown_all().await;
 }
+
+/// A table shrunk after each row, as the live one is, never grows its rows' Vec past
+/// `SHRINK_AT` slots plus its running rows: one push past it doubled the Vec to `2 * SHRINK_AT`
+/// just before the shrink cut it back, the 1 GB chat's 1.87 MB peak.
+#[test]
+fn shrinking_after_each_row_never_doubles_past_shrink_at() {
+    let mut table = ProcessTable { loaded: true, ..ProcessTable::default() };
+    let mut most = 0;
+    for index in 0..(5 * SHRINK_AT) {
+        table.upsert(row(index, Some(index as u64)));
+        table.shrink(false);
+        most = most.max(table.processes.capacity());
+    }
+    assert!(!table.dropped.is_empty(), "it shrank");
+    assert!(most <= SHRINK_AT, "{most} slots");
+}

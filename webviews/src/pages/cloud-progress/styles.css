@@ -160,7 +160,7 @@
 
 .cloud-progress__bar span {
   height: var(--ds-space-1);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-separator);
   transition: background-color var(--cmux-motion-standard) var(--cmux-ease-out);
 }

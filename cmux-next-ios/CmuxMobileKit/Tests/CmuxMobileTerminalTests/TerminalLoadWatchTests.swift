@@ -10,15 +10,11 @@ import Testing
     @Test func theSkeletonShowsOnlyUpToTheBound() {
         #expect(TerminalLoadWatch.stage(.connecting(mac: "Studio"), waited: .zero) == .loading)
         #expect(TerminalLoadWatch.stage(.connecting(mac: "Studio"), waited: .seconds(7)) == .loading)
-        #expect(TerminalLoadWatch.stage(.connecting(mac: "Studio"), waited: TerminalLoadWatch.bound)
-            == .stalled)
-        #expect(TerminalLoadWatch.stage(.reattaching(mac: nil), waited: .seconds(60))
-            == .stalled)
-        let macNames: [String?] = [nil, "", "Studio"]
-        for mac in macNames {
-            #expect(TerminalLoadStalledPanel.notice(.connecting(mac: mac)) == nil)
-            #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: mac)) == nil)
-        }
+        #expect(TerminalLoadWatch.stage(.connecting(mac: "Studio"), waited: TerminalLoadWatch.bound) == .stalled)
+        #expect(TerminalLoadStalledPanel.notice(.connecting(mac: "Studio"))?.title == "Still connecting to Studio")
+        #expect(TerminalLoadStalledPanel.notice(.connecting(mac: "Studio"))?.detail == "Trying again.")
+        #expect(TerminalLoadWatch.stage(.reattaching(mac: nil), waited: .seconds(60)) == .stalled)
+        #expect(TerminalLoadStalledPanel.notice(.reattaching(mac: nil))?.title == "Still connecting to your Mac")
     }
 
     @Test func aGivenUpOrOfflineSessionSaysSoAtOnce() {
@@ -40,7 +36,7 @@ import Testing
     }
 
     @Test func pastTheBoundTheCoverDrawsNoGrayBars() {
-        // The stalled stage draws nothing under its panel (`showsPlaceholder: false`).
+        // The stalled stage turns the skeleton off (`showsPlaceholder: false`).
         #expect(TerminalConnectingView.content(hasLastFrame: false, showsPlaceholder: false) == .nothing)
     }
 }

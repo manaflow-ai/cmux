@@ -102,6 +102,49 @@ async fn an_r2_channel_newer_than_the_marker_decides_acpmuxs_build() {
     assert_eq!(plan.picked.source, Source::Controller, "{:?}", plan.picked);
 }
 
+/// 2026-11-29 10:46Z: R2 moved to cba2b29cf5 (09:00Z), the stalled marker still named
+/// 2f4e03e499 (22:48Z the day before) with no `committed_at`, and every lane host kept its
+/// 07:59Z build as `newerInstalled`. A marker with no time is judged by the installed build's
+/// commit stamp: the R2 channel decides when it is newer than what the host runs.
+#[tokio::test]
+async fn a_marker_with_no_time_does_not_hide_an_r2_channel_newer_than_the_installed_build() {
+    let r2s = fake_acpmux(NEW, Some(NEW));
+    let markers = fake_acpmux(STALE, Some(STALE));
+    let stamped = |at: &str| {
+        let files = with_marker(serving(&r2s), "on", &markers);
+        committed(files, &channel_url(CHANNEL).unwrap(), at)
+    };
+    const RUNS: &str = "7385a8b79 2026-11-29";
+    // 2026-11-29T07:59:52Z
+    let installed = format!("{}# acpmux-commit-time=1795939192;\n", fake_acpmux(RUNS, Some(RUNS)));
+
+    let peer = FakePeer::new("self-marker-timeless-r2-newer");
+    peer.write(".local/bin/acpmux", &installed);
+    let plan = ready_from_controller(&peer, &stamped("2026-11-29T09:00:03Z")).await;
+    assert_eq!(plan.picked.source, Source::R2, "{:?}", plan.picked);
+    let why = plan.picked.marker_skipped.clone().unwrap_or_default();
+    assert!(why.contains("names no commit time") && why.contains("installed build"), "{why}");
+    assert_eq!((plan.commit.as_str(), plan.sha256.as_str()), (COMMIT, sha_of(&r2s).as_str()));
+    drop(plan);
+
+    // R2 older than the installed build, nothing installed, or an unstamped install: the
+    // marker decides, as before (its build then meets the install step's newerInstalled rule).
+    let cases: [(&str, Option<String>, &str); 3] = [
+        ("r2-older", Some(installed.clone()), "2026-11-29T07:00:00Z"),
+        ("nothing-installed", None, "2026-11-29T09:00:03Z"),
+        ("unstamped", Some(fake_acpmux(RUNS, Some(RUNS))), "2026-11-29T09:00:03Z"),
+    ];
+    for (case, bin, at) in cases {
+        let peer = FakePeer::new(&format!("self-marker-timeless-{case}"));
+        if let Some(bin) = bin {
+            peer.write(".local/bin/acpmux", &bin);
+        }
+        let plan = ready_from_controller(&peer, &stamped(at)).await;
+        assert_eq!(plan.picked.source, Source::Controller, "{case}: {:?}", plan.picked);
+        assert_eq!(plan.commit, MARKER_COMMIT, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn an_r2_that_cannot_be_read_does_not_stop_the_controllers_marker() {
     let peer = FakePeer::new("self-marker-r2-down");

@@ -15,6 +15,10 @@ import Testing
         "timed out. Try", "didn't answer in time",
     ]
 
+    /// Files whose words are the Mac view's own: Aziz asked for its "<Mac> didn't answer" back
+    /// (2026-11-28, undo of #53182), a state the view names with its Retry, not a raw timeout.
+    static let allowedFiles: Set<String> = ["CmuxMobileModel/MacReachability.swift"]
+
     /// `Sources/` of this package, from this file's path.
     static var sources: URL {
         URL(fileURLWithPath: #filePath)
@@ -55,12 +59,14 @@ import Testing
         #expect(files.count > 100, "found the package's sources at \(root.path)")
         var hits: [String] = []
         for file in files {
+            let relative = file.path.replacingOccurrences(of: root.path + "/", with: "")
+            if Self.allowedFiles.contains(relative) { continue }
             let text = try String(contentsOf: file, encoding: .utf8)
             for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 for literal in Self.literals(in: String(line)) {
                     let lower = literal.lowercased()
                     if Self.banned.contains(where: { lower.contains($0.lowercased()) }) {
-                        hits.append("\(file.path.replacingOccurrences(of: root.path + "/", with: "")):\(number + 1): \(literal)")
+                        hits.append("\(relative):\(number + 1): \(literal)")
                     }
                 }
             }

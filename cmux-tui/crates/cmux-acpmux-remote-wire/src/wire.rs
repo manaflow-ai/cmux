@@ -262,7 +262,7 @@ impl Wire {
         match event {
             Event::Record { data } => self.forward(&mut fx, "_acpmux/event", &data),
             Event::Permission { data } => {
-                self.forward(&mut fx, "_acpmux/permission_pending", &data)
+                self.forward(&mut fx, "_acpmux/permission_pending", &data);
             }
             Event::Changed { data } => {
                 let Some(change) = structured(&data) else { return fx };

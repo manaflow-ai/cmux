@@ -569,25 +569,15 @@ public final class CmuxMobileAuthModel {
     }
 
     /// Joins a team from a Stack invitation link (`...?code=...`) and refreshes
-    /// the team list. Returns the team the refreshed list gained (nil in mock
-    /// mode, or when the list did not change, as when the refresh failed).
-    /// Stack's refusal reads through ``TeamInviteFailure``.
-    @discardableResult
-    public func joinTeam(inviteLink: String) async throws -> AppStore.AccountTeam? {
+    /// the team list.
+    public func joinTeam(inviteLink: String) async throws {
         let trimmed = inviteLink.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = URLComponents(string: trimmed)?.queryItems?.first { $0.name == "code" }?.value ?? trimmed
         guard !code.isEmpty else { throw AuthError.invalidCode }
-        if isMock { return nil }
+        if isMock { return }
         guard let stack, let coordinator else { throw AuthError.unauthorized }
-        let before = Set(teams.map(\.id))
         try await stack.acceptTeamInvitation(code: code)
         await coordinator.refreshTeams()
-        return Self.joinedTeam(before: before, after: teams)
-    }
-
-    /// The team in `after` whose id `before` lacks: the one an accepted invite added.
-    static func joinedTeam(before: Set<String>, after: [AppStore.AccountTeam]) -> AppStore.AccountTeam? {
-        after.first { !before.contains($0.id) }
     }
 
     /// Errors from invite-link creation.
@@ -768,7 +758,6 @@ public final class CmuxMobileAuthModel {
             authModelLog.info("account deleted (\(result == .completed ? "complete" : "cleanup pending", privacy: .public))")
         } catch let error as AccountDeletionRequestError {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
-            // retry-prompt-ok: account deletion is permanent; asking again is the person's choice
             switch error {
             case .localTransportFailure:
                 throw AccountDeletionError.account("You're offline. Connect to the internet and try again.")
@@ -779,7 +768,6 @@ public final class CmuxMobileAuthModel {
             }
         } catch {
             authModelLog.error("account deletion failed: \(String(describing: error), privacy: .public)")
-            // retry-prompt-ok: account deletion is permanent; asking again is the person's choice
             throw AccountDeletionError.account("Your account couldn't be deleted. Try again.")
         }
         let hook = willSignOut
@@ -817,7 +805,6 @@ public final class CmuxMobileAuthModel {
         case .cancelled: return nil
         case .offline: return "You're offline. Check your connection and try again."
         case .networkError: return "Couldn't reach the sign-in service. Check your connection and try again." // retry-prompt-ok: sign-in needs the person
-        // retry-prompt-ok: signing in needs the person (the provider's sheet, their account)
         case .timedOut: return "Sign-in timed out. Check your connection and try again."
         default: return "Couldn't sign in with \(provider.displayName). Try again."
         }

@@ -331,3 +331,24 @@ mod tempdir {
         }
     }
 }
+
+/// With no picture the real window still opens at the saved frame (no window move after first
+/// paint), except where that frame cannot be trusted or nothing of the record is restored.
+#[test]
+fn the_saved_frame_is_pinned_without_a_picture() {
+    use Reason::*;
+    for r in [
+        Image,
+        BuildDiffers,
+        ScaleDiffers,
+        AppearanceDiffers,
+        ImageUnreadable,
+        ImageSizeDiffers,
+        Upgrade,
+    ] {
+        assert!(r.pins_frame(), "{r:?}");
+    }
+    for r in [LayoutDiffers, FullScreen, FreshInstall, NoWindows, SessionDiffers] {
+        assert!(!r.pins_frame(), "{r:?}");
+    }
+}

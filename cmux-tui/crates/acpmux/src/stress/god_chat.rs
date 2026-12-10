@@ -365,6 +365,11 @@ fn costs(bytes: u64) -> Costs {
         };
         for i in 0..warm {
             hub.append(&session, "in", "agent_message_chunk", delta(i));
+            // Paced like the loop below: an unpaced warm-up outruns the ring under CPU load and
+            // lags a reader before the measured stream starts (run 46338597157: "fewest 0").
+            if i % 16 == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
         }
         let rss_before = rss_bytes().unwrap_or(0) as f64;
         let (read, written) = (process_read(), process_written());
@@ -387,8 +392,11 @@ fn costs(bytes: u64) -> Costs {
         let rss_per_delta = (rss_bytes().unwrap_or(0) as f64 - rss_before).max(0.0) / ops;
         let (mut short_readers, mut least_seen) = (0, DELTAS);
         for reader in readers {
-            let (seen, _lagged) = reader.await.unwrap();
-            short_readers += usize::from(seen < DELTAS);
+            let (seen, lagged) = reader.await.unwrap();
+            // A reader the hub told it lagged (`_acpmux/lagged`) owes a re-read of
+            // `_acpmux/events` by design, so missing deltas then is not loss; one that missed
+            // deltas and was never told is.
+            short_readers += usize::from(seen < DELTAS && !lagged);
             least_seen = least_seen.min(seen);
         }
         // The stalled watcher's connection holds what it owes in its outbound queue, bounded in
@@ -415,6 +423,13 @@ fn costs(bytes: u64) -> Costs {
         let stalled_seen = stalled_seen.len() as u64;
         drop((stalled_tx, stalled_rx));
         drop(session);
+        // The daemon's shutdown (`shutdown.rs`): the journal's last checkpoint, then the seal. A
+        // bare drop is a kill: the store then checkpoints only on its 30 s timer, so the second
+        // restart below replayed the streamed deltas' journal or not by how long the stream ran,
+        // not by the history (chat-x0.1-cpu, run 46557553719: small 24.5 MB, god 37.5 MB, and
+        // god 23.1 MB on run 46536891430), as `fill` ends its home.
+        hub.flush();
+        hub.seal();
         drop(hub);
         Costs {
             log_mb,

@@ -94,6 +94,37 @@ class ClassifyTests(unittest.TestCase):
         self.assertEqual(self.verdict([("M", VIEW)], {VIEW: [("+", "    case pinned")]}), "rebuild")
         self.assertEqual(self.verdict([("M", "Packages/macOS/CmuxNext/Package.swift")]), "rebuild")
 
+    def test_an_ffi_repin_needs_no_rebuild_but_another_manifest_line_does(self):
+        manifest = "Packages/macOS/CmuxNext/Package.swift"
+        pin = "Packages/macOS/CmuxNext/app-ffi-pin.json"
+        old, new = "// app-ffi-pin-checksum: " + "a" * 64, "// app-ffi-pin-checksum: " + "b" * 64
+        # The repin bot's commit (5a8b36166cb5): the pin json and the manifest's one checksum comment line.
+        self.assertEqual(self.verdict([("M", pin), ("M", manifest)], {manifest: [("-", old), ("+", new)]}), "no-app")
+        # Any other manifest line (a new dependency, a resource) still rebuilds, with or without the repin.
+        self.assertEqual(self.verdict([("M", pin), ("M", manifest)],
+                                      {manifest: [("-", old), ("+", new), ("+", "    .package(path: \"X\"),")]}),
+                         "rebuild")
+        self.assertEqual(self.verdict([("M", manifest)], {manifest: [("+", "// app-ffi-pin-checksum: nothex")]}),
+                         "rebuild")
+
+    def test_test_sources_need_no_rebuild_but_app_code_beside_them_does(self):
+        # Landings 40f375555 (two Go test files) and 47a89408d (a Swift test with app code): the test files ship in no app.
+        go = "daemon/remote/cmd/cmuxd-remote/ws_pty_test.go"
+        swift_test = "cmuxTests/DiffCommentStoreTests.swift"
+        ui_test = "cmuxUITests/WindowTests.swift"
+        self.assertEqual(self.verdict([("M", go), ("A", "daemon/remote/cmd/cmuxd-remote/tmux_corpus_ws_pty_test.go")]), "no-app")
+        self.assertEqual(self.verdict([("M", swift_test), ("A", ui_test)], {swift_test: [("+", "    var x = 1")]}), "no-app")
+        # A Go source (not a test) still rebuilds, and so does app code that rides with a test.
+        self.assertEqual(self.verdict([("M", "daemon/remote/cmd/cmuxd-remote/ws_pty.go")]), "rebuild")
+        self.assertEqual(self.verdict([("M", swift_test), ("M", "Sources/Panels/DiffCommentsBridge.swift")]), "rebuild")
+
+    def test_the_root_reliability_matrix_ships_in_no_app_but_other_root_json_still_rebuilds(self):
+        # Landing 31f65d9bb0 (#66625): a CI guard's 54 files and one new case row in matrix.json, the iOS/network reliability
+        # case list the tests and CI read. Nothing the app loads names it.
+        self.assertEqual(self.verdict([("M", "matrix.json"), ("M", ".github/workflows/cas-replay.yml")]), "no-app")
+        self.assertEqual(self.verdict([("M", "other-matrix.json")]), "rebuild")
+        self.assertEqual(self.verdict([("M", "Packages/macOS/CmuxNext/matrix.json")]), "rebuild")
+
     def test_native_sources_need_a_rebuild_except_the_ones_cmux_tui_builds(self):
         self.assertEqual(self.verdict([("M", "cmux-tui/crates/cmux-remote-browser-host/csrc/rb_shim.mm")]), "daemon")
         self.assertEqual(self.verdict([("M", "cmux-tui/bindings/zig/src/raw/generated/protocol.zig")]), "daemon")

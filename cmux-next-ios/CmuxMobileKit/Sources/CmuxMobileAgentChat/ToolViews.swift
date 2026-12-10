@@ -4,7 +4,6 @@ import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxSpinner
 import SwiftUI
-import UIKit
 
 /// Opens the diff viewer (`fileID` nil = the file list).
 public struct OpenDiffAction: Sendable {
@@ -45,19 +44,6 @@ struct ToolRowView: View {
                 header
             }
             .buttonStyle(.cmuxPressLine)
-            // Keep row actions on the tappable header. Expanded output owns text selection.
-            .contextMenu {
-                if openFile.isAvailable {
-                    ForEach(Array(call.locations.prefix(5).enumerated()), id: \.offset) { _, location in
-                        Button("Open \((location.path as NSString).lastPathComponent)", systemImage: "doc.text.magnifyingglass") {
-                            openFile(location.path, line: location.line)
-                        }
-                    }
-                }
-                if let path = call.locations.first?.path {
-                    Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
-                }
-            }
             // The 44 pt target overlaps the gaps between rows (a 32 pt row in the layout).
             .padding(.vertical, -6)
             // Its pictures always show: a screenshot or an image the agent sent is what the
@@ -72,6 +58,19 @@ struct ToolRowView: View {
             }
         }
         .accessibilityElement(children: .contain)
+        // The files the call read or wrote open in the preview (long press).
+        .contextMenu {
+            if openFile.isAvailable {
+                ForEach(Array(call.locations.prefix(5).enumerated()), id: \.offset) { _, location in
+                    Button("Open \((location.path as NSString).lastPathComponent)", systemImage: "doc.text.magnifyingglass") {
+                        openFile(location.path, line: location.line)
+                    }
+                }
+            }
+            if let path = call.locations.first?.path {
+                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
+            }
+        }
     }
 
     private var header: some View {
@@ -118,7 +117,7 @@ struct ToolRowView: View {
 }
 
 /// What an expanded tool call draws under its card: nothing while its cut output's rest is read
-/// (the head stays in the card), a quiet line only once the read failed (it is read again on its own).
+/// (the head stays in the card), a Try Again line only once the read failed.
 enum ToolOutputFooter {
     static func shows(cut: Bool, failed: Bool) -> Bool { cut && failed }
 }
@@ -128,10 +127,8 @@ enum ToolOutputFooter {
 struct ToolOutputView: View {
     let call: ACPToolCall
     @Environment(\.loadFullToolOutput) private var loadFull
-    /// The whole output's read failed (the link was down: the hub answers nil until it is
-    /// ready). Read again on its own (AutoRetry), never a Try Again button.
+    /// The whole output's read failed (link down, an older source): a tap asks again.
     @State private var loadFailed = false
-    @State private var autoRetry = AutoRetry()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -139,19 +136,18 @@ struct ToolOutputView: View {
             // The head the Mac sent stays drawn while the rest is read, and the whole text
             // takes its place in the same card (capped at the same height): no "Loading the full
             // output…" line that comes and goes under it. Leo, 2026-11-24: "wer need to chase
-            // all these placeholders doen and prevent them". Only a failed read adds a line, and
-            // only once the quiet bound passes: it is read again on its own, never a button.
-            if ToolOutputFooter.shows(cut: call.outputCut != nil, failed: loadFailed), autoRetry.isQuietLineShown {
-                AutoRetryQuietLine(autoRetry, Text("Still loading the full output…"))
-                    .padding(.leading, 26)
+            // all these placeholders doen and prevent them". Only a failed read adds a line.
+            if ToolOutputFooter.shows(cut: call.outputCut != nil, failed: loadFailed) {
+                Button("Couldn't load the full output. Try Again") {
+                    loadFailed = false
+                    Task { loadFailed = !(await loadFull(call)) }
+                }
+                .font(.footnote)
+                .padding(.leading, 26)
             }
         }
         .task(id: call.outputCut) {
             guard call.outputCut != nil else { return }
-            loadFailed = !(await loadFull(call))
-        }
-        .autoRetry(autoRetry, failing: loadFailed && call.outputCut != nil) {
-            guard call.outputCut != nil else { loadFailed = false; return }
             loadFailed = !(await loadFull(call))
         }
     }
@@ -327,7 +323,6 @@ struct ToolGroupView: View {
 /// Collapsed "Thought" row; expands to the reasoning text in label2. While
 /// the agent thinks it shows the last three lines until the person closes it.
 struct ThoughtRow: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
     let text: String
     let isLive: Bool
     /// The transcript's key for the person's choice (its rows are reused cells).
@@ -376,13 +371,12 @@ struct ThoughtRow: View {
             if expanded {
                 // Opened by the person: all of it. Opened because it is live: its newest
                 // lines (a line limit alone keeps the first three, which stop changing).
-                let font = NativeTextStyles(category: UIContentSizeCategory(typeSize)).font(.subheadline)
-                SelectableText(choice.chosen == true ? text : DisclosureChoice.liveTail(of: text),
-                               font: font, color: .secondaryLabel)
-                    .fixedSize(horizontal: false, vertical: true)
-                    // Clip the full label from the top so the overlay hits the same visible word.
-                    .frame(maxHeight: choice.chosen == true ? nil : ceil(font.lineHeight * 3), alignment: .bottom)
-                    .clipped()
+                Text(choice.chosen == true ? text : DisclosureChoice.liveTail(of: text))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(choice.chosen == true ? nil : 3)
+                    // Wrapped, the tail can be more than three lines: cut its start, never its newest words.
+                    .truncationMode(.head)
                     .padding(.leading, 26)
                     .transition(.disclosureReveal)
             }
@@ -433,7 +427,7 @@ struct DiffSnippet: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 16)
         .frame(height: 44)
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     /// Opens the diff once the turn's changes are ready (the cache has them, or computes
@@ -466,13 +460,6 @@ struct DiffSnippet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.cmuxPressFill)
-            .contextMenu {
-                Button("Open Diff", systemImage: "arrow.up.right.square") { open(file.id) }
-                if openFile.isAvailable, file.status != .deleted {
-                    Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
-                }
-                Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
-            }
             .accessibilityLabel(Text("Edited \(file.fileName), \(file.additions) additions, \(file.deletions) deletions. Open diff"))
             ScrollView(.horizontal) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -480,9 +467,7 @@ struct DiffSnippet: View {
                         HStack(alignment: .firstTextBaseline, spacing: 0) {
                             Text(line.kind == .added ? "+" : (line.kind == .removed ? "−" : " "))
                                 .frame(width: 14, alignment: .leading)
-                            SelectableText(line.text.isEmpty ? " " : line.text,
-                                           font: .monospacedSystemFont(ofSize: codeSize, weight: .regular),
-                                           color: UIColor(color(line)), lineSpacing: 4)
+                            Text(line.text.isEmpty ? " " : line.text)
                         }
                         .foregroundStyle(color(line))
                     }
@@ -511,7 +496,17 @@ struct DiffSnippet: View {
                 .padding(.bottom, 2)
             }
         }
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCodeBackground, in: .rect(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5)
+        }
+        .contextMenu {
+            Button("Open Diff", systemImage: "arrow.up.right.square") { open(file.id) }
+            if openFile.isAvailable, file.status != .deleted {
+                Button("Open File", systemImage: "doc.text.magnifyingglass") { openFile(file.path) }
+            }
+            Button("Copy Path", systemImage: "doc.on.doc") { UIPasteboard.general.string = file.path }
+        }
     }
 
     private func color(_ line: DiffLine) -> Color {
@@ -601,7 +596,7 @@ struct EditedFilesCard: View {
                 .buttonStyle(.cmuxPressFill)
             }
         }
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
     }
 }
 #endif

@@ -99,20 +99,28 @@ extension AppWidgetAreaView {
 /// A menu item that runs a closure (it is its own target, so the menu keeps it alive; AppKit calls
 /// menu actions on the main thread).
 nonisolated final class AppWidgetMenuItem: NSMenuItem {
-    private let run: @MainActor @Sendable () -> Void
+    private var run: (@MainActor @Sendable () -> Void)?
 
-    init(title: String, _ run: @escaping @MainActor @Sendable () -> Void) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, _ run: @escaping @MainActor @Sendable () -> Void) {
+        self.init(title: title, action: #selector(AppWidgetMenuItem.fire), keyEquivalent: "")
         self.run = run
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    /// A copy runs the same closure, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? AppWidgetMenuItem {
+            item.run = run
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
     @objc private func fire() {
-        let run = run
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
+        guard let run, Thread.isMainThread else { return } // main-proof: returns off the main thread
         MainActor.assumeIsolated { run() } // main-proof: guarded by Thread.isMainThread above
     }
 }

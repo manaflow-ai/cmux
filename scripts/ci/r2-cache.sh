@@ -123,24 +123,24 @@ host_fetch() { # <relative object path> <destination file>
   # object fails every reader); it holds nothing, so it is never served.
   [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
   if [[ ! -s "$path" ]]; then
-    exec {lock}>"$path.lock" 2>/dev/null || return 1
-    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi
+    exec {lock}>"$path.lock" 2>/dev/null || return 1  # bash32-parse: ok (the Linux runner pool's host store)
+    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi  # bash32-parse: ok (the Linux runner pool's host store)
     if [[ ! -s "$path" ]]; then
       local part="$path.part.$$"
       if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
-        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }
+        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }  # bash32-parse: ok (the Linux runner pool's host store)
         echo "r2-cache: host store filled ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
       else
         status=$?
         rm -f "$part"
-        exec {lock}>&-
+        exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
         [[ "$status" == 22 ]] && return 22
         return 1
       fi
     else
       echo "r2-cache: host store hit ${1##*/} (filled by another job while this one waited)"
     fi
-    exec {lock}>&-
+    exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   else
     echo "r2-cache: host store hit ${1##*/}"
   fi
@@ -156,7 +156,7 @@ host_prune() {
   [[ "$max_kib" -gt 0 ]] || return 0
   used="$(du -sk "$CMUX_HOST_OBJECT_CACHE" 2>/dev/null | cut -f1)" || return 0
   [[ "${used:-0}" -gt "$max_kib" ]] || return 0
-  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0
+  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0  # bash32-parse: ok (the Linux runner pool's host store)
   if flock -n "$plock"; then
     local size f
     while IFS=' ' read -r _ size f; do
@@ -165,7 +165,7 @@ host_prune() {
     done < <(find "$CMUX_HOST_OBJECT_CACHE" -type f -path '*/objects/*' ! -name '*.lock' ! -name '*.part.*' \
                -printf '%T@ %s %p\n' 2>/dev/null | sort -n)
   fi
-  exec {plock}>&-
+  exec {plock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   return 0
 }
 host_drop() { # <relative object path>: an archive that would not unpack is never served again

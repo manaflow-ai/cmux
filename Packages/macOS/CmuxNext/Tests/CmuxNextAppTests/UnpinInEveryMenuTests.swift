@@ -41,7 +41,7 @@ import Testing
     }
 
     @Test(arguments: [closed, link])
-    func rightClickingAPinnedItemOffersUnpinAndChoosingItUnpins(_ pinned: LayoutItem) throws {
+    func rightClickingAPinnedItemOffersUnpinAndChoosingItUnpins(_ pinned: LayoutItem) async throws {
         let (services, bridge) = try Self.fixture()
         let menu = bridge.contextMenu(for: .layoutItem(pinned.id))
         let row = try #require(Self.unpinRow(menu), "the Pinned item's right-click has no Unpin first: \(menu?.items.map(\.title) ?? [])")

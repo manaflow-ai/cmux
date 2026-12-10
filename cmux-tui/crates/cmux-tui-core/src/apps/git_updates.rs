@@ -75,9 +75,22 @@ pub(super) fn new_scopes(before: &Facts, after: &Facts) -> Vec<String> {
 impl Supervisor {
     /// Starts a background update check when one is due (or `force`d and
     /// the last one is over a minute old) and none is running. Answers
-    /// whether it started one.
+    /// whether it started one. With no git app installed there is nothing
+    /// to fetch: a listing starts nothing, and an asked-for check (`force`)
+    /// is recorded as done at once, with no offers, so `checked_at` answers
+    /// that it ran.
     pub(crate) fn check_updates_if_due(&self, force: bool) -> bool {
         if self.inner.lock().recover_poison().catalog.git.is_empty() {
+            if force {
+                let mut updates = self.git.updates.lock().recover_poison();
+                if !updates.checking {
+                    updates.offers.clear();
+                    updates.errors.clear();
+                    updates.checked_at = Some(Instant::now());
+                    updates.checked_unix =
+                        SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+                }
+            }
             return false;
         }
         {
@@ -205,11 +218,7 @@ impl Supervisor {
             "new_scopes": new,
             "review": format!("cmux apps install {update_ref}"),
         });
-        Ok(Some(Offer {
-            installed_commit: current.commit.clone(),
-            dir: fetched.source.dir.clone(),
-            value,
-        }))
+        Ok(Some(Offer { installed_commit: current.commit.clone(), dir: fetched.source.dir, value }))
     }
 
     /// `apps.updates.list`: the offers of the last check (still against

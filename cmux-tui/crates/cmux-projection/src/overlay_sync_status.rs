@@ -2,10 +2,50 @@
 //! counts, for every file, whether this machine holds its bytes, and which files are the working
 //! set. Metadata only: no byte is read or fetched. The cache index is asked first (in memory);
 //! the content store, the whiteouts and the upper layer only for a file the cache lacks, and the
-//! upper layer only under a folder it has.
+//! upper layer only under a folder it has. A folder's `.gitignore` is read only when this machine
+//! holds it (cache, content store or upper layer): the status never fetches.
 
 use super::*;
 use crate::sync_status::{self as status, Counts, TreeStatus};
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use std::rc::Rc;
+
+/// The largest `.gitignore` read for the status.
+const MAX_GITIGNORE: u64 = 1 << 20;
+
+/// The `.gitignore` rules in force in a folder, its own last (deepest wins).
+type Rules = Rc<Vec<Rc<Gitignore>>>;
+
+/// Whether `rules` ignore the tree path `path` (deepest `.gitignore` first, as git reads them).
+fn ignored_by(rules: &Rules, path: &str, is_dir: bool) -> bool {
+    let at = Path::new("/").join(path);
+    for rules in rules.iter().rev() {
+        match rules.matched(&at, is_dir) {
+            Match::Ignore(_) => return true,
+            Match::Whitelist(_) => return false,
+            Match::None => {}
+        }
+    }
+    false
+}
+
+/// `rules` with the `.gitignore` text of folder `path` added (unchanged when it has no rule).
+fn with_gitignore(rules: &Rules, path: &str, text: &[u8]) -> Rules {
+    let mut builder = GitignoreBuilder::new(Path::new("/").join(path));
+    for line in String::from_utf8_lossy(text).lines() {
+        // A bad line is skipped, as git skips it.
+        let _ = builder.add_line(None, line);
+    }
+    match builder.build() {
+        Ok(gitignore) if !gitignore.is_empty() => {
+            let mut all = rules.as_ref().clone();
+            all.push(Rc::new(gitignore));
+            Rc::new(all)
+        }
+        _ => Rc::clone(rules),
+    }
+}
 
 /// A folder still to walk.
 struct Folder {
@@ -17,6 +57,10 @@ struct Folder {
     in_upper: bool,
     /// Deleted (whited out), or under a deleted folder.
     hidden: bool,
+    /// Ignored by a `.gitignore` above it (a file under an ignored folder can not be let back in).
+    ignored: bool,
+    /// The `.gitignore` rules above this folder.
+    rules: Rules,
 }
 
 impl Overlay {
@@ -30,26 +74,40 @@ impl Overlay {
         let hidden_at = |path: &str| whiteouts && Self::hidden(&self.lock(), path);
         let (mut working_set, mut full) = (Counts::default(), Counts::default());
         let (mut rebuildable_bytes, mut missing_rebuildable) = (0u64, 0u64);
+        let (mut ignored_bytes, mut missing_ignored) = (0u64, 0u64);
         let mut stack = vec![Folder {
             id: ROOT,
             path: String::new(),
             rebuildable: false,
             in_upper: true,
             hidden: false,
+            ignored: false,
+            rules: Rules::default(),
         }];
         while let Some(folder) = stack.pop() {
+            let rules = if folder.ignored || folder.rebuildable || folder.hidden {
+                Rc::clone(&folder.rules)
+            } else {
+                match self.held_gitignore(&folder) {
+                    Some(text) => with_gitignore(&folder.rules, &folder.path, &text),
+                    None => Rc::clone(&folder.rules),
+                }
+            };
             for (id, entry) in self.manifest.children(folder.id) {
                 match entry.kind {
                     Kind::Dir => {
                         let path = join(&folder.path, &entry.name);
                         let hidden = folder.hidden || hidden_at(&path);
                         let in_upper = folder.in_upper && !hidden && self.upper.stat(&path).is_ok();
+                        let ignored = folder.ignored || ignored_by(&rules, &path, true);
                         stack.push(Folder {
                             id,
                             rebuildable: folder.rebuildable || status::is_rebuildable(&entry.name),
                             path,
                             in_upper,
                             hidden,
+                            ignored,
+                            rules: Rc::clone(&rules),
                         });
                     }
                     Kind::File => {
@@ -69,6 +127,20 @@ impl Overlay {
                             }
                             continue;
                         }
+                        if folder.ignored
+                            || (!rules.is_empty()
+                                && ignored_by(&rules, &join(&folder.path, &entry.name), false))
+                        {
+                            ignored_bytes = ignored_bytes.saturating_add(size);
+                            if !held {
+                                missing_ignored = missing_ignored.saturating_add(size);
+                            }
+                            // A file the chat named is waited for, ignored or not (a local `.env`).
+                            if working.contains(&id) {
+                                working_set.add(size, held);
+                            }
+                            continue;
+                        }
                         full.add(size, held);
                         if working.contains(&id) {
                             working_set.add(size, held);
@@ -78,13 +150,46 @@ impl Overlay {
                 }
             }
         }
-        let remaining = full.missing_bytes().saturating_add(missing_rebuildable);
+        let remaining = full
+            .missing_bytes()
+            .saturating_add(missing_rebuildable)
+            .saturating_add(missing_ignored);
         let budget = self.sync.bulk.budget();
         // The copy stops at its budget (`bulk_copy`: the content store's room on the disk, or the
         // cache's share without one): a tree whose missing bytes would pass it never completes.
         let over = budget > 0 && self.bulk_held().saturating_add(remaining) > budget;
         let copy = self.sync.bulk.state(remaining, over);
-        TreeStatus::of(working_set, full, rebuildable_bytes, &copy)
+        TreeStatus { ignored_bytes, ..TreeStatus::of(working_set, full, rebuildable_bytes, &copy) }
+    }
+
+    /// `folder`'s `.gitignore` when this machine holds its bytes: copied up into the upper layer,
+    /// or in the cache or the content store. Never a fetch.
+    fn held_gitignore(&self, folder: &Folder) -> Option<Vec<u8>> {
+        let path = join(&folder.path, ".gitignore");
+        if Self::hidden(&self.lock(), &path) {
+            return None;
+        }
+        if folder.in_upper
+            && let Ok(stat) = self.upper.stat(&path)
+        {
+            if stat.is_dir() || stat.size > MAX_GITIGNORE {
+                return None;
+            }
+            let file = self.upper.open_existing(&path, libc::O_RDONLY).ok()?;
+            return read_range(&file, 0, usize::try_from(stat.size).ok()?);
+        }
+        let id = self.manifest.lookup(folder.id, ".gitignore")?;
+        let entry = self.manifest.entry(id)?;
+        if entry.kind != Kind::File
+            || entry.size > MAX_GITIGNORE
+            || self.manifest.kept(id).is_some()
+        {
+            return None;
+        }
+        if !self.held_here(id, entry.size) {
+            return None;
+        }
+        self.cached_of((id, WHOLE), entry.size)
     }
 
     /// Bytes the bulk copy moved since this overlay opened.

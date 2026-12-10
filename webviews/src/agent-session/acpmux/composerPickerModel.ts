@@ -114,16 +114,33 @@ export const LEVEL_KEYS: Record<string, StringKey> = {
 };
 /// A model's name without its vendor, for the controls row: `short`, the catalog's own short
 /// name, when the name ends with it ("Claude Opus 5.5" -> "Opus 5.5"), else the name less a first
-/// word its harness's name starts with ("Claude" of "Claude Code", "Gemini" of "Gemini CLI").
-/// Undefined when there is nothing to drop.
+/// word its harness's name starts with ("Claude" of "Claude Code"). Undefined when there is
+/// nothing to drop, or when what is left would not name the model: a version alone ("4 Neon" of
+/// "Gemini 4 Neon", cmux#68790; "4" of "Grok 4") keeps the vendor, whose word is the model's name.
 export function shortModelName(name: string, short?: string, harnessName?: string): string | undefined {
   const trimmed = short?.trim();
-  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`)) return trimmed;
+  if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`) && namesModel(trimmed)) return trimmed;
   const vendor = harnessName?.trim().split(/\s+/)[0];
   const space = name.indexOf(" ");
   if (!vendor || space <= 0) return undefined;
   const rest = name.slice(space + 1).trim();
-  return rest && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
+  return rest && namesModel(rest) && name.slice(0, space).toLowerCase() === vendor.toLowerCase() ? rest : undefined;
+}
+
+/// A shortened model name still names the model when it starts with a letter ("Opus 5.5", "o3"),
+/// not a version number.
+function namesModel(short: string): boolean {
+  return /^\p{L}/u.test(short);
+}
+
+/// A catalog short name that still reads as a model's name, else undefined. The catalog strips a
+/// harness's vendor word from every name (`shortNamePrefix`), which for Claude leaves "Opus 5.5" but
+/// for Gemini leaves a bare number: "Gemini 4 Neon" became "4 Neon" in the picker and the chip
+/// (cmux#68789, "where did the Gemini 4 Neon stuff go.. its now 4 Neon, bad"). One that starts with
+/// a version number is not a name (`namesModel`): the full name stays.
+export function readableShortName(short: string | undefined): string | undefined {
+  const trimmed = short?.trim();
+  return trimmed && namesModel(trimmed) ? trimmed : undefined;
 }
 
 /// The name an alias draws once the release it runs is known: the release's (`release`, "Opus 5.5")
@@ -211,4 +228,37 @@ export function nearestLevel(now: string | undefined, levels: readonly Choice[])
     if (better) best = { choice, distance, rank };
   }
   return best?.choice.id;
+}
+
+/// The reasoning/thinking level to carry when selecting `model`: `now` if `model` offers it, else
+/// the nearest level on the ladder, else `model.defaultEffort` (e.g. switching from a model with
+/// no thinking levels or an off-ladder level). Undefined when `model` has no effort levels.
+export function carriedEffortForModel(
+  now: string | undefined,
+  model: { efforts?: readonly string[]; defaultEffort?: string } | undefined,
+): string | undefined {
+  if (!model?.efforts?.length) return undefined;
+  const choices: Choice[] = model.efforts.map((id) => ({
+    id,
+    name: id,
+    ...(id === model.defaultEffort ? { recommended: true } : {}),
+  }));
+  const current = now && now !== "default" ? now : undefined;
+  return nearestLevel(current, choices) ?? model.defaultEffort ?? choices.find((choice) => choice.recommended)?.id;
+}
+
+/// Whether a live session's `model` configOption explicitly lists models and no longer includes
+/// `modelId` (e.g. `agy acp` dropped `gemini-4-neon` mid-session after a background model refresh).
+/// Switching in place would fail with `Unknown model ID`; holding a same-harness fork lets the
+/// next message spawn a fresh process on that model with the transcript carried over.
+export function sessionDroppedModel(
+  modelId: string | undefined,
+  configOptions:
+    | readonly { id: string; category?: string | null; options?: readonly { value: string }[] }[]
+    | undefined,
+): boolean {
+  if (!modelId || !configOptions) return false;
+  const option = configOptions.find((candidate) => candidate.category === "model" || candidate.id === "model");
+  if (!option?.options?.length) return false;
+  return !option.options.some((choice) => choice.value === modelId);
 }

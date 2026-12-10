@@ -30,6 +30,7 @@ pub const PROBE_CAPABILITIES: &[&str] = &[
     cmux_remote::provider::REMOTE_LINK_STRICT_FLAGS_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY,
+    cmux_remote::ssh_bootstrap::REMOTE_NEGOTIATED_FRAMES_CAPABILITY,
 ];
 
 /// `remote update-need --probe-json <file|->` (cx-3r9mt): whether the machine
@@ -100,6 +101,7 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
         // cx-3r9mt: what `remote update-need` orders builds by.
         "build_time": crate::build_identity::time(),
         "remote_protocol": REMOTE_PROTOCOL_VERSION,
+        "remote_protocol_min": cmux_remote_protocol::REMOTE_PROTOCOL_MIN,
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         // Client-side transport capabilities a control plane can key routing on.

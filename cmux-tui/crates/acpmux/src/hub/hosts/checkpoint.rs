@@ -79,7 +79,7 @@ pub(super) fn write_gap(id: &str, floor: std::time::Duration) -> std::time::Dura
     gap_for_bytes(bytes, floor)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod write_budget_tests {
     use super::gap_for_bytes;
     use std::time::Duration;
@@ -209,8 +209,16 @@ impl Checkpoint {
 
     /// Takes `unstarted` out when it is the same as `folds` (marking `unstarted_same`), for the
     /// write; gives it back so the caller restores it. An unstarted checkpoint's are the same by
-    /// construction (`journal.rs` `fold_open_work` clones them): it was written twice. A host's
+    /// construction (`journal.rs` `fold_open_work` marks them, `unstarted_is_folds`): it was written twice. A host's
     /// are not compared, which would serialize them twice more on every save.
+    /// An unstarted checkpoint, whose unstarted folds are its folds: marked so, not copied
+    /// (`leave_out_same_unstarted` would leave the copy out of the write anyway).
+    pub(super) fn unstarted_is_folds(mut self) -> Self {
+        self.unstarted = None;
+        self.unstarted_same = self.incarnation == UNSTARTED;
+        self
+    }
+
     fn leave_out_same_unstarted(&mut self) -> Option<Folds> {
         let same = self.unstarted.is_some() && self.incarnation == UNSTARTED;
         if !same {
@@ -245,17 +253,21 @@ impl Hub {
         let bytes = self.store.adoption_checkpoint(&session.id)?;
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
         drop(bytes);
-        if point.unstarted_same {
+        let same = point.unstarted_same;
+        if same {
             point.unstarted = Some(point.folds.clone());
             point.unstarted_same = false;
         }
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
-            let unstarted = point.unstarted.clone()?;
+            point.unstarted.as_ref()?;
             if self.started_through(session, incarnation, point.seq) {
                 return None;
             }
-            point.folds = unstarted;
+            // Left out as the same, they are its folds already: no second copy.
+            if !same {
+                point.folds = point.unstarted.clone()?;
+            }
             point.incarnation = incarnation.to_owned();
         }
         if point.v != VERSION

@@ -7,7 +7,10 @@
 # needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
 # duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
 # measurement worker (Linux or Mac). Unit checks run first; artifact is
-# .build/artifacts/acpmux-duress/duress-bench.json. No TEST_FILTER or SCOPE.
+# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
+# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
+# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
+# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
 # test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
@@ -96,7 +99,7 @@ fi
 mode="${1:-}"
 filter="${2:-}"
 case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
-if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel || "$mode" == duress ) && -n "$filter" ]]; then
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
 fi
@@ -120,6 +123,21 @@ fi
 # that depends on them; the whole workspace when the change reaches the build, such as
 # Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
 # crate passes without building. It is a scope, not a TEST_FILTER.
+# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
+# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
+# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
+duress_legs=(legs=baseline,rfd0050)
+if [[ "$mode" == duress && -n "$filter" ]]; then
+  if [[ "$filter" == default ]]; then
+    duress_legs=()
+  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+    duress_legs=("legs=$filter")
+  else
+    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
+    exit 2
+  fi
+  filter=""
+fi
 affected_base=""
 doc_exclude=()
 if [[ "$filter" == @affected=* ]]; then
@@ -274,7 +292,7 @@ if [[ -n "$affected_base" ]]; then
   depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
   [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=200)
   git -C "$root" cat-file -e "$affected_base^{commit}" 2>/dev/null \
-    || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
+    || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
     || echo "affected: cannot fetch $affected_base"
   if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
       && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
@@ -357,7 +375,7 @@ go_caches
 ensure_go() {
   export GOTOOLCHAIN=auto GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
   go_caches
-  local version platform sum dir tmp have
+  local version platform sum dir tmp
   version="$(tr -d '[:space:]' <"$root/cmux-tui/crates/cmux-tailnet/go-version")" || return 3
   dir="$root/.build/go-$version"
   if ! command -v go >/dev/null 2>&1; then
@@ -372,14 +390,9 @@ ensure_go() {
       # Extract beside the target and rename, so a cut-off extract never looks complete.
       tmp="$dir.partial"
       rm -rf "$dir" "$tmp" && mkdir -p "$tmp" || return 3
-      curl --fail --silent --show-error --location --retry 3 --connect-timeout 10 --max-time 300 \
-        --output "$tmp/go.tgz" "https://go.dev/dl/go$version.$platform.tar.gz" || return 3
-      if command -v sha256sum >/dev/null; then have="$(sha256sum "$tmp/go.tgz")"; else have="$(shasum -a 256 "$tmp/go.tgz")"; fi
-      if [[ "${have%% *}" != "$sum" ]]; then
-        rm -rf "$tmp"
-        echo "error: go$version.$platform.tar.gz sha256 ${have%% *} is not the pinned $sum" >&2
-        return 3
-      fi
+      # shellcheck source=scripts/ci/tailnet-go.sh
+      source "$root/scripts/ci/tailnet-go.sh"
+      tailnet_go_fetch "https://go.dev/dl/go$version.$platform.tar.gz" "$sum" "$tmp/go.tgz" || { rm -rf "$tmp"; return 3; }
       tar -xzf "$tmp/go.tgz" -C "$tmp" && rm -f "$tmp/go.tgz" && mv "$tmp" "$dir" || return 3
     fi
     export PATH="$dir/go/bin:$PATH"
@@ -948,9 +961,12 @@ if [[ "$mode" == rd-host ]]; then
   # Clippy as the Screen Sharing helper builds the crate (link, computer-use: `cmux rd serve` and
   # the Computer Use worker) plus the bench client, then the library as cmux-tui links it for
   # `cmux rd` (link only), so code that only one of them reaches is still compiled and linted.
-  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use -- -D warnings
+  # browser-capture (web pages' screen capture in the helper) is checked ahead of the helper's
+  # builds turning it on: it is empty until the worker lands, and the change that fills it in also
+  # adds it to build-screen-sharing-helper.sh and nightly_pr_build.py.
+  step "rd-host clippy" cargo clippy --locked --all-targets --no-default-features --features bench,link,computer-use,browser-capture -- -D warnings
   step "rd-host clippy (as cmux-tui links it)" cargo clippy --locked --lib --no-default-features --features link -- -D warnings
-  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use ${filter:+"$filter"}
+  step "rd-host test" cargo test --locked ${no_fail_fast[@]+"${no_fail_fast[@]}"} --no-default-features --features bench,computer-use,browser-capture ${filter:+"$filter"}
   finish
 fi
 copy_rd_bench() {
@@ -1224,7 +1240,7 @@ if [[ "$mode" == duress ]]; then
   # Fail directly: a failed native counter check must not proceed to a load measurement.
   cargo test --locked --release -p acpmux --test duress_daemon
   ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
-    --ignored --nocapture duress_bench legs=baseline,rfd0050
+    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
   test -s "$FAST_CHECKS_OUT/duress-bench.json"
   # The registered bench caller validates the report before recording measurement rows.
   cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"

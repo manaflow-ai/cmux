@@ -21,6 +21,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 
 type Sample = {
   seconds: number;
@@ -64,9 +65,10 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
   /// Jolt frames: the offset moved while the view sat past the follow deadband from its end.
   const JOLTS_MAX = 0;
   const STRICT = process.env.BOTTOM_CHURN_STRICT !== "0";
-  /// D, nudges of a pixel or two while it streams, still releases follow once per engine (a follow-up):
-  /// it is held to that, one pill and fade and one jolt at most, where base ran 1, 3, 3 and 31.
-  const D_LIMITS = { flips: 1, pill: 1, fade: 1, jolts: 1 };
+  /// D, nudges of a pixel or two while it streams, never leaves the end: a nudge that came as a chunk
+  /// landed let go once per engine and the reply ran 2,119 to 2,425 px away below the view (it was held
+  /// to 1, 1, 1 and 1, where base ran 1, 3, 3 and 31).
+  const D_LIMITS = { flips: 0, pill: 0, fade: 0, jolts: 0 };
   setDefaultTimeout(300_000);
   const engines: [string, BrowserType][] = [];
   for (const engine of [
@@ -148,7 +150,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
 
   /// Starts the per-frame sampler (rAF, after the page's own frame callbacks queued before it).
   const startSampling = (page: Page) =>
-    page.evaluate(async () => {
+    page.evaluate(async (jumpLatest) => {
       const trace = await import(/* @vite-ignore */ `${location.origin}/followTrace.ts`);
       const w = window as any;
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -195,8 +197,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
         }
       });
       if (thread) observer.observe(thread, { childList: true });
-      const pill = () =>
-        document.querySelector(".acpmux-jump-latest:not(.acpmux-jump-up)")?.hasAttribute("data-shown") ?? false;
+      const pill = () => document.querySelector(jumpLatest)?.hasAttribute("data-shown") ?? false;
       const fade = () => scroller.hasAttribute("data-fade-bottom");
       let last = {
         top: scroller.scrollTop,
@@ -296,7 +297,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
           };
         },
       };
-    });
+    }, JUMP_LATEST);
   const stopSampling = (page: Page) => page.evaluate(() => (window as any).__bottomChurn.stop()) as Promise<Sample>;
 
   /// Streams one turn through the in-page mock daemon (mock.ts `streamLoadTurn`): text every
@@ -327,10 +328,10 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
     console.log(`BOTTOM-CHURN ${JSON.stringify({ engine, scenario, ...sample })}`);
     // Weak invariants, true on base: the scenario ran and the view ended at the chat's end.
     expect(sample.frames).toBeGreaterThan(10);
-    // D's reader may leave the end on purpose (a nudge up), so only A to C must end there.
-    if (scenario !== "D" && scenario !== "E") expect(sample.endFromEnd).toBeLessThan(200);
+    // E's reader leaves the end on purpose and comes back, so only A to D must end there.
+    if (scenario !== "E") expect(sample.endFromEnd).toBeLessThan(200);
     if (!STRICT) return;
-    // A to C stay at the end the whole time, D all but once. E leaves by the reader's wheel and comes back by it: it
+    // A to D stay at the end the whole time. E leaves by the reader's wheel and comes back by it: it
     // is judged once it is back, where it must follow again and cue nothing more.
     if (scenario === "E") {
       expect(sample.following, "E follows again at the end").toBe(true);
@@ -342,6 +343,7 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
       expect(sample.followFlips, "D follow flips").toBeLessThanOrEqual(D_LIMITS.flips);
       expect(sample.pillToggles, "D Jump to latest toggles").toBeLessThanOrEqual(D_LIMITS.pill);
       expect(sample.fadeToggles, "D bottom fade toggles").toBeLessThanOrEqual(D_LIMITS.fade);
+      expect(sample.endFromEnd, "D rests at the end").toBeLessThanOrEqual(4);
     } else {
       expect(sample.followFlips, `${scenario} follow flips`).toBeLessThanOrEqual(FOLLOW_FLIPS_MAX);
       expect(sample.pillToggles, `${scenario} Jump to latest toggles`).toBeLessThanOrEqual(PILL_TOGGLES_MAX);

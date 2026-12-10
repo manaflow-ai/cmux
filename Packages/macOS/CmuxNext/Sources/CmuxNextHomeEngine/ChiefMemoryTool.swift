@@ -39,6 +39,7 @@ public nonisolated struct BundledChiefMemoryTool: ChiefMemoryTool {
         process.executableURL = executable
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
+        // temp-file-allow: one memory import or export per Chief migration (a person's action), never per call
         process.standardError = try FileHandle(forWritingTo: errors)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             process.terminationHandler = { _ in continuation.resume() }

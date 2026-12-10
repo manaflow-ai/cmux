@@ -56,6 +56,8 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            adoptedCommitCheck?.cancel()
+            adoptedCommitCheck = nil
             if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
             // A new document: the one before is gone. Its own first paint may have come first, if this is the load's first commit.
             (documentLoaded, documentPainted, committedIsErrorPage) = (false, paintBeforeCommit && !committedThisLoad, false)
@@ -275,6 +277,13 @@ extension CEFTab {
     public func devTools(method: String, params: [String: any Sendable], timeout: Duration = .seconds(5)) async throws -> String {
         guard let browserID, !isClosed else { throw BrowserTabError.closed }
         return try await runtime.devTools(browserID, method: method, payload: params, timeout: timeout)
+    }
+
+    /// Calls `declaration` with `texts` in the page's main world without a DevTools envelope
+    /// (``CEFRuntime/pageCall(_:declaration:texts:timeout:)``): false when it could not be sent that way.
+    public func pageCall(declaration: String, texts: [String]) async throws -> Bool {
+        guard let browserID, !isClosed else { throw BrowserTabError.closed }
+        return try await runtime.pageCall(browserID, declaration: declaration, texts: texts)
     }
 
     /// ``devTools(method:params:timeout:)`` sent now, in this tab's call order, with its answer awaited later: calls

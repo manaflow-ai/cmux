@@ -277,7 +277,8 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     }
 
     override func layout() {
-        defer { onHintGeometryChange?() }
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize) // a resize step's phase, the sidebar's and card's inside
+        defer { onHintGeometryChange?(); ResizeStepTimes.recordLive("window_root_layout", since: liveStart) }
         if let window { TrafficLightsLine.apply(in: window) } // First: the rest reads the lights, now on the top row's line.
         // Before the pass solves the constraints: the lights' frame does not depend on it, and a top set after
         // `super.layout()` showed only on the next pass (bottom tab bars' card sat under the lights until a relayout).

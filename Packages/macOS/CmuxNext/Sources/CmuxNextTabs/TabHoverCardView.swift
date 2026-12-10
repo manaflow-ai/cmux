@@ -230,8 +230,9 @@ final class TabHoverCardView: NSView {
         set(placeRow, lines.place.map { HoverCardRowContent(text: $0) }, truncation: .byTruncatingMiddle)
         // The run state as a dot in its color, unless the title's indicator already shows it.
         let tone = TabHoverCardLines.tone(item)
-        set(statusRow, lines.status.map {
-            HoverCardRowContent(text: $0, accessory: activity.isHidden ? tone.map(HoverCardAccessory.dot) : nil)
+        let dot = activity.isHidden ? tone.map(HoverCardAccessory.dot) : nil
+        set(statusRow, statusText(lines.status, item: item, dot: dot).map {
+            HoverCardRowContent(text: $0.text, lines: $0.lines, accessory: dot)
         })
         set(latestRow, lines.latest.map { HoverCardRowContent(text: $0, ink: .primary, lines: TabHoverCardLines.latestLines) })
         set(detailRow, lines.detail.map { HoverCardRowContent(text: $0, ink: .tertiary) })
@@ -267,9 +268,24 @@ final class TabHoverCardView: NSView {
         ((cardWidth - 2 * padding) * 10 / 16).rounded()
     }
 
-    /// The memory row's bars: the tab's CPU over the last seconds, warm at a core, hot at two.
+    /// The status line beside its dot: "Needs input · 40s · Opus 5.5" on one line when it fits, else the model whole on
+    /// a second line, never a cut name ("Needs input · 40s · O…", the #64979 readback).
+    private func statusText(_ status: String?, item: TabItem, dot: HoverCardAccessory?) -> (text: String, lines: Int)? {
+        guard let status else { return nil }
+        guard let model = item.hover.model, !model.isEmpty else { return (status, 1) }
+        let font = HoverCardStyle.shared.secondaryFont
+        let mark = dot == nil ? 0 : HoverCardAccessoryView.dotSize + HoverCardRowView.iconGap
+        let room = cardWidth - (rowsLeading?.constant ?? Self.padding) - Self.padding - mark
+        guard (status as NSString).size(withAttributes: [.font: font]).width > room else { return (status, 1) }
+        var facts = item.hover
+        facts.model = nil
+        return TabHoverCardLines.status(facts, now: Date()).map { ($0 + "\n" + model, 2) } ?? (status, 1)
+    }
+
+    /// The memory row's bars: the tab's CPU over the last seconds, warm at a core, hot at two; none under 5% of a
+    /// core in every sample, where each bar is a 1 pt speck read as a stray mark (the #64979 readback).
     private func cpuBars() -> HoverCardAccessory? {
-        guard !cpuHistory.isEmpty else { return nil }
+        guard let busiest = cpuHistory.max(), busiest >= 0.05 else { return nil }
         let newest = cpuHistory.last ?? 0
         let tone: HoverCardTone = newest >= 2 ? .danger : newest >= 1 ? .attention : .secondary
         let peak = max(1, cpuHistory.max() ?? 0)

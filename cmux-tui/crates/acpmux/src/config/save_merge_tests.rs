@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! A daemon's save of config.json keeps what another writer changed in the file since the
 //! daemon read it: `acpmux config --set`, `machine join`/`leave`, a person's hand edit, and
 //! keys a newer build wrote. Before, the save wrote the daemon's whole copy over the file.

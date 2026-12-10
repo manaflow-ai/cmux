@@ -285,10 +285,68 @@ def layout_agent_policy_per_key(text: str) -> dict[str, str]:
     return out
 
 
+_TOML_STEP_HEADER = re.compile(r"^\[step\.([A-Za-z0-9_.-]+)\]\s*$")
+
+
+def layout_toml_step_per_file(text: str) -> dict[str, str]:
+    """ci/steps.toml as one file per `[step.NAME]` table (its comment lines above it go with it) plus the head."""
+    out: dict[str, list[str]] = {"@head": []}
+    current = out["@head"]
+    for line in text.splitlines(keepends=True):
+        header = _TOML_STEP_HEADER.match(line)
+        if header:
+            lead: list[str] = []
+            while current and (current[-1].startswith("#") or not current[-1].strip()):
+                lead.insert(0, current.pop())
+            current = out.setdefault(header.group(1), [])
+            current.extend(lead)
+        current.append(line)
+    return {name: "".join(lines) for name, lines in out.items()}
+
+
+def layout_tsv_by_first_column(text: str) -> dict[str, str]:
+    """A TSV (or any one-row-per-line list) as one file per first-column value; `#` lines and the header stay in
+    `@head`. swift-logic-classes.tsv by module, classic-ids-baseline.tsv by path."""
+    out: dict[str, list[str]] = {"@head": []}
+    for index, line in enumerate(text.splitlines(keepends=True)):
+        if index == 0 or line.startswith("#") or not line.strip():
+            out["@head"].append(line)
+            continue
+        out.setdefault(line.split("\t", 1)[0].rstrip("\n"), []).append(line)
+    return {name: "".join(lines) for name, lines in out.items()}
+
+
+_WORKFLOW_JOB_HEADER = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$")
+
+
+def layout_workflow_job_per_file(text: str) -> dict[str, str]:
+    """A workflow as one file per job under `jobs:` (comment lines above a job go with it) plus the head (`on:`,
+    `env:`, ...): which jobs a workflow's conflicts land in, and the after number for moving jobs out."""
+    out: dict[str, list[str]] = {"@head": []}
+    current = out["@head"]
+    in_jobs = False
+    for line in text.splitlines(keepends=True):
+        if not line.startswith((" ", "#", "\n")) and line.strip():
+            in_jobs = line.startswith("jobs:")
+            current = out["@head"]
+        header = _WORKFLOW_JOB_HEADER.match(line) if in_jobs else None
+        if header:
+            lead: list[str] = []
+            while current and (current[-1].lstrip().startswith("#") or not current[-1].strip()):
+                lead.insert(0, current.pop())
+            current = out.setdefault(header.group(1), [])
+            current.extend(lead)
+        current.append(line)
+    return {name: "".join(lines) for name, lines in out.items()}
+
+
 LAYOUTS = {
     "as-is": layout_as_is,
+    "workflow-job-per-file": layout_workflow_job_per_file,
+    "tsv-by-first-column": layout_tsv_by_first_column,
     "xcstrings-per-key": layout_xcstrings_per_key,
     "agent-policy-per-key": layout_agent_policy_per_key,
+    "toml-step-per-file": layout_toml_step_per_file,
 }
 
 

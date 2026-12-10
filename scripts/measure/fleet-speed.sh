@@ -26,8 +26,9 @@
 #   FLEET-SPEED-MACHINE host=<name> model=<model> chip="<brand>" ncpu=N pcores=N ecores=N mem_gib=N os=<v> arch=<a>
 #   FLEET-SPEED-SOURCE sha=<commit> rustc="<version>"
 #   FLEET-SPEED-LOAD before|after <load averages>
-#   FLEET-SPEED unit=<unit> run=I jobs=N wall_s=X user_s=X sys_s=X      (compile units)
-#   FLEET-SPEED unit=membw-1|membw-all run=I procs=N gbps=X                (bandwidth)
+#   FLEET-SPEED unit=<unit> run=I jobs=N wall_s=X user_s=X sys_s=X load1=X   (compile units)
+#   FLEET-SPEED unit=membw-1|membw-all run=I procs=N gbps=X load1=X             (bandwidth)
+# load1 is read just before each unit, so a run on a host that was not idle shows it.
 set -euo pipefail
 export LC_ALL=C
 
@@ -141,6 +142,8 @@ compile() {
   local unit=$1 jobs=$2 run=$3 times
   shift 3
   rm -rf "$target"
+  local load1
+  load1="$(load | cut -d' ' -f1)"
   local TIMEFORMAT='%R %U %S'
   times="$( { time cargo build --release --offline -j "$jobs" "$@" >/dev/null 2>"$work/build.log"; } 2>&1 )" || {
     tail -n 40 "$work/build.log" >&2
@@ -149,12 +152,13 @@ compile() {
   }
   local wall user sys
   read -r wall user sys <<<"$times"
-  note "FLEET-SPEED unit=$unit run=$run jobs=$jobs wall_s=$wall user_s=$user sys_s=$sys"
+  note "FLEET-SPEED unit=$unit run=$run jobs=$jobs wall_s=$wall user_s=$user sys_s=$sys load1=$load1"
 }
 
 # The edit loop on top of the c8-cold target: touch acpmux's crate root, rebuild at -j 8.
 warm() {
-  local run=$1 times src
+  local run=$1 times src load1
+  load1="$(load | cut -d' ' -f1)"
   for src in crates/acpmux/src/main.rs crates/acpmux/src/lib.rs; do
     [[ -f "$src" ]] && touch "$src"
   done
@@ -166,7 +170,7 @@ warm() {
   }
   local wall user sys
   read -r wall user sys <<<"$times"
-  note "FLEET-SPEED unit=c8-warm run=$run jobs=8 wall_s=$wall user_s=$user sys_s=$sys"
+  note "FLEET-SPEED unit=c8-warm run=$run jobs=8 wall_s=$wall user_s=$user sys_s=$sys load1=$load1"
 }
 
 # A STREAM-style triad (a = b + s*c) in C. Each process fills its arrays, waits for a shared start
@@ -201,7 +205,8 @@ C
 # PROCS copies: each array is a share of a budget (3 GiB under 64 GiB of RAM, else 8 GiB), never under
 # 16 MiB, so the working set is far past every cache we own.
 membw() {
-  local unit=$1 procs=$2 run=$3 budget_mib=3072 per n start i
+  local unit=$1 procs=$2 run=$3 budget_mib=3072 per n start i load1
+  load1="$(load | cut -d' ' -f1)"
   (( mem_total_gib >= 64 )) && budget_mib=8192
   per=$(( budget_mib / procs / 3 ))
   (( per < 16 )) && per=16
@@ -215,7 +220,7 @@ membw() {
   local gbps
   gbps="$(cat "$work"/triad.*.out | awk '{ s += $1 / $2 } END { printf "%.1f", s / 1e9 }')"
   rm -f "$work"/triad.*.out
-  note "FLEET-SPEED unit=$unit run=$run procs=$procs gbps=$gbps"
+  note "FLEET-SPEED unit=$unit run=$run procs=$procs gbps=$gbps load1=$load1"
 }
 
 field() {

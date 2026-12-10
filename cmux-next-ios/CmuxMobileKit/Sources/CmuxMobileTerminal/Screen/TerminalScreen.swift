@@ -27,11 +27,8 @@ public struct TerminalScreen: View {
             .ignoresSafeArea()
             .background(Color.black)
             .overlay {
-                // A live surface (warm, or fed its kept rows) has nothing over it; only a page with
-                // no rows yet shows the Mac's text or a skeleton, never a still picture.
-                if !model.connectionState.isAttached, !model.seeded, !model.drewLiveOutput,
-                   !model.connectionState.keepsWarmFrame {
-                    TerminalConnectingView(screenText: model.cardScreenText)
+                if !model.connectionState.isAttached {
+                    TerminalConnectingView(lastFrame: model.coldFrame, showsPlaceholder: !model.connectionState.keepsWarmFrame)
                         .transition(.opacity)
                         .placeholderBound("terminal.connecting", .milliseconds(2000))
                 }

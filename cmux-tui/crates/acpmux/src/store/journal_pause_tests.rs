@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! The store's log-write pause (`pause_next_log_write_on_this_thread`), a test seam: it stops
 //! the next log write made on the thread that set it, and no other thread's (#36142). Under
 //! `cargo test` the tests of one binary are threads of one process, so a pause that any

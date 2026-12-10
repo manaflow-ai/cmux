@@ -474,7 +474,7 @@ check '[[ $status == 0 ]] && grep -qx "fallback=" "$TMP/gh-output"' "past the wi
 cp "$ROOT/scripts/ci/nightly_fallback_covers.py" "$TMP/src/scripts/ci/"
 # check-daemon-capabilities-fresh.py loads gen-daemon-capabilities.py since #57018 (base run 46008833629).
 cp "$ROOT/scripts/cmux-next/check-app-capability-references.py" "$ROOT/scripts/cmux-next/check-daemon-capabilities-fresh.py" \
-  "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$TMP/src/scripts/cmux-next/"
+  "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$ROOT/scripts/cmux-next/daemon_capability_needs.py" "$TMP/src/scripts/cmux-next/"
 pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "lacks .language-packs-v1." "$TMP/summary"' \
   "a fallback whose client lacks a capability the tip's app lists is dropped at resolve time"
@@ -576,6 +576,9 @@ cat > "$B/scripts/cmux-next/check-daemon-capabilities.sh" <<'STUB'
 #!/usr/bin/env bash
 c=$(grep '^install ' "$STUB_LOG" | tail -1); echo "caps ${c#install }" >> "$STUB_LOG"; [[ "${c#install }" != "${STUB_CAPS_FAIL:-none}" ]]
 STUB
+# The contract check (scripts/ci/app_client_contract.py) passes: these cases are about the wait.
+mkdir -p "$B/scripts/ci"
+printf 'import sys\nif sys.argv[1] == "digest": print("d" * 64)\n' > "$B/scripts/ci/app_client_contract.py"
 chmod +x "$B/scripts/cmux-next/"*.sh "$B/scripts/"*.sh
 bundle() { # [VAR=value...] -> status; outputs in $TMP/bundle-out, calls in $TMP/bundle-log
   : > "$TMP/bundle-out"; : > "$TMP/bundle-log"; status=0

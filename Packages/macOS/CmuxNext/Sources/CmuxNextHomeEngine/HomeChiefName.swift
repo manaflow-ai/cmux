@@ -21,7 +21,7 @@ public nonisolated enum HomeChiefName {
     /// their rows could not be told apart, and `cmux chief` could not pick one of them by name.
     /// Rust's `chief_settings.nextName`.
     public static func next(taken: some Collection<String>) -> String {
-        (try? HomeRules.call("chief_settings.nextName", TakenRequest(taken: Array(taken)))) ?? HomeStrings.chiefName
+        (try? HomeRules.call("chief_settings.nextName", HomeRules.ChiefNameTakenRequest(taken: Array(taken), strings: .init()))) ?? HomeStrings.chiefName
     }
 
     /// The rename of `summary` to the chief name, or nil when none is due.
@@ -29,7 +29,8 @@ public nonisolated enum HomeChiefName {
     /// renamed; a title the user chose stays. Rust's `chief_settings.titleMigration` decides.
     public static func migration(for summary: CmuxNextDaemon.ConversationSummary) -> ConversationOpRequest? {
         do {
-            let due: JSONValue? = try HomeRules.call("chief_settings.titleMigration", SummaryRequest(summary: .init(summary)))
+            let due: JSONValue? = try HomeRules.call("chief_settings.titleMigration",
+                                                       HomeRules.ChiefNameSummaryRequest(summary: wire(summary), strings: .init()))
             guard due != nil else { return nil }
         } catch {
             return nil
@@ -44,39 +45,16 @@ public nonisolated enum HomeChiefName {
     public static func select(from conversations: [CmuxNextDaemon.ConversationSummary]) -> CmuxNextDaemon.ConversationSummary? {
         do {
             let id: String? = try HomeRules.call("chief_settings.selectChief",
-                                                 ConversationsRequest(conversations: conversations.map(Summary.init)))
+                                                 HomeRules.ChiefNameConversationsRequest(conversations: conversations.map(wire)))
             return id.flatMap { id in conversations.first { $0.id == id } }
         } catch {
             return nil
         }
     }
 
-    private nonisolated struct Summary: Encodable {
-        var id: String
-        var title: String
-        var participants: [String]
-        var createdAt: String
-
-        init(_ summary: CmuxNextDaemon.ConversationSummary) {
-            id = summary.id
-            title = summary.title
-            participants = summary.participants.map(\.id)
-            createdAt = summary.createdAt
-        }
-    }
-
-    private nonisolated struct TakenRequest: Encodable {
-        var taken: [String]
-        var strings = HomeChiefRuleStrings()
-    }
-
-    private nonisolated struct SummaryRequest: Encodable {
-        var summary: Summary
-        var strings = HomeChiefRuleStrings()
-    }
-
-    private nonisolated struct ConversationsRequest: Encodable {
-        var conversations: [Summary]
+    private static func wire(_ summary: CmuxNextDaemon.ConversationSummary) -> HomeRules.ChiefSummary {
+        HomeRules.ChiefSummary(id: summary.id, title: summary.title, participants: summary.participants.map(\.id),
+                               createdAt: summary.createdAt)
     }
 
     /// The chief conversation on `client`'s owner: the one ``select(from:)`` picks in `listed` (the

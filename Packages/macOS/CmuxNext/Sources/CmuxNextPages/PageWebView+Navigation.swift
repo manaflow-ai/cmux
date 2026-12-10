@@ -29,6 +29,7 @@ extension PageWebView {
 
     /// A new main-frame document committed (either engine).
     func documentCommitted() {
+        chatLaunchMark("committed")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.committed)
         #endif
@@ -42,6 +43,9 @@ extension PageWebView {
         let scripts = scripts
         router.send = { envelope in scripts.send(envelope) }
         watchOverlayStart()
+        // If this view joined a workspace/room scope mid-navigation, push its current theme at commit
+        // instead of waiting for `didFinish` (Chromium already refreshed its document-start scripts).
+        if chromiumSession == nil { evaluateInPage(currentTheme().applyScript) }
         onDocumentWillChange?(.committed)
     }
 

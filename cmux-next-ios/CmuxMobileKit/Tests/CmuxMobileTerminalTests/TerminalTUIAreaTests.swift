@@ -206,7 +206,11 @@ import UIKit
         if !firstRowShown {
             #expect(!header.isHidden && screen.tuiHeaderRows > 0, "the app's first rows are clipped and no header is pinned. \(where_)")
             #expect(abs(header.frame.minY - area.minY) < 0.5, "the header is not at the top of the area. \(where_)")
-            #expect(abs(header.frame.height - CGFloat(screen.tuiHeaderRows) * cell) < 0.5, "the header is not whole rows. \(where_)")
+            // Whole rows, plus the visible part of a body row its edge cuts
+            // when the body cannot move to a row edge (`tuiHeaderCover`, under one row).
+            let cover = min(screen.tuiHeaderCover, cell)
+            #expect(cover >= 0 && cover < cell, "the header covers a whole body row. \(where_)")
+            #expect(abs(header.frame.height - (CGFloat(screen.tuiHeaderRows) * cell + cover)) < 0.5, "the header is not whole rows plus its cover. \(where_)")
             let frameLayer = try #require(surface.layer.sublayers?.first, "\(where_)")
             #expect(header.layer.contents != nil, "the header shows no frame. \(where_)")
             // The header's source starts at the host's first row.

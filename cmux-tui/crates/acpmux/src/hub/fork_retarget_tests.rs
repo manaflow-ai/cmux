@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A fork onto another harness (`fork.rs` `Retarget`; Leo 2026-11-11: "if i switch to a
 //! different model in a chat, it should just be able to seamlesly within the same pane do
 //! stuff"): the fork runs the picked harness, shows the chat's history, and its first prompt
@@ -24,10 +25,12 @@ fn hub() -> Arc<Hub> {
                         "listing": {"argv": ["python3", fake], "family": "listing",
                                     "env": {"FAKE_MODEL_ARG": "${model}", "FAKE_NEW_MODE": "strict"},
                                     "models": ["haiku", "opus"]},
-                        // Cloud credential families (cmux#57418), asking as the others do, so a
-                        // fork across them holds the chat's level.
-                        "claude-like": {"argv": ["python3", fake], "family": "claude",
-                                        "env": {"FAKE_NEW_MODE": "strict"}},
+                        // Cloud credential families (cmux#57418). The parent runs in full access
+                        // (#57479): a fork onto a harness that asks less than its parent is
+                        // refused, and these tests check the credential a fork carries, not its
+                        // permission level.
+                        "claude-like": {"argv": ["python3", fake, "--dangerously-skip-permissions"],
+                                        "family": "claude", "env": {"FAKE_NEW_MODE": "strict"}},
                         "claude-other": {"argv": ["python3", fake], "family": "claude",
                                          "env": {"FAKE_NEW_MODE": "strict"}},
                         // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
@@ -894,5 +897,37 @@ async fn a_fork_in_plan_onto_a_harness_without_plan_keeps_its_start_mode() {
         .await
         .unwrap();
     assert_eq!(option_of(&fork, "collaboration_mode").as_deref(), Some("default"));
+    hub.shutdown_all().await;
+}
+
+/// Every `turn_result` records the harness that ran that turn, so after a cross-harness fork the
+/// copied parent turns still name the parent's harness while the fork's own turns name the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
+    let hub = hub();
+    let parent = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..Default::default() })
+        .await
+        .unwrap();
+    hub.prompt(&parent, vec![json!({"type":"text", "text":"PARENT-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let fork = hub
+        .fork_to(&parent, to("other"), None, None, Default::default(), None, true)
+        .await
+        .unwrap();
+    hub.prompt(&fork, vec![json!({"type":"text", "text":"FORK-TURN"})], "test", false)
+        .await
+        .unwrap();
+
+    let harnesses: Vec<Option<String>> = hub
+        .events(&fork.id, 0, 10_000)
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.kind == "turn_result")
+        .map(|e| e.msg.get("harness").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
     hub.shutdown_all().await;
 }

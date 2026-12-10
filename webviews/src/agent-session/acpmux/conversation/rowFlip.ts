@@ -13,6 +13,11 @@
 // never a jump. The flip ends in the list's settle: no animation left on any row.
 //
 // Stop condition: the clock ends `ms` after `captureRowFlip`; `playRowFlip` past that ends it.
+//
+// Reduce Motion (the system's `prefers-reduced-motion: reduce`, or the host's `data-agent-motion="off"`)
+// is no flip at all: the rows take their new place in one frame, whatever `ms` the caller passed.
+
+import { isAgentMotionOff } from "../../shared/motion";
 
 export type RowFlip = {
   anchor: HTMLElement;
@@ -21,6 +26,10 @@ export type RowFlip = {
   until: number;
   easing: string;
 };
+
+/// Whether motion is off for this page (Reduce Motion or the host's switch).
+const reducedMotion = () =>
+  isAgentMotionOff() || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
 /// The visual offset of `row` from `anchor` (with any motion playing on it).
 const drawnOffset = (row: HTMLElement, anchor: HTMLElement) =>
@@ -32,14 +41,14 @@ const placedOffset = (row: HTMLElement, anchor: HTMLElement) => row.offsetTop - 
 /**
  * Reads where the rows under `anchor` are drawn before a disclosure changes it. `rows` are the
  * mounted rows that may move (the anchor's followers in list order). Returns undefined when there is
- * nothing to move or no time to move it in.
+ * nothing to move, no time to move it in, or Reduce Motion is on.
  */
 export function captureRowFlip(
   anchor: HTMLElement,
   rows: Iterable<HTMLElement>,
   options: { now: number; ms: number; easing: string },
 ): RowFlip | undefined {
-  if (!(options.ms > 0) || typeof anchor.animate !== "function") return undefined;
+  if (!(options.ms > 0) || typeof anchor.animate !== "function" || reducedMotion()) return undefined;
   const flip: RowFlip = { anchor, rows: new Map(), until: options.now + options.ms, easing: options.easing };
   for (const row of rows) if (row !== anchor) flip.rows.set(row, { target: placedOffset(row, anchor) });
   return flip.rows.size ? flip : undefined;

@@ -51,8 +51,22 @@ const LABEL: Record<GalleryTurn, string> = {
 
 /// How the live line hands its words to an arriving call (conversation.css `data-live-swap`).
 type LiveSwapLook = "shipped" | "before" | "wait" | "exit" | "quick" | "cross" | "slide";
+/// Where the live line clips its rolling words under its soft top edge (conversation.css `data-live-edge`;
+/// Leo, 2026-11-29: "you need to be fading the top edge as the thing gets traded out so that it's not a
+/// weird jarring cut at the top").
+type LiveEdgeLook = "shipped" | "row" | "clip" | "deep";
 
-function TurnTransitionsGallery({ turn, look, swap }: { turn: GalleryTurn; look: TailGlideLook; swap?: LiveSwapLook }) {
+function TurnTransitionsGallery({
+  turn,
+  look,
+  swap,
+  edge,
+}: {
+  turn: GalleryTurn;
+  look: TailGlideLook;
+  swap?: LiveSwapLook;
+  edge?: LiveEdgeLook;
+}) {
   const [view, setView] = useState<Required<ScriptedView>>(() => ({
     rows: scriptedHistory() as AcpmuxRow[],
     working: false,
@@ -78,6 +92,7 @@ function TurnTransitionsGallery({ turn, look, swap }: { turn: GalleryTurn; look:
       className="acpmux-shell"
       data-tail-glide={look}
       data-live-swap={swap === "shipped" ? undefined : swap}
+      data-live-edge={edge === "shipped" ? undefined : edge}
       style={{ height: "100%" }}
     >
       <div className="acpmux-main" data-dock="float">
@@ -139,6 +154,14 @@ const SWAP_NOTE: Record<LiveSwapLook, string> = {
   slide:
     "The old words lift half a line as they fade, the new rise half a line after the lead: a near-blank line mid-change.",
 };
+const EDGE_LOOKS: LiveEdgeLook[] = ["shipped", "row", "clip", "deep"];
+const EDGE_NOTE: Record<LiveEdgeLook, string> = {
+  shipped:
+    "Shipped: the line's own box clips the rolling words, under its soft top edge, and the old words fade as they rise, so they leave through the fade, never a cut.",
+  row: "Before: the words' 20 px row clipped them 4 px inside the line, past the soft edge: the old words' tops sliced off at full ink.",
+  clip: "The clip at the line's top with no fade on the old words: soft while the edge holds, then the last frames' descenders cut as it eases away.",
+  deep: "Shipped with a 40% edge: the words dim sooner on their way out and in.",
+};
 const NOTE: Record<TailGlideLook, string> = {
   arrive: `Shipped: everything that moves (the rows above, the rows under, the new row's fade) runs on one ${MOTION_MS.quick} ms step and rests together.`,
   quick: `Before: the rows under the change glide on the entry step (${MOTION_MS.micro} ms); the rows above come home on the spring.`,
@@ -146,7 +169,7 @@ const NOTE: Record<TailGlideLook, string> = {
   jump: "The rows under the change move at once.",
 };
 
-export default componentEntry<{ turn: GalleryTurn; look: TailGlideLook; swap?: LiveSwapLook }>({
+export default componentEntry<{ turn: GalleryTurn; look: TailGlideLook; swap?: LiveSwapLook; edge?: LiveEdgeLook }>({
   id: "agent-pane.turn-transitions",
   title: "Turn transitions",
   area: "Agent pane",
@@ -186,6 +209,16 @@ export default componentEntry<{ turn: GalleryTurn; look: TailGlideLook; swap?: L
             props: { turn: "arrive-tool", look: "arrive", swap },
             play: playTurn,
             note: `${LABEL["arrive-tool"]}. ${SWAP_NOTE[swap]}`,
+          },
+        ]),
+      )
+      .concat(
+        EDGE_LOOKS.map((edge) => [
+          `arrive-tool-edge-${edge}`,
+          {
+            props: { turn: "arrive-tool", look: "arrive", edge },
+            play: playTurn,
+            note: `${LABEL["arrive-tool"]}. ${EDGE_NOTE[edge]}`,
           },
         ]),
       ),

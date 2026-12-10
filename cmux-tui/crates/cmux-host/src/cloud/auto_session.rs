@@ -63,6 +63,20 @@ use crate::json::JsonField;
 /// The socket line's key.
 pub const REQUEST_KEY: &str = "auto_session";
 
+/// The line the machine's daemon sends just before its VM pauses
+/// (`{"pausing": true}`, from `_acpmux/watchdog_hold`): see
+/// `auto_session_server.rs`, "A pause".
+pub const PAUSING_KEY: &str = "pausing";
+
+/// The reply code to a call made while the machine pauses: it sends nothing,
+/// and the same call goes through once the machine resumed.
+pub const PAUSING_CODE: &str = "auto.pausing";
+
+/// The [`PAUSING_KEY`] line, without its newline.
+pub fn pausing_line() -> String {
+    json!({ PAUSING_KEY: true }).to_string()
+}
+
 /// The socket these lines go to (root and group cmux, 0660, beside the agent
 /// socket). It is its own socket because its lines are large (a chunk is
 /// 1 MiB) and one of its calls is held for 25 s: neither fits the agent

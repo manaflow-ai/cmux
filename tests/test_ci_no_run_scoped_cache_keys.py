@@ -179,6 +179,11 @@ def _triggers(doc: dict) -> dict:
     return on if isinstance(on, dict) else {}
 
 
+# The branches a push-only save may run on: one long-lived ref each, so a key saved there is one copy, read by that
+# ref's next push. nightly-next is the nightly train's own branch (cmux-next-degenerate-lab.yml's day marker).
+BASE_BRANCHES = ("main", "feat-cmux-next", "nightly-next")
+
+
 def _workflow_base_only(doc: dict) -> bool:
     """True when every trigger runs only on a base branch (a push to main or feat-cmux-next, or a schedule)."""
     triggers = _triggers(doc)
@@ -187,7 +192,7 @@ def _workflow_base_only(doc: dict) -> bool:
     if "push" in triggers:
         push = triggers["push"]
         branches = push.get("branches") if isinstance(push, dict) else None
-        if not branches or any(b not in ("main", "feat-cmux-next") for b in branches):
+        if not branches or any(b not in BASE_BRANCHES for b in branches):
             return False
     return True
 
@@ -199,7 +204,7 @@ def _push_base_only(doc: dict) -> bool:
     """True when the workflow's push trigger, if any, runs only on main or feat-cmux-next."""
     push = _triggers(doc).get("push")
     branches = push.get("branches") if isinstance(push, dict) else None
-    return bool(branches) and all(b in ("main", "feat-cmux-next") for b in branches)
+    return bool(branches) and all(b in BASE_BRANCHES for b in branches)
 
 
 def per_ref_saves() -> list[str]:

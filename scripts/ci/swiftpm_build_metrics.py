@@ -223,6 +223,62 @@ def stale_link_modules(build: Path, lines: list[str]) -> list[Path]:
     ]
 
 
+def declared_owner(root: Path, lines: list[str]) -> bool:
+    """Whether a missing symbol belongs to a module some Package.swift under root/Packages declares
+    (`name: "Module"`). Such a symbol is ours, so a link that cannot find it is a stale build, even
+    when this build has no <Module>.build directory to clear: a kept build whose module was never
+    (re)compiled into it (a dependency package's, `CmuxVisibleRowsTesting`, 2026-11-30)."""
+    owners = set()
+    for line in lines:
+        symbol = UNDEFINED_SYMBOL.match(line.strip())
+        if symbol:
+            owner = EXTENSION_MODULE.search(symbol[1]) or SYMBOL_MODULE.search(symbol[1])
+            if owner:
+                owners.add(owner[1])
+    if not owners:
+        return False
+    for base, directories, files in os.walk(root / "Packages"):
+        directories[:] = [name for name in directories if name not in (".build", "node_modules", ".git")]
+        if "Package.swift" in files:
+            try:
+                text = (Path(base) / "Package.swift").read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if any(f'name: "{owner}"' in text for owner in owners):
+                return True
+    return False
+
+
+def clear_whole_build(package: Path) -> list[str]:
+    """Remove every module's objects and incremental state under PACKAGE's .build, and the llbuild
+    database (build.db), so SwiftPM plans and compiles everything again. Returns what was cleared."""
+    build = package / ".build"
+    if not build.is_dir():
+        return []
+    cleared = []
+    for directory in sorted(path for path in build.glob("*/*/*.build") if path.is_dir()):
+        removed = False
+        for path in sorted(directory.rglob("*")):
+            if path.name.endswith(CLEARED_SUFFIXES) and path.is_file() and not path.is_symlink():
+                try:
+                    path.unlink()
+                    removed = True
+                except OSError as error:
+                    print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
+        if removed:
+            cleared.append(directory.relative_to(build).as_posix())
+    for name in ("build.db", "build.db-wal", "build.db-shm"):
+        path = build / name
+        if path.is_file():
+            try:
+                path.unlink()
+                if "build.db" not in cleared:
+                    cleared.append("build.db")
+            except OSError as error:
+                print(f"::warning::could not clear {path}: {error}", file=sys.stderr)
+    return cleared
+
+
 def clear_stale_link(package: Path, lines: list[str]) -> list[str]:
     """Remove the objects and incremental state (CLEARED_SUFFIXES) of the module directories
     stale_link_modules names under PACKAGE's .build (a kept scratch directory is reached
@@ -359,6 +415,8 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
             retry["detected"] = True
             retry["first_exit_code"] = return_code
             retry["cleared"] = observe(lambda: clear_stale_link(package, undefined), [])
+            if not retry["cleared"] and observe(lambda: declared_owner(root, undefined), False):
+                retry["cleared"] = observe(lambda: clear_whole_build(package), [])
             if not retry["cleared"]:
                 print("::warning title=SwiftPM link::no missing symbol belongs to a module of this build; not retried",
                       file=sys.stderr)

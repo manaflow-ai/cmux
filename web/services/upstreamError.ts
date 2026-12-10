@@ -31,7 +31,7 @@ export function hasStatus(message: string, code: string): boolean {
 /**
  * Whether the provider or the gateway had no capacity for the request a moment
  * ago, whichever account asked: HTTP 503 or 529, `overloaded_error`, "at
- * capacity" (Codex), the SR2 gateway's "no non-exhausted ... accounts", the
+ * capacity" (Codex), the the pool gateway gateway's "no non-exhausted ... accounts", the
  * worker gateway's "at its call limit". An account's own rate limit (429) is
  * not: it is {@link isAccountLimit}.
  */

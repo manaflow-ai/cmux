@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Tests of `approval_review.rs` (RFD 0158 §14).
 
 use super::approval_review::*;

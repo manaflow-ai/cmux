@@ -311,12 +311,20 @@ def time_switches(label, step, count, profile=None):
             values = [r[stage + "_ms"] for r in rows if stage + "_ms" in r]
             if values:
                 line[stage] = {"p50": round(pct(values, 0.5), 3), "p90": round(pct(values, 0.9), 3), "p95": round(pct(values, 0.95), 3), "max": round(max(values), 3)}
+        # A cold switch (its content was not alive: an evicted or never-made surface) is timed to the frame its content
+        # shows and filed under that kind with `cold_ms` (cmux#24569): the row's p50/p95 hold both, as a person feels them.
+        for temp, part in (("warm", [r for r in rows if not r.get("cold_ms")]), ("cold", [r for r in rows if r.get("cold_ms")])):
+            values = [r["e2e_ms"] for r in part if "e2e_ms" in r]
+            line[temp] = {"n": len(part), **({"e2e": {"p50": round(pct(values, 0.5), 3), "p95": round(pct(values, 0.95), 3),
+                                                      "max": round(max(values), 3)}} if values else {})}
         late = [r.get("late_vsyncs", 0) for r in rows]
         line["late_switches"] = sum(1 for v in late if v > 0)
         line["late_max"] = max(late) if late else 0
         table[kind] = line
         cells = " ".join(f"{st}={line[st]['p50']}/{line[st]['p90']}/{line[st]['p95']}" for st in ("input", "apply", "commit", "e2e") if st in line)
         safe_print(f"  {label:<14} {kind:<10} n={len(rows):<3} p50/p90/p95 ms: {cells} late={line['late_switches']}/{len(rows)} max={line['late_max']}", flush=True)
+        temps = " ".join(f"{t}: n={line[t]['n']}" + (f" e2e={line[t]['e2e']['p50']}/{line[t]['e2e']['p95']}" if "e2e" in line[t] else "") for t in ("warm", "cold"))
+        safe_print(f"  {label:<14} {kind:<10} {temps}", flush=True)
     stalls = {"count": hangs.get("count"), "max_ms": hangs.get("max_ms")}
     for record in (hangs.get("records") or [])[-3:]:
         frames = [f for f in record.get("frames", []) if "CmuxNext" in f or "Ghostty" in f][:8]
@@ -391,6 +399,8 @@ def scenario(kind, count, baseline):
         if not part:
             continue
         row(f"{name}: {input_kind} timed", f">= 80% of {part['asked']}", f"{part['timed']}", part["timed"] >= part["asked"] * 0.8)
+        buckets = {k: v.get("n") for k, v in (part["table"] or {}).items()}
+        safe_print(f"  {name} {input_kind}: switches filed by content kind {buckets} (the row's own kind is `{kind}`)", flush=True)
         line = part["table"].get(kind) or {}
         e2e = (line.get("e2e") or line.get("commit") or {}).get("p90")
         if e2e is not None:

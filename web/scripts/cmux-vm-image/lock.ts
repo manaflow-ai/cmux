@@ -171,7 +171,13 @@ export type InputsLock = {
       readonly signedBy: string;
       /** Role -> exact closure installed on first use (relative to the baked set); never baked. */
       readonly firstUse: Readonly<Record<string, Readonly<Record<string, string>>>>;
-      /** `name=version` -> its .deb, for every pin in packages, firstUse and devTree.apt (apt-debs.ts writes it). */
+      /**
+       * The exact closure of graduated.json's apt names (graduate.ts), relative to the set baked before them
+       * (packages, the agent tools' first-use roles, the base): installed by content in the agents layer, so the
+       * graduated step reads no apt index (image roll 46259851140: its live apt update and install hit 542 s).
+       */
+      readonly graduated?: Readonly<Record<string, string>>;
+      /** `name=version` -> its .deb, for every pin in packages, firstUse, graduated and devTree.apt (apt-debs.ts writes it). */
       readonly debs: Readonly<Record<string, AptDeb>>;
     };
     readonly pgdg: AptRepo & { readonly suite: string; readonly keyUrl: string; readonly keySha256: string; readonly keyFingerprint: string };
@@ -479,6 +485,11 @@ function checkApt(raw: unknown, problems: string[]): void {
   if (!Array.isArray(ubuntu.suites) || ubuntu.suites.length === 0) problems.push("apt.ubuntu.suites: missing");
   checkDebianPackages("apt.ubuntu.packages", ubuntu.packages, problems);
   checkFirstUse(ubuntu.firstUse, isRec(ubuntu.packages) ? ubuntu.packages : {}, problems);
+  if (ubuntu.graduated !== undefined) {
+    checkDebianPackages("apt.ubuntu.graduated", ubuntu.graduated, problems);
+    const baked = isRec(ubuntu.packages) ? ubuntu.packages : {};
+    if (isRec(ubuntu.graduated)) for (const name of Object.keys(ubuntu.graduated)) if (name in baked) problems.push(`apt.ubuntu.graduated: ${name} is also baked in apt.ubuntu.packages`);
+  }
   const pgdg = raw.pgdg;
   if (!str(pgdg.uri)?.startsWith("https://")) problems.push("apt.pgdg.uri: must be https");
   if (typeof pgdg.keySha256 !== "string" || !SHA256.test(pgdg.keySha256)) problems.push("apt.pgdg.keySha256: missing or not 64 lowercase hex");
@@ -559,10 +570,10 @@ function checkDevTree(raw: unknown, apt: unknown, problems: string[]): void {
   checkArtifact("devTree.rustupInit", raw.rustupInit, problems);
 }
 
-/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures and devTree.apt. */
+/** Every Ubuntu pin the bake or a first-use install fetches: `name=version` from packages, the first-use closures, the graduated closure and devTree.apt. */
 export function ubuntuPins(apt: unknown, devTree: unknown): string[] {
   const ubuntu = isRec(apt) && isRec(apt.ubuntu) ? apt.ubuntu : {};
-  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), isRec(devTree) ? devTree.apt : undefined];
+  const sets = [ubuntu.packages, ...(isRec(ubuntu.firstUse) ? Object.values(ubuntu.firstUse) : []), ubuntu.graduated, isRec(devTree) ? devTree.apt : undefined];
   const pins = new Set<string>();
   for (const set of sets) if (isRec(set)) for (const [name, version] of Object.entries(set)) pins.add(`${name}=${String(version)}`);
   return [...pins].sort();

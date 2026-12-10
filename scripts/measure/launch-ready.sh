@@ -288,11 +288,15 @@ main() {
     # stopped the step as hung at 45 min (606ea6ca3079c5f39217978f, 8eaeaaa22bdbf3867f1da4ee, 2026-11-27).
     cp scripts/ci/timeout.sh "$out/timeout.sh" || exit 3
     local here; here="$(git rev-parse HEAD)"
-    local head="${headsha:-$here}" want
+    local head="${headsha:-$here}" want depth=()
+    # A fleet step's source is a shallow checkout: a full-depth fetch of one commit there negotiates the whole history
+    # and ran past the 300 s bound on two Macs (a47d8e2d8f94cffa404db75f, f27b5f47, 2026-11-29). Same rule as
+    # nightly-fresh-launch.sh's build_ab: a full clone stays full.
+    [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
     for want in $base $head; do
       git cat-file -e "$want^{commit}" 2>/dev/null \
         || GIT_TERMINAL_PROMPT=0 measure_quiet "LR fetch $want" "$out/fetch.log" "$out/timeout.sh" --kill-after=15 "${LR_FETCH_TIMEOUT_S:-300}" \
-          git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --quiet --recurse-submodules=no https://github.com/manaflow-ai/cmux.git "$want" \
+          git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --quiet --recurse-submodules=no ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$want" \
         || { echo "LR cannot fetch $want in ${LR_FETCH_TIMEOUT_S:-300} s: $(tail -n 3 "$out/fetch.log" 2>/dev/null)"; exit 3; }
     done
     if [[ -n "$base" && "$LR_CASE" != update && "$(git rev-parse "$base^{commit}")" == "$(git rev-parse "$head^{commit}")" ]]; then
@@ -488,12 +492,45 @@ other_fetch() {
   [[ -n "$found" ]] || { echo "LR-FAIL other: no .app in $other"; return 1; }
 }
 
-# exe_stat APP: the main executable's hard-link count and ctime ("links:ctime"); a launch that changes either
-# (a code-sign clone that hard-links it) is what makes the checkers scan it again before the next launch.
-exe_stat() {
+# binary_paths APP: the binaries whose hard-link count, ctime and size LR-CHECKERS reports, one per line: the main
+# executable (exe), the framework that holds the app's code behind a stub executable (fw: CmuxNextApp.framework, absent
+# before it existed) and Chromium's framework (cef: large, on every build). A launch that changes a link count or
+# ctime (a code-sign clone that hard-links the file) may be what makes the checkers scan it again next launch.
+binary_paths() {
   local name
   name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$1/Contents/Info.plist" 2>/dev/null)"
-  stat -f '%l:%c' "$1/Contents/MacOS/$name" 2>/dev/null || echo unknown
+  printf '%s\n' "$1/Contents/MacOS/$name" "$1/Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp" \
+    "$1/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+}
+
+# exe_stat APP: "links:ctime:bytes" of each binary_paths binary, space-separated, "none" for one the app lacks.
+exe_stat() {
+  local path
+  while IFS= read -r path; do
+    stat -L -f '%l:%c:%z' "$path" 2>/dev/null || echo none
+  done < <(binary_paths "$1") | paste -sd ' ' -
+}
+
+# exe_delta BEFORE AFTER: exe_stat's two readings as "exe=B->A fw=B->A cef=B->A".
+exe_delta() {
+  awk -v b="$1" -v a="$2" 'BEGIN { split(b, x, " "); split(a, y, " "); split("exe fw cef", n, " ")
+    for (i = 1; i <= 3; i++) printf "%s%s=%s->%s", (i > 1 ? " " : ""), n[i], x[i], y[i] }'
+}
+
+# second_links OUT SIDE LABEL APP: for each binary with more than one link, the other paths of its inode under the
+# per-user temporary folders and the run's own directory (where a code-sign clone would be), 60 s at most each (perl's
+# alarm: macOS has no timeout):
+#   LR-LINK SIDE LABEL exe|fw|cef inode=N links=L other=PATH[,PATH] (or other=not-found)
+second_links() {
+  local out="$1" side="$2" label="$3" app="$4" path inode links other i=0 names=(exe fw cef)
+  while IFS= read -r path; do
+    i=$((i + 1))
+    read -r inode links < <(stat -L -f '%i %l' "$path" 2>/dev/null) || continue
+    [[ "${links:-1}" -gt 1 ]] || continue
+    other="$(/usr/bin/perl -e 'alarm shift; exec @ARGV' 60 find /private/var/folders "$out" -xdev -inum "$inode" 2>/dev/null \
+      | grep -vxF "$(/usr/bin/perl -MCwd -e 'print Cwd::abs_path(shift)' "$path")" | head -3 | paste -sd , -)"
+    echo "LR-LINK $side $label ${names[$((i - 1))]} inode=$inode links=$links other=${other:-not-found}"
+  done < <(binary_paths "$app")
 }
 
 # probe OUT SIDE LABEL SETTLE_S PROFILE: one launch of SIDE's copy with SIDE's home, in the console session; with
@@ -555,7 +592,8 @@ probe() {
   line="$(GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh "$out/launch-ready" "$app" "$out/home-$side" "$label" "$settle" "$LR_SOCKETS/$side.sock" \
     $(probe_mode "$label" "$side") $([[ "$LR_LAYOUT" != 0 ]] && echo layout) $([[ "$LR_LAYOUT" == movequit ]] && echo movequit) \
     $([[ "$LR_TYPE" == 1 ]] && echo type) $([[ "${LR_RECORD:-0}" == 1 && "$label" == run* ]] && echo record) $([[ "${LR_GUEST:-0}" == 1 ]] && echo guest) 2>>"$out/probe.log" | grep '^LR-RUN ')"
-  checkers="$(checker_delta "$checkers" "$(checker_cpu)") exe=$exe->$(exe_stat "$app")"
+  checkers="$(checker_delta "$checkers" "$(checker_cpu)") $(exe_delta "$exe" "$(exe_stat "$app")")"
+  [[ "$label" != run1 ]] || second_links "$out" "$side" "$label" "$app"
   # Every launch snapshot path the launch left must be in its own home: one in the other side's means it read that.
   # Unsaved defaults fail the same way, and the stale copy goes: the side's next launch starts empty, not from it.
   if side_defaults "$out" save "$app" "$out/home-$side/defaults.plist"; then

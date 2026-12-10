@@ -1,10 +1,10 @@
-import { resolveSubrouterRequestContext } from "../../../../services/subrouter/requestContext";
-import { subrouterErrorResponse } from "../../../../services/subrouter/routeHelpers";
+import { resolveModelPoolRequestContext } from "../../../../services/modelPool/requestContext";
+import { modelPoolErrorResponse } from "../../../../services/modelPool/routeHelpers";
 import { env } from "../../../env";
 
 
 export async function POST(request: Request): Promise<Response> {
-  const resolved = await resolveSubrouterRequestContext(request, {
+  const resolved = await resolveModelPoolRequestContext(request, {
     allowCookie: false,
   });
   if (!resolved.ok) return resolved.response;
@@ -51,6 +51,6 @@ export async function POST(request: Request): Promise<Response> {
       headers: { "cache-control": "no-store" },
     });
   } catch (error) {
-    return subrouterErrorResponse(error);
+    return modelPoolErrorResponse(error);
   }
 }

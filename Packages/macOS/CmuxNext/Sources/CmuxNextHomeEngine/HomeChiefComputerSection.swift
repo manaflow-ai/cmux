@@ -214,6 +214,8 @@ public final class HomeChiefComputerSection: NSStackView {
     public func close() {
         isOpen = false
         stop()
+        reap?.cancel()
+        reap = nil
         endFeed()
         paintPointer?(nil)
         frames = 0
@@ -224,8 +226,50 @@ public final class HomeChiefComputerSection: NSStackView {
     /// The window went away without the card closing: stop reading all the same.
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let followed, followed !== window { FrameScheduler.unfollowSight(of: followed, owner: self) }
+        followed = window
+        if let window {
+            FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.sightChanged() }
+        }
         if window == nil, isOpen { close() }
         applyScreenFill()
+    }
+
+    /// How long the live video outlives a window nobody can see (minimized, covered, another Space) before it
+    /// is closed; a glance away and back keeps the stream, a window left behind stops costing anything.
+    static let hiddenReap: Duration = .seconds(15)
+    /// The window whose sight the section follows (the app's one occlusion observer, `FrameScheduler.followSight`).
+    private weak var followed: NSWindow?
+    /// Ends the live video once the window has stayed out of sight for ``hiddenReap``.
+    private var reap: DemandTimer?
+    /// The last sight change found the window out of sight.
+    private var outOfSight = false
+
+    /// Someone can see the window: the app's one sight rule (minimized, ordered out, or covered since it showed;
+    /// a window never on screen, as in tests, is not judged). True with no window.
+    var windowVisible: Bool { window.map { !FrameScheduler.windowIsOutOfSight($0) } ?? true }
+
+    /// The window's occlusion changed: out of sight, no frame is fetched and the live video ends after
+    /// ``hiddenReap``; back in sight, the reads start again at once.
+    private func sightChanged() {
+        guard isOpen else { return }
+        let visible = windowVisible
+        guard visible == outOfSight else { return }  // no change of sight: the reads go on as they were
+        outOfSight = !visible
+        if visible {
+            reap?.cancel()
+            reap = nil
+            open()  // back in sight: a frame now, not at the next status read
+            return
+        }
+        guard reap == nil, feed != nil, let source else { return }
+        let timer = DemandTimer(owner: "home.chief.computer.reap", clock: source.clock)
+        reap = timer
+        timer.schedule(after: Self.hiddenReap) { @MainActor [weak self] in
+            guard let self, self.reap === timer else { return }
+            self.reap = nil
+            if !self.windowVisible { self.endFeed() }
+        }
     }
 
     override public func viewDidChangeEffectiveAppearance() {
@@ -265,7 +309,7 @@ public final class HomeChiefComputerSection: NSStackView {
             }
             guard let self else { return }
             var wait = Self.statusInterval
-            if self.shown?.state == .live, self.watchesScreen {
+            if self.shown?.state == .live, self.watchesScreen, self.windowVisible {
                 self.startFeed(source)
                 if self.feed?.isLive == true {
                     // The stream shows it all; re-placing keeps the cursor up while the agent pauses.

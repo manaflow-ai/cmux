@@ -2,10 +2,8 @@
 public import CmuxDeviceHub
 public import CmuxMobileBrowserStream
 import enum CmuxMobileModel.UserFacingError
-import struct CmuxMobileModel.BoundedWait
 public import Foundation
 public import Observation
-import UIKit
 
 /// This iPhone as a device of the device hub (docs/device-hub/PROTOCOL.md),
 /// for Screen Sharing: it registers the phone (platform `ios`), keeps the User
@@ -67,8 +65,6 @@ public final class ScreenSharingService {
     var demoDiscovery: Discovery?
     var demoMacs: [HubDevice] = []
     var demoAccess: [String: DeviceScope] = [:]
-    /// Mock mode's Macs (`useMock`).
-    @ObservationIgnored var mockMacs: (@MainActor () -> [HubDevice])?
     @ObservationIgnored var demoTask: Task<Void, Never>?
     #endif
 
@@ -111,20 +107,6 @@ public final class ScreenSharingService {
     @ObservationIgnored var signOutDevice: @MainActor (DeviceHub) async throws -> Void = { try await $0.signOutDevice() }
     /// The last stop()'s sign-out and socket close (tests wait for it).
     @ObservationIgnored private(set) var stopping: Task<Void, Never>?
-
-    /// Share <Mac> (cmuxterm-hq#18912): what carries this phone's signed approval to the Mac, so the
-    /// Mac turns sharing on with nobody at it. Cut 2 of #18912 fills it; until then it is nil and
-    /// the tap says sharing from the iPhone isn't available yet, having signed nothing.
-    @ObservationIgnored public var shareCarrier: ShareCarrier?
-    /// Signs an approval's canonical bytes with this phone's hub key (tests count the calls).
-    @ObservationIgnored var signApproval: @Sendable (DeviceIdentity, String) throws -> String = { try $0.sign(canonical: $1) }
-    /// How long a shared Mac has to show up as sharing in the list before the tap says it didn't.
-    @ObservationIgnored var shareDeadline: Duration = .seconds(30)
-    /// The Mac a Share tap is asking (its row spins; nil: none).
-    public internal(set) var sharing: PendingSelection?
-    @ObservationIgnored var shareTask: Task<Void, Never>?
-    /// Why the last Share tap did not get the Mac sharing, as an alert (nil: none).
-    public internal(set) var shareProblem: ScreenSharingShareProblem?
 
     /// Where the hub is and who this phone is to it.
     public struct Configuration: Sendable {
@@ -176,22 +158,16 @@ public final class ScreenSharingService {
         attach(hub)
     }
 
-    /// The account's Macs and Linux desktops, those sharing their screen and online first, then by
-    /// name. Until the hub's list is read, the ones the last read list held, so the page draws them
-    /// in its first frame instead of "Finding your Macs…" (conn-quiet).
+    /// The account's Macs, those sharing their screen and online first, then by name. Until the
+    /// hub's list is read, the Macs the last read list held, so the page draws them in its first
+    /// frame instead of "Finding your Macs…" (conn-quiet).
     public var macs: [HubDevice] {
         #if DEBUG
         if demoDiscovery != nil { return demoMacs }
         #endif
-        if discovery == .finding { return Self.hosts(preferences.lastMacs(for: configuration.accountID)) }
+        if discovery == .finding { return preferences.lastMacs(for: configuration.accountID).filter { $0.platform == .macos }.sorted(by: Self.listOrder) }
         guard let hub else { return [] }
-        return Self.hosts(hub.otherDevices)
-    }
-
-    /// The devices in `devices` whose screen this phone can view, in list order: Macs and Linux
-    /// desktops (`DevicePlatform.hostsScreen`), never another iPhone or a device that sent no platform.
-    nonisolated static func hosts(_ devices: [HubDevice]) -> [HubDevice] {
-        devices.filter { $0.platform?.hostsScreen == true }.sorted(by: listOrder)
+        return hub.otherDevices.filter { $0.platform == .macos }.sorted(by: Self.listOrder)
     }
 
     /// Why `mac` can't be shared now, as the list last read it (nil: it can be). Tapping such a
@@ -251,7 +227,7 @@ public final class ScreenSharingService {
                                                  buildSpace: configuration.buildSpace)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.loadStatus = .failed(UserFacingError.message(error, fallback: "Screen sharing couldn't start."))
+                self?.loadStatus = .failed(UserFacingError.message(error, fallback: "Screen sharing couldn't start. Try again."))
                 return
             }
             guard let self, !Task.isCancelled else { return }
@@ -269,8 +245,6 @@ public final class ScreenSharingService {
         closeLinkViewer()
         alert = nil
         pendingSelection = nil
-        endShare()
-        shareProblem = nil
         // The account's Macs are not the next account's to show.
         preferences.forgetMacs()
         if let hub {
@@ -323,46 +297,9 @@ public final class ScreenSharingService {
         if case .failed = discovery { await hub.start() } else { await hub.refreshAll() }
     }
 
-    /// The list can't be reached for a reason that can pass (the network, the hub, a list read):
-    /// the page reads it again on its own. A socket another connection took over, or a phone
-    /// removed or signed out of the hub, is not retried: starting again takes the connection
-    /// back or registers the phone again, which is the person's choice.
-    public var listFailureRetries: Bool {
-        guard case .failed = discovery else { return false }
-        #if DEBUG
-        if demoDiscovery != nil { return true }
-        #endif
-        switch hub?.connection {
-        case .replaced?, .removed?, .signedOut?: return false
-        default: return true
-        }
-    }
-
-    /// Reads the list again and returns once it answered (listed or failed), or after `bound`:
-    /// the page's automatic retry waits on this, so a moment of "finding" is not a recovery.
-    public func refreshUntilAnswered(within bound: Duration = .seconds(30)) async {
-        await refresh()
-        // A first start loads this phone's identity in its own task: wait for it too.
-        await startTask?.value
-        guard discovery == .finding else { return }
-        // The bound: a list that never answers still lets the next retry run.
-        await BoundedWait(bound).run { @MainActor [weak self] in
-            // No strong reference across the wait: a service torn down meanwhile goes away.
-            await BoundedWait.observing { self?.discovery == .finding }
-        }
-    }
-
     private func attach(_ hub: DeviceHub) {
         self.hub = hub
-        // What this device is (PROTOCOL.md, Device kind), so the Macs list it as an iPhone or an iPad.
-        hub.deviceKind = Self.deviceKind(idiom: UIDevice.current.userInterfaceIdiom)
         hub.onSessionPush = { [weak self] push in self?.route(push) }
-    }
-
-    /// The device-hub kind (PROTOCOL.md, Device kind) of a device with this idiom: an iPad says
-    /// `ipad`, anything else that runs this app `iphone`.
-    nonisolated static func deviceKind(idiom: UIUserInterfaceIdiom) -> String {
-        idiom == .pad ? "ipad" : "iphone"
     }
 
     static func status(of status: DeviceHub.Status) -> Status {
@@ -405,7 +342,6 @@ public final class ScreenSharingService {
         }
         let listed = macs
         preferences.rememberMacs(listed, for: configuration.accountID)
-        shareListed(listed)
         guard let pending = pendingSelection else { return }
         pendingSelection = nil
         if let mac = listed.first(where: { $0.id.lowercased() == pending.hostID.lowercased() }) {

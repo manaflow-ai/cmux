@@ -9,7 +9,7 @@ public import CmuxNextWakeups
 /// to the person's input and to the frame's budget).
 ///
 /// A chat that adopts the page follows the same rule from the moment the page drew the chat
-/// (``afterPaint(of:)``, decision 2026-11-16). Before, only the pool's quiet-input wait refilled after a chat, and
+/// (``afterPaint(of:)``, decision 2026-11-16), with the shorter ``chatSettle``. Before, only the pool's quiet-input wait refilled after a chat, and
 /// each key, click or scroll pushed that wait back, so a person who went on reading, scrolling and clicking kept the
 /// pool empty.
 ///
@@ -49,6 +49,11 @@ public final class AgentPaneSpareRefiller {
     /// short enough that the pool has a page again before a person's next open after a pause. The value was set for
     /// Cmd-T (PACING TRIAGE #32910). It is not tuned by a measure of chat opens yet.
     public static let settle: Duration = .milliseconds(250)
+    /// The same wait after an adopted page drew its chat: past its reveal fade (at most 150 ms, the page's
+    /// CHAT_OPEN_FADE_MS), so the make lands in none of its frames, and sooner than ``settle`` so the next spare
+    /// is loading when a person opens another chat (`cmux app chat perf --page-source`, 2026-12-01: 11 of 11 chat
+    /// opens that asked for the spare found none parked or none ready).
+    public static let chatSettle: Duration = .milliseconds(160)
 
     /// What the refill's make tasks did since launch (tests read it).
     public struct Counts: Equatable, Sendable {
@@ -127,7 +132,7 @@ public final class AgentPaneSpareRefiller {
         }
     }
 
-    /// A chat adopted the spare `shown`, which switches to the chat in place: its replacement ``settle`` after the
+    /// A chat adopted the spare `shown`, which switches to the chat in place: its replacement ``chatSettle`` after the
     /// page drew the chat. The page is asked after this turn's commit, because its adoption (which starts the
     /// chat's paint over) follows the handout in the same turn. A page that refused the chat keeps its earlier
     /// paint, so the wait ends at once; a page that never draws leaves the refill to the pool's quiet-input warm.
@@ -140,11 +145,11 @@ public final class AgentPaneSpareRefiller {
         }
     }
 
-    /// A chat adopted a spare: its replacement ``settle`` after `painted` ran its work (the page drew the chat).
+    /// A chat adopted a spare: its replacement ``chatSettle`` after `painted` ran its work (the page drew the chat).
     /// Nothing is made in the caller's turn, also when the page drew already.
     public func afterPaint(_ painted: Painted) {
         let open = begin()
-        painted { [weak self] in self?.scheduleMake(for: open) }
+        painted { [weak self] in self?.scheduleMake(for: open, after: Self.chatSettle) }
     }
 
     /// A handout starts a wait and ends every earlier one.
@@ -155,10 +160,11 @@ public final class AgentPaneSpareRefiller {
         return generation
     }
 
-    /// The open `open` settled: its make after ``settle``, unless a later open overtook it.
-    private func scheduleMake(for open: Int) {
+    /// The open `open` settled: its make after `delay` (``settle``, or ``chatSettle`` for a chat), unless a later
+    /// open overtook it.
+    private func scheduleMake(for open: Int, after delay: Duration = AgentPaneSpareRefiller.settle) {
         guard open == generation else { return }
-        timer.schedule(after: Self.settle) { @MainActor [weak self] in self?.enqueueMake(for: open) }
+        timer.schedule(after: delay) { @MainActor [weak self] in self?.enqueueMake(for: open) }
     }
 
     /// One background task on the app's scheduler. A frame that comes while the person's input is under way makes

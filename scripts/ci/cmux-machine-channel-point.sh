@@ -98,7 +98,7 @@ tree_key_of() { # COMMIT: its v2 tree key, fetching the commit when this checkou
   if [[ ! "$key" =~ ^[0-9a-f]{40}$ ]]; then
     local depth=()  # --depth only in an already-shallow checkout, so a full clone stays full
     [[ "$(git rev-parse --is-shallow-repository 2>/dev/null)" == true ]] && depth=(--depth=1)
-    scripts/ci/timeout.sh 60 git fetch --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
+    scripts/ci/timeout.sh 60 git fetch --no-recurse-submodules --no-tags ${depth[@]+"${depth[@]}"} origin "$1" >/dev/null 2>&1 || true
     key="$(scripts/ci/timeout.sh 90 python3 "$tk" --version v2 "$1" 2>/dev/null)" || key=""
   fi
   [[ "$key" =~ ^[0-9a-f]{40}$ ]] && printf '%s' "$key"
@@ -116,12 +116,21 @@ fi
 # the running machines already have only warns). A refusal holds the channel; a check that could not run (exit 2,
 # a crash) warns and lets it move, so the gate never stalls updates on its own failure.
 # CLOUD_CHANNEL_SKEW_OVERRIDE="why" moves it anyway (a fix forward or a rollback), logged.
+# CLOUD_CHANNEL_SKEW_RESULT: a verdict file cmux-machine-channel-skew.sh wrote for this commit (the workflow's own
+# step, which also writes the job summary); its first line "commit <sha> rc <exit>". Any other commit's is ignored.
 skew_gate() {
-  local out rc=0
-  out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
-    --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
-    --head "$commit" 2>&1)" || rc=$?
-  printf '%s\n' "$out"
+  local out rc=0 result="${CLOUD_CHANNEL_SKEW_RESULT:-}"
+  if [[ -n "$result" && -f "$result" ]] && [[ "$(head -n1 "$result")" =~ ^commit\ ([0-9a-f]{40})\ rc\ ([0-9]+)$ ]] \
+      && [[ "${BASH_REMATCH[1]}" == "$commit" ]]; then
+    rc=${BASH_REMATCH[2]}
+    out="$(tail -n +2 "$result")"
+    echo "shipped-app skew: the verdict of the skew step ($result)"
+  else
+    out="$(scripts/ci/timeout.sh 600 python3 scripts/ci/protocol_skew_check.py \
+      --channel-base "${CLOUD_CHANNEL_URL:-https://files.cmux.com/cmux-tui/channels/cloud-machine.json}" \
+      --head "$commit" 2>&1)" || rc=$?
+    printf '%s\n' "$out"
+  fi
   if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' <<<"$out"; then
     if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
       echo "::warning::the $label moves past a shipped-app skew: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"

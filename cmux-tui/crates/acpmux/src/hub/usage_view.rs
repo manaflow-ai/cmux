@@ -276,7 +276,7 @@ pub(super) fn sweep_saved(dir: &Path, listed: &HashSet<&str>) -> usize {
         if listed.contains(id) || saved_path(dir, id).is_none() {
             continue;
         }
-        if std::fs::remove_file(entry.path()).is_ok() {
+        if crate::home_fs::remove_file(entry.path()).is_ok() {
             gone += 1;
         }
     }
@@ -1012,7 +1012,7 @@ impl Hub {
 #[path = "purged_spend.rs"]
 mod purged_spend;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "usage_view_tests.rs"]
 mod tests;
 

@@ -9,8 +9,8 @@
 use super::*;
 
 /// The effort-like option ids, in the order the Thinking picker looks for them.
-pub(crate) const EFFORT_IDS: [&str; 5] =
-    ["reasoning_effort", "effort", "thought_level", "thinking", "reasoning"];
+pub(crate) const EFFORT_IDS: [&str; 6] =
+    ["reasoning_effort", "effort", "thought_level", "thinking_level", "thinking", "reasoning"];
 
 /// The session detail's effort-like option and its current value, when one is set.
 pub(crate) fn held_level(detail: &Value) -> Option<(String, String)> {

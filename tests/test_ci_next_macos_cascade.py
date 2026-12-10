@@ -28,6 +28,8 @@ SCRIPTS = ROOT / "scripts/ci"
 WORKFLOWS = ROOT / ".github/workflows"
 WORKFLOW = WORKFLOWS / "cmux-next.yml"
 LARGE, SMALL, HOSTED = "blacksmith-12vcpu-macos-26", "blacksmith-6vcpu-macos-26", "macos-26"
+# The owned ephemeral Mac label #68244 put where workflows named Blacksmith 6 vCPU (.github/live-runner-labels.txt).
+OWNED_MAC = "cmux-mac"
 
 
 # What a job the placement put in its large slot runs on: fromJSON(vars.RUNNER_POOLS).macos_26_large, which the
@@ -1309,7 +1311,7 @@ class Rerun(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         place = next(step for step in workflow["jobs"]["macos-placement"]["steps"] if step.get("id") == "place")
         outputs = workflow["jobs"]["macos-placement"]["outputs"]
-        cases = (("runner=\ngui_runner=\ngui_overflow=\n", SMALL), ("", SMALL),
+        cases = (("runner=\ngui_runner=\ngui_overflow=\n", OWNED_MAC), ("", OWNED_MAC),
                  (f"gui_runner={GUI}\n", GUI), (f"gui_overflow={LARGE}\n", LARGE))
         with tempfile.TemporaryDirectory() as tmp:
             scripts = Path(tmp) / "scripts/ci"
@@ -1449,7 +1451,7 @@ class Wiring(unittest.TestCase):
                 # Blacksmith (vars.MACOS_RUNNER_26 here), the way a carried placement does (CarriedPlacement).
                 self.assertEqual(evaluate(runs_on, self.context("2", large=f" {name} ")), LARGE)
                 self.assertEqual(evaluate(runs_on, self.context("3", large=f" {name} ")), LARGE)
-                self.assertEqual(evaluate(runs_on, self.context(fork=True, large=f" {name} ")), SMALL)
+                self.assertEqual(evaluate(runs_on, self.context(fork=True, large=f" {name} ")), HOSTED)  # #68244: a fork takes hosted
 
     def test_release_compile_pr_takes_an_idle_mini_else_the_placements_blacksmith_slot(self):
         """#25514 read the side label first for a same-repository PR's Release compile, calling it the free
@@ -1476,7 +1478,7 @@ class Wiring(unittest.TestCase):
                                      evaluate(expression, self.context()))
                     self.assertEqual(evaluate(expression, self.context("2", BOT, hosted=f" {name} ")),
                                      evaluate(expression, self.context("2", BOT)))
-                    self.assertEqual(evaluate(expression, self.context(fork=True, hosted=f" {name} ")), SMALL)
+                    self.assertEqual(evaluate(expression, self.context(fork=True, hosted=f" {name} ")), HOSTED)  # #68244
 
     def test_a_feat_push_release_compile_uses_a_free_fleet_mac_then_blacksmith(self):
         runs_on = runs_on_of(self.jobs["release-compile"])
@@ -1631,7 +1633,7 @@ class Wiring(unittest.TestCase):
         # verdict); a fork pull request takes 6 vCPU only. side_lane_placement never writes a nightly label
         # into the runner outputs (test_ci_side_lane_placement.NightlyRunnerStaysOffTheRoutes).
         for event in self.EVENTS:
-            self.assertEqual(seen[event], {SMALL} if event[2] else {LARGE_SLOT, SMALL, SIDE}, event)
+            self.assertEqual(seen[event], {HOSTED} if event[2] else {LARGE_SLOT, SMALL, SIDE}, event)  # #68244: forks hosted
         self.assertEqual(evaluate(runs_on_of(job), self.nightly_push("", fast=("failure", ""))), SMALL)
 
     def test_a_configured_but_unavailable_dedicated_runner_overflows_to_blacksmith(self):
@@ -1735,7 +1737,7 @@ class Wiring(unittest.TestCase):
 
     def test_fast_tier_keeps_fork_and_disabled_pool_routes(self):
         runs_on = runs_on_of(self.jobs["fast-tier"])
-        self.assertEqual(evaluate(runs_on, self.context(fork=True, runner="", placed="1")), SMALL)
+        self.assertEqual(evaluate(runs_on, self.context(fork=True, runner="", placed="1")), HOSTED)  # #68244
         disabled = self.context(runner="", placed="1")
         disabled["vars"]["CI_PR_POOL_OWNED"] = "0"
         self.assertEqual(evaluate(runs_on, disabled), LARGE)
@@ -2624,6 +2626,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "cloud-chat-proof.yml proof-prod: runs-on[0]",
         # The staging agent account signs in on an ephemeral VM (#49943), as cloud-rd-link-readback.
         "cmux-next-pair-e2e-vm.yml pair-e2e: runs-on[0]",
+        # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
+        "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",
         "cmux-next-dev-daily.yml sign-blacksmith: runs-on[0]",
         "cmux-next-dev-daily.yml verify: runs-on[0]",
@@ -2669,7 +2673,8 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # macOS literal, cutting a parenthesis, and the expression fell to the literal scan below (swift-canary).
         text = re.sub(
             r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-            r"github\.repository[^|]*?&& '(?:blacksmith-6|blacksmith-12)vcpu-macos-26'",
+            r"github\.repository[^|]*?&& (?:'(?:blacksmith-6|blacksmith-12)vcpu-macos-26'|'macos-26'"
+            r"|\(startsWith\(inputs\.pr_runner, 'blacksmith-'\) && inputs\.pr_runner \|\| 'cmux-mac'\))",
             "false", expression,
         ).replace("vars.CI_SIDE_LANE_RUNNER", f"'{SIDE}'")
         # reload-build's explicit-ref path keeps an untrusted revision on the
@@ -2729,14 +2734,15 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
                          "<read>) (docs/ci/cmux-next-workflow-notes.md#note-350)")
         # The switch resumes Blacksmith with no code change: `on` reaches it again where it did before.
         for where in ("cmux-next.yml daemon-test: runs-on[0]", "cmux-next.yml swift-test: runs-on[0]",
-                      "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]",
-                      "cmux-next.yml macos-placement: GUI_LAST_RESORT"):
+                      "cmux-next.yml fast-tier: runs-on[0]", "cmux-next.yml release-compile: runs-on[0]"):
+            # Not GUI_LAST_RESORT: #68244 retired its Blacksmith literal ("don't keep teh bullshit labels around
+            # anymore anywhere"), so `on` sends the GUI last resort to the owned cmux-mac, not Blacksmith.
             with self.subTest(where=where):
                 self.assertTrue(self.blacksmith_labels(routes[where], ("on",)), where)
 
     def test_reload_dispatch_requires_trusted_source_for_owned_fallback(self):
         job = yaml.safe_load((WORKFLOWS / "reload-build.yml").read_text())["jobs"]["build"]
-        for requested in ("", "auto", SMALL, "depot-legacy"):
+        for requested in ("", "auto", OWNED_MAC, "depot-legacy"):
             for trusted in ("true", "false", ""):
                 for attempt in (1, 2, 3):
                     with self.subTest(requested=requested, trusted=trusted, attempt=attempt):
@@ -2747,7 +2753,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
                         context["inputs"].update(runner=requested, platform="macos")
                         context["needs"] = {"resolve-ref": {"outputs": {"trusted_ref": trusted}}}
                         self.assertEqual(evaluate(runs_on_of(job), context),
-                                         "cmux-mac" if trusted == "true" else SMALL)
+                                         OWNED_MAC if trusted == "true" else SMALL)
 
     def test_the_incident_rerun_takes_the_owned_label(self):
         """Run 43590543702's attempt 3: a bot re-run with attempt 1's placement carried, CI_PR_POOL_OWNED on."""

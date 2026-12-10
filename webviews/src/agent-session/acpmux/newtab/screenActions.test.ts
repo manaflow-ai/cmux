@@ -89,9 +89,9 @@ test("every pick from the field opens in the page's tab, never a split; Option-R
   actions.onOpenInProfile?.("https://example.com/", "work");
   actions.onOpenInNewProfile?.("https://example.com/", "Work");
   expect(opens).toEqual([
-    { kind: "terminal", text: "git status", run: true, inPlace: true, cwd: "/tmp/widget" },
-    { kind: "browser", text: "https://example.com/", inPlace: true },
-    { kind: "browser", text: "cmux docs", search: true, inPlace: true },
+    { kind: "terminal", text: "git status", run: true, inPlace: true, pick: true, cwd: "/tmp/widget" },
+    { kind: "browser", text: "https://example.com/", pick: true, inPlace: true },
+    { kind: "browser", text: "cmux docs", search: true, pick: true, inPlace: true },
     { kind: "browser", text: "https://example.com/", profile: "work", inPlace: true },
     { kind: "browser", text: "https://example.com/", newProfile: true, inPlace: true, profileName: "Work" },
   ]);
@@ -99,8 +99,8 @@ test("every pick from the field opens in the page's tab, never a split; Option-R
   actions.onOpen("https://example.com/", { beside: true });
   actions.onSearch("cmux docs", { beside: true });
   expect(opens).toEqual([
-    { kind: "browser", text: "https://example.com/", beside: true },
-    { kind: "browser", text: "cmux docs", search: true, beside: true },
+    { kind: "browser", text: "https://example.com/", pick: true, beside: true },
+    { kind: "browser", text: "cmux docs", search: true, pick: true, beside: true },
   ]);
 });
 
@@ -242,4 +242,20 @@ test("a direct Cloud peer send requires proof it belongs to the selected environ
   } finally {
     setCloudMachinesForTest([]);
   }
+});
+
+test("onToolbarMenu forwards newTab.toolbarMenu with button and rect", () => {
+  const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+  const actions = newTabScreenActions({
+    callNative: async (method, params) => {
+      calls.push([method, params]);
+      return {};
+    },
+    leave: () => {},
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  actions.onToolbarMenu?.("more", { x: 1200, y: 44, width: 30, height: 30 });
+  expect(calls).toEqual([["newTab.toolbarMenu", { button: "more", x: 1200, y: 44, width: 30, height: 30 }]]);
 });

@@ -43,11 +43,7 @@ public enum HomeGroupOutcome: Hashable, Sendable {
     /// The owner's refusal. `removing`: the op removed someone else, so `forbidden` means only the
     /// group's owner may. The mapping is `compose.group.outcome`'s.
     public init(rejection: HomeRejection, naming: String, removing: Bool = false) {
-        let request = OutcomeRequest(rejection: .init(rejection), naming: naming, removing: removing)
-        let reply: OutcomeReply = HomeComposeRules().call(
-            "group.outcome", request,
-            fallback: OutcomeReply(outcome: .init(kind: "refused", name: nil, reason: "")))
-        self = reply.outcome.groupOutcome
+        self = HomeComposeRules().outcome(rejection: rejection, naming: naming, removing: removing).groupOutcome
     }
 
     /// The action worked (a queued send counts).
@@ -82,9 +78,18 @@ extension HomeComposeRules {
     }
 }
 
+extension HomeComposeRules {
+    /// `compose.group.outcome`: the owner's refusal as an outcome on the wire, for ops that settle it in Rust.
+    package nonisolated func outcome(rejection: HomeRejection, naming: String, removing: Bool = false) -> Outcome {
+        let request = OutcomeRequest(rejection: .init(rejection), naming: naming, removing: removing)
+        let reply: OutcomeReply = call("group.outcome", request, fallback: OutcomeReply(outcome: .refused))
+        return reply.outcome
+    }
+}
+
 extension HomeComposeRules.Outcome {
     /// The outcome as the sheet's type.
-    package var groupOutcome: HomeGroupOutcome {
+    package nonisolated var groupOutcome: HomeGroupOutcome {
         switch kind {
         case "done": .done
         case "queued": .queued

@@ -6,6 +6,7 @@
     cmux_tui_team_sign.py manifest KEY OUT --team T --commit C --run-url U
                                                       OUT/completion.json for the files OUT holds, once signed
     cmux_tui_team_sign.py verify OUT                  OUT's files hash to OUT/completion.json (the publish job)
+    cmux_tui_team_sign.py pack OUT                    a zstd copy of each signed file, named in completion.json
     cmux_tui_team_sign.py objects OUT                 the R2 object keys and local files to upload, in order
 
 Why: the tree builds cmux-tui-artifacts.yml publishes (files.cmux.com/cmux-tui/tree/KEY/) are ad-hoc
@@ -17,7 +18,12 @@ nightly signs with, the way the nightly signs its bundled helpers (sign-cmux-bun
 hardened runtime, a timestamp, cmux-helper.entitlements), and publishes them beside the ad-hoc ones:
 
     cmux-tui/tree/KEY/team-signed/SHA256/FILE    each signed file, by its own sha256 (write-once)
+    cmux-tui/tree/KEY/team-signed/SHA256/FILE.zst  its zstd copy (`pack`), when the runner has zstd
     cmux-tui/tree/KEY/team-signed/completion.json  written last, once: the set, its team and source
+
+`cmux app try` reads FILE.zst when completion.json names its `zst_size` (cmux is about 211 MB, its copy
+about 73 MB: the fetch was 17 of a 23 s try on a NIGHTLY), unpacking and hashing it against the entry's
+sha256 as it arrives, and reads FILE on any failure; a set from before `pack` names none.
 
 FILE is the name the app bundles it under (bin/cmux, bin/cmux-cloud-plugin, ...), so codesign's identifier
 is the nightly's. The signed files sit under their own digests, so two runs that sign one key at once
@@ -32,6 +38,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -227,6 +235,38 @@ def verify(args) -> int:
     return 0
 
 
+# No --long: a window past 2^27 needs the reader to allow it, and -19 alone gives cmux 2.9x.
+ZSTD = ["zstd", "-q", "-f", "-19", "-T0"]
+
+
+def pack(args) -> int:
+    """A zstd copy beside each signed file in OUT, its size in completion.json (`zst_size`).
+
+    Never a publish failure: a runner without zstd, or a copy that does not unpack to the file,
+    leaves that entry without `zst_size`, and `cmux app try` reads the plain file."""
+    out = Path(args.out)
+    completion = read_completion(out)
+    if shutil.which("zstd") is None:
+        print("::warning title=No zstd::the Team-signed set has no zstd copies; app try reads the plain files")
+        return 0
+    for file, entry in sorted(completion["files"].items()):
+        if not entry:
+            continue
+        path = out / file
+        zst = out / f"{file}.zst"
+        subprocess.run([*ZSTD, str(path), "-o", str(zst)], check=True)
+        unpacked = subprocess.run(["zstd", "-dc", str(zst)], check=True, capture_output=True).stdout
+        if sha256(unpacked) != entry["sha256"]:
+            print(f"::warning title=zstd copy refused::{zst} does not unpack to {file}; app try reads the plain file")
+            zst.unlink()
+            entry.pop("zst_size", None)
+            continue
+        entry["zst_size"] = zst.stat().st_size
+        print(f"{file}: {path.stat().st_size} bytes, zstd copy {entry['zst_size']} bytes")
+    (out / "completion.json").write_text(json.dumps(completion, indent=1, sort_keys=True) + "\n")
+    return 0
+
+
 def objects(args) -> int:
     """`OBJECT_KEY LOCAL_FILE` lines, the signed files first and completion.json last."""
     out = Path(args.out)
@@ -235,6 +275,8 @@ def objects(args) -> int:
     for file, entry in sorted(completion["files"].items()):
         if entry:
             print(f"{PREFIX}/{key}/team-signed/{entry['sha256']}/{file} {out / file}")
+            if entry.get("zst_size"):
+                print(f"{PREFIX}/{key}/team-signed/{entry['sha256']}/{file}.zst {out / (file + '.zst')}")
     print(f"{PREFIX}/{key}/team-signed/completion.json {out / 'completion.json'}")
     return 0
 
@@ -259,6 +301,9 @@ def main(argv=None) -> int:
     one = sub.add_parser("verify")
     one.add_argument("out")
     one.set_defaults(run=verify)
+    one = sub.add_parser("pack")
+    one.add_argument("out")
+    one.set_defaults(run=pack)
     one = sub.add_parser("objects")
     one.add_argument("out")
     one.set_defaults(run=objects)

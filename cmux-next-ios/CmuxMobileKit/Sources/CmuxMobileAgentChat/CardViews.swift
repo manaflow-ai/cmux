@@ -54,7 +54,7 @@ struct PermissionCard: View {
                 }
             }
             .padding(16)
-            .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+            .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
         }
     }
@@ -138,7 +138,7 @@ public struct PermissionActionBar: View {
                     .contentShape(.rect)
             }
         }
-        .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: taps)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
     }
 
     private func style(_ option: ACPPermissionOption) -> CmuxMobileCapsuleButtonStyle.Kind {
@@ -193,7 +193,7 @@ public struct QuestionCard: View {
         .onChange(of: state) { _, new in
             if question.isPending { QuestionDraftStore.shared.save(QuestionDraft(new), for: question.id) }
         }
-        .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: submitted)
+        .sensoryFeedback(.impact(weight: .light), trigger: submitted)
         #if DEBUG
         .onChange(of: director.serial) { runDemoCommand() }
         #endif
@@ -262,7 +262,7 @@ public struct QuestionCard: View {
             }
         }
         .padding(16)
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
     }
 
@@ -298,7 +298,7 @@ public struct QuestionCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
-        .cmuxMobileSensoryFeedback(.selection, trigger: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
@@ -422,7 +422,7 @@ struct AnsweredSummary: View {
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 16, style: .continuous))
+                        .background(Color.cmuxMobileBubble, in: .rect(cornerRadius: 16, style: .continuous))
                 }
             }
         }
@@ -577,8 +577,11 @@ struct NextStepTryView: View {
                 }
             }
             if let target {
-                SelectableText(target, textStyle: .caption1, monospaced: true, color: .secondaryLabel)
+                Text(target)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .textSelection(.enabled)
                     .accessibilityIdentifier("agentChat.nextStep.tryTarget")
             }
             if !tryIt.verify.isEmpty {

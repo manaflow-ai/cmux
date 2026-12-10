@@ -23,6 +23,7 @@ struct DaemonLanePolicyResourceTests {
         for request in [
             resource("notification.clear", current, key: "cmux-next-ios-notification-clear-1"),
             resource("sidebar_layout.get", current),
+            resource("sidebar.get", current),
         ] {
             guard case .rewrite(let sent) = policy.evaluate(request) else {
                 Issue.record("refused \(String(decoding: request, as: UTF8.self))")
@@ -38,6 +39,11 @@ struct DaemonLanePolicyResourceTests {
         let unpin = resource("sidebar_layout.update", current.merging(["op": ["kind": "item.remove", "id": "itm_abcdefgh234567ab"]]) { a, _ in a },
                              key: "cmux-next-ios-unpin-1")
         guard case .refuse = policy.evaluate(unpin) else { Issue.record("forwarded an unpin"); return }
+        let item = "itm_w_5a73805b-4338-4e9d-a123-15c110317cfc_ws_b2c3483ae996a3f7f8f21c42d17f407e"
+        for operation in ["sidebar.pin", "sidebar.unpin"] {
+            let pin = resource(operation, current.merging(["items": [item]]) { a, _ in a }, key: "cmux-next-ios-pin-1")
+            guard case .refuse = policy.evaluate(pin) else { Issue.record("forwarded \(operation)"); return }
+        }
         guard case .refuse = policy.evaluate(line(["cmd": "set-personal-workspace", "id": "m2", "session_id": "reg",
                                                    "workspace_key": "k", "index": 3])) else {
             Issue.record("forwarded set-personal-workspace")

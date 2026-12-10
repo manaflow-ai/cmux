@@ -267,6 +267,9 @@ pub(crate) struct PromptId {
     /// `--within`: the sender's own delivery deadline in ms (`_meta.acpmux.within`,
     /// `prompt_class::due_at`), which can only tighten the class's.
     pub within: Option<u64>,
+    /// `--fanout-ok`: one text to many sessions on other machines on purpose
+    /// (`_meta.acpmux.fanoutOk`, `server/script_fanout.rs`).
+    pub fanout_ok: bool,
 }
 
 impl PromptId {
@@ -291,6 +294,7 @@ impl PromptId {
                 wake_or_fail: false,
                 gather: false,
                 within: None,
+                fanout_ok: false,
             },
             None => Self {
                 id: uuid::Uuid::now_v7().to_string(),
@@ -311,6 +315,7 @@ impl PromptId {
                 wake_or_fail: false,
                 gather: false,
                 within: None,
+                fanout_ok: false,
             },
         }
     }
@@ -372,6 +377,9 @@ impl PromptId {
         }
         if self.gather {
             mux.set(crate::hub::cold_wake::GATHER_META, json!(true));
+        }
+        if self.fanout_ok {
+            mux.set(crate::server::script_fanout::FANOUT_OK_META, json!(true));
         }
         if let Some(within) = self.within {
             mux.set(crate::prompt_class::WITHIN_META, json!(within));
@@ -477,13 +485,23 @@ async fn queue_prompt_once(
 }
 
 /// A held message's deadline (`hub/inbox.rs` "Deadlines") as `send` and `send --status` print
-/// it: "due in 14m" (the receiver is woken for it by then), or "due 3m ago" past it.
+/// it: what happens by then and how to make it sooner. Leo, 2026-12-01, on the bare "due in
+/// 60m" it printed before: "If you don't know what due in 60m means it should be more obvious".
+/// Words for people only: `--json` carries the deadline as `dueAt`.
 pub(crate) fn due_words(due_ms: u64, now_ms: u64) -> String {
     let mins = |ms: u64| ms.div_ceil(60_000);
     if due_ms > now_ms {
-        format!("due in {}m", mins(due_ms - now_ms))
+        format!(
+            "the receiver reads it within {}m at the latest: it is woken for it then (an FYI \
+             waits up to 60m, a result 15m). To wake it sooner: send with --within 90s; at once: \
+             --class question",
+            mins(due_ms - now_ms)
+        )
     } else {
-        format!("due {}m ago", mins(now_ms - due_ms))
+        format!(
+            "its deadline passed {}m ago: the receiver is being woken for it",
+            mins(now_ms - due_ms)
+        )
     }
 }
 
@@ -539,8 +557,8 @@ pub(crate) fn sent_lines_to(accepted: &Value, supersede: bool, key: &str) -> Vec
 /// for it (`hub/inbox.rs` `wakes`).
 pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
 /// What a send held so prints.
-pub(crate) const HELD_LINE: &str = "held in its inbox: the receiver is idle and this message does \
-    not wake it, so it goes with its next turn (--class question wakes it)";
+pub(crate) const HELD_LINE: &str = "held in the receiver's inbox: the receiver is idle and this \
+    message does not wake it now; it reads it with its next turn or by its deadline";
 
 /// A session record as `new --json` and `ensure --json` print it: without the catalogs a client
 /// reads once (`availableCommands`, `tools`, `configOptions`, about 23 of its 27 KB on a Claude
@@ -1288,6 +1306,14 @@ async fn collect_once(
         }
         Err(e) => return Err(agent_error(&e, id, produced).into()),
     };
+    // A chat only the mesh hub reaches ran the prompt on its own machine: wait for that turn
+    // there and read its reply (`hub_reply.rs`), never `no_turn`.
+    if !prompt.resend
+        && steered.turn().is_none()
+        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
+    {
+        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
+    }
     let mut reply = t
         .items
         .iter()
@@ -1485,7 +1511,7 @@ fn reply_of_turn(events: &[Value], turn: &str) -> Option<String> {
 /// The last `count` assistant replies of a session, oldest first (`cli/last_reply.rs`).
 pub(crate) use super::last_reply::last_replies;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod no_turn_tests {
     use super::ran_no_turn;
     use serde_json::json;
@@ -1504,7 +1530,7 @@ mod no_turn_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod prompt_tests {
     use super::*;
     use crate::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
@@ -1595,6 +1621,25 @@ mod prompt_tests {
         drop(dir);
     }
 
+    /// Leo, 2026-12-01: "If you don't know what due in 60m means it should be more obvious".
+    /// A held send's deadline line says what happens by then and how to make it sooner.
+    #[test]
+    fn a_held_sends_deadline_says_what_happens_and_how_to_hurry_it() {
+        let now = 1_000_000_000;
+        let fyi = due_words(now + crate::prompt_class::FYI_DEADLINE_MS, now);
+        assert!(fyi.starts_with("the receiver reads it within 60m at the latest"), "{fyi}");
+        assert!(fyi.contains("--within 90s") && fyi.contains("--class question"), "{fyi}");
+        assert!(!fyi.starts_with("due "), "{fyi}");
+        let result = due_words(now + crate::prompt_class::RESULT_DEADLINE_MS - 30_000, now);
+        assert!(result.contains("within 15m"), "{result}");
+        let late = due_words(now - 3 * 60_000, now);
+        assert_eq!(late, "its deadline passed 3m ago: the receiver is being woken for it");
+        let held = json!({"heldInInbox": true, "dueAt": crate::store::now_ms() + 3_600_000});
+        let lines = sent_lines(&held, false);
+        assert_eq!(lines[0], HELD_LINE);
+        assert!(lines[1].starts_with("the receiver reads it within"), "{lines:?}");
+    }
+
     /// A daemon that predates the key says nothing about it: the count is unknown, not 0.
     #[test]
     fn an_unreported_count_is_unknown() {
@@ -1616,7 +1661,7 @@ mod prompt_tests {
         let held = json!({"heldInInbox": true, "displayName": "Mango"});
         let line = &sent_lines_to(&held, false, "coord-old")[0];
         assert!(
-            line.starts_with("held in its inbox (to Mango · coord-old): the receiver"),
+            line.starts_with("held in the receiver's inbox (to Mango · coord-old): the receiver"),
             "{line}"
         );
         assert_eq!(sent_lines_to(&json!({"queued": true}), false, "coord-old"), ["queued"]);
@@ -1793,6 +1838,7 @@ mod prompt_tests {
     }
 }
 
+#[cfg(acpmux_tests_cli)]
 #[test]
 fn daemon_error_text_is_not_a_transport_restart() {
     let wire =
@@ -1812,6 +1858,7 @@ fn daemon_error_text_is_not_a_transport_restart() {
 
 /// Chaos fault `daemon-restart-session-new`: a prompt the daemon answered with its shutdown
 /// refusal is a daemon restart (`daemon_closed`, retryable), never a final `agent_error`.
+#[cfg(acpmux_tests_cli)]
 #[test]
 fn a_restarting_daemons_answer_is_a_restart_not_an_agent_error() {
     let mut e = crate::rpc::RpcError::internal(crate::hub::SHUTTING_DOWN);
@@ -1830,6 +1877,7 @@ fn a_restarting_daemons_answer_is_a_restart_not_an_agent_error() {
 
 /// A create the shutting-down daemon refused before making anything is sent again to the next
 /// daemon (an unnamed `new` too); one it may have made is not.
+#[cfg(acpmux_tests_cli)]
 #[test]
 fn a_create_refused_before_anything_was_made_is_sent_again() {
     let mut before = crate::hub::shutting_down_before_create();
@@ -1847,6 +1895,7 @@ fn a_create_refused_before_anything_was_made_is_sent_again() {
 /// Cloud chaos fault `token-rejected` (run 42346668793): the turn failed typed `auth.signed_out`
 /// with its recovery, and the CLI's `agent_error` dropped both, so the chat error carried no
 /// kind up the relay (`error_kind`), only the text.
+#[cfg(acpmux_tests_cli)]
 #[test]
 fn an_agent_error_keeps_the_daemons_typed_kind_and_recovery() {
     let mut typed = crate::rpc::RpcError::internal(

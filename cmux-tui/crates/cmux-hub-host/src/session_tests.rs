@@ -138,6 +138,13 @@ fn setup_line_is_the_macs_and_view_only_wins() {
 }
 
 #[test]
+fn setup_line_asks_for_the_clipboard_only_for_a_session_that_holds_control() {
+    let ticket = Ticket::from_push(&push("host", "s1", "KEY")).unwrap();
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), false)["clipboard"], true);
+    assert_eq!(setup_line(&ticket, &RdDocument::default(), true)["clipboard"], false);
+}
+
+#[test]
 fn setup_line_carries_the_customize_wishes() {
     let ticket = Ticket::from_push(&push("host", "s1", "KEY")).unwrap();
     let offer = RdDocument {

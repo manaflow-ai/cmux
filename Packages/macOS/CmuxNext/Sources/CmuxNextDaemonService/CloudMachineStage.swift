@@ -113,8 +113,10 @@ public nonisolated struct CloudMachineStageInput: Hashable, Sendable {
     /// daemon's ten-second first-connect deadline: a new VM's link takes
     /// that long by itself, so only a link that failed, or a daemon that
     /// failed behind a live link, is a failure. `machineFailed`: the words of a machine whose record
-    /// says failed with no change failure (the App's `CloudStrings.machineFailed`, its `stage`).
-    public func stage(machineFailed: String) -> CloudMachineStage {
+    /// says failed with no change failure (the App's `CloudStrings.machineFailed`, its `stage`), read only for such a
+    /// machine: a localized lookup per machine per sidebar pass was 41 of 422 main-thread samples on Leo's 729-machine
+    /// NIGHTLY (2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits").
+    public func stage(machineFailed: @autoclosure () -> String) -> CloudMachineStage {
         switch creation {
         case .requesting: return .requesting
         case .creating: return .creating
@@ -142,7 +144,7 @@ public nonisolated struct CloudMachineStageInput: Hashable, Sendable {
         // An ended link whose machine may have paused: on its way until the list read answers.
         if linkEnded != nil, linkEndConfirming, machineStatus != .failed { return .booting }
         if let linkEnded { return .failed(linkEnded) }
-        if machineStatus == .failed { return .failed(changeFailure ?? machineFailed) }
+        if machineStatus == .failed { return .failed(changeFailure ?? machineFailed()) }
         switch link {
         case .up:
             if let daemonFailure { return .failed(daemonFailure) }

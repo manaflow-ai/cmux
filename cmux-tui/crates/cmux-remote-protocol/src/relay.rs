@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// several encrypted remote frames into one WebSocket message.
 pub const MAX_RELAY_BATCH_BYTES: usize = 1024 * 1024;
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RelayRole {
@@ -13,6 +14,7 @@ pub enum RelayRole {
     Client,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RelayPermission {
@@ -21,16 +23,19 @@ pub enum RelayPermission {
     Join,
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CircuitId(pub String);
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct LaneToken(pub String);
 
 /// Canonical scope carried by HMAC relay tickets. Provider authorization is
 /// deliberately separate from daemon/device authentication.
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayTicketClaims {
     pub version: u8,
@@ -120,6 +125,7 @@ impl RelayTicketClaims {
     }
 }
 
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum RelayControl {
@@ -165,6 +171,16 @@ pub enum RelayControl {
         /// that predates this ignores it. Absent on the wire when false.
         #[serde(default, skip_serializing_if = "is_false")]
         inline: bool,
+        /// The client asks the relay to resume the slot's machine if it is
+        /// paused (hq docs/design/autocloud-hub.md, "Freestyle wake"). A dialer
+        /// sets it only while a message waits for the peer (acpmux
+        /// `peer_wanted.rs` `waking`), never on a keepalive or a kept
+        /// circuit's reopen, so a machine that said it is pausing
+        /// (`PAUSING_NOTE`) is not resumed by background traffic. A relay with
+        /// no wake configured, or one that predates this, ignores it. Absent on
+        /// the wire when false.
+        #[serde(default, skip_serializing_if = "is_false")]
+        wake: bool,
     },
     /// The relay holds this Connect until the slot's daemon registers, then
     /// answers it with `Allocated`. Sent only to a client that set
@@ -242,6 +258,7 @@ impl fmt::Debug for RelayControl {
                 accepts_parked,
                 grant,
                 inline,
+                wake,
                 ..
             } => formatter
                 .debug_struct("Connect")
@@ -253,6 +270,7 @@ impl fmt::Debug for RelayControl {
                 .field("accepts_parked", accepts_parked)
                 .field("grant", &grant.as_ref().map(|_| "[REDACTED]"))
                 .field("inline", inline)
+                .field("wake", wake)
                 .finish(),
             Self::Parked { lane, generation } => formatter
                 .debug_struct("Parked")
@@ -369,6 +387,7 @@ mod grant_tests {
             lane: LaneToken("lane".into()),
             generation: 1,
             accepts_parked: false,
+            wake: false,
             grant: grant.map(str::to_owned),
             inline: false,
         };

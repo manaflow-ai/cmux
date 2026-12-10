@@ -147,6 +147,10 @@ impl FrameLink for PumpedLink {
         self.inner.terminal_control_drain_active()
     }
 
+    fn frame_version(&self) -> u8 {
+        self.inner.frame_version()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         self.inner.send(frame).await
     }
@@ -168,7 +172,7 @@ impl FrameLink for PumpedLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         let closed = self.inner.close().await;
-        self.tasks.close(TASK_CLOSE).await;
+        let _ = self.tasks.close(TASK_CLOSE).await;
         closed
     }
 }
@@ -266,6 +270,10 @@ impl FrameLink for DuplicatingLink {
         self.primary.terminal_control_drain_active()
     }
 
+    fn frame_version(&self) -> u8 {
+        self.primary.frame_version()
+    }
+
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         if frame_lane(&frame) == Some(Lane::Interactive as u8) && Instant::now() < self.until {
             let _ = self.copies.try_send(frame.clone());
@@ -279,7 +287,7 @@ impl FrameLink for DuplicatingLink {
 
     async fn close(&self) -> Result<(), LinkError> {
         let (primary, _) = tokio::join!(self.primary.close(), self.secondary.close());
-        self.tasks.close(TASK_CLOSE).await;
+        let _ = self.tasks.close(TASK_CLOSE).await;
         primary
     }
 }

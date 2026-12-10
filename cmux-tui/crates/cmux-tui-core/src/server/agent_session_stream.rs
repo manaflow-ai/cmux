@@ -20,7 +20,7 @@ pub(super) fn connect_and_attach(
     author: Option<Value>,
     writer: MessageWriter,
 ) {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let release = |sessions: &AgentSessions| sessions.lock().reserved.remove(&(client, surface));
     let newest_first = params.get("afterSeq").is_none() || params.get("beforeSeq").is_some();
     let filtered = params.get("kinds").is_some();
@@ -38,7 +38,7 @@ pub(super) fn connect_and_attach(
         if attachment.ended.load(Ordering::Acquire)
             && let Some(mux) = reader_mux.upgrade()
         {
-            mux.control_clients.agent_sessions.remove(&attachment);
+            mux.control_clients().agent_sessions.remove(&attachment);
         }
     });
     let link = match link {
@@ -349,13 +349,13 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
     // A teammate's stream holds the rebind lock from its tab check to its write, and stops once
     // the tab shows another chat, whatever the event (AgentSessions::shared).
     let mux = attachment.author.is_some().then(|| attachment.mux.upgrade()).flatten();
-    let _shared = mux.as_ref().map(|mux| mux.control_clients.agent_sessions.shared());
+    let _shared = mux.as_ref().map(|mux| mux.control_clients().agent_sessions.shared());
     if attachment.author.is_some() && (mux.is_none() || !attachment.tab_current()) {
         return attachment.end(Some("detached"));
     }
     // A link guest's stream stops once its share or the guest ended, however that was noticed.
     if let (Some(mux), Some(author)) = (&mux, &attachment.author)
-        && !mux.control_clients.agent_sessions.link_shares().guest_live(author)
+        && !mux.control_clients().agent_sessions.link_shares().guest_live(author)
     {
         return attachment.end(Some("share_ended"));
     }

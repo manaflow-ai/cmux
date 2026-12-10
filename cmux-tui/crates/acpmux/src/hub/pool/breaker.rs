@@ -237,6 +237,6 @@ pub(crate) fn status_line(status: &Value) -> Option<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "breaker_tests.rs"]
 mod tests;

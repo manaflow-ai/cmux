@@ -349,6 +349,10 @@ async fn answer_pages(
     }
     let close = CloseFrame { code: CloseCode::Restart, reason: "update".into() };
     let _ = ws.send(Frame::Close(Some(close))).await;
+    // Reads on until the link answers the close, as a daemon's WebSocket does: a socket dropped
+    // with the link's ping (every 500 ms since #54786) still unread is reset, and the link sees
+    // "Connection reset by peer" instead of the restart.
+    while let Ok(Some(Ok(_))) = tokio::time::timeout(Duration::from_secs(5), ws.next()).await {}
 }
 
 /// A far daemon on a loopback port whose watch list comes in pages ([`answer_pages`]), slowly

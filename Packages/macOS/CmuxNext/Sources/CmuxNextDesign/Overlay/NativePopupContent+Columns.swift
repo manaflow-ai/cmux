@@ -214,14 +214,14 @@ extension NativePopupContent {
     }
 
     /// The model's columns as the key ops read them: first each column's rows the keys can reach
-    /// (``enabledRows``, in their drawn order), then its other rows as disabled, so a highlight
+    /// (``listRows``, in their drawn order), then its other rows as disabled, so a highlight
     /// on one still names its column.
     private var keyColumns: [KeyColumn]? {
         guard let columns = model?.columns else { return nil }
-        let enabled = enabledRows
+        let enabled = listRows
         return columns.map { column in
             let ids = Set(column.rows.map(\.id))
-            let reachable = enabled.filter { ids.contains($0.0.id) }.map { row, _ in
+            let reachable = enabled.filter { ids.contains($0.id) }.map { row in
                 KeyRow(id: row.id, kind: "action", disabled: false, checked: row.checked == true)
             }
             let reached = Set(reachable.map(\.id))

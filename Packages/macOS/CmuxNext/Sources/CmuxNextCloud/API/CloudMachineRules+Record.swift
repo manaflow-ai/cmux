@@ -66,7 +66,7 @@ extension CloudMachine {
         return Set(identity.capabilities.compactMap { value in
             guard value.hasPrefix(prefix) else { return nil }
             let harness = String(value.dropFirst(prefix.count))
-            return subscription || ["gemini", "grok"].contains(harness) ? harness : nil
+            return subscription || ["gemini", "grok", "antigravity", "opencode"].contains(harness) ? harness : nil
         })
     }
 

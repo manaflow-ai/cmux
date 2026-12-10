@@ -27,6 +27,7 @@ pub(super) struct Endpoints {
     pub kimi_china: String,
     pub kimi_global_api: String,
     pub kimi_china_api: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub openrouter: String,
 }
 
@@ -514,7 +515,7 @@ fn copilot_api_url(raw: &str) -> Option<String> {
     .then(|| url.origin().ascii_serialization())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[test]
 fn copilot_api_url_accepts_only_github_copilot_origins() {
     assert_eq!(
@@ -577,6 +578,6 @@ fn form(request: RequestBuilder, pairs: &[(&str, &str)]) -> RequestBuilder {
         .body(crate::chatgpt::oauth::form_encode(pairs))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "oauth_seeded_tests.rs"]
 mod seeded_tests;
