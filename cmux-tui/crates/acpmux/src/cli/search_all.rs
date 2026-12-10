@@ -5,10 +5,10 @@
 //! the combined result. Peer rows use the same RPC through the mesh read transport.
 
 use crate::cli::list_read::{self, Via};
-use crate::cli::output::print_json;
 pub use crate::cli::session_search::HistoryQuery as SearchArgs;
 use crate::client::Client;
 use crate::no_panic::LockExt as _;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use futures_util::stream::{self, StreamExt};
@@ -161,6 +161,6 @@ fn text(answer: &Value) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "search_all_tests.rs"]
 mod tests;

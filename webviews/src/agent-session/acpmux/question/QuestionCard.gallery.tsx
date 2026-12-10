@@ -18,7 +18,8 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import type { ChatUiFont } from "../chatUiFont";
 import type { AcpmuxPermission } from "../model";
-import { CardFontCaption, fontMeasured, PAIRED_UI_FONTS, useCardFont } from "../permissions/cardFontGallery";
+import { CardFontCaption } from "../permissions/CardFontCaption";
+import { fontMeasured, PAIRED_UI_FONTS, useCardFont } from "../permissions/cardFontGallery";
 import type { AgentQuestion, QuestionReply } from "./model";
 import { questionPreviewLayout } from "./previewLayout.experiment";
 import { QuestionCard } from "./QuestionCard";
@@ -282,6 +283,35 @@ const folderTrust: AgentQuestion = {
   state: { kind: "pending" },
 };
 
+/// acpmux's move ask (hub/move_ask.rs `card`): an agent asked to move its chat to Cloud
+/// (`cmux chat move --on cloud`, `cmux vm move`); only the person moves it (Leo 2026-12-04:
+/// "but i didnt see an approval dialogue").
+const moveToCloud: AgentQuestion = {
+  id: "move-ask-mv-1a2",
+  source: {
+    harness: "acp",
+    session: "sess_claude_1",
+    permission: "move-ask-mv-1a2",
+    agentName: "cmux",
+    answerOption: "move",
+    rejectOption: "not_now",
+  },
+  items: [
+    {
+      id: "q0",
+      header: "Move chat",
+      prompt: "The agent asks to move this chat to Cloud: the full test suite needs more cores than this Mac has free.",
+      options: [
+        { id: "move", label: "Move to Cloud" },
+        { id: "not_now", label: "Not now" },
+      ],
+      multiSelect: false,
+      allowsOther: false,
+    },
+  ],
+  state: { kind: "pending" },
+};
+
 /// Puts the pointer on option `row`.
 const hoverRow =
   (row: number): Play =>
@@ -397,6 +427,10 @@ export default componentEntry({
     "folder-trust": variant(
       folderTrust,
       "An agent's sub-session waits in an untrusted folder: a consent like ChatGPT's, the question, what Trust does, Not now (esc) and Trust folder (↩).",
+    ),
+    "move-to-cloud": variant(
+      moveToCloud,
+      'An agent asked to move its chat to Cloud: acpmux asks the person on the chat (Move to Cloud, Not now) and the agent\'s command answers "asked; approve in cmux (ask ID)".',
     ),
     "folder-trust-hover": {
       ...variant(folderTrust, "The pointer on Trust folder."),

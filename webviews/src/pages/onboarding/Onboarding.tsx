@@ -6,7 +6,7 @@
 // own layout. Return presses the primary (not on a repeat, nor when a text field, a focused button
 // or an open popup owns it); Escape skips. While the webview is offline, one line under the title
 // says so (sign-ins and downloads work once it is back); it goes by itself when the network returns.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, useCallback } from "react";
 import { DialogButton } from "../../ui/DialogButton";
 import { StableLabel } from "../../ui/StableLabel";
 import { useConnectionQuiet } from "../../ui/lasting";
@@ -21,14 +21,14 @@ import { OnboardingContext, useOnboarding, useOnline } from "./parts";
 import { useOnboardingReadiness } from "./signInReadiness";
 import type { OnboardingStore } from "./store";
 import {
-  EMPTY_HISTORY,
   MAKE_IT_YOURS_SCREENS,
-  UNDOABLE_OPS,
-  restoreWrites,
   walkValues,
   type MakeItYoursScreen,
-  type WalkHistory,
   type WalkValues,
+  EMPTY_HISTORY,
+  UNDOABLE_OPS,
+  restoreWrites,
+  type WalkHistory,
 } from "./walk";
 import { keyIntent, primaryLabel, primaryLabels, skipLabel, skipLabels, windowTitle } from "./text";
 
@@ -107,12 +107,27 @@ function Footer({
             {back}
           </DialogButton>
         )}
+        {/* The intro walk's way out to a chat from any screen before the last (cmux#56827): it keeps
+            every pick so far and ends the step as Continue on the last screen does; Skip still puts
+            them back. */}
+        {walkNext && (
+          <DialogButton
+            dialogKey={null}
+            className="ui-button ui-btn"
+            data-variant="subtle"
+            data-size="md"
+            data-walk-exit=""
+            onClick={() => store.call(OPS.next)}
+          >
+            {strings.t("onboarding.button.startChatting")}
+          </DialogButton>
+        )}
         <DialogButton
           dialogKey="escape"
           className="ui-button ui-btn"
           data-variant="subtle"
           data-size="md"
-          onClick={() => store.call(OPS.skip)}
+          onClick={() => store.call(OPS.skip, walk != null ? { screen: walk.screen } : {})}
         >
           <StableLabel label={skipLabel(strings, footer.skip)} alternatives={skipLabels(strings, step)} />
         </DialogButton>
@@ -123,7 +138,13 @@ function Footer({
           data-size="md"
           data-primary={footer.primary}
           disabled={!footer.primaryEnabled}
-          onClick={() => (walkNext ? walk.go(walk.screen + 1) : store.call(OPS.next))}
+          // The same call Return makes (primaryParity.test.tsx): Make cmux Yours names its screen,
+          // 0 on the default single screen.
+          onClick={() =>
+            walkNext
+              ? walk.go(walk.screen + 1)
+              : store.call(OPS.next, step === "makeItYours" ? { screen: walk?.screen ?? 0 } : {})
+          }
         >
           <StableLabel label={primaryLabel(strings, footer.primary)} alternatives={primaryLabels(strings, step)} />
         </DialogButton>
@@ -183,24 +204,21 @@ function Scaffold({
   const sources = !agents && !make && state.importer != null ? <ImportSources importer={state.importer} /> : null;
   // A network blip says nothing; only an outage past the shared quiet bound shows the line.
   const offlineShown = useConnectionQuiet(!online);
+  const importStep = state.step === "importData";
   return (
     <div className="onb-scaffold" data-step={state.step}>
-      <header className="onb-header">
-        <h1 className="onb-title">
-          {agents
-            ? strings.t("onboarding.agents.heading")
-            : make
-              ? strings.t(makeText.title)
-              : strings.t("onboarding.import.title2")}
-        </h1>
-        {agents && <p className="onb-sentence">{strings.t("onboarding.agents.body")}</p>}
-        {make && <p className="onb-sentence">{strings.t(makeText.body)}</p>}
-        {offlineShown && (
-          <output className="onb-offline" aria-live="polite">
-            {strings.t("onboarding.offline")}
-          </output>
-        )}
-      </header>
+      {!importStep && (
+        <header className="onb-header">
+          <h1 className="onb-title">{agents ? strings.t("onboarding.agents.heading") : strings.t(makeText.title)}</h1>
+          {agents && <p className="onb-sentence">{strings.t("onboarding.agents.body")}</p>}
+          {make && <p className="onb-sentence">{strings.t(makeText.body)}</p>}
+          {offlineShown && (
+            <output className="onb-offline" aria-live="polite">
+              {strings.t("onboarding.offline")}
+            </output>
+          )}
+        </header>
+      )}
       <div className="onb-body">
         {agents ? (
           <AgentsStep agents={state.agents} look={agentsLook} readiness={readiness} />
@@ -212,7 +230,11 @@ function Scaffold({
             opened={opened}
           />
         ) : state.importer != null ? (
-          <ImportStep importer={state.importer} progress={state.footer.progress} />
+          <ImportStep
+            importer={state.importer}
+            progress={state.footer.progress}
+            offlineLine={offlineShown ? strings.t("onboarding.offline") : null}
+          />
         ) : null}
       </div>
       <Footer footer={state.footer} step={state.step} leading={sources} walk={walkOn ? walk : undefined} />
@@ -344,7 +366,9 @@ export function OnboardingPage({
         setScreen(screenRef.current + 1);
         return;
       }
-      store.call(intent === "skip" ? OPS.skip : OPS.next);
+      // The walk's screen goes with its end, for the walk's record (IntroWalkSplit).
+      const params = current.step === "makeItYours" ? { screen: screenRef.current } : {};
+      store.call(intent === "skip" ? OPS.skip : OPS.next, params);
     };
     window.addEventListener("keydown", press);
     return () => window.removeEventListener("keydown", press);

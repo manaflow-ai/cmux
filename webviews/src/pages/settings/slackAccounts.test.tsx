@@ -1,13 +1,75 @@
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
+import type { Root } from "react-dom/client";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(restore);
-const { renderPage, click, settle, ops, changeValue } = await import("./testing");
+
+const { click, settle, ops, changeValue } = await import("./testing");
+const { createRoot } = await import("react-dom/client");
+const { createMockClient } = await import("./mockProvider");
+const { SettingsStore } = await import("./store");
+const { SettingsContext } = await import("./context");
+const { parseSettingsSearch, stringifySettingsSearch, validateSettingsSearch } = await import("./router");
+const { setLocale } = await import("./strings");
+const { SlackAccountsCard } = await import("./components/SlackAccountsCard");
+
 const connection = { connected: true, teams: [{ slackTeamId: "T1", name: "Example workspace", cmuxTeamId: "team-1" }] };
 
-test("Accounts connects Slack in the browser and disconnects the returned workspace", async () => {
-  const page = await renderPage({ path: "/settings/accounts" });
+async function renderSlack(
+  options: {
+    path?: string;
+    mock?: Parameters<typeof createMockClient>[0];
+    setup?: (provider: ReturnType<typeof createMockClient>["provider"]) => void;
+  } = {},
+) {
+  setLocale("en");
+  const mock = createMockClient(options.mock);
+  options.setup?.(mock.provider);
+  const store = new SettingsStore(mock.client);
+  await act(async () => await store.start());
+  await act(async () => await store.runAccounts({ action: "refresh" }));
+  const history = createMemoryHistory({ initialEntries: [options.path ?? "/settings/accounts"] });
+  const rootRoute = createRootRoute({
+    validateSearch: validateSettingsSearch,
+    component: () => <SlackAccountsCard />,
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history,
+    parseSearch: parseSettingsSearch,
+    stringifySearch: stringifySettingsSearch,
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  let root: Root | null = null;
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <SettingsContext.Provider value={{ store, router }}>
+        <RouterProvider router={router} />
+      </SettingsContext.Provider>,
+    );
+  });
+  await settle();
+  return {
+    provider: mock.provider,
+    store,
+    container,
+    history,
+    unmount() {
+      act(() => root?.unmount());
+      container.remove();
+      store.dispose();
+      mock.close();
+    },
+  };
+}
+
+test("Slack card connects Slack in the browser and disconnects the returned workspace", async () => {
+  const page = await renderSlack({ path: "/settings/accounts" });
   try {
     const row = () => page.container.querySelector('[data-card="slack-connection"]')!;
     const button = () => row().querySelector("button")!;
@@ -28,7 +90,7 @@ test("Accounts connects Slack in the browser and disconnects the returned worksp
 });
 
 test("palette route starts the same connection once and consumes its intent", async () => {
-  const page = await renderPage({ path: "/settings/accounts?slack=connect&open=unique-invocation" });
+  const page = await renderSlack({ path: "/settings/accounts?slack=connect&open=unique-invocation" });
   try {
     await settle();
     expect(
@@ -44,7 +106,7 @@ test("palette route starts the same connection once and consumes its intent", as
 });
 
 test("OAuth callback reads the server and confirms without trusting the URL's team name", async () => {
-  const page = await renderPage({
+  const page = await renderSlack({
     path: "/settings/accounts?slack=connected&open=callback&team=Untrusted",
     setup(provider) {
       provider.slack = connection;
@@ -60,14 +122,29 @@ test("OAuth callback reads the server and confirms without trusting the URL's te
   }
 });
 
-test("failed connection read shows an actionable error", async () => {
-  const page = await renderPage({
+test("signed out state is calm with no red alert, Refresh, or own-bot button", async () => {
+  const page = await renderSlack({
     path: "/settings/accounts",
     mock: { failing: { "cmux.settings.slack.request": "slack.unauthorized" } },
   });
   try {
     const row = page.container.querySelector('[data-card="slack-connection"]')!;
-    expect(row.querySelector('[role="alert"]')?.textContent).toBe("Sign in to cmux to connect Slack.");
+    expect(row.textContent).toContain("Sign in to cmux first to connect to Slack");
+    expect(row.querySelector('[role="alert"]')).toBeNull();
+    expect(row.querySelector("button")).toBeNull();
+  } finally {
+    page.unmount();
+  }
+});
+
+test("failed connection read shows an actionable error", async () => {
+  const page = await renderSlack({
+    path: "/settings/accounts",
+    mock: { failing: { "cmux.settings.slack.request": "slack.network_error" } },
+  });
+  try {
+    const row = page.container.querySelector('[data-card="slack-connection"]')!;
+    expect(row.querySelector('[role="alert"]')).not.toBeNull();
     expect(row.querySelector("button")?.textContent).toBe("Refresh");
   } finally {
     page.unmount();
@@ -75,7 +152,7 @@ test("failed connection read shows an actionable error", async () => {
 });
 
 test("own bot door: name and pasted token create the app, open Allow, and leave no token behind", async () => {
-  const page = await renderPage({ path: "/settings/accounts" });
+  const page = await renderSlack({ path: "/settings/accounts" });
   try {
     const card = () => page.container.querySelector('[data-card="slack-connection"]')!;
     await click(card().querySelector('[data-slack-action="own-bot"]')!);
@@ -105,7 +182,7 @@ test("own bot door: name and pasted token create the app, open Allow, and leave 
 });
 
 test("own bot door links to where Slack shows the token", async () => {
-  const page = await renderPage({ path: "/settings/accounts" });
+  const page = await renderSlack({ path: "/settings/accounts" });
   try {
     const card = page.container.querySelector('[data-card="slack-connection"]')!;
     await click(card.querySelector('[data-slack-action="own-bot"]')!);
@@ -118,7 +195,7 @@ test("own bot door links to where Slack shows the token", async () => {
 });
 
 test("a connected Slack shows the Chief's awake allowance and resets it to the default", async () => {
-  const page = await renderPage({
+  const page = await renderSlack({
     path: "/settings/accounts",
     setup(provider) {
       provider.slack = connection;
@@ -142,7 +219,7 @@ test("a connected Slack shows the Chief's awake allowance and resets it to the d
 });
 
 test("a disconnected Slack never asks for the awake allowance", async () => {
-  const page = await renderPage({ path: "/settings/accounts" });
+  const page = await renderSlack({ path: "/settings/accounts" });
   try {
     await settle();
     expect(page.container.querySelector('[data-card="slack-awake"]')).toBeNull();

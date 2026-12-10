@@ -15,7 +15,8 @@ Four kinds of stored data cross an update, and this one check covers each:
               `[[storage_key]]` entries. A key's data is lost the moment the code stops naming it.
   settings    schemas/settings/published-keys.txt only grows and retired-keys.json never loses an entry
               (the migration table cmux-config applies); cmux-config's
-              cmux_next_persisted_settings_keys test checks each key is a live row or retired.
+              cmux_next_persisted_settings_keys test checks each key is a live row or retired; this PR check
+              enforces the same rule before publication.
 
 Each registry's header says what its policies mean. This check reads them at HEAD and at the base commit
 and fails when:
@@ -27,9 +28,12 @@ and fails when:
   - a fixture the base had is edited or deleted, other than below a `floor` this change raises;
   - a version constant goes down;
   - an `unreviewed` entry is new, or an unreviewed format's version changes (give it a policy first);
+  - a `migrate` entry does not say what an older build does with the newer data (`downgrade` = reads, refuses or one-way, with a `downgrade_note`; one-way also
+    names its `backup`): a rollback (RFD persisted-format-migrations) must not lose work;
   - a webviews storage key is not registered, a registered key is no longer named by the code without
     `retired` saying why losing its data is fine, a retired key comes back, or an entry is deleted;
-  - a published settings key or a retired-keys.json entry the base had is gone.
+  - a published settings key or a retired-keys.json entry the base had is gone;
+  - a live settings row is missing from published-keys.txt, or a published key is neither live nor retired.
 
 The tests a registry names load every fixture through the real reader; this script checks what they
 cannot see: the base.
@@ -60,7 +64,12 @@ APP_FIXTURES = "persisted-formats"
 WEBVIEWS = "webviews/src"
 PUBLISHED_KEYS = "schemas/settings/published-keys.txt"
 RETIRED_KEYS = "schemas/settings/retired-keys.json"
+SETTINGS_SCHEMA = "schemas/settings/settings-schema.json"
 POLICIES = ("migrate", "rebuild", "unreviewed")
+# What an older build does with data a newer build wrote (a rollback). reads: it opens it and keeps what it can
+# not decode; refuses: it declines to open it and leaves it as it is; one-way: the newer build changed it in place
+# and keeps `backup`, which the rollback restores.
+DOWNGRADES = ("reads", "refuses", "one-way")
 CONST_RE = re.compile(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?const\s+([A-Z0-9_]*VERSION[A-Z0-9_]*)\s*:\s*u\d+\s*=\s*(\d+)\s*;", re.M)
 SWIFT_RE = re.compile(r"^\s*(?:(?:public|package|internal|private|fileprivate|nonisolated)\s+)*static\s+let\s+"
                       r"([a-z][A-Za-z0-9]*Version)\s*(?::\s*U?Int\d*)?\s*=\s*(\d+)\s*$", re.M)
@@ -264,6 +273,7 @@ def check_surface(root: Path, base: str | None, surface: Surface) -> list[str]:
                               f"and new shapes and a test that loads them, or `rebuild` with a why")
         elif policy == "migrate":
             errors += check_migrate(root, base, surface, entry, label, current, old)
+            errors += check_downgrade(entry, label, key[1], before, current, old, base_formats is not None)
 
     if base_formats is not None:
         for key, old in sorted(base_formats.items()):
@@ -290,6 +300,31 @@ def test_files(root: Path, surface: Surface, file: str) -> tuple[str, list[Path]
         return f"{package.as_posix()}/Tests", list((root / package / "Tests").rglob("*.swift"))
     tests = [p for p in (root / WEBVIEWS).rglob("*.ts*") if ".test." in p.name and "node_modules" not in p.parts]
     return f"{WEBVIEWS} (*.test.ts)", tests
+
+
+def check_downgrade(entry: dict, label: str, const: str, before: int | None, current: int, old: dict | None,
+                    has_base: bool) -> list[str]:
+    """Every migrate format says what an older build does with the newer data: a rollback reads it whether or not
+    this change touched its shape (cmuxterm-hq#40664, class "persisted format without migration")."""
+    downgrade = entry.get("downgrade")
+    if downgrade is None:
+        changed = has_base and (old is None or old.get("policy") != "migrate" or
+                                (before is not None and current != before))
+        if changed:
+            why = (f"{const} changed from {before} to {current}" if before is not None and current != before
+                   else "this entry is new as migrate")
+        else:
+            why = "a migrate format says what an older build does with the newer data"
+        return [f"{label}: {why}; say what an older build does with the newer data after a rollback: "
+                f"`downgrade` = {', '.join(DOWNGRADES)} with a `downgrade_note` (one-way also names `backup`)"]
+    errors = []
+    if downgrade not in DOWNGRADES:
+        errors.append(f"{label}: downgrade must be one of {', '.join(DOWNGRADES)}")
+    if not str(entry.get("downgrade_note") or "").strip():
+        errors.append(f"{label}: a downgrade says how in `downgrade_note`")
+    if downgrade == "one-way" and not str(entry.get("backup") or "").strip():
+        errors.append(f"{label}: a one-way downgrade names the `backup` a rollback restores")
+    return errors
 
 
 def check_migrate(root: Path, base: str | None, surface: Surface, entry: dict, label: str, current: int,
@@ -378,6 +413,19 @@ def retired_settings(text: str | None) -> set[str]:
         return set()
 
 
+def live_settings(text: str | None) -> set[str] | None:
+    """The setting rows in the checked-in schema export.
+
+    Older fixture repositories used by this check predate the schema export, so a missing
+    file means there is no live-row assertion to make. A present file is authoritative and
+    malformed JSON should fail the check rather than silently weakening it.
+    """
+    if text is None:
+        return None
+    data = json.loads(text)
+    return {row["key"] for row in data.get("rows", []) if isinstance(row, dict) and isinstance(row.get("key"), str)}
+
+
 def check_settings(root: Path, base: str | None) -> list[str]:
     if not base:
         return []
@@ -388,6 +436,17 @@ def check_settings(root: Path, base: str | None) -> list[str]:
     for key in sorted(retired_settings(show(root, base, RETIRED_KEYS)) - retired_settings(read(root / RETIRED_KEYS))):
         errors.append(f"{RETIRED_KEYS}: {key} removed. An entry is never deleted: it is how an old cmux-next.json, "
                       f"setup or theme naming the key migrates")
+    # The Rust cmux-config test catches this in the daemon suite, but that suite runs after
+    # publication for feat-cmux-next. Keep the same invariant in the PR's routed check so a
+    # removed row or an unrecorded new row fails before a publisher can serve the tree.
+    live = live_settings(read(root / SETTINGS_SCHEMA))
+    published = published_keys(read(root / PUBLISHED_KEYS))
+    retired = retired_settings(read(root / RETIRED_KEYS))
+    if live is not None:
+        for key in sorted(published - live - retired):
+            errors.append(f"{SETTINGS_SCHEMA}: {key} removed without a retired-keys.json entry; add {{key, replaced_by|reason}}")
+        for key in sorted(live - published):
+            errors.append(f"{SETTINGS_SCHEMA}: {key} is not in {PUBLISHED_KEYS}; record it with CMUX_PUBLISHED_KEYS_WRITE=1")
     return errors
 
 

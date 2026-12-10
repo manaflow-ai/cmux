@@ -110,7 +110,7 @@ pub(crate) fn verdict_stdin() -> anyhow::Result<()> {
         anyhow::bail!("machine verdict: stdin is over {} MiB", MAX_VERDICT_INPUT >> 20);
     }
     let out = verdicts_for(&text, crate::store::now_ms())?;
-    crate::cli::output::print_json(&out);
+    crate::output::print_json(&out);
     Ok(())
 }
 
@@ -134,6 +134,6 @@ pub(crate) fn verdicts_for(text: &str, now: u64) -> anyhow::Result<Value> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_budget_tests.rs"]
 mod tests;

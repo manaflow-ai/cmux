@@ -6,11 +6,16 @@ fn sidebar_customization_is_discoverable_and_localized() {
     let action = find("sidebar.customize").expect("sidebar customization action");
     assert_ne!(action.surfaces & PALETTE, 0);
     assert_eq!(action.surface_plan.palette, Decision::Offered);
-    // The sidebar's menu offers Customize… (`customize.open`) once; this
-    // palette row is the same screen, so no menu repeats it (Leo 2026-11-22:
-    // "pick a fucking option").
-    assert!(action.surface_plan.context_menus.is_empty());
-    assert_eq!(action.surface_plan.context_menu(), Some(Decision::Exempt("pointerMenuTrim")));
+    // The sidebar background menu and every section header's menu offer it once each, flat in
+    // their View group: the header's layout rows left for it in the Menu Redesign (Wave 0, Cut 4).
+    // Customize… (`customize.open`) opens an agent chat, not Settings > Sidebar, and is off
+    // right-click menus, so it is no second way to this screen.
+    let contexts: Vec<&str> = action.surface_plan.context_menus.iter().map(|p| p.context).collect();
+    assert_eq!(contexts, ["sidebarBackground", "sidebarSection"]);
+    assert!(
+        action.surface_plan.context_menus.iter().all(|p| p.group == "view" && p.folder.is_none())
+    );
+    assert_eq!(action.surface_plan.context_menu(), Some(Decision::Offered));
     assert_eq!(action.title.en, "Customize Sidebar…");
     for (index, locale) in strings::LOCALES.iter().enumerate() {
         let title = strings::lookup(action.title.table, action.title.key, index)

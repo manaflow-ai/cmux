@@ -71,6 +71,62 @@ import Testing
         #expect(tab.state.url?.absoluteString == Self.target, "the pending load's address, before any response")
     }
 
+    /// A Command-click on a row whose handler calls window.open (Gmail's): its background tab is adopted before the
+    /// opener's renderer starts the load. It shows where it goes, loading, from its adoption (the shim matched its
+    /// request's URL), so the app never makes its tab as a blank page (Lawrence 2026-12-02: a background tab flipped
+    /// to "New Tab"); Chromium's load start and commit keep that address.
+    @Test func aBackgroundWindowOpenShowsItsAddressFromItsAdoption() async throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tab = try await Self.backgroundWindowOpen(runtime, to: Self.target)
+        #expect(tab.state.isLoading, "the adopted background tab loads from its adoption")
+        #expect(tab.state.url?.absoluteString == Self.target, "the request's address, before Chromium reports its load")
+
+        runtime.handle(Self.loadingStarted(Self.child, visible: Self.target))
+        #expect(tab.state.isLoading)
+        #expect(tab.state.url?.absoluteString == Self.target)
+        runtime.handle(CEFShimEvent(kind: 8, browser: Self.child, request: 0, a: 0, b: 0, s1: Self.target, s2: ""))
+        runtime.handle(CEFShimEvent(kind: 7, browser: Self.child, request: 0, a: 0, b: 0, s1: Self.target, s2: ""))
+        #expect(!tab.state.isLoading)
+        #expect(tab.state.url?.absoluteString == Self.target, "the committed page keeps its address")
+    }
+
+    /// Chromium's rule (`GetVisibleEntry`): a page-opened tab's pending address shows only while its opener has not
+    /// touched the new window's empty document. An opener that writes into the window (its visible entry goes) and
+    /// stops the load never shows its own content under the address it asked for.
+    @Test func anOpenerThatTakesItsWindowsDocumentTakesTheAddressBack() async throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tab = try await Self.backgroundWindowOpen(runtime, to: Self.target)
+        runtime.handle(Self.loadingStarted(Self.child, visible: ""))
+        #expect(tab.state.url == nil, "Chromium no longer shows the pending address: \(String(describing: tab.state.url))")
+        runtime.handle(CEFShimEvent(kind: 7, browser: Self.child, request: 0, a: 0, b: 0, s1: "", s2: ""))
+        #expect(!tab.state.isLoading)
+        #expect(tab.state.url == nil)
+    }
+
+    /// A load that ends before any document commits (stopped, refused) leaves no address it never showed.
+    @Test func aBackgroundWindowOpenThatStopsBeforeACommitShowsNoAddress() async throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tab = try await Self.backgroundWindowOpen(runtime, to: Self.target)
+        runtime.handle(Self.loadingStarted(Self.child, visible: Self.target))
+        runtime.handle(CEFShimEvent(kind: 7, browser: Self.child, request: 0, a: 0, b: 0, s1: "", s2: ""))
+        #expect(!tab.state.isLoading)
+        #expect(tab.state.url == nil, "a load with no document keeps no address: \(String(describing: tab.state.url))")
+    }
+
+    /// Only a web address loads from the adoption: an about:, data: or javascript: target may report no load at all,
+    /// and its tab would spin for ever.
+    @Test(arguments: ["about:blank", "data:text/html,hi", "javascript:void(0)"])
+    func aBackgroundWindowOpenToANonWebAddressStartsNoLoad(_ target: String) async throws {
+        let (runtime, root) = try Self.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tab = try await Self.backgroundWindowOpen(runtime, to: target)
+        #expect(!tab.state.isLoading)
+        #expect(tab.state.url == nil)
+    }
+
     /// A page that navigates itself keeps its committed address until the new document commits:
     /// Chromium's visible entry is the committed one then (no spoofing by a page's own load).
     @Test func aPageLoadingInItsOwnTabKeepsTheCommittedAddressUntilCommit() async throws {
@@ -108,6 +164,17 @@ import Testing
     }
 
     // MARK: Fixtures
+
+    /// A Command-click's window.open tab (`CEFCommandClickTabTests`): created with its opener and no popup, matched
+    /// by the shim at the fork's insertion as a background tab to `url`, then adopted.
+    static func backgroundWindowOpen(_ runtime: CEFRuntime, to url: String) async throws -> CEFTab {
+        _ = try liveHost(runtime)
+        runtime.handle(.afterCreated(browser: child, request: 0, window: 0, created: CEFCreatedBy(opener: opener, disposition: .unknown, features: nil)))
+        let packed = Int64(opener) << 32 | 1 << 16 | Int64(CEFDisposition.newBackgroundTab.rawValue)
+        runtime.handle(CEFShimEvent(kind: 17, browser: child, request: -1, a: 1, b: packed, s1: url, s2: ""))
+        runtime.handle(CEFShimEvent(kind: 16, browser: child, request: CEFForkTabEvent.inserted.rawValue, a: 1, b: 0, s1: "", s2: ""))
+        return try await adopted(child, runtime)
+    }
 
     static func loadingStarted(_ browser: Int32, visible: String) -> CEFShimEvent {
         CEFShimEvent(kind: 7, browser: browser, request: 0, a: 1, b: 0, s1: visible, s2: "")

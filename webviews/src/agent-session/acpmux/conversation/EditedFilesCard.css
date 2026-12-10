@@ -142,16 +142,22 @@ div.acpmux-edited {
 .acpmux-edited-counts > * {
   grid-area: 1 / 1;
 }
+.acpmux-edited-counts > :is(.acpmux-diff-counts, .acpmux-edited-hover-label) {
+  transition: opacity var(--cv-actions-out) var(--cv-actions-out-ease);
+}
 .acpmux-edited-hover-label {
-  visibility: hidden;
+  opacity: 0;
   color: var(--agent-muted);
   white-space: nowrap;
 }
 .acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-diff-counts {
-  visibility: hidden;
+  opacity: 0;
 }
 .acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):is(:hover:not(:has(button:not(.acpmux-edited-toggle):hover)), :has(.acpmux-edited-toggle:focus-visible)) .acpmux-edited-counts > .acpmux-edited-hover-label {
-  visibility: visible;
+  opacity: 1;
+}
+.acpmux-edited:not([data-open]) .acpmux-edited-head[data-interactive]:not([data-hover-quiet]):hover .acpmux-edited-counts > :is(.acpmux-diff-counts, .acpmux-edited-hover-label) {
+  transition: opacity var(--cv-actions-in) var(--cv-actions-in-ease);
 }
 
 /* A file's own actions in its sticky name: Open (a Markdown file's page) and Open in Changes. */

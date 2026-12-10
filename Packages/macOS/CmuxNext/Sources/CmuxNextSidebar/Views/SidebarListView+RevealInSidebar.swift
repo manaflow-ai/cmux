@@ -10,8 +10,8 @@ extension SidebarListViewComponents {
         return displayed.isOnScreen(.workspace(id), at: clip.bounds.minY, height: clip.bounds.height)
     }
 
-    /// Shows workspace `id`'s row: opens the list's own folds that hide it (an "Archived (N)" or
-    /// "Done (N)" row, then a "Show N more" row, each only while the row is still not drawn), scrolls it into view
+    /// Shows workspace `id`'s row: opens the list's own folds that hide it (an "Archived (N)", "Settled (N)" or
+    /// "Done (N)" (with `foldsDone`) row, then a "Show N more" row, each only while the row is still not drawn), scrolls it into view
     /// (to the middle when `centre`, else the least scroll) and flashes it. False when the list draws no row for it.
     func revealRow(_ id: WorkspaceID, centre: Bool) -> Bool {
         let key = SidebarRowKey.workspace(id)
@@ -20,7 +20,7 @@ extension SidebarListViewComponents {
             var folds: Set<SidebarDoneFoldID> = []
             for list in lists {
                 if workspace.isArchived { folds.insert(list.of(.archived)) }
-                if workspace.taskStatus == .done { folds.insert(list.of(.done)) }
+                if model.foldsDone, workspace.taskStatus == .done { folds.insert(list.of(.done)) }
                 if model.settlesFinished, model.settledChats().contains(id) { folds.insert(list.of(.settled)) }
             }
             if !folds.isSubset(of: openDoneFolds) {

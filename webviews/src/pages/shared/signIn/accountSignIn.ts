@@ -39,9 +39,6 @@ export const ACCOUNT_ACTIONS = {
   signOut: "accountSignOut",
 } as const;
 
-/** `account.sign_in`'s params. */
-export type SignInStartParams = { account?: string; family?: AccountFamily; name?: string };
-
 /** `account.sign_in`'s answer. */
 export type SignInStartWire = {
   account: string;
@@ -69,7 +66,12 @@ export type AccountRunParams = {
   family?: AccountFamily;
   /** A new account's typed name (a start without `account`; the daemon keeps its first 128 characters). */
   name?: string;
+  /** `browser`: Codex's own Sign in with ChatGPT (`codex login`, its localhost callback); none: the
+   * family's default (Codex's device code, the fallback). acpmux `agent_login::Flow`. */
+  flow?: SignInFlow;
 };
+
+export type SignInFlow = "browser";
 
 /** The host's answer to a sign-in gesture: `signIn` for a start, `finished` for a finish, `reason`
  * for a refusal (SignInFailure). `terminal`: the host's daemon has no in-place sign-in, and the host

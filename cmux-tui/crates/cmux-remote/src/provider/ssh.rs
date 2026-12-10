@@ -308,18 +308,24 @@ impl LinkGroup for SshLinkGroup {
         // second authentication). Otherwise forwarding stays as configured
         // unless `extra_args` pin `ControlMaster=no`: this run can become the
         // shared master that interactive sessions reuse.
+        // A redial's short ConnectTimeout goes to the shared master too when
+        // this open has to start one: that master is the run that dials.
+        let connect_timeout = self.connect_timeout_args(request.generation).await;
         let mut extra_args = self
             .config
             .connection_share
-            .client_arguments(&SshTarget {
-                ssh_binary: self.config.ssh_binary.clone(),
-                destination: self.destination.clone(),
-                port: self.port,
-                extra_args: self.config.extra_args.clone(),
-            })
+            .client_arguments_opening_with(
+                &SshTarget {
+                    ssh_binary: self.config.ssh_binary.clone(),
+                    destination: self.destination.clone(),
+                    port: self.port,
+                    extra_args: self.config.extra_args.clone(),
+                },
+                &connect_timeout,
+            )
             .await
             .map_err(|error| ProviderError::Transport(error.to_string()))?;
-        extra_args.extend(self.connect_timeout_args(request.generation).await);
+        extra_args.extend(connect_timeout);
         extra_args.extend(self.config.extra_args.iter().cloned());
         let mut command = Command::new(&self.config.ssh_binary);
         command
@@ -479,23 +485,75 @@ impl SshProcessLink {
         }
     }
 
-    /// An ended link's error, with what ssh said when it was captured.
+    /// An ended link's error, with what ssh said and how it exited when
+    /// it was captured. A quiet run that exited 0 (the remote command
+    /// ended cleanly) keeps the plain end; a quiet run that exited
+    /// otherwise names its exit, so a Nightly row says `ssh_exit_255`
+    /// (ssh itself failed) or `ssh_exit_1` (the remote command failed)
+    /// instead of `ssh_link_closed`.
     async fn with_stderr(&self, error: Option<LinkError>) -> Option<LinkError> {
         let said = match &self.stderr {
             Some(stderr) => stderr.settled().await,
             None => None,
         };
+        let exit = self.exit().await;
+        let ended = match &exit {
+            Some(exit) => format!("the ssh link ended ({exit})"),
+            None => "the ssh link ended".to_owned(),
+        };
         match (said, error) {
+            (None, None | Some(LinkError::Closed)) if exit.as_deref().is_some_and(failed) => {
+                Some(LinkError::Transport(ended))
+            }
             (None, error) => error,
-            (Some(said), None | Some(LinkError::Closed)) => Some(LinkError::Transport(format!(
-                "the ssh link ended; {SSH_STDERR_MARK}\"{said}\""
-            ))),
+            (Some(said), None | Some(LinkError::Closed)) => {
+                Some(LinkError::Transport(format!("{ended}; {SSH_STDERR_MARK}\"{said}\"")))
+            }
             (Some(said), Some(LinkError::Transport(detail))) => {
+                let detail = match &exit {
+                    Some(exit) => format!("{detail} ({exit})"),
+                    None => detail,
+                };
                 Some(LinkError::Transport(format!("{detail}; {SSH_STDERR_MARK}\"{said}\"")))
             }
             (Some(_), Some(error)) => Some(error),
         }
     }
+
+    /// How the ssh run exited (`ssh exit 255`, `ssh signal 9`), waiting at
+    /// most [`STDERR_SETTLE`]; `None` while it still runs or when a close
+    /// holds it.
+    async fn exit(&self) -> Option<String> {
+        let mut child = self.child.try_lock().ok()?;
+        let child = child.as_mut()?;
+        let status = match child.try_wait() {
+            Ok(Some(status)) => status,
+            Ok(None) => tokio::time::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
+            Err(_) => return None,
+        };
+        exit_words(status)
+    }
+}
+
+/// An exit status as words a why code is read from: `ssh exit N`, or
+/// `ssh signal N` for a run a signal ended.
+fn exit_words(status: std::process::ExitStatus) -> Option<String> {
+    if let Some(code) = status.code() {
+        return Some(format!("ssh exit {code}"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        if let Some(signal) = status.signal() {
+            return Some(format!("ssh signal {signal}"));
+        }
+    }
+    None
+}
+
+/// True for an exit that is not a clean `ssh exit 0`.
+fn failed(exit: &str) -> bool {
+    exit != "ssh exit 0"
 }
 
 impl fmt::Debug for SshProcessLink {
@@ -517,12 +575,9 @@ impl FrameLink for SshProcessLink {
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
         match self.inner.send(frame).await {
             Ok(()) => Ok(()),
-            Err(error) if self.stderr.is_some() => {
-                Err(self.with_stderr(Some(error)).await.unwrap_or(LinkError::Closed))
-            }
             Err(error) => {
                 self.forwarded().await;
-                Err(error)
+                Err(self.with_stderr(Some(error)).await.unwrap_or(LinkError::Closed))
             }
         }
     }
@@ -530,12 +585,17 @@ impl FrameLink for SshProcessLink {
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
         match self.inner.receive().await {
             Ok(Some(frame)) => Ok(Some(frame)),
-            ended if self.stderr.is_none() => {
+            ended => {
+                // A forwarded stderr is written out first; a captured one
+                // (and the run's exit, either way) goes into the error.
                 self.forwarded().await;
-                ended
+                match ended {
+                    Ok(_) => self.with_stderr(None).await.map_or(Ok(None), Err),
+                    Err(error) => {
+                        Err(self.with_stderr(Some(error)).await.unwrap_or(LinkError::Closed))
+                    }
+                }
             }
-            Ok(None) => self.with_stderr(None).await.map_or(Ok(None), Err),
-            Err(error) => Err(self.with_stderr(Some(error)).await.unwrap_or(LinkError::Closed)),
         }
     }
 

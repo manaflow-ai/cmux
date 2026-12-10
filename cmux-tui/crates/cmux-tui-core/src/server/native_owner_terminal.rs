@@ -11,7 +11,7 @@ fn pty(mux: &Mux, surface: SurfaceId) -> bool {
 
 fn attached(mux: &Mux, client: u64, surface: SurfaceId) -> bool {
     pty(mux, surface)
-        && mux.control_clients.state.lock().ok().is_some_and(|state| {
+        && mux.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| record.attached.contains_key(&surface))
         })
 }

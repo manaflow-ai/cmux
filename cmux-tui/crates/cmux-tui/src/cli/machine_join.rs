@@ -54,8 +54,10 @@ use cmux_json::JsonSet as _;
 pub(super) const DEFAULT_ORIGIN: &str = cmux_cloud_environment::PRODUCTION_PLATFORM;
 #[cfg(test)]
 const TOKEN_ENV: &str = "CMUX_CLOUD_ACCESS_TOKEN";
+// timeout: one platform request of a machine command; past it the command fails with a message.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// A list merge (`machine list`, `device list`) costs at most this.
+// timeout: past it the list shows its other rows and says the platform's were not read.
 pub(super) const LIST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How often `machine add --wait` reads the credentials list.
 const WAIT_EVERY: Duration = Duration::from_secs(2);
@@ -169,6 +171,16 @@ impl Failure {
     fn usage(message: impl Into<String>) -> Self {
         Self { code: "usage.invalid", message: message.into(), exit: 2 }
     }
+
+    /// An "isn't available on this server" failure names the server it asked: the platform origin
+    /// comes from --platform or CMUX_PLATFORM_ORIGIN as well as the default, and a 404 from staging
+    /// (joined machines off there by design) read as production's.
+    fn naming_server(mut self, origin: &str) -> Self {
+        if self.code.ends_with(".unavailable") && self.message.contains(" on this server") {
+            self.message = self.message.replacen(" on this server", &format!(" on {origin}"), 1);
+        }
+        self
+    }
 }
 
 /// `Some(exit code)` when `args` is a verb this module runs.
@@ -193,14 +205,15 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         Err(error) => return Some(fail(Failure::usage(error.0))),
     };
     let env = |key: &str| std::env::var(key).ok();
-    let (credential, team, app_origin) = match session::sign_in(&command, &env, args) {
+    let (credential, team, app_platform) = match session::sign_in(&command, &env, args) {
         Ok(signed_in) => signed_in,
         Err(Ok(code)) => return Some(code),
         Err(Err(failure)) => return Some(fail(failure)),
     };
-    // An explicit `--platform` wins; else the API the app's token came from; else the usual
-    // variables and production.
-    let flag = command.auth.platform.as_deref().or(app_origin.as_deref());
+    // An explicit `--platform` wins; else the platform of the API the app's token came from
+    // (`session::platform_of_api`, never that API itself: it 404s every machine route); else the
+    // usual variables and production.
+    let flag = command.auth.platform.as_deref().or(app_platform.as_deref());
     let origin = match platform_origin(flag, &env) {
         Ok(origin) => origin,
         Err(message) => return Some(fail(Failure::usage(message))),
@@ -554,13 +567,12 @@ impl Platform {
     ) -> Result<Self, Failure> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| internal(&e))?;
+        let mut rt = tokio::runtime::Builder::new_current_thread();
+        let runtime = rt.enable_all().build().map_err(|e| internal(&e))?;
         let space =
             cmux_build_space::headers().map_err(|e| Failure::new("build_space", e.to_string()))?;
         let client = cmux_egress::client_builder("cmux_tui::cli::machine_join")
+            .connect_timeout(timeout.min(Duration::from_secs(10)))
             .default_headers(space)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
@@ -781,6 +793,7 @@ const KNOWN_CODES: &[&str] = &[
     "policy.refused",
     "validation.invalid",
     "machine.not_found",
+    "machine.unauthorized",
     "machines.not_found",
     "machine.revoked",
     "join.expired",
@@ -803,6 +816,8 @@ const KNOWN_CODES: &[&str] = &[
     "vault.tailnet_node_missing",
     "vault.tailnet_node_conflict",
     "vault.tailnet_node_open_failed",
+    "vault.tailnet_holder_conflict",
+    "vault.invalid_holder",
     // A workspace's machine (`POST /v1/workspaces/{w}/machine`, `link start-chat ensure`).
     "cloud_environment.not_found",
     "machine.conflict",
@@ -876,6 +891,19 @@ pub(super) struct Hooks<'a> {
 }
 
 pub(super) fn run(
+    command: &Command,
+    platform: &Platform,
+    output: OutputMode,
+    options: RunOptions,
+    out: &mut dyn Write,
+    hooks: &mut Hooks<'_>,
+    interrupt: impl Future<Output = ()>,
+) -> Result<i32, Failure> {
+    run_verb(command, platform, output, options, out, hooks, interrupt)
+        .map_err(|failure| failure.naming_server(&platform.origin))
+}
+
+fn run_verb(
     command: &Command,
     platform: &Platform,
     output: OutputMode,

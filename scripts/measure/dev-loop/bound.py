@@ -24,6 +24,7 @@ import sys
 from pathlib import Path
 
 LOOPS = ("web_swap", "daemon_restart", "swift_inject", "startup_loop")
+DEBUG_LINK = "debug_link"
 DRAWS = 10_000
 SEED = 20261121  # fixed: the same samples give the same bound
 UNATTRIBUTED = "unattributed"
@@ -107,7 +108,40 @@ def judge(loop: dict) -> dict:
         "target": loop.get("target"),
         "graph": graph,
         **({"crates_p50_s": crates} if (crates := crate_p50s(loop)) else {}),
+        **({"swap_parts_p50_ms": parts} if (parts := swap_part_p50s(loop)) else {}),
+        **({"first_exec": loop["first_exec"]} if loop.get("first_exec") else {}),
+        **({"reload_uncovered_p50_ms": unc} if (unc := (loop.get("summary_p50_ms") or {}).get("reload_uncovered_by_process"))
+           else {}),
     }
+
+
+def judge_debug_link(loop: dict) -> dict:
+    """Judge the Debug-build Swift edit loop, whose report has per-arm p50s instead of stage floors."""
+    if loop.get("error"):
+        return {"measured": False, "why": str(loop["error"])}
+    arms = {}
+    for name, arm in (loop.get("arms") or {}).items():
+        p50_s = arm.get("edit_wall_p50_s") if isinstance(arm, dict) else None
+        if isinstance(p50_s, (int, float)):
+            arms[name] = {"edit_wall_p50_s": float(p50_s),
+                          "edit_categories_p50_s": arm.get("edit_categories_p50_s", {})}
+    if not arms:
+        return {"measured": False, "why": "no successful debug-link arms"}
+    return {"measured": True, "arms": arms, "rounds_per_arm": loop.get("rounds_per_arm")}
+
+
+def swap_part_p50s(loop: dict) -> dict:
+    """The swap stage split by the swapper's own marks (detail.rounds[].swap.trace, seconds), p50 ms per part, plus
+    the swapped binary's p50 size: the swap's floor runs a build already started once, the real one a new file."""
+    seen: dict[str, list[float]] = {}
+    for r in (loop.get("detail") or {}).get("rounds") or []:
+        swap = r.get("swap") or {}
+        for k, v in (swap.get("trace") or {}).items():
+            if isinstance(v, (int, float)):
+                seen.setdefault(k, []).append(float(v) * 1000)
+        if isinstance(swap.get("cmux-tui_bytes"), int):
+            seen.setdefault("binary_bytes", []).append(float(swap["cmux-tui_bytes"]))
+    return {k: round(statistics.median(v), 1) for k, v in seen.items()}
 
 
 def crate_p50s(loop: dict) -> dict:
@@ -137,12 +171,14 @@ def main(argv: list[str]) -> int:
         path = a.out / f"{name}.json"
         try:
             loop = json.loads(path.read_text())
-            rows[name] = judge(loop)
+            rows[name] = judge_debug_link(loop) if name == DEBUG_LINK else judge(loop)
             meta = meta or {k: loop.get(k) for k in ("commit", "host")}
         except (OSError, ValueError, KeyError, TypeError) as e:
             rows[name] = {"measured": False, "why": f"{path.name}: {e}"}
-    complete = all(r["measured"] for r in rows.values()) and set(names) == set(LOOPS)
-    ratios = {n: r["ratio"] for n, r in rows.items() if r["measured"] and r["ratio"] is not None}
+    requested = set(names)
+    complete_shape = requested in (set(LOOPS), {DEBUG_LINK}, set(LOOPS) | {DEBUG_LINK})
+    complete = all(r["measured"] for r in rows.values()) and complete_shape
+    ratios = {n: r["ratio"] for n, r in rows.items() if r["measured"] and r.get("ratio") is not None}
     worst = max(ratios, key=ratios.get) if ratios else None
     report = {
         "schema": "dev-loop-ceiling/report/v1",
@@ -155,9 +191,27 @@ def main(argv: list[str]) -> int:
     }
     (a.out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     for n, r in rows.items():
-        if r["measured"]:
+        if n == DEBUG_LINK and r["measured"]:
+            print(f"DLC-DEBUG-LINK: " + json.dumps(r["arms"], separators=(",", ":")))
+        elif r["measured"]:
             print(f"DLC {n}: p50 {r['end_to_end_p50_ms']:.0f} ms, bound {r['simulated_bound_p50_ms']:.0f} ms, "
                   f"ratio {r['ratio']}x, biggest gap {r['biggest_gap']}")
+            # Each stage's p50 over its floor p50, in the log: a step that keeps no artifact still shows which stage
+            # moved the bound (step 541da26f: daemon bound 2.2 s -> 13.0 s with no per-stage numbers left anywhere).
+            print(f"DLC-STAGES {n}: " + ", ".join(f"{s} {v['p50_ms']}/{v['floor_p50_ms']}"
+                                                  for s, v in r["stages"].items()))
+            # The swap split by the swapper's marks and the new binary's first exec: the stage a 4.85x daemon
+            # ratio blamed (step d00331fd, swap) kept no artifact, so its parts went unread.
+            if r.get("swap_parts_p50_ms"):
+                print(f"DLC-SWAP {n}: " + json.dumps(r["swap_parts_p50_ms"], separators=(",", ":")))
+            # startup_loop's unattributed reload time by the process (and script) running it: the 32 s of step
+            # 4d20a89e named only "Python 12.6 s, git 4.1 s, grep 3.2 s", and its per-round detail kept no artifact.
+            if r.get("reload_uncovered_p50_ms"):
+                print(f"DLC-UNCOVERED {n}: " + json.dumps(dict(list(r["reload_uncovered_p50_ms"].items())[:16]),
+                                                          separators=(",", ":")))
+            if r.get("first_exec"):
+                fe = {k: v for k, v in r["first_exec"].items() if k != "segments"}
+                print(f"DLC-FIRST-EXEC {n}: " + json.dumps(fe, separators=(",", ":")))
         else:
             print(f"DLC {n}: UNMEASURED ({r['why']})")
     print(f"DLC-WORST-RATIO {report['worst_ratio'] if complete else 'UNMEASURED'}")

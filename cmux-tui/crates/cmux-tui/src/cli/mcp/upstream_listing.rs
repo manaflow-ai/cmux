@@ -145,7 +145,7 @@ fn executable(path: &Path) -> bool {
 /// Whether `path` is this user's own and not a symlink: a folder only they
 /// can write, or a file only they can read and write. Another user's entry,
 /// or a link to one, is never read or written through.
-fn private(path: &Path, folder: bool) -> bool {
+pub(super) fn private(path: &Path, folder: bool) -> bool {
     let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
     if folder != meta.is_dir() || (!folder && !meta.is_file()) {
         return false;
@@ -186,6 +186,14 @@ pub(super) fn store(dir: &Path, spec: &Spec, key: &str, listing: &Listing) {
     if self::key(spec).as_deref() != Some(key) {
         return;
     }
+    let body = json!({"tools": listing.tools, "instructions": listing.instructions}).to_string();
+    write_entry(dir, key, &body);
+}
+
+/// Writes `body` as the entry `name` in `dir`, whole (a temporary file renamed into place), in a
+/// folder only this user can write (made `0700` when missing), as a file only they can read
+/// (`0600`). Best effort: a failure leaves no entry, or the last one.
+pub(super) fn write_entry(dir: &Path, name: &str, body: &str) {
     if std::fs::symlink_metadata(dir).is_err() {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -198,8 +206,7 @@ pub(super) fn store(dir: &Path, spec: &Spec, key: &str, listing: &Listing) {
     if !private(dir, true) {
         return;
     }
-    let body = json!({"tools": listing.tools, "instructions": listing.instructions}).to_string();
-    let tmp = dir.join(format!(".{key}.{}", std::process::id()));
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -209,7 +216,7 @@ pub(super) fn store(dir: &Path, spec: &Spec, key: &str, listing: &Listing) {
         std::io::Write::write_all(&mut file, body.as_bytes())?;
         file.sync_all()
     });
-    if written.is_err() || std::fs::rename(&tmp, dir.join(key)).is_err() {
+    if written.is_err() || std::fs::rename(&tmp, dir.join(name)).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }

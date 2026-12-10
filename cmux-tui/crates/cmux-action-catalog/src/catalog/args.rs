@@ -71,8 +71,6 @@ pub const CASES_FULL_TRUSTED: &[EnumCase] = &[EnumCase { value: "full", title: t
 #[rustfmt::skip]
 pub const CASES_CODEX_OPENAI: &[EnumCase] = &[EnumCase { value: "codex", title: Text::raw("ChatGPT / Codex") }, EnumCase { value: "openai", title: Text::raw("OpenAI API") }, EnumCase { value: "claude", title: Text::raw("Claude Code") }, EnumCase { value: "anthropic", title: Text::raw("Anthropic API") }, EnumCase { value: "gemini", title: Text::raw("Gemini") }, EnumCase { value: "openrouter", title: Text::raw("OpenRouter") }, EnumCase { value: "groq", title: Text::raw("Groq") }, EnumCase { value: "xai", title: Text::raw("xAI") }, EnumCase { value: "mistral", title: Text::raw("Mistral") }, EnumCase { value: "deepseek", title: Text::raw("DeepSeek") }, EnumCase { value: "bedrock", title: Text::raw("Amazon Bedrock") }, EnumCase { value: "vertex", title: Text::raw("Google Vertex AI") }, EnumCase { value: "copilot", title: Text::raw("GitHub Copilot") }];
 #[rustfmt::skip]
-pub const CASES_CODEX_OPENAI_2: &[EnumCase] = &[EnumCase { value: "codex", title: Text::raw("ChatGPT / Codex") }, EnumCase { value: "openai", title: Text::raw("OpenAI API") }, EnumCase { value: "claude", title: Text::raw("Claude Code") }, EnumCase { value: "anthropic", title: Text::raw("Anthropic API") }, EnumCase { value: "openrouter", title: Text::raw("OpenRouter") }, EnumCase { value: "bedrock", title: Text::raw("Amazon Bedrock") }];
-#[rustfmt::skip]
 pub const CASES_NETWORK_CODE: &[EnumCase] = &[EnumCase { value: "network", title: t("RemoteActions", "argument.value.addDeviceWay.network", "On Your Network") }, EnumCase { value: "code", title: t("RemoteActions", "argument.value.addDeviceWay.code", "It Shows a Code") }, EnumCase { value: "newDevice", title: t("RemoteActions", "argument.value.addDeviceWay.newDevice", "Set Up a New Device") }];
 #[rustfmt::skip]
 pub const CASES_MACHINE_THIS_MAC: &[EnumCase] = &[EnumCase { value: "machine", title: t("RemoteActions", "argument.value.remoteLocalhost.machine", "The Workspace's Machine") }, EnumCase { value: "thisMac", title: t("RemoteActions", "argument.value.remoteLocalhost.thisMac", "This Mac") }, EnumCase { value: "setting", title: t("RemoteActions", "argument.value.remoteLocalhost.setting", "Follow Settings") }];
@@ -335,6 +333,11 @@ pub const URL_2: Argument = Argument { name: "url", title: t("Localizable", "arg
 pub const THEME_2: Argument = Argument { name: "theme", title: t("Localizable", "argument.theme", "Theme"), kind: ArgKind::Enumeration(CASES_SYSTEM_LIGHT), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const DEVICE: Argument = Argument { name: "device", title: t("Localizable", "argument.device", "Device"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `browser.cloudEgress`'s `choice`: where a Cloud browser tab's sites load from (the omnibar's egress switch).
+#[rustfmt::skip]
+pub const CASES_CLOUD_EGRESS: &[EnumCase] = &[EnumCase { value: "automatic", title: t("ActionCatalog", "argument.value.browser.cloudEgress.automatic", "Automatic") }, EnumCase { value: "cloud", title: t("ActionCatalog", "argument.value.browser.cloudEgress.cloud", "Every Site from the Machine") }, EnumCase { value: "local", title: t("ActionCatalog", "argument.value.browser.cloudEgress.local", "Every Site from This Mac") }];
+#[rustfmt::skip]
+pub const CLOUD_EGRESS: Argument = Argument { name: "choice", title: t("ActionCatalog", "argument.browser.cloudEgress.choice", "Load Sites From"), kind: ArgKind::Enumeration(CASES_CLOUD_EGRESS), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// `macScreen.open`'s `scope`: what an agent's or the CLI's open asks the device for (View Only or Full Control).
 #[rustfmt::skip]
 pub const CASES_SCREEN_VIEW_FULL: &[EnumCase] = &[EnumCase { value: "view", title: t("ActionCatalog", "argument.value.macScreen.scope.view", "View Only") }, EnumCase { value: "full", title: t("ActionCatalog", "argument.value.macScreen.scope.full", "Full Control") }];
@@ -512,10 +515,6 @@ pub const TEAM_2: Argument = Argument { name: "team", title: t("Localizable", "a
 pub const LINK_ID: Argument = Argument { name: "linkId", title: t("CloudPortActions", "argument.linkID", "Link ID"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const PROVIDER: Argument = Argument { name: "provider", title: t("AccountsActions", "argument.provider", "Provider"), kind: ArgKind::Enumeration(CASES_CODEX_OPENAI), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
-#[rustfmt::skip]
-pub const PROVIDER_2: Argument = Argument { name: "provider", title: t("AccountsActions", "argument.provider", "Provider"), kind: ArgKind::Enumeration(CASES_CODEX_OPENAI_2), required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
-#[rustfmt::skip]
-pub const ACCOUNT_2: Argument = Argument { name: "account", title: t("AccountsActions", "argument.account", "Account ID"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]
 pub const DESTINATION: Argument = Argument { name: "destination", title: t("RemoteActions", "argument.destination", "SSH Destination"), kind: ArgKind::String, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 #[rustfmt::skip]

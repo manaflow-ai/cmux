@@ -41,11 +41,12 @@ async fn a_pick_pins_asks_first_and_moves_with_one_line() {
     let mut src = Rpc::connect(&source.socket).await;
     let id = chat(&source, &mut src).await;
 
-    // A chat made after this daemon's place-mode cutoff has no pin and is new: Auto (older
-    // chats were pinned to their machine by the migration: `tests/place_mode_migration.rs`).
+    // A chat made after this daemon's place-mode cutoff has no pin and is new: Local on this
+    // machine (older chats were pinned to their machine by the migration:
+    // `tests/place_mode_migration.rs`).
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
     assert_eq!(got["state"], "pinned", "{got}");
-    assert_eq!(got["mode"]["mode"], "auto", "{got}");
+    assert_eq!(got["mode"]["mode"], "machine", "{got}");
 
     // Auto is stored, nothing moves; Cloud would move (the folder is no repository), so it asks
     // first and stores nothing.
@@ -166,11 +167,14 @@ sys.exit(2)
     path
 }
 
+/// The fake's calls, the daemon's `--json auth token` reads aside (`hosted_mcp.rs` asks for a
+/// token on its own schedule; it is not a step of the move).
 fn calls(dir: &Path) -> Vec<Vec<String>> {
     std::fs::read_to_string(dir.join("calls.log"))
         .unwrap_or_default()
         .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
+        .map(|l| serde_json::from_str::<Vec<String>>(l).unwrap())
+        .filter(|a| !(a.len() >= 2 && a[0] == "--json" && a[1] == "auth"))
         .collect()
 }
 

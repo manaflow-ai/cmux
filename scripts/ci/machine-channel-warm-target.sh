@@ -17,7 +17,8 @@
 # previous build's whole target dir, mounted in seconds and never evicted.
 #
 # restore (before the build): when DISK is mounted, link cmux-tui/target and
-# the cargo registry to it, then give every source file whose content equals
+# the cargo registry to it (on a pool runner only the target: HOME keeps the
+# registry, and a link there outlived the job), then give every source file whose content equals
 # the one the snapshot was built from its recorded mtime back
 # (scripts/blacksmith-testbox-source-mtimes.py), so Cargo rebuilds only what
 # changed. A changed file keeps its fresh mtime: correctness never depends on
@@ -68,12 +69,56 @@
 # fingerprint is pinned to the triple, so it keeps this output on every host.
 set -euo pipefail
 
-pool_runner() { [[ "${RUNNER_NAME:-}" =~ ^cmux-runner-pool-[A-Za-z0-9_.-]+$ && "${HOME:-}" == /* ]]; }
+# A persistent runner is a pool-startup.sh slot (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners): it
+# keeps HOME across jobs. GCP pool VMs name theirs cmux-runner-pool-*; owned dedicated servers run the same
+# script under their host's own name and every slot's .env sets the job-done
+# hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
+# owned server) found no warm target and rebuilt every workspace crate: 65 min.
+# An owned elastic runner (cmux-ci tools/owned-runners/tools/owned_elastic_runners.py) is one systemd unit per job,
+# cmux-el-<host>-el-<hex> (or a persistent cmux-elp-<host>-el-pN), and every unit on a host shares HOME
+# (CMUX_RUNNER_HOME), which outlives them. Its job-done hook is /opt/cmux-elastic/job-completed.sh, so the check
+# above said no, and its name is new each job, so a tree keyed by it would never be found again: the owned
+# aarch64-apple-darwin leg built cold, 40+ min for the build step (run 48157395094, 2026-12-08, a hosted runner),
+# where Blacksmith's sticky disk hit and built in about 7. claim_tree below hands it the tree a finished unit left.
+elastic_runner() { [[ "$RUNNER_NAME" == *-el-* && -n "${CMUX_RUNNER_HOME:-}" && "$CMUX_RUNNER_HOME" == "$HOME" ]]; }
+pool_runner() {
+  [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]] \
+    || elastic_runner
+}
 pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
+
+# A unit is gone only when systemd says so for both names it can have ("inactive" or "failed"); no systemctl, or
+# an answer it cannot give, keeps the tree where it is: a cold build, never a tree pulled from under a live job.
+unit_gone() {
+  local u state
+  for u in "cmux-el-$1.service" "cmux-elp-$1.service"; do
+    state="$(systemctl show -p ActiveState --value "$u" 2>/dev/null)" || return 1
+    [[ "$state" == inactive || "$state" == failed ]] || return 1
+  done
+}
+# The newest tree a gone elastic unit left for TRIPLE moves (one rename, so two jobs never get the same one) to
+# this unit's own path; pool_disk and the rest key on RUNNER_NAME as for any pool slot.
+claim_tree() {
+  local mine cand owner
+  mine="$(pool_root)/$RUNNER_NAME/$1"
+  [[ ! -e "$mine" ]] && elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
+  while IFS= read -r cand; do
+    owner="$(basename "$(dirname "$cand")")"
+    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+    mkdir -p "$(dirname "$mine")"
+    if mv -T "$cand" "$mine" 2>/dev/null; then
+      rmdir "$(dirname "$cand")" 2>/dev/null || true
+      echo "pool warm target: claimed the tree $owner left" >&2
+      return 0
+    fi
+  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+}
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
+  claim_tree "$2"
   printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
   exit 0
 fi
@@ -163,7 +208,8 @@ restore() {
     echo "warm target: miss ($link already exists); cold build"
     return 0
   fi
-  mkdir -p "$target" "$disk/cargo-registry"
+  mkdir -p "$target"
+  pool_disk || mkdir -p "$disk/cargo-registry"
   if [[ -n "$toolchain" && -n "$(ls -A "$target")" ]]; then
     local recorded=""
     [[ -f "$toolchain_record" && ! -L "$toolchain_record" ]] && recorded="$(head -c 4096 "$toolchain_record")"
@@ -177,6 +223,27 @@ restore() {
     echo "warm target: hit, built from $(head -c 40 "$source_record" | tr -cd '0-9a-f')"
   else
     echo "warm target: miss (empty sticky disk); cold build"
+  fi
+  # A pool runner keeps HOME, so its registry is warm where it is: linking it into the slot's tree
+  # left ~/.cargo/registry a link for every later job on the slot, whatever its workflow, and
+  # rust-cache saved that link (entry v0-rust-cmux-tui-acpmux-tests-ad0a7f2f..., saved on
+  # cmux-runner-pool-w4a-0079-2). On a fresh runner the restore made a link to a path that host
+  # lacks, and cargo's first call failed: "failed to create directory
+  # ~/.cargo/registry/cache/index.crates.io-...: File exists (os error 17)" (acpmux tests, jobs
+  # 140850174447 and 140851740236, 2026-11-28). A link an earlier job left goes back to a directory.
+  if pool_disk; then
+    if [[ -L "$registry" ]]; then
+      local kept="$disk/cargo-registry"
+      rm -f "$registry"
+      mkdir -p "$registry"
+      [[ ! -d "$kept" ]] || cp -a --update=none "$kept/." "$registry/"
+      rm -rf "$kept"
+      echo "warm target: $registry was a link into the pool tree; made a directory again"
+    fi
+    ln -s "$target" "$link"
+    python3 -I "$repo/scripts/blacksmith-testbox-source-mtimes.py" restore "$repo" "$manifest"
+    echo "warm target: $(du -sxh "$target" | cut -f1) of build output; crates stay in $registry"
+    return 0
   fi
   # Crates fetched before this step (cargo install) join the disk's registry.
   if [[ -d "$registry" && ! -L "$registry" ]]; then

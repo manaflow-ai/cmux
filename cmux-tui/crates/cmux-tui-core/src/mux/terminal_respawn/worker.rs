@@ -84,7 +84,16 @@ impl Mux {
             drop(kitty_expectation);
             match after {
                 AfterTurn::Nothing => {}
-                AfterTurn::Prefill(surface, prefill) => prefill.type_on_prompt(&surface),
+                AfterTurn::Prefill(surface, prefill) => {
+                    // The watch for the resume's end is armed before its
+                    // bytes are written: the shell's C (and D/A of a resume
+                    // that ends at once) can come before this thread runs on.
+                    let at_ms = crate::session_ledger::now_ms();
+                    let typed = prefill.type_on_prompt(&surface, || {
+                        mux.arm_resume_watch(&surface, &prefill, at_ms);
+                    });
+                    mux.note_resume_outcome(&surface, &prefill, typed, at_ms);
+                }
                 AfterTurn::Again(again) => Self::spawn_respawn_worker(Arc::clone(&mux), *again),
             }
         });

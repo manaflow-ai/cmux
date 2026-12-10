@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::host_steps::StepState;
+use crate::cli::host_steps::StepState;
 
 /// The platform the join line comes from when the status names none: the
 /// join's own default hub.
@@ -197,6 +197,8 @@ fn plain(text: &str) -> bool {
 }
 
 fn rejoin(facts: &Facts) -> String {
+    // retry-prompt-ok: the fix is the join script itself (an install with side effects on this
+    // machine), not a repeat of a failed call.
     format!(
         "Re-run the join line without a token: curl -fsSL {}/v1/machines/join.sh | sh",
         origin(facts)
@@ -942,11 +944,11 @@ pub fn run_here(fix: bool, print: Print, out: &mut dyn std::io::Write) -> i32 {
     if fix && repair(&facts) {
         checked = mark_fixed(&checked, steps(&probe(), now()));
     }
-    let name = crate::cli::hosts::short_name(&crate::hand::pair::hostname());
-    if let Some(step) = super::host_sandbox::local_step(fix) {
+    let name = crate::hosts::short_name(&crate::hand::pair::hostname());
+    if let Some(step) = crate::cli::host_sandbox::local_step(fix) {
         checked.push(step);
     }
-    if let Some(step) = super::host_agents::local_step(&name) {
+    if let Some(step) = crate::cli::host_agents::local_step(&name) {
         checked.push(step);
     }
     let (text, ok) = render(&name, "this machine", &checked, print);
@@ -964,6 +966,6 @@ pub fn run_here(_fix: bool, print: Print, out: &mut dyn std::io::Write) -> i32 {
     1
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_join_doctor_tests.rs"]
 mod tests;

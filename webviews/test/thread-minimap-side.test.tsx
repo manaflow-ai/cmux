@@ -8,10 +8,9 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 import { railFrame } from "./support/railFrame";
-// The compact rail; the full-height map reads the same side (ScrollMap.tsx).
+// The compact rail.
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -51,6 +50,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -110,7 +110,7 @@ async function move(index: number, label: string) {
 let wrote: (entry: [string, unknown]) => void = () => {};
 const nextWrite = () => new Promise<[string, unknown]>((resolve) => (wrote = resolve));
 
-test.each(["compact", "full"])(
+test.each(["compact"])(
   "right-clicking the %s rail moves it to the right edge and back, and the host keeps the choice",
   async (arm) => {
     registerChatDisplayHost((key, value) => wrote([key, value]));
@@ -175,7 +175,7 @@ test.each(["compact", "full"])(
 // The rail container's identifier (railSide.ts): macOS accessibility exposes a DOM id as the
 // element's AXDOMIdentifier, the one handle a capture of a release build has to measure the rail's
 // rect. It is API: a rename breaks those captures, so the literal is pinned here.
-test.each(["compact", "full"])("the %s rail's container carries the cmux.agent.threadMap identifier", async (arm) => {
+test.each(["compact"])("the %s rail's container carries the cmux.agent.threadMap identifier", async (arm) => {
   const { RAIL_ACCESSIBILITY_ID } = await import("../src/agent-session/acpmux/threadMinimap/railSide");
   expect(RAIL_ACCESSIBILITY_ID).toBe("cmux.agent.threadMap");
   setChatDisplay({ "agentPane.display.minimap": arm });
@@ -195,8 +195,6 @@ test.each(["compact", "full"])("the %s rail's container carries the cmux.agent.t
     const named = document.querySelectorAll(`[id="${RAIL_ACCESSIBILITY_ID}"]`);
     expect(named).toHaveLength(1);
     expect(named[0]).toBe(rail());
-    // The full arm draws the ScrollMap's nav, the compact one ThreadMinimap's.
-    expect(rail().classList.contains("acpmux-scrollmap")).toBe(arm === "full");
     expect(rail().getAttribute("aria-label")).toBe("Thread map");
   } finally {
     await act(async () => root.unmount());

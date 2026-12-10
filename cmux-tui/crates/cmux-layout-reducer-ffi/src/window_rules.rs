@@ -13,6 +13,8 @@ use crate::ERR_INVALID;
 mod desktop;
 #[path = "window_rules_misc.rs"]
 mod misc;
+#[path = "window_rules_notify.rs"]
+mod notify;
 #[path = "window_rules_workspaces.rs"]
 mod workspaces;
 
@@ -72,6 +74,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         return respond_tabs(operation, request);
     }
     let answer = match operation {
+        // What a notification's banner says, and the status alerts and runs it is posted for.
+        operation if notify::handles(operation) => {
+            return notify::respond_notify(operation, request);
+        }
         // The smaller handlers' tables and refusals (notifications, history, remote, browser, files, appearance).
         operation if misc::handles(operation) => return misc::respond_misc(operation, request),
         // Whether closing these tabs together earns the undo toast.
@@ -88,6 +94,11 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"window_close_warning" => {
             let request: Asked = read(request)?;
             json!({ "warning": close::warning(&request.agents, &request.answers, request.unanswered_asks, request.warnings) })
+        }
+        // What Cmd-W or Shift-Cmd-W naming no object does in a main window (cmux-window-rules `close_key`).
+        b"window_close_key" => {
+            let request: cmux_window_rules::close_key::CloseKeyFacts = read(request)?;
+            json!({ "decision": cmux_window_rules::close_key::decide(&request) })
         }
         // Whether the close's question is known before the daemon's read (its tabs stay through it).
         b"window_close_known_to_ask" => {

@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 CHROMIUM_FRAMEWORK = "Chromium Embedded Framework.framework"
 WEBKIT_PROCESS_MARKERS = ("com.apple.WebKit.WebContent", "com.apple.WebKit.Networking", "com.apple.WebKit.GPU")
@@ -54,6 +55,17 @@ WEBKIT_PROCESS_MARKERS = ("com.apple.WebKit.WebContent", "com.apple.WebKit.Netwo
 
 # ---------------------------------------------------------------------------
 # Process accounting (no extra tools: libproc through ctypes)
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 class _RUsageInfoV2(ctypes.Structure):
@@ -466,7 +478,7 @@ class TaggedApp:
             nonlocal buffer
             sock.sendall((command + "\n").encode())
             while b"\n" not in buffer:
-                ready, _, _ = select.select([sock], [], [], 5)
+                ready = _readable([sock], 5)
                 if not ready:
                     raise BenchFailure(f"timed out on {command}")
                 chunk = sock.recv(8192)

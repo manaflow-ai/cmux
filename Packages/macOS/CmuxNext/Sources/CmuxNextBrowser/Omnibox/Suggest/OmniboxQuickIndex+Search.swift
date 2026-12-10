@@ -89,6 +89,34 @@ nonisolated extension OmniboxQuickIndex {
         return best
     }
 
+    /// The `limit` most recently visited rows in the index, newest first (for zero-prefix focus suggestions).
+    public func recent(now: Date, limit: Int) -> [OmniboxQuickMatch] {
+        guard limit > 0, !entries.isEmpty else { return [] }
+        func precedes(_ lhs: OmniboxQuickMatch, _ rhs: OmniboxQuickMatch) -> Bool {
+            if lhs.row.lastVisit != rhs.row.lastVisit { return lhs.row.lastVisit > rhs.row.lastVisit }
+            if lhs.row.visitCount != rhs.row.visitCount { return lhs.row.visitCount > rhs.row.visitCount }
+            return lhs.row.url.absoluteString < rhs.row.url.absoluteString
+        }
+        var best: [OmniboxQuickMatch] = []
+        best.reserveCapacity(limit + 1)
+        for case let entry? in entries {
+            let row = entry.row
+            let candidate = OmniboxQuickMatch(
+                row: row,
+                score: OmniboxQuickScore.recency(lastVisit: row.lastVisit, now: now) + entry.usage,
+                hostPrefix: false,
+                allowsInlineCompletion: false,
+                key: entry.key,
+                display: entry.display
+            )
+            guard best.count < limit || precedes(candidate, best[best.count - 1]) else { continue }
+            let index = best.firstIndex { precedes(candidate, $0) } ?? best.count
+            best.insert(candidate, at: index)
+            if best.count > limit { best.removeLast() }
+        }
+        return best
+    }
+
     /// Every admitted row (tests compare the index with a linear scan).
     public var rows: [OmniboxHistoryRow] { entries.compactMap { $0?.row } }
 }

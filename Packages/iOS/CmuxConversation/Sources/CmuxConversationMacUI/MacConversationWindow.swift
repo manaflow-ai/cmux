@@ -611,8 +611,7 @@ final class MacToolbarTitleView: MacFlippedView {
             .font: NSFont.systemFont(ofSize: 16, weight: .bold), .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: centered, .baselineOffset: -1,
         ]))
         nameLabel.attributedStringValue = title
-        // The conversation reconnects on its own: no "Connecting…" (Leo, 2026-11-22).
-        nameLabel.toolTip = nil
+        nameLabel.toolTip = connected ? nil : String(localized: "conversation.header.connecting", defaultValue: "Connecting…", bundle: .module)
         needsLayout = true
     }
 
@@ -778,7 +777,7 @@ final class MacConversationListViewController: NSViewController, NSTableViewData
         table.delegate = self
         let menu = NSMenu()
         menu.delegate = self
-        table.menu = NSMenu.systemFree(menu)
+        table.menu = menu
         table.registerForDraggedTypes([.cmuxConversationID])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.setDraggingSourceOperationMask([], forLocal: false)

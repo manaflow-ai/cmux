@@ -20,7 +20,7 @@ import tarfile
 import tempfile
 import textwrap
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 import zlib
 from pathlib import Path
@@ -70,6 +70,51 @@ class Verdict(unittest.TestCase):
         found = hv.verdict(json.dumps({"layers": ["web"], "needs_build": True}))
         self.assertFalse(found["eligible"])
         self.assertIn("needs a build", found["reason"])
+
+    def test_a_swift_change_is_an_app_look(self) -> None:
+        # cmux#61533 (2026-11-27): rust beside two Swift files planned needs_build and got no request for 9 h.
+        plan = {"layers": ["rust"], "needs_build": True,
+                "build": {"Swift": ["Sources/WindowRules+UpdateIdle.swift"],
+                          "Swift, resources or manifests": ["Sources/UpdateIdleGate.swift"]}}
+        found = hv.verdict(json.dumps(plan))
+        self.assertEqual(found["layers"], ["app", "rust"])
+        self.assertTrue(found["eligible"])
+        self.assertTrue(found["needs_build"])
+        self.assertIn("fleet app build", found["reason"])
+        only = hv.verdict(json.dumps({"layers": [], "needs_build": True,
+                                      "build": {"Swift": ["A.swift"], "strings": ["Localizable.xcstrings"]}}))
+        self.assertEqual((only["eligible"], only["layers"]), (True, ["app"]))
+
+    def test_bundled_resources_look_with_an_app_build(self) -> None:
+        # cmux#47278: theme files only, Rust and web beside them; the engine's can_build_swift_app builds it.
+        build = {"Swift, resources or manifests": ["Resources/theme-files/sakura.json"]}
+        found = hv.verdict(json.dumps({"layers": ["web", "rust"], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app", "rust", "web"]))
+        for path in ("Resources/Info.plist", "Resources/bin/cmux"):
+            with self.subTest(path=path):
+                plan = {"layers": ["web"], "needs_build": True, "build": {"Swift, resources or manifests": [path]}}
+                self.assertFalse(hv.verdict(json.dumps(plan))["eligible"])
+
+    def test_a_bundled_helpers_source_looks_with_an_app_build(self) -> None:
+        # cmux#78616: only optchat-chief's inspector page, which the app's build compiles into the bundled helper.
+        build = {"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/index.html"]}
+        found = hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": build}))
+        self.assertEqual((found["eligible"], found["layers"]), (True, ["app"]))
+        script = {"Swift, resources or manifests": ["Native/OptChat/build.sh"]}
+        self.assertFalse(hv.verdict(json.dumps({"layers": [], "needs_build": True, "build": script}))["eligible"])
+        # The engine's own answer decides when the plan carries it.
+        said = {"layers": [], "needs_build": True, "build": {"Swift": ["Package.swift"]}, "fleet_app": True}
+        self.assertTrue(hv.verdict(json.dumps(said))["eligible"])
+        said = {"layers": [], "needs_build": True, "build": build, "fleet_app": False}
+        self.assertFalse(hv.verdict(json.dumps(said))["eligible"])
+
+    def test_other_builds_stay_build_required(self) -> None:
+        for build in ({"Swift": ["Package.swift"]}, {"Swift": ["A.swift"], "web ABI": ["x"]},
+                      {"strings": ["A.swift"]}, {}, {"Swift": []}):
+            with self.subTest(build=build):
+                found = hv.verdict(json.dumps({"layers": ["web"], "needs_build": True, "build": build}))
+                self.assertFalse(found["eligible"])
+                self.assertNotIn("app", found["layers"])
 
     def test_no_layer_is_not_eligible(self) -> None:
         found = hv.verdict(json.dumps({"layers": [], "needs_build": False}))
@@ -247,6 +292,36 @@ class Result(unittest.TestCase):
         out = self.unpacked({"out/step.json": json.dumps({"head": HEAD, "needs_build": True}).encode()})
         self.assertEqual(hv.stage(out, 43000, HEAD, self.tmp / "m", self.tmp / "t.txt"),
                          {"needs_build": True, "staged": [], "withheld": []})
+
+    def test_an_app_look_is_staged(self) -> None:
+        # The look built the head's app: its plan says needs_build, its marker names layer app, and it is published.
+        files = look_files(marker=f"<!-- cmux-hot-verify sha={HEAD} app={APP} layers=app,rust source=pr -->")
+        receipt = json.loads(files["out/receipt.json"])
+        receipt["plan"] = {"needs_build": True, "build": {"Swift": ["A.swift"]}}
+        files["out/receipt.json"] = json.dumps(receipt).encode()
+        plan = hv.stage(self.unpacked(files), 43000, HEAD, self.tmp / "m", self.tmp / "t.txt")
+        self.assertFalse(plan["needs_build"])
+        self.assertTrue(plan["staged"])
+        receipt["marker"] = MARKER
+        files["out/receipt.json"] = json.dumps(receipt).encode()
+        write_tar(self.tmp / "b.tar", files)
+        plain = hv.unpack(self.tmp / "b.tar", self.tmp / "b")
+        self.assertEqual(hv.stage(plain, 43000, HEAD, self.tmp / "m2", self.tmp / "t2.txt"),
+                         {"needs_build": True, "staged": [], "withheld": []})
+
+    def test_a_look_with_nothing_to_look_at_stages_nothing(self) -> None:
+        # Runs 46054808380, 46008620288, 46007530167 (2026-11-27): a merge look whose nightly already contained the
+        # merge; the worker's step.json said nothing, no receipt, and `post the look` failed on the missing marker.
+        out = self.unpacked({"out/step.json": json.dumps({"head": HEAD, "needs_build": False, "nothing": True,
+                                                          "error": None}).encode(),
+                             "out/plan.json": json.dumps({"notes": ["the app already contains SHA"]}).encode()})
+        self.assertEqual(hv.stage(out, 43000, HEAD, self.tmp / "m", self.tmp / "t.txt"),
+                         {"needs_build": False, "nothing": True, "reason": "the app already contains SHA",
+                          "staged": [], "withheld": []})
+        argv = ["stage", str(out), "--pr", "43000", "--head", HEAD, "--stage", str(self.tmp / "m"),
+                "--text", str(self.tmp / "t.txt")]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(hv.main(argv), 0)
 
     def test_render(self) -> None:
         out = self.unpacked(look_files())
@@ -518,8 +593,9 @@ class Workflow(unittest.TestCase):
                    len(lines))
         return lines[start:end]
 
-    def run_block(self, job: str, gh_out: str, env: dict, step: str) -> tuple[subprocess.CompletedProcess, Path, list[str]]:
-        """Run JOB's STEP `run: |` script, from the checkout's root, with a gh on PATH that prints GH_OUT and logs its
+    def run_block(self, job: str, gh_out: str, env: dict, step: str,
+                  cwd: Path = ROOT) -> tuple[subprocess.CompletedProcess, Path, list[str]]:
+        """Run JOB's STEP `run: |` script, with a gh on PATH that prints GH_OUT and logs its
         argv; returns the process, the GITHUB_OUTPUT file and the gh calls.
 
         STEP is named, never "the job's first script": each job's first one is now "Drop a reused workspace's
@@ -539,7 +615,7 @@ class Workflow(unittest.TestCase):
         fake.write_text('#!/bin/bash\nprintf "%s\\0" "$@" >> "$GH_CALLS"; printf "%s\\n" "$GH_OUT"\n')
         fake.chmod(0o755)
         out, summary, calls = scratch / "out", scratch / "summary", scratch / "calls"
-        done = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True,
+        done = subprocess.run(["bash", "-c", script], cwd=cwd, capture_output=True, text=True,
                               env={**os.environ, "PATH": f"{scratch / 'bin'}:{os.environ['PATH']}", "GH_OUT": gh_out,
                                    "GH_CALLS": str(calls), "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary),
                                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(scratch), **env})
@@ -587,7 +663,9 @@ class Workflow(unittest.TestCase):
         block = self.job_block("publish")
         self.assertIn("inputs.look_result != ''", "\n".join(block))
         step = block.index("      - name: Dispatch one more look")
-        self.assertEqual(block[step + 1].strip(), "if: ${{ steps.check.outputs.ok == 'true' && "
+        # The step's own if: (an id: line may sit between it and the name; the summary reads steps.again).
+        condition = next(line for line in block[step + 1:step + 4] if line.strip().startswith("if:"))
+        self.assertEqual(condition.strip(), "if: ${{ steps.check.outputs.ok == 'true' && "
                                                   "(steps.result.outputs.tar == 'false' || steps.stage.outputs.again == 'true') && "
                                                   "inputs.attempt != '1' }}")
         self.assertIn("attempt:", WORKFLOW.read_text().split("jobs:", 1)[0])
@@ -603,6 +681,15 @@ class Workflow(unittest.TestCase):
                                                         "KIND": "merge"}, again)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("kind=merge", argv)
+
+    def test_a_look_lost_at_the_queue_bound_gets_no_second_look(self) -> None:
+        # Job 139144453097 (2026-11-25): a look cancelled at the controller's 3 h queue bound, then a second look
+        # queued behind the same backlog; 40 of 64 runs of this job that hour were red.
+        again = "Dispatch one more look"
+        env = {"PR": "7", "HEAD_SHA": HEAD, "LAYERS": "web", "EVENT_AT": ""}
+        done, _, argv = self.run_block("publish", "", {**env, "LOST": "queue"}, again)
+        self.assertEqual((done.returncode, argv), (0, []), done.stderr)
+        self.assertIn("no second look", done.stdout)
 
     def test_a_tar_with_no_receipt_marks_the_publish_job_to_look_again_once(self) -> None:
         # Run 44455465520 (#45972): stage exits 3 for an out.tar with no receipt; the stage step turns that into
@@ -678,6 +765,60 @@ class Workflow(unittest.TestCase):
                     self.assertIn("reached-git", said, (done.stderr, said))
                     self.assertFalse(out.exists() and "eligible=false" in out.read_text())
 
+    def test_plan_uses_text_only_when_the_engine_rejects_json(self) -> None:
+        cases = {
+            "json": (["json"], True),
+            "text": (["json"], True),
+            "old-engine": (["json", "text"], True),
+            "invalid-output": (["json"], False),
+            "timeout": (["json"], False),
+            "engine-error": (["json"], False),
+        }
+        for mode, (attempts, eligible) in cases.items():
+            with self.subTest(mode=mode):
+                scratch = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="hot-verify-format-")))
+                scripts = scratch / "scripts/cmux-next"
+                scripts.mkdir(parents=True)
+                (scripts / "hot-verify-ci.py").symlink_to(SCRIPT)
+                (scripts / "hot-verify-receipt.py").write_text("print('receipt=false')\n")
+                (scripts / "hot-verify.py").write_text(textwrap.dedent('''\
+                    import os
+                    import sys
+                    from pathlib import Path
+
+                    mode = os.environ["PLAN_MODE"]
+                    as_json = "--json" in sys.argv
+                    with Path("attempts").open("a") as log:
+                        print("json" if as_json else "text", file=log)
+                    if mode == "timeout":
+                        sys.exit(124)
+                    if mode == "engine-error":
+                        print("hot-verify: input commit is missing", file=sys.stderr)
+                        sys.exit(2)
+                    if mode == "old-engine" and as_json:
+                        print("hot-verify.py: error: unrecognized arguments: --json", file=sys.stderr)
+                        sys.exit(2)
+                    if mode == "invalid-output":
+                        print("not a plan")
+                    elif mode == "json":
+                        print('{"layers": ["web"], "needs_build": false}')
+                    else:
+                        print("layers: web\\nneeds_build: false")
+                    '''))
+                tools = scratch / "bin"
+                tools.mkdir()
+                for name, status in (("git", 0), ("curl", 22)):
+                    executable = tools / name
+                    executable.write_text(f"#!/bin/bash\nexit {status}\n")
+                    executable.chmod(0o755)
+                done, out, _ = self.run_block("plan", "", {
+                    "PLAN_MODE": mode, "BASE_REF": "feat-cmux-next", "PR": "7", "HEAD_SHA": HEAD,
+                    "MERGED": "true", "RUNNER_TEMP": str(scratch), "PATH": f"{tools}:{os.environ['PATH']}",
+                }, "Plan", cwd=scratch)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertIn(f"eligible={str(eligible).lower()}\n", out.read_text())
+                self.assertEqual((scratch / "attempts").read_text().splitlines(), attempts)
+
     def test_the_rust_layer_names_only_a_tree_something_will_publish(self) -> None:
         # tree= makes the controller wait up to 50 min for the tree's completion.json. A pull request head's push
         # builds no tree (ci-min-per-pr-30) and the dispatch below is off (#53824), so a named unpublished tree was a
@@ -745,6 +886,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("after 4620 s in the queue", done["reason"])
         lost = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "cancelled", "error": "no fleet Mac took the look within 3h0m0s"}), 7, HEAD)
         self.assertEqual(lost["url"], "")
+        self.assertEqual(lost["lost"], "queue")
+        self.assertEqual(done["lost"], "")
+        declined = hv.look_result(json.dumps({"pr": 7, "head": HEAD, "state": "failed", "error": "disk declined"}), 7, HEAD)
+        self.assertEqual(declined["lost"], "")
         for bad in ({"pr": 8, "head": HEAD, "state": "done"}, {"pr": 7, "head": OTHER, "state": "done"},
                     {"pr": 7, "head": HEAD, "state": "maybe"}, {"pr": 7, "head": HEAD, "state": "done", "artifact_url": "http://x"}):
             with self.subTest(bad=bad), self.assertRaises(hv.Refused):
@@ -917,12 +1062,12 @@ class PullRequestRead(unittest.TestCase):
             gh.chmod(0o755)
             out = t / "out"
             out.write_text("")
-            env = {
+            env = git_fixture_env.fixture_env({
                 "PATH": f"{wrap}:/usr/bin:/bin", "PR": "42", "HEAD_SHA": HEAD, "LAYERS": "web",
                 "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_OUTPUT": str(out),
                 "GITHUB_STEP_SUMMARY": str(t / "summary"), "RUNNER_TEMP": str(t),
                 "GH_TOKEN": "t0", "GH_BUDGET_WAIT_MAX_SECONDS": "0",
-            }
+            })
             done = subprocess.run(["bash", str(PR_SH)], env=env, capture_output=True, text=True, timeout=60)
             lines = dict(l.split("=", 1) for l in out.read_text().splitlines() if "=" in l)
             return done, lines, calls.read_text() if calls.exists() else ""
@@ -1013,6 +1158,17 @@ class PullRequestRead(unittest.TestCase):
         ask = rust.split("- name: Ask for the head's tree when it is not published", 1)[1]
         self.assertLess(ask.index('if [[ "${LOOK_DISPATCH:-}" != 1 ]]'), ask.index("gh api"))
 
+
+
+class UploadedLogTest(unittest.TestCase):
+    """render links only what pr-media.py reports uploaded: a gif it could not make is no broken image (cmux#72893)."""
+
+    def test_a_gif_pr_media_did_not_upload_is_not_named(self):
+        staged = {"staged": [{"name": "hv-x-after-light.png"}, {"name": "hv-x-video.mp4"}]}
+        said = "plan image  9/hv-x-after-light.png\nuploaded 9/hv-x-after-light.png\nuploaded 9/hv-x-video.mp4\n"
+        self.assertEqual(hv.uploaded_names(staged, said), ["hv-x-after-light.png", "hv-x-video.mp4"])
+        self.assertEqual(hv.uploaded_names(staged),
+                         ["hv-x-after-light.png", "hv-x-video.mp4", "hv-x-video.gif"])
 
 if __name__ == "__main__":
     unittest.main()

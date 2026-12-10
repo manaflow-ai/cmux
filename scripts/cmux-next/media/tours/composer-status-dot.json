@@ -1,5 +1,6 @@
 {
   "title": "Composer status dot: a quiet footer dot opens its status rundown without covering the transcript",
+  "env": {"CMUX_IN_TREE_PAGES": "0"},
   "launch_args": ["--showcase"],
   "steps": [
     {
@@ -51,8 +52,9 @@
     },
     {
       "title": "Escape closes the card and returns to the footer",
-      "rpc": {"method": "debug.key", "params": {"key": "escape"}},
+      "rpc": {"method": "debug.key", "params": {"key": "escape", "target": "page", "pane": "{pane}"}},
       "record": true,
+      "readback": {"at": "window_kind", "contains": ["chromium_page"]},
       "wait": 1
     },
     {

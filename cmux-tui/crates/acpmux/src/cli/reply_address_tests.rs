@@ -107,7 +107,7 @@ fn an_unregistered_claude_code_chats_send_starts_its_registration() {
 #[test]
 fn a_send_with_an_address_or_no_inbox_starts_nothing() {
     assert_eq!(auto_register_in(env(&DESKTOP), true), None, "--from");
-    let from = with(&[(crate::cli::sender::FROM_ENV, "reach-lane")]);
+    let from = with(&[(crate::sender::FROM_ENV, "reach-lane")]);
     assert_eq!(auto_register_in(env(&from), false), None, "ACPMUX_FROM");
     let inside = with(&[("ACPMUX_SESSION_ID", "s1"), ("ACPMUX_SESSION_TOKEN", "t")]);
     assert_eq!(auto_register_in(env(&inside), false), None, "an acpmux session");
@@ -162,6 +162,20 @@ fn a_chat_with_an_address_or_a_failure_already_told_prints_nothing() {
     assert_eq!(said(json!({"registered": true, "name": "desktop-zoe"})), None);
     assert_eq!(said(json!({"reachable": true, "name": null})), None);
     assert_eq!(said(json!({"failed": "register.unproven: x", "repeat": true})), None);
+}
+
+/// A chat that already got its one automatic code, or a send from a process the chat did not
+/// run itself: no code went, and the send says how to register by hand.
+#[test]
+fn a_send_with_no_code_says_how_to_register_by_hand() {
+    let shown = said(json!({"offered": true, "name": "claude-h-ab627c05"})).unwrap();
+    assert!(shown.contains("already sent this chat its one automatic register code"), "{shown}");
+    assert!(shown.contains("`acpmux register claude-h-ab627c05`"), "{shown}");
+    let by = "pid 9 (`bash deploy.sh`)";
+    let shown = said(json!({"offered": false, "reason": "register.not_own_send", "by": by}));
+    let shown = shown.unwrap();
+    assert!(shown.contains(by), "{shown}");
+    assert!(shown.contains("`acpmux register claude-desktop-03214b87`"), "{shown}");
 }
 
 /// Repro: the 3 s wait ran out and the send said registering "did not start" and to run

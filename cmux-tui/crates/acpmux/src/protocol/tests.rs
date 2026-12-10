@@ -26,7 +26,9 @@ fn protocol_ir_is_current() {
             "----- BEGIN acpmux-protocol.json -----\n{fresh}----- END acpmux-protocol.json -----"
         );
         panic!(
-            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1 and regenerate the web types",
+            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1, regenerate the web types, and in the same commit \
+             regenerate the phone API contract built from this IR: cd cmux-next-ios/rust && \
+             CMUX_UPDATE_PHONE_API=1 cargo test -p cmux-mobile-host --test phone_api_contract",
             path.display()
         );
     }
@@ -201,6 +203,21 @@ fn protocol_keyed_params_are_closed_and_name_the_request_meta() {
         crate::hub::create_key::FIELD,
     ] {
         assert!(keys.contains(key), "request metadata lacks {key}");
+    }
+}
+
+#[test]
+fn protocol_claude_login_accepts_an_optional_recovery_session() {
+    let ir: serde_json::Value = serde_json::from_str(&ir_text()).unwrap();
+    for name in ["AgentLoginStartParams", "AgentLoginFinishParams"] {
+        let params = &ir["types"][name];
+        assert_eq!(params["additionalProperties"], false);
+        assert_eq!(params["properties"]["recoverySession"], true);
+        assert!(
+            params["required"]
+                .as_array()
+                .is_none_or(|fields| { !fields.iter().any(|field| field == "recoverySession") })
+        );
     }
 }
 

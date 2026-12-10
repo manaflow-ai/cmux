@@ -13,6 +13,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "pr_red_checks_comment.py"
@@ -453,6 +454,20 @@ def test_the_callers_pass_whether_their_own_checks_passed():
         assert job["with"]["own_checks_green"] == (
             "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}"), workflow
 
+def test_ci_yml_runs_the_comment_on_a_label_event_only_with_a_red_to_recompute():
+    # 2026-11-25: a green label-event call with no red line on the status comment changed nothing. ci.yml's call
+    # (the writer) runs on a label event only on its own red, a re-run, or when changes read a red line.
+    import yaml
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    own_red = "contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')"
+    assert "changes" in ci["pr-red-checks"]["needs"]
+    assert "needs.web.result != 'skipped'" in ci["pr-red-checks"]["if"]
+    assert ("github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.run_attempt > 1 || "
+            f"{own_red} || needs.changes.outputs.red_line != 'false')") in ci["pr-red-checks"]["if"]
+    assert ci["changes"]["outputs"]["red_line"] == "${{ steps.red-line.outputs.red_line }}"
+    step = next(s for s in ci["changes"]["steps"] if s.get("id") == "red-line")
+    assert step["continue-on-error"] is True
+
 
 def test_one_writer_per_head_and_green_callers_start_no_runner():
     """ci.yml's call (every pull request that changes more than prose) is the head's writer; a cmux-next.yml or
@@ -623,13 +638,42 @@ def test_a_null_step_or_annotation_leaves_that_run_to_rest():
     red.prefetch_details(gh, [{"id": i, "node_id": f"n{i}"} for i in (1, 2, 3)], query=lambda q, v: data)
     assert sorted(gh.details) == [3]
 
+def test_the_fleet_release_compile_is_marked_and_a_merge_without_it_is_listed():
+    import pr_red_checks_comment as red
+    # Leo 12-05: "certain ones can be marked (we've already doen this) so we can keep track of it". The last
+    # seven NEXT nightly reds were merges whose Release compile was pending or red (#74425 merged with it pending).
+    name = "cmux-next fleet Release compile"
+    assert red.tracked(name)
+    run = lambda i, status, conclusion, n=name: {"id": i, "name": n, "status": status, "conclusion": conclusion,
+                                                 "started_at": f"2026-12-04T00:0{i}:00Z"}
+    assert red.unverified([run(1, "completed", "success")]) == []
+    assert red.unverified([run(1, "completed", "failure"), run(2, "in_progress", None)]) == [(name, "pending")]
+    assert red.unverified([run(1, "completed", "cancelled")]) == [(name, "cancelled")]
+    assert red.unverified([run(1, "completed", "failure", "some untracked job")]) == []
+    assert red.unverified([]) == []  # not routed (no native change): nothing to record
+    import yaml
+    jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())["jobs"]
+    assert jobs["compile-status"]["name"] == name
+    call = jobs["pr-red-checks-compile"]
+    assert call["needs"] == ["compile-status"] and "needs.compile-status.result != 'skipped'" in call["if"]
+    assert call["uses"] == "./.github/workflows/pr-red-checks-comment.yml"
+    assert call["with"]["own_checks_green"] == (
+        "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}")
+    recorder = yaml.safe_load((ROOT / ".github/workflows/cmux-next-head-compile.yml").read_text())["jobs"]
+    assert "unverified" in recorder["merged-unverified"]["steps"][-1]["run"]
+    # A superseded or queued compile never drops the record: the recorder waits on nothing but the ci-stable
+    # scripts/ci overlay it reads (RFD 0284), which runs on every push.
+    assert recorder["merged-unverified"].get("needs", "ci-infra-overlay") in ("ci-infra-overlay", ["ci-infra-overlay"])
+
+
 def test_ci_and_cmux_next_call_only_after_their_tracked_job_ran():
     # A call after a skipped tracked job has no red of its own to add; cmux-next-guards.yml's call on every
     # head writes the `ran` line and clears an older head's red (about 12k runner-min a day, 11-25).
     import yaml
     for workflow, need in (("ci.yml", "web"), ("cmux-next.yml", "checks")):
         job = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]["pr-red-checks"]
-        assert job["needs"] == [need], workflow
+        assert need in job["needs"], workflow
+        assert set(job["needs"]) <= {need, "changes"}, workflow  # ci.yml also reads changes' red_line
         assert f"needs.{need}.result != 'skipped'" in job["if"], workflow
     guards = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text())["jobs"]["pr-red-checks"]
     assert "skipped" not in guards["if"]

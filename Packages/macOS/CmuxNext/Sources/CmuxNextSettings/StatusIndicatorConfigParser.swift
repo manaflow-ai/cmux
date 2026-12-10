@@ -14,6 +14,7 @@ enum StatusIndicatorConfigParser {
         // `iconSet` stays nil: the Debug tunable's default, which equals `iconSetDefault`
         // (StatusIconSetSettingTests), so reset settings equal `StatusIndicatorSettings()`.
         settings.animation = animationDefault
+        settings.pulse = pulseDefault
         settings.showsAgentWorkingOnTabs = showAgentWorkingOnTabsDefault
         settings.showsPageLoading = showPageLoadingDefault
         return settings
@@ -24,6 +25,7 @@ enum StatusIndicatorConfigParser {
         guard var reader = ConfigFieldReader(root, at: path, diagnostics: &diagnostics) else { return settings }
         if let value = reader.choice("style", StatusIndicatorStyle.self) { settings.style = value }
         if let value = reader.choice("animation", StatusIndicatorAnimation.self) { settings.animation = value }
+        if let value = reader.choice("pulse", StatusIndicatorPulse.self) { settings.pulse = value }
         // The Debug-only sets (`StatusIconSet.isDebugOnly`) are the Debug switch's, not the setting's.
         if let value = reader.choice("iconSet", StatusIconSet.self) {
             if value.isDebugOnly {

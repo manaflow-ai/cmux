@@ -3,7 +3,7 @@
 // not measured.
 {
   "name": "Violet coding app",
-  "description": "A violet-black #13111a page, a #1a1722 sidebar, lavender ink and a pink accent.",
+  "description": "Violet-black with lavender ink and pink.",
 
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
@@ -12,7 +12,7 @@
 
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
 
   "appearance.sidebarSurface": "separate",

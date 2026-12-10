@@ -9,7 +9,7 @@ const messagesDirectory = resolve(
 );
 
 describe("CodeRouter branding", () => {
-  test("does not expose the retired Subrouter name in localized copy", () => {
+  test("does not expose the retired model pool gateway name in localized copy", () => {
     for (const file of readdirSync(messagesDirectory)) {
       if (!file.endsWith(".json")) continue;
       const source = readFileSync(resolve(messagesDirectory, file), "utf8");

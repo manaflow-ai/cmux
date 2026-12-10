@@ -157,7 +157,7 @@ pub(super) fn kin_ids(
 /// `_acpmux/sessions` writes them, in v1's order.
 fn kin_rows(attachment: &Attachment) -> Result<Option<Vec<Value>>, LinkError> {
     let Some(socket) =
-        attachment.mux.upgrade().and_then(|mux| mux.control_clients.agent_sessions.socket())
+        attachment.mux.upgrade().and_then(|mux| mux.control_clients().agent_sessions.socket())
     else {
         return Ok(None);
     };
@@ -201,7 +201,7 @@ impl Attachment {
                 .collect()
         };
         if let Some(mux) = self.mux.upgrade() {
-            mux.control_clients.agent_sessions.known_children.remember(followed.iter().copied());
+            mux.control_clients().agent_sessions.known_children.remember(followed.iter().copied());
         }
         followed
     }
@@ -210,7 +210,7 @@ impl Attachment {
     fn drop_child(&self, session: &str) {
         self.children.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
         if let Some(mux) = self.mux.upgrade() {
-            mux.control_clients.agent_sessions.known_children.forget(session);
+            mux.control_clients().agent_sessions.known_children.forget(session);
         }
     }
 

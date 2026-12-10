@@ -60,7 +60,7 @@ void cmux_acpmux_remote_wire_string_free(char *string);
 char *cmux_acpmux_remote_wire_frame(CmuxAcpmuxRemoteWire *wire, const char *frame);
 
 /*
- One daemon push (`{"kind":"record"|"permission"|"changed"|"presence"|"closed",...}`): an array
+ One daemon push (`{"kind":"record"|"permission"|"changed"|"presence"|"host_call"|"closed",...}`): an array
  of effects.
 
  # Safety

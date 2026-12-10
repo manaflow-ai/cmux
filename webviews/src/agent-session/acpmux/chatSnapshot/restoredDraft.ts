@@ -7,6 +7,8 @@
 // first frame instead, as acpmux's draft last seen, until that read answers (Composer.tsx
 // `applyDraftRead`): untouched, the read's draft replaces it; typed on, what was typed stays.
 
+import { SNAPSHOT_HOST_TAG } from "./shared";
+
 /// The global the host's `__snapshot/chat.js` sets to the restored tab's chat (AgentPaneChatSnapshots.swift).
 const RESTORED_CHAT = "__cmuxRestoredChat";
 /// The global that script sets to the prompt the chat's composer showed, only when there was one
@@ -45,7 +47,30 @@ export function snapshotDraft(text: string | undefined): string | undefined {
   return text?.trim() && text.length <= SNAPSHOT_DRAFT_MAX_CHARS ? text : undefined;
 }
 
+/// The new chat strip's kept slot (locationRow.ts `stripSlot`) as the relaunch copy drew it: whether
+/// the restored chat `sessionId`'s composer held the 46px slot when its page wrote the copy. The slot
+/// lived only in the composer's state, so the copy drew the composer 134px tall and the live one
+/// came up 88px; the swap waited its 600ms for them to match, then went, and every row moved 46px
+/// down (relaunch-shift frames, swap_diff `composer` 134 -> 88; Leo, 2026-11-11, on how the loading
+/// looked after restarting). Read once per chat while the copy is in the document, then kept, so a
+/// composer that mounts after the swap reads the same answer.
+const copySlots = new Map<string, boolean>();
+const COPY_SLOT = ".acpmux-composer > .acpmux-composer-strip-placeholder";
+
+export function restoredStripSlot(sessionId: string | undefined, doc?: Document): boolean {
+  if (!sessionId || typeof window === "undefined") return false;
+  const known = copySlots.get(sessionId);
+  if (known !== undefined) return known;
+  if ((window as unknown as Record<string, unknown>)[RESTORED_CHAT] !== sessionId) return false;
+  const copy = (doc ?? document).querySelector(SNAPSHOT_HOST_TAG)?.shadowRoot;
+  if (!copy) return false;
+  const held = copy.querySelector(COPY_SLOT) !== null;
+  copySlots.set(sessionId, held);
+  return held;
+}
+
 /// Tests: a new page.
 export function resetRestoredDraftsForTests(): void {
   replaced.clear();
+  copySlots.clear();
 }

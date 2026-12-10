@@ -4,13 +4,25 @@
 use clap::Subcommand;
 use std::path::PathBuf;
 
+// Parsed once per command line; boxing a variant would only reshape clap's derive.
+#[allow(clippy::large_enum_variant)]
 #[derive(Subcommand)]
 pub enum HarnessCmd {
+    /// Prints `team` when a session of harness ID here takes the team's model route (a machine
+    /// joined to the cmux hub, or a cmux Cloud machine, whose choice for it is `team`), else
+    /// `own`. `acpmux machine agents`' probe reads it, so a host signed in only through that
+    /// route reads as usable rather than signed out.
+    #[command(hide = true)]
+    Route {
+        /// claude or codex.
+        id: String,
+    },
     /// Install a coding agent's CLI through its vendor's own installer (claude: Claude Code's
-    /// official installer; codex: the pinned official Codex release), then reload the daemon.
+    /// official installer; codex: the pinned official Codex release; antigravity: Google's agy
+    /// installer; opencode, pi: their npm packages), then reload the daemon.
     /// Runs only when asked; with --json each step is a JSON line, the last one the result.
     Install {
-        /// claude or codex.
+        /// claude, codex, antigravity, opencode or pi.
         id: String,
     },
     /// Install or inspect cmux's opt-in managed Codex runtime.
@@ -61,6 +73,17 @@ pub enum HarnessCmd {
         /// anthropic-endpoint / openai-endpoint: the name the model picker shows.
         #[arg(long)]
         name: Option<String>,
+        /// An argument the harness starts with, after the profile's own; repeat it for
+        /// several (`--arg=--verbose` for one that starts with a dash).
+        #[arg(long = "arg", value_name = "ARG", allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// KEY=VALUE in the harness's environment; repeat it for several. Never a secret: a
+        /// key or token goes in the Keychain with `cmux harness secret set ID KEY`.
+        #[arg(long = "env", value_name = "KEY=VALUE")]
+        env: Vec<String>,
+        /// The agent's home folder: CLAUDE_CONFIG_DIR for Claude Code, CODEX_HOME for Codex.
+        #[arg(long, value_name = "DIR")]
+        home: Option<String>,
         /// Replace an existing file.
         #[arg(long)]
         force: bool,

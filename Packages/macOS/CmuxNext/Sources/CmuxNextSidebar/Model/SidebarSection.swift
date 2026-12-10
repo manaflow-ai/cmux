@@ -110,8 +110,8 @@ public nonisolated struct SidebarMachine: Hashable, Sendable {
     /// shown in the header's tooltip (`Cost.lines`); nil for machines
     /// that bill nothing.
     public var cost: Cost?
-    /// Connecting for less than its grace (`SidebarPlaceholderGrace.holdingConnectingLabels`): one list
-    /// does not name "Connecting…" on its workspace rows yet, so a launch or a quick reconnect shows none.
+    /// Automatic recovery (`SidebarPlaceholderGrace.holdingConnectingLabels`): keep the cached
+    /// rows without a connection label until a state that needs the person arrives.
     public var holdsStatusLabel = false
 
     /// The header's screen control, one rule for its hover button and its right-click rows: Share on
@@ -226,6 +226,12 @@ public nonisolated struct SidebarSection: Identifiable, Hashable, Sendable {
     /// A document section (Pinned, custom) the list draws; never saved in the window's snapshot.
     public var isDocSection: Bool {
         if case .custom = kind { true } else { false }
+    }
+
+    /// A document section of the top region (Pinned): a band above the list. The rows after it follow its last row by
+    /// the row spacing whatever that row is (`SidebarLayout.make`); a section of another region keeps its section gap.
+    public var isTopBand: Bool {
+        if case let .custom(custom) = kind { custom.region == .top } else { false }
     }
 
     public var machine: SidebarMachine? {

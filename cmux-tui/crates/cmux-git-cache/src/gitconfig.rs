@@ -13,6 +13,11 @@ pub const HEADER: &str = "# cmux git cache (managed, do not edit): written while
 /// `git config` text: fetches of github.com (https and both ssh spellings) go to the proxy;
 /// pushes stay on their own URL (`pushInsteadOf` wins over `insteadOf` for a push); the
 /// proxy's credential prompt maps back to github.com's helpers through `helper`.
+///
+/// The empty `helper =` first clears every helper configured earlier (system, global), so
+/// only ours answers for the proxy URL: Homebrew git's system `credential.helper osxkeychain`
+/// otherwise runs first and, with a keychain item for 127.0.0.1, blocks every git call on a
+/// macOS keychain access dialog.
 pub fn include_text(port: u16, helper: &str) -> String {
     let proxy = format!("http://127.0.0.1:{port}");
     let mut text = format!("{HEADER}\n[url \"{proxy}/github.com/\"]\n");
@@ -23,7 +28,7 @@ pub fn include_text(port: u16, helper: &str) -> String {
         text.push_str(&format!("[url \"{from}\"]\n\tpushInsteadOf = {from}\n"));
     }
     text.push_str(&format!(
-        "[credential \"{proxy}\"]\n\thelper = {helper}\n\tuseHttpPath = true\n"
+        "[credential \"{proxy}\"]\n\thelper =\n\thelper = {helper}\n\tuseHttpPath = true\n"
     ));
     text
 }
@@ -72,46 +77,5 @@ pub fn base_text(port: u16) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_rewrites_fetch_not_push() {
-        let t = include_text(1234, "!/opt/cmux/current/bin/cmux host git-cache credential");
-        assert!(t.starts_with(HEADER));
-        assert!(t.contains(
-            "[url \"http://127.0.0.1:1234/github.com/\"]\n\tinsteadOf = https://github.com/\n"
-        ));
-        assert!(t.contains("\tinsteadOf = git@github.com:\n"));
-        assert!(t.contains("[url \"git@github.com:\"]\n\tpushInsteadOf = git@github.com:\n"));
-        assert!(t.contains("[credential \"http://127.0.0.1:1234\"]\n\thelper = !/opt/cmux"));
-    }
-
-    #[test]
-    fn remove_only_ours() {
-        let dir = tempfile::tempdir().unwrap();
-        let ours = dir.path().join("a");
-        write_include(&ours, &include_text(1, "x")).unwrap();
-        remove_include(&ours);
-        assert!(!ours.exists());
-        let theirs = dir.path().join("b");
-        std::fs::write(&theirs, "[user]\n").unwrap();
-        remove_include(&theirs);
-        assert!(theirs.exists());
-    }
-
-    #[test]
-    fn base_file_sits_where_downloads_read_it_and_goes_with_the_include() {
-        assert_eq!(base_path(Path::new(RUN_INCLUDE)), Path::new(cmux_transport_rewrite::BASE_FILE));
-        let dir = tempfile::tempdir().unwrap();
-        let include = dir.path().join("gitconfig");
-        write_include(&include, &include_text(7, "x")).unwrap();
-        write_include(&base_path(&include), &base_text(7)).unwrap();
-        assert_eq!(
-            cmux_transport_rewrite::read_base(&base_path(&include)).as_deref(),
-            Some("http://127.0.0.1:7")
-        );
-        remove_include(&include);
-        assert!(!include.exists() && !base_path(&include).exists());
-    }
-}
+#[path = "gitconfig_tests.rs"]
+mod tests;

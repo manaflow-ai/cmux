@@ -12,7 +12,10 @@ are), tries pool tokens and the job token, retries transient errors, and when no
 `unposted` output. A warning was not enough: cmux#57743 kept the cheap tier's `pending` for 6 h (2026-11-26) while four
 router runs computed `success` and none was posted ("Description is too long", then "API rate limit exceeded"), each
 run green. The `land tier status post` job waits once for a nearby quota reset (at most one minute),
-retries transient failures briefly, and goes red when it still cannot post.
+retries transient failures briefly, and goes red when it still cannot post. Past that wait with every token
+rate-limited (and only then) it ends green with a ::warning:: (LAND_STATUS_LIMIT_GREEN): that red was a false red a
+rerun turned green, 10 of 34 cmux false reds 2026-11-29 00:45-04:45Z (job 141205394949), and land-judge reads this job
+having run with no cmux/land-tier at the head as gated (leo-workspace land_judge/rules/land_tier.py CMUX_POSTER).
 
 Run: python3 tests/test_ci_land_tier_status_post.py
 """
@@ -40,6 +43,15 @@ if [ "$2" = rate_limit ]; then
   esac
   exit 0
 fi
+case "$*" in *"/commits/"*"/statuses"*)
+  echo "${CURRENT_STATE:-}"; exit 0;;
+esac
+case " $DEAD_TOKENS " in *" $GH_TOKEN "*)
+  echo "gh: Bad credentials (HTTP 401)" >&2; exit 1;;
+esac
+case " $DENY_TOKENS " in *" $GH_TOKEN "*)
+  echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1;;
+esac
 if [ "$RECOVER_AFTER_SLEEP" = 1 ] && [ -s "$SLEEPS" ]; then exit 0; fi
 case " $FAIL_TOKENS " in *" $GH_TOKEN "*)
   echo "$FAIL_MESSAGE" >&2; exit 1;;
@@ -61,8 +73,9 @@ def step(name: str) -> dict:
 class LandTierStatusPost(unittest.TestCase):
     def run_post(self, app_token: str, fail: str, state: str = "success", rounds: str = "",
                  script: str = "", pools: str = "", failure: str = "gh: API rate limit exceeded for installation.",
-                 max_wait: str = "0", reset: str = "4600", app_reset: str = "", recover: bool = False
-                 ) -> tuple[int, list[str], str]:
+                 max_wait: str = "0", reset: str = "4600", app_reset: str = "", recover: bool = False,
+                 deny: str = "", dead: str = "", limit_green: bool = False, desc: str = "",
+                 current: str = "") -> tuple[int, list[str], str]:
         script = script or step("Post the land tier status")["run"]
         with tempfile.TemporaryDirectory() as tmp:
             for name, body in {
@@ -80,9 +93,15 @@ class LandTierStatusPost(unittest.TestCase):
                    "APP_TOKEN": app_token, "JOB_TOKEN": "job", "REPO": "manaflow-ai/cmux", "SHA": "a" * 40,
                    "STATE": state, "RUN_URL": "https://example.invalid/run", "LAND_STATUS_RETRY_S": "0",
                    "GITHUB_RUN_ID": "123", "GITHUB_OUTPUT": str(Path(tmp, "output")), "POOL_TOKENS": pools,
-                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,
+                   "FAIL_MESSAGE": failure, "LAND_STATUS_MAX_WAIT_S": max_wait, "RESET_AT": reset,  # short knob: 0 or a case's value: the wait for a fake quota reset; the fake gh answers at once
                    "APP_RESET_AT": app_reset or reset, "RECOVER_AFTER_SLEEP": "1" if recover else "0",
-                   "SLEEPS": str(Path(tmp, "sleeps"))}
+                   "SLEEPS": str(Path(tmp, "sleeps")), "DENY_TOKENS": deny, "DEAD_TOKENS": dead}
+            if limit_green:
+                env["LAND_STATUS_LIMIT_GREEN"] = "1"
+            if desc:
+                env["DESC"] = desc
+            if current:
+                env["CURRENT_STATE"] = current
             if rounds:
                 env["LAND_STATUS_ROUNDS"] = rounds
             done = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30)
@@ -104,6 +123,33 @@ class LandTierStatusPost(unittest.TestCase):
             desc = calls[0].split("description=", 1)[1].rsplit(" -f target_url=", 1)[0]
             self.assertLessEqual(len(desc), 140, (state, desc))
             self.assertTrue(desc, state)
+
+    def test_the_routers_reason_is_the_description(self) -> None:
+        # pr_router.land_status_compile_free: a head with nothing to compile carries success and says why.
+        reason = "Nothing here compiles (docs, plans, prose, measure or test scripts): no land tier"
+        code, calls, out = self.run_post("app", fail="", state="success", desc=reason)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"description={reason}", calls[0])
+
+    def test_a_pending_names_what_starts_the_land_tier(self) -> None:
+        # cmux#77413 waited on a pending that named no next step.
+        code, calls, out = self.run_post("app", fail="", state="pending")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ready-to-land", calls[0])
+        self.assertIn("cmux-ci merge", calls[0])
+        # land-judge's land_tier.GATE_SAID reads this description to pulse ready-to-land on a labelled cheap head.
+        self.assertRegex(calls[0], r"runs when\b.{0,120}?ready-to-land.{0,120}?\bis added\b")
+
+    def test_a_pending_never_replaces_a_success_at_the_head(self) -> None:
+        # cmux#75287: a slow earlier run's pending landed over the ready-to-land run's success (cmux#75247).
+        code, calls, out = self.run_post("app", fail="", state="pending", current="success")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, [])
+        self.assertIn("already success", out)
+        code, calls, out = self.run_post("app", fail="", state="pending", current="pending")
+        self.assertEqual(len(calls), 1, out)
+        code, calls, out = self.run_post("app", fail="", state="success", current="success")
+        self.assertEqual(len(calls), 1, out)
 
     def test_the_app_token_posts_first(self) -> None:
         code, calls, _ = self.run_post("app", fail="")
@@ -161,13 +207,16 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertFalse(job.get("continue-on-error"))
         self.assertEqual(post["run"], step("Post the land tier status")["run"], "one script for both posts")
         self.assertIn("needs.route.outputs.land_status", post["env"]["STATE"])
+        self.assertIn("needs.route.outputs.land_status_description", post["env"]["DESC"])
         rounds, wait = int(post["env"]["LAND_STATUS_ROUNDS"]), int(post["env"]["LAND_STATUS_RETRY_S"])
         max_wait = int(post["env"]["LAND_STATUS_MAX_WAIT_S"])
         self.assertGreaterEqual(rounds, 2, "transient failures get another attempt")
         self.assertGreater(wait, 0)
         self.assertLessEqual(wait * sum(range(1, rounds)), 60, "transient retries must stay short")
         self.assertGreater(max_wait, 0)
-        self.assertLessEqual(max_wait, 60, "do not hold a runner for a distant quota reset")
+        self.assertLessEqual(max_wait, 600, "do not hold a runner for a distant quota reset")
+        self.assertGreaterEqual(max_wait, 600, "an hourly reset up to 10 minutes away is waited out, not a false red")
+        self.assertLessEqual(post["timeout-minutes"], job["timeout-minutes"] - 1)
         self.assertLess((max_wait + wait * sum(range(1, rounds))) / 60, post["timeout-minutes"])
         mint = [s for s in job["steps"] if s.get("name") == "Mint the land tier status token"][0]
         self.assertEqual(mint["with"]["permission-statuses"], "write")
@@ -201,6 +250,69 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertEqual(self.sleeps, ["10"])
         self.assertEqual(self.output.strip(), "unposted=true")
 
+    def test_a_spent_budget_names_the_rerun_time(self) -> None:
+        code, _, said = self.run_post("app", fail="app job", state="pending")
+        self.assertEqual(code, 1)
+        self.assertRegex(said, r"rerun after \S+: gh run rerun 123 --failed")
+
+    def test_pool_tokens_without_permission_do_not_block_the_wait(self) -> None:
+        # the regression: job 140277453358 (2026-11-27 02:34Z), cmux-bot and the job token rate limited, both pool
+        # tokens "Resource not accessible by integration": the near-reset wait never ran
+        code, calls, said = self.run_post("app", "app job", deny="pool1 pool2", pools="pool1 pool2",
+                                          max_wait="10", reset="1005", recover=True)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.sleeps, ["10"])
+        self.assertEqual(self.probes, ["app", "job"])
+
+    def test_only_permission_refusals_are_not_waited_on(self) -> None:
+        code, _, said = self.run_post("app", fail="", deny="app job", max_wait="60", reset="1005")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.probes, [])
+        self.assertEqual([w for w in self.sleeps if w != "0"], [])  # round backoff only, no reset wait
+        self.assertNotIn("rerun after", said)
+
+    def job_post(self) -> dict:
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["land-tier-status"]
+        return [s for s in job["steps"] if s.get("name") == "Post the land tier status"][0]
+
+    def test_a_rate_limit_past_the_bound_ends_the_job_green_with_a_warning(self) -> None:
+        # the false red: job 141205394949 (2026-11-29 02:51Z), every token rate limited, red; a rerun passed
+        self.assertEqual(self.job_post()["env"].get("LAND_STATUS_LIMIT_GREEN"), "1")
+        self.assertNotIn("LAND_STATUS_LIMIT_GREEN", step("Post the land tier status").get("env") or {})
+        code, calls, said = self.run_post("app", fail="app job", state="pending", max_wait="9", reset="1005",
+                                          limit_green=True)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.sleeps, [])
+        self.assertNotIn("::error::", said)
+        self.assertIn("::warning::cmux/land-tier (pending) was not posted", said)
+        self.assertRegex(said, r"rerun after \S+: gh run rerun 123 --failed")
+        self.assertEqual(self.output.strip(), "unposted=true", "the route output still says unposted")
+
+    def test_only_a_rate_limit_ends_green(self) -> None:
+        for kw in ({"fail": "app job", "failure": "gh: HTTP 502 Bad Gateway"},  # transient, past its rounds
+                   {"fail": "", "deny": "app job"},  # no token may post here
+                   {"fail": "", "dead": "app job"},  # every credential dead
+                   {"fail": "app job", "failure": "gh: Description is too long (HTTP 422)"}):
+            with self.subTest(**kw):
+                code, _, said = self.run_post("app", rounds="1", limit_green=True, **kw)
+                self.assertEqual(code, 1, said)
+                self.assertIn("::error::cmux/land-tier", said)
+                self.assertNotIn("::warning::", said)
+
+    def test_dead_pool_tokens_do_not_block_the_wait(self) -> None:
+        # job 141205394949: both pool tokens answered "Bad credentials (HTTP 401)" while cmux-bot and the job token
+        # were rate limited; counted as tried, they kept the near-reset wait (and the green ending) off
+        code, calls, said = self.run_post("app", "app job", dead="pool1 pool2", pools="pool1 pool2",
+                                          max_wait="10", reset="1005", recover=True)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.sleeps, ["10"])
+        self.assertEqual(self.probes, ["app", "job"])
+        code, _, said = self.run_post("app", "app job", dead="pool1 pool2", pools="pool1 pool2",
+                                      max_wait="9", reset="1005", limit_green=True)
+        self.assertEqual(code, 0, said)
+        self.assertIn("::warning::", said)
+
     def test_every_description_fits_githubs_140_characters(self) -> None:
         # GitHub refuses a longer one ("Description is too long (maximum is 140 characters)", run 45827285472).
         for state in ("success", "pending"):
@@ -215,6 +327,13 @@ class LandTierStatusPost(unittest.TestCase):
         code, calls, _ = self.run_post("app", fail="app job pool1", pools="pool1 pool2")
         self.assertEqual(code, 0)
         self.assertEqual([c.split()[0] for c in calls], ["app", "pool1", "pool2"])
+
+    def test_an_empty_pool_says_so(self) -> None:
+        # 2026-11-25 to 11-27 secrets.CI_POOL_TOKEN_1/2 were never set and POOL_TOKENS ran empty, unseen
+        _, _, out = self.run_post("app", fail="")
+        self.assertIn("::warning title=CI pool tokens::POOL_TOKENS is empty", out)
+        _, _, out = self.run_post("app", fail="", pools="pool1 pool2")
+        self.assertNotIn("CI pool tokens", out)
 
     def test_the_post_reads_the_pool_tokens(self) -> None:
         env = step("Post the land tier status")["env"]
@@ -231,6 +350,57 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertLess(names.index("Mint the land tier status token"), names.index("Post the land tier status"))
         post = step("Post the land tier status")
         self.assertIn("steps.land-status-token.outputs.token", post["env"]["APP_TOKEN"])
+
+
+class CompileFreeLandTier(unittest.TestCase):
+    """Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed when it won't need a compile".
+    cmux#77413 (two scripts/measure files) waited on the cheap tier's pending with no job left to run."""
+
+    @staticmethod
+    def router():
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import pr_router
+        return pr_router
+
+    @staticmethod
+    def event() -> dict:
+        return {"action": "synchronize", "pull_request": {"draft": False, "labels": [],
+                "base": {"ref": "feat-cmux-next", "repo": {"full_name": "manaflow-ai/cmux"}},
+                "head": {"repo": {"full_name": "manaflow-ai/cmux"}}}}
+
+    def setUp(self) -> None:
+        self.old = os.environ.pop("CI_LAND_COMPILE_FREE", None)
+
+    def tearDown(self) -> None:
+        os.environ.pop("CI_LAND_COMPILE_FREE", None)
+        if self.old is not None:
+            os.environ["CI_LAND_COMPILE_FREE"] = self.old
+
+    def test_a_head_with_nothing_to_compile_carries_the_land_tier_at_once(self) -> None:
+        free = self.router().land_status_compile_free
+        for files in (["scripts/measure/ui-edit-rebuild.py", "scripts/measure/ui-edit-rebuild.sh"],
+                      ["docs/ci/land-tier.md"], ["plans/x.md", "tests/test_x.py"]):
+            with self.subTest(files=files):
+                status, desc = free(self.event(), files, "pending")
+                self.assertEqual(status, "success")
+                self.assertIn("Nothing here compiles", desc)
+                self.assertLessEqual(len(desc), 140)  # GitHub's status description cap
+
+    def test_anything_a_build_reads_keeps_the_land_tier(self) -> None:
+        free = self.router().land_status_compile_free
+        for files in (["Sources/App.swift"], ["docs/a.md", "Sources/b.swift"], [".github/workflows/x.yml"],
+                      ["scripts/ci/pr_router.py"], ["Packages/Foo/Tests/FooTests/a.swift"], ["web/app/page.tsx"],
+                      [], None):
+            with self.subTest(files=files):
+                self.assertEqual(free(self.event(), files, "pending"), ("pending", ""))
+
+    def test_it_never_changes_a_success_or_no_status_and_has_a_switch(self) -> None:
+        free = self.router().land_status_compile_free
+        self.assertEqual(free(self.event(), ["docs/a.md"], "success"), ("success", ""))
+        self.assertEqual(free(self.event(), ["docs/a.md"], ""), ("", ""))
+        os.environ["CI_LAND_COMPILE_FREE"] = "0"
+        self.assertEqual(free(self.event(), ["docs/a.md"], "pending"), ("pending", ""))
 
 
 if __name__ == "__main__":

@@ -13,7 +13,7 @@ import Foundation
 /// method, here or on the peer, answers `unsupported`, so the composer keeps its own note. A chat
 /// of this Mac's own acpmux never comes here: its files are already on this disk, so they are kept
 /// where the composer staged them (``AgentChatUploads``), never streamed again through the acpmux
-/// socket (Leo, 2026-11-22: "IT'S ON FUCKING DISK WE DONT NEED TO MOVE AND RE-RENDER A FUCKING
+/// socket (Leo, 2026-11-22: "It's on disk we dont need to move and re-RENDER A
 /// SCREENSHARED VIDEO IT SHOULD ALL BE INSTANT"; a 188 MB recording took 128 s that way).
 @MainActor
 struct AgentPeerUploads {
@@ -50,11 +50,10 @@ struct AgentPeerUploads {
                 if let batchToken {
                     guard let batch = stages.batchTarget(batchToken, name: name, size: size), owns(batch) else { return failed }
                 }
-                let begun = stages.begin(name: name, size: size, batchToken: batchToken, manifest: manifest, target: target, work: services.work) { token in
-                    let file = FileManager.default.temporaryDirectory.appending(path: "cmux-peer-staged-" + token + "-" + name)
-                    guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { return nil }
-                    return (file, file)
-                }
+                let file = FileManager.default.temporaryDirectory.appending(path: "cmux-peer-staged-" + UUID().uuidString.lowercased() + "-" + name)
+                guard await AgentPaneStageFiles.make(file, in: nil, work: services.work) else { return failed }
+                let begun = stages.begin(name: name, size: size, batchToken: batchToken, manifest: manifest, target: target, work: services.work) { _ in (file, file) }
+                if begun == nil { await AgentPaneStageFiles.remove(file, work: services.work) }
                 guard let begun else { return failed }
                 var reply: [String: Any] = ["token": begun.token, "size": size, "chunkSize": AgentPaneStagedUploads<Target>.chunkBytes]
                 if let batch = begun.batchToken { reply["batchToken"] = batch }

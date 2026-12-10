@@ -34,9 +34,11 @@ struct PermissionCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised.fill").foregroundStyle(Color.cmuxMobileWarning)
-                    Text("\(agentName) wants to \(action)").font(.headline)
+                    Text(record.request.heading ?? "\(agentName) wants to \(action)").font(.headline)
                 }
-                if let plan = record.request.plan {
+                if record.request.heading != nil {
+                    Text(record.request.toolCall.title).font(.subheadline)
+                } else if let plan = record.request.plan {
                     // The plan as the transcript renders a reply (the Mac pane's plan card).
                     StreamingMarkdown(markdown: plan, isStreaming: false, animatesBlocks: false)
                 } else if let command = record.request.toolCall.command {
@@ -54,7 +56,7 @@ struct PermissionCard: View {
                 }
             }
             .padding(16)
-            .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+            .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
             .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
         }
     }
@@ -107,7 +109,7 @@ public struct PermissionActionBar: View {
 
     public var body: some View {
         VStack(spacing: 8) {
-            ForEach(request.phoneOptions) { option in
+            ForEach(request.options) { option in
                 Button {
                     // The allow already on its way ignores a second tap.
                     guard !(option.isAllow && approvingOptionID != nil) else { return }
@@ -119,7 +121,7 @@ public struct PermissionActionBar: View {
                     // phone's approval key (verify/phone-approvals.md), with no prompt.
                     HStack(spacing: 6) {
                         if option.id == approvingOptionID {
-                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary).controlSize(.small).accessibilityHidden(true)
+                            CmuxSpinner(tint: option.kind == .allowOnce ? Color.cmuxMobileOnAccent : Color.primary, role: .button).controlSize(.small).accessibilityHidden(true)
                             Text(Self.sendingAllow).lineLimit(2).multilineTextAlignment(.center)
                         } else {
                             Text(request.label(for: option)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.9)
@@ -138,7 +140,7 @@ public struct PermissionActionBar: View {
                     .contentShape(.rect)
             }
         }
-        .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: taps)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
     }
 
     private func style(_ option: ACPPermissionOption) -> CmuxMobileCapsuleButtonStyle.Kind {
@@ -160,7 +162,6 @@ public struct QuestionCard: View {
     @State private var forward = true
     @FocusState private var otherFocused: Bool
     @State private var submitted = 0
-    @Environment(\.chatStill) private var still
     #if DEBUG
     private let director = DemoDirector.shared
     #endif
@@ -193,7 +194,7 @@ public struct QuestionCard: View {
         .onChange(of: state) { _, new in
             if question.isPending { QuestionDraftStore.shared.save(QuestionDraft(new), for: question.id) }
         }
-        .cmuxMobileSensoryFeedback(.impact(weight: .light), trigger: submitted)
+        .sensoryFeedback(.impact(weight: .light), trigger: submitted)
         #if DEBUG
         .onChange(of: director.serial) { runDemoCommand() }
         #endif
@@ -262,7 +263,7 @@ public struct QuestionCard: View {
             }
         }
         .padding(16)
-        .cmuxMobileContentSurface(.card, in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Color.cmuxMobileCard, in: .rect(cornerRadius: 20, style: .continuous))
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
     }
 
@@ -298,24 +299,14 @@ public struct QuestionCard: View {
             .contentShape(.rect)
         }
         .buttonStyle(.cmuxPressFill)
-        .cmuxMobileSensoryFeedback(.selection, trigger: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private func otherRow(_ item: AgentQuestion.Item) -> some View {
         let editing = state.editingOther || !(state.otherDrafts[item.id] ?? "").isEmpty
         return Group {
-            if editing, still {
-                // A text field is a UIKit control, a placeholder in a still: the draft as text.
-                let draft = state.otherDrafts[item.id] ?? ""
-                Text(draft.isEmpty ? "Other…" : draft)
-                    .foregroundStyle(draft.isEmpty ? .secondary : .primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(minHeight: 48)
-                    .background(Color.cmuxMobileFillSelected, in: .rect(cornerRadius: 14, style: .continuous))
-            } else if editing {
+            if editing {
                 TextField("Other…", text: Binding(
                     get: { state.otherDrafts[item.id] ?? "" },
                     set: { send(.otherText($0)) }
@@ -422,7 +413,7 @@ struct AnsweredSummary: View {
                         .font(.subheadline)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
-                        .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 16, style: .continuous))
+                        .background(Color.cmuxMobileBubble, in: .rect(cornerRadius: 16, style: .continuous))
                 }
             }
         }
@@ -444,7 +435,6 @@ struct FailureCard: View {
     /// (the Mac's error card, `errorRecovery.ts`). Both are acpmux's turn retry.
     var leadsWithContinue = false
     let retry: () -> Void
-    @Environment(\.chatStill) private var still
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -461,13 +451,12 @@ struct FailureCard: View {
                 .tint(.secondary)
             }
             HStack(spacing: 8) {
-                // retry-prompt-ok: re-runs the failed turn (spends tokens; the cause may need fixing first)
                 Button(leadsWithContinue ? "Continue" : "Retry", action: retry)
                     .buttonStyle(CmuxMobileCapsuleButtonStyle(.primary, size: .large))
                     .disabled(!canRetry)
                     .accessibilityIdentifier("agentChat.failure.lead")
                 if let retryWith {
-                    retryWith.control(still: still)
+                    retryWith.menu
                         .labelStyle(.iconOnly)
                         .buttonStyle(CmuxMobileCapsuleButtonStyle(.secondary, size: .large))
                         .accessibilityLabel(RetryModelChoice.title)
@@ -538,8 +527,8 @@ struct NextStepCard: View {
     }
 }
 /// A finished wrap-up's Try (NextStepAsk.Try): a page on the internet opens on the phone; a build on
-/// the Mac (a loopback Tag Opener address) or a command runs on the Mac, so the phone shows what it
-/// is with Copy (a phone never runs a command on the Mac: SECURITY.md, "Remote CLI relay"). The
+/// the Mac (a loopback Tag Opener address) or a command runs on the Mac, and the chat card has no
+/// action yet that opens a terminal there to run it, so the phone shows what it is with Copy. The
 /// Verify steps are a checklist the person ticks; the report opens when it is a web page.
 struct NextStepTryView: View {
     let tryIt: NextStepAsk.Try
@@ -577,8 +566,11 @@ struct NextStepTryView: View {
                 }
             }
             if let target {
-                SelectableText(target, textStyle: .caption1, monospaced: true, color: .secondaryLabel)
+                Text(target)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
                     .lineLimit(2)
+                    .textSelection(.enabled)
                     .accessibilityIdentifier("agentChat.nextStep.tryTarget")
             }
             if !tryIt.verify.isEmpty {

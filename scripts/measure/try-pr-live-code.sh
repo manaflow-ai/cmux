@@ -9,7 +9,8 @@
 # has, must take the dev build. Then the side instances are removed.
 #   scripts/measure/try-pr-live-code.sh OUT     (OUT: logs, before.png, after.png, result.json)
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: try-pr-live-code.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir try-pr-live-code.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
@@ -134,7 +135,7 @@ cleanup() { "$try" 1 --stop >"$out/stop.log" 2>&1 || true; }
 trap cleanup EXIT
 # The copy as try-pr.sh makes it (same app, label and --live-code), open in front, then captured.
 "$side" make pr-1 --from "$app" --label "cmux PR #1" --live-code >"$out/make.log" 2>&1
-"$side" launch pr-1 --front >"$out/launch.log" 2>&1
+"$side" launch pr-1 --front -- --skip-onboarding >"$out/launch.log" 2>&1
 live="$CMUX_SIDE_ROOT/pr-1/live-code"
 for _ in $(seq 1 300); do grep -q 'live code: watching' "$live/live-code.log" 2>/dev/null && break; sleep 0.2; done
 grep -q 'live code: watching' "$live/live-code.log" || { echo "try-pr-live-code: the copy never watched $live" >&2; exit 1; }

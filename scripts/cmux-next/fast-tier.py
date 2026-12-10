@@ -16,6 +16,8 @@ runs no test fails.
 feeds two CI jobs: cmux-next.yml's `fast-tier-cargo` job runs
 `--kind cargo --kind script` and the Mac `fast-tier` job runs `--kind swift`.
 A --kind that selects no entry is a bad registry (exit 2), never an empty pass.
+--build-only compiles the selected packages without listing or running tests.
+The fast-tier cache seed uses it to warm the same build products as testing jobs.
 
 --changed-files PATH (NUL- or newline-separated paths, a pull request's diff)
 runs only the entries the change reaches and builds only their packages:
@@ -142,12 +144,12 @@ def cargo_scope(root, entries, changed):
 
 
 def script_scope(entries, changed):
-    """{name: why} for the script entries CHANGED reaches: the script's own folder or what it reads."""
-    import importlib  # noqa: PLC0415
-    reads_outside = importlib.import_module("fast_tier_cargo_route").SCRIPT_INPUTS
+    """{name: why} for the script entries CHANGED reaches, using the same inputs as CI's job router."""
+    import fast_tier_cargo_route  # noqa: PLC0415 - scripts/ci
+
     touched = {}
     for entry in entries:
-        reads = (entry["path"].rsplit("/", 1)[0] + "/", *reads_outside)
+        reads = fast_tier_cargo_route.script_inputs(entry["path"])
         hit = next((path for path in changed if any(_under(path, read) for read in reads)), None)
         if hit:
             touched[entry["name"]] = f"{hit} is read by {entry['path']}"
@@ -234,13 +236,21 @@ def scope(root, entries, changed, labels):
     return run, build, skipped
 
 
+# The fast tier builds cmux-tui-core's test library at opt-level 0; mux-dev's debug builds keep the
+# workspace's 1 (Cargo.toml [profile.dev]: render lag at 0). A PR that rebuilds cmux-tui-core sat in that one
+# rustc for 11.8 of the job's 17.5 min at 1 (run 46153153413, 14:13:39-14:25:25Z), ahead of the Mac Release
+# compile, which waits on this job (note-cheap-gate). The entry runs only mux::tests::matrix, well inside its cap
+# at 0. The build and the run take the same flags, so the run reuses the build.
+CARGO_FAST_PROFILE = ["--config", "profile.dev.package.cmux-tui-core.opt-level=0"]
+
+
 def command(entry):
     """(argv, working directory relative to the root) for one run of the entry."""
     kind = entry["kind"]
     if kind == "swift":
         return ["swift", "test", "--skip-build", "--package-path", entry["package"], "--filter", entry["filter"]], "."
     if kind == "cargo":
-        argv = ["cargo", "test", "--locked", "-p", entry["package"], *cargo_targets(entry)]
+        argv = ["cargo", "test", "--locked", *CARGO_FAST_PROFILE, "-p", entry["package"], *cargo_targets(entry)]
         if entry.get("filter"):
             argv += ["--", entry["filter"]]
         return argv, entry["path"]
@@ -356,15 +366,34 @@ def run_build(root, argv, cwd, what, log_lock):
     refusals = []
     stop_after_error = argv[0] == "swift" and len(argv) > 1 and argv[1] == "build"
     compiler_error = False
+    # After a task's failure header the build reads on for the compiler's own words (see SWIFT_TASK_FAILED).
+    drain_left, drain_timer = None, None
     for output_line in proc.stdout:
         with log_lock:
             print(f"[{what}] {output_line.rstrip()}", flush=True)
         if STALE_LOCK_HINT in output_line:
             refusals.append(output_line)
-        if stop_after_error and SWIFT_COMPILER_ERROR.search(output_line):
+        if not stop_after_error:
+            continue
+        if drain_left is None and SWIFT_TASK_FAILED.search(output_line):
+            drain_left = SWIFT_DRAIN_LINES
+            drain_timer = threading.Timer(SWIFT_DRAIN_SECONDS, stop_tree, args=(proc.pid,))
+            drain_timer.daemon = True
+            drain_timer.start()
+            continue
+        if drain_left is not None:
+            drain_left -= 1
+        # Another task's failure head is not the compiler's words either: Swift Build heads every failed task in a
+        # batch before their output, and stopping at the second head hid the cause of seed runs 46130036758,
+        # 46128526801, 46122008939 and 46120818270 (two heads, then nothing).
+        task_head = SWIFT_TASK_FAILED.search(output_line)
+        if (SWIFT_COMPILER_ERROR.search(output_line) and not task_head) or drain_left == 0:
             compiler_error = True
             stop_tree(proc.pid)
             break
+    if drain_timer is not None:
+        drain_timer.cancel()
+        compiler_error = True
     if compiler_error:
         try:
             proc.wait(timeout=5)
@@ -389,6 +418,15 @@ STALE_LOCK_HINT = "--locked was passed"
 # word, and matching it there stopped a clean CmuxNext build (seed run 45854893499).
 SWIFT_COMPILER_ERROR = re.compile(r"^(?:[^\s|][^|]*?:\d+(?::\d+)?: )?(?:fatal\s+)?error: ", re.IGNORECASE)
 
+# Swift Build (Xcode 27's `swift build`) heads a failed task `error: SwiftCompile normal arm64 X.swift failed with a
+# nonzero exit code. Command line: ...` and prints the compiler's own output (its diagnostic, or a crash's stack dump)
+# after that head. Stopping at the head hid the cause: fast tier job 140640571539 failed on
+# DevicesCategoryLayoutTests.swift with no diagnostic. The build reads on to the next diagnostic head, for at most
+# SWIFT_DRAIN_LINES lines or SWIFT_DRAIN_SECONDS, then stops.
+SWIFT_TASK_FAILED = re.compile(r"^error: .* failed with a nonzero exit code\b")
+SWIFT_DRAIN_LINES = 400
+SWIFT_DRAIN_SECONDS = 90
+
 
 def stale_lock_explained(root, refusals):
     """True when REFUSALS hold cargo's stale-lock refusal: cargo-locks.py explain has then printed its cause and fix."""
@@ -411,7 +449,7 @@ def swift_build_tests(package):
     return ["swift", "build", "--build-tests", "--package-path", package]
 
 
-def build_packages(root, entries, dry_run, timing):
+def build_packages(root, entries, dry_run, timing, *, build_only=False):
     """Builds every Swift package and cargo test binary once, outside the entries' time cap.
 
     The Swift builds and the cargo builds share no outputs, so the two groups run
@@ -423,17 +461,18 @@ def build_packages(root, entries, dry_run, timing):
     # `swift test --skip-build` sat in "Planning build" past 60 s and timed out
     # before any test ran, and a killed plan is planned again by the next entry
     # (runs 41537871686, 41546766492).
-    swift = [step
-             for package in dict.fromkeys(e["package"] for e in entries if e["kind"] == "swift")
-             for step in ((swift_build_tests(package), ".", package),
-                          (["swift", "test", "--skip-build", "--list-tests", "--package-path", package], ".",
-                           f"{package} test plan"))]
+    swift = []
+    for package in dict.fromkeys(e["package"] for e in entries if e["kind"] == "swift"):
+        swift.append((swift_build_tests(package), ".", package))
+        if not build_only:
+            swift.append((["swift", "test", "--skip-build", "--list-tests", "--package-path", package], ".",
+                          f"{package} test plan"))
     # One build per cargo package, the same `-p` its entry runs with: one build of
     # `-p cmux-tui-core -p cmux-layout-reducer` unifies the two packages' dependency
     # features, so the reducer entry's own `cargo test -p cmux-layout-reducer`
     # rebuilt libc, serde_json and proptest inside its 60 s cap (57.6 s of build,
     # then a timeout: job 137088937648 on cmux-runner-pool).
-    cargo = [(["cargo", "test", "--locked", "--no-run", "-p", package, *targets], path, f"{path} {package}")
+    cargo = [(["cargo", "test", "--locked", *CARGO_FAST_PROFILE, "--no-run", "-p", package, *targets], path, f"{path} {package}")
              for path, package, targets in dict.fromkeys(
                  (e["path"], e["package"], tuple(cargo_targets(e))) for e in entries if e["kind"] == "cargo")]
     builds = swift + cargo
@@ -478,6 +517,43 @@ def build_packages(root, entries, dry_run, timing):
     return ok
 
 
+def owned_warm_start(environ=os.environ):
+    """This job's owned-Mac slot verdict (owned_spm_scratch.py write_warm_start, cmux-warm-start/v1), or None.
+
+    Without it a receipt from an owned Mac that kept its own build and restored nothing looked like a cold
+    run, so build_seconds could not be split into restored seed, retained slot and cold
+    (cmuxterm-hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: a 3.1-3.5 min restore, then 7.3/9.7 min
+    of build, with no arm to compare it to). A file another run left in RUNNER_TEMP is not this job's."""
+    temp = environ.get("RUNNER_TEMP")
+    if not temp:
+        return None
+    try:
+        value = json.loads((Path(temp) / "glaeda-warm-start.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict) or value.get("schema") != "cmux-warm-start/v1":
+        return None
+    run = environ.get("GITHUB_RUN_ID")
+    if run and value.get("run_id") and str(value["run_id"]) != run:
+        return None
+    return {key: value[key] for key in ("state", "reason", "bytes", "source") if key in value}
+
+
+def warm_arm(cache):
+    """Which warm start the Swift build had, the field an A/B groups receipts by: `restored` (an R2 seed
+    restored, exact or by prefix), `retained` (an owned Mac's kept build at this path, nothing restored),
+    `cold` (a restore that found nothing, or an owned slot with nothing kept), else `unknown`."""
+    warm = cache.get("warm_start") or {}
+    swift = cache.get("swift") or {}
+    if cache.get("matched_key") or swift.get("exact_hit"):
+        return "restored"
+    if warm.get("state") == "warm":
+        return "retained"
+    if swift.get("key") or warm.get("state") == "cold":
+        return "cold"
+    return "unknown"
+
+
 def write_receipt(path, *, status, started_wall, builds, results, total_seconds, kinds=None):
     if not path:
         return
@@ -492,6 +568,10 @@ def write_receipt(path, *, status, started_wall, builds, results, total_seconds,
     matched = os.environ.get("CMUX_FAST_CACHE_MATCHED_KEY")
     if matched:
         cache["matched_key"] = matched
+    warm = owned_warm_start()
+    if warm:
+        cache["warm_start"] = warm
+    cache["arm"] = warm_arm(cache)
     payload = {
         "schema": "cmux-next-fast-tier-receipt.v1",
         "status": status,
@@ -529,6 +609,7 @@ def main():
                         help="run only the entries of this kind (repeatable)")
     parser.add_argument("--repeat", type=int, default=0, help="admission: run each entry N times, no classify rerun")
     parser.add_argument("--dry-run", action="store_true", help="print the build and test commands only")
+    parser.add_argument("--build-only", action="store_true", help="compile without listing or running tests")
     parser.add_argument("--receipt", help="write a JSON timing receipt at this path")
     parser.add_argument("--changed-files",
                         help="a pull request's changed paths (NUL- or newline-separated): run only the entries "
@@ -547,7 +628,9 @@ def main():
     build_entries, skipped, registered = entries, {}, {e["name"]: e for e in entries}
     if args.changed_files:
         entries, build_entries, skipped = scope(root, entries, read_changed(args.changed_files), event_labels())
-    held = quarantined(args.quarantine)
+    if args.build_only:
+        entries = []
+    held = set() if args.build_only else quarantined(args.quarantine)
     started = time.monotonic()
     started_wall = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     builds = []
@@ -557,11 +640,11 @@ def main():
         print(line("SKIP", entry, 0.0, why), flush=True)
         skips.append(("SKIP", entry, 0.0))
     if args.dry_run:
-        build_packages(root, build_entries, True, builds)
+        build_packages(root, build_entries, True, builds, build_only=args.build_only)
         for entry in entries:
             print(f"RUN {entry['name']}: " + describe(*command(entry)))
         return 0
-    if not build_packages(root, build_entries, False, builds):
+    if not build_packages(root, build_entries, False, builds, build_only=args.build_only):
         write_receipt(args.receipt, status="fail", started_wall=started_wall, builds=builds, results=[],
                       total_seconds=time.monotonic() - started, kinds=args.kind)
         return 1

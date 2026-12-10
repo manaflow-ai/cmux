@@ -57,7 +57,8 @@ describe("creator-constrained discovery", () => {
     const member = bearer(await h.addKey(TEAM, ["snapshot:*"]));
     const { vmId } = h.addVm(TEAM, "running", LABELS);
     const mine = await create(headers, `/v1/vms/${vmId}/snapshots`);
-    const other = await create(member, `/v1/vms/${vmId}/snapshots`);
+    // A Cloud machine is not a team key's to snapshot (cloud-machine-creator.test.ts): the member snapshots a team VM.
+    const other = await create(member, `/v1/vms/${h.addVm(TEAM).vmId}/snapshots`);
     expect((await list(headers, "/v1/snapshots?createdBy=caller")).items.map((snapshot) => snapshot.id)).toEqual([mine.id]);
     expect((await list(member, "/v1/snapshots?createdBy=caller")).items.map((snapshot) => snapshot.id)).toEqual([other.id]);
   });

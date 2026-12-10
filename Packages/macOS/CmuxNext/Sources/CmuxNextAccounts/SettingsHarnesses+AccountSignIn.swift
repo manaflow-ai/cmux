@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+package import CmuxNextAgentPane
 public import CmuxNextOnboarding
 import CmuxNextPages
 public import CmuxNextSettings
@@ -41,6 +41,13 @@ extension SettingsHarnesses {
         })
     }
 
+    /// Load the sign-in accounts before answering the Settings accounts query.
+    package func loadSignInAccounts(ready: (@MainActor () async -> AcpmuxEnvironment?)? = nil) async {
+        guard accounts == nil else { return }
+        let current = if let ready { await ready() } else { environment() }
+        if let current, accounts == nil { await readAccounts(current, generation: generation) }
+    }
+
     /// Settings > Accounts' `refresh` reads the accounts again; `focus` only after a terminal hand-off.
     public func accountsPageRead(_ gesture: String) async {
         if gesture == "focus" { return await refocused() }
@@ -75,7 +82,8 @@ extension SettingsHarnesses {
         let value = (try? JSONValue.parse(reply)) ?? .object([:])
         switch method {
         case .accountSignIn:
-            if let page = Self.signInPage(value), let back = await openSignInPage?(page, Self.signInPageHosts(value, page: page)), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
+            // `opensItself`: the CLI opened its page in the browser already (`codex login` on a Mac).
+            if value["opensItself"] != .bool(true), let page = Self.signInPage(value), let back = await openSignInPage?(page, Self.signInPageHosts(value, page: page)), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
             return ["signIn": value]
         case .accountSignInFinish:
             signInPageClosed(params)
@@ -142,6 +150,9 @@ extension SettingsHarnesses {
                 out["family"] = field("family") ?? field("provider") ?? ""
                 if let name = field("name") { out["name"] = name }
             }
+            // Sign in with ChatGPT in the browser (acpmux `agent_login::Flow::Browser`); the device
+            // code stays the fallback the page asks for without it.
+            if field("flow") == "browser" { out["flow"] = "browser" }
         case .accountSignInFinish:
             out["loginId"] = field("loginId") ?? ""
             if let code = field("code") { out["code"] = code }

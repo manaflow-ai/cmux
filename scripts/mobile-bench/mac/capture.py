@@ -56,6 +56,17 @@ SHIFTED = {"?": "/", "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6",
 STIMULUS_EVENTS = {"down", "key_down", "scroll", "drag"}
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def log(*words):
     print("MBC", *words, flush=True)
 
@@ -141,7 +152,7 @@ class Marker:
         self.ready = self.reply(20) or {}
 
     def reply(self, timeout):
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
+        ready, _, _ = (_readable([self.process.stdout], timeout), [], [])
         if not ready:
             return None
         try:
@@ -177,7 +188,7 @@ class Display:
         self.line = ""
         end = time.monotonic() + 30
         while time.monotonic() < end:
-            ready, _, _ = select.select([self.process.stdout], [], [], end - time.monotonic())
+            ready, _, _ = (_readable([self.process.stdout], end - time.monotonic()), [], [])
             if not ready:
                 break
             line = self.process.stdout.readline()
@@ -472,7 +483,7 @@ class Run:
             ready = None
             end = time.monotonic() + 10
             while time.monotonic() < end and ready is None:
-                r, _, _ = select.select([rec.stdout], [], [], end - time.monotonic())
+                r, _, _ = (_readable([rec.stdout], end - time.monotonic()), [], [])
                 if not r:
                     break
                 line = rec.stdout.readline()

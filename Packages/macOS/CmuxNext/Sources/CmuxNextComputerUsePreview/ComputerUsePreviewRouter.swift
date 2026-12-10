@@ -24,8 +24,8 @@ public final class ComputerUsePreviewRouter {
     /// Sends the person's change to a session's card to the daemon (`computer_use.preview
     /// {session, x?, y?, size?, hidden?}`).
     private let place: @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void
-    /// Whether a terminal pane's card can be dragged, made full size and hidden to a chip
-    /// (`labs.previewFeatures`, off by default): off, it is the top right card a click enlarges.
+    /// Whether a terminal pane's card can be dragged, made full size and hidden to a chip (on by
+    /// default): off, it is the top right card a click enlarges.
     private let controls: @MainActor () -> Bool
     /// The terminal view of the tab whose terminal is `terminal` (`CMUX_TUI_TERMINAL_ID`), with the
     /// tab's id, if it has a surface.
@@ -47,7 +47,7 @@ public final class ComputerUsePreviewRouter {
     public init(chat: @escaping @MainActor (String) -> AgentPaneView?,
                 terminal: @escaping @MainActor (String) -> (tab: String, host: TerminalHostView)?,
                 place: @escaping @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void = { _, _ in },
-                controls: @escaping @MainActor () -> Bool = { false }) {
+                controls: @escaping @MainActor () -> Bool = { true }) {
         self.chat = chat
         self.terminal = terminal
         self.place = place
@@ -109,10 +109,10 @@ public final class ComputerUsePreviewRouter {
     }
 
     /// A chat's page was made or now shows another chat (``AgentTabStore/onTabSession``): the chats
-    /// whose card came before their page get it now.
+    /// whose card came before their page (or while their page held an older card) get it now.
     public func replayChats() {
         for (id, card) in chatCards {
-            guard let view = chat(id), view.model.computerUsePreview == nil else { continue }
+            guard let view = chat(id) else { continue }
             showInChat(card, on: view)
         }
     }
@@ -145,7 +145,6 @@ public final class ComputerUsePreviewRouter {
             guard card != nil else { return }
             view = TerminalComputerUsePreview()
             view.onClose = { [weak self] session in self?.hide(session) }
-            view.onShow = { [weak self] session in self?.unhide(session) }
             view.onMove = { [weak self] session, move in
                 self?.place(session, Self.update(.init(x: move.x, y: move.y, size: move.size.flatMap { .init(rawValue: $0.rawValue) })))
             }

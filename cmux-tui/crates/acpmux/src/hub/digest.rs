@@ -247,7 +247,8 @@ pub(super) async fn joined_reply(joined: &Joined, prompt_id: &str) -> Answer {
 impl Hub {
     /// The name of session `id` as the sender of a message: its id when it has no name or is gone.
     pub fn session_name(&self, id: &str) -> String {
-        let name = self.resolve(id).ok().filter(|s| s.id == id).map(|s| s.meta().name);
+        let name =
+            self.resolve(id).ok().filter(|s| s.id == id).map(|s| s.read_meta(|m| m.name.clone()));
         name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| id.to_owned())
     }
 
@@ -310,7 +311,7 @@ impl Hub {
                 .unwrap_or_else(|| super::auto_resume::DEFAULT_DELAYS_MS.to_vec());
             let delay = delays[retries.min(delays.len() - 1)];
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 return;
             }
             // A continuation of the cut turn releases what it held, the person's prompts too:
@@ -436,7 +437,8 @@ impl Hub {
                     }),
                     same_rules: q.run.control == head.control
                         && q.run.trust_gate == head.trust_gate
-                        && q.run.cloud_mobile == head.cloud_mobile,
+                        && q.run.cloud_mobile == head.cloud_mobile
+                        && q.run.full_access_device == head.full_access_device,
                     fits: bytes + size <= DIGEST_MAX_BYTES,
                 };
                 match queue_fold::step(lead, next) {
@@ -509,7 +511,7 @@ impl Hub {
     /// them all in once (`rate_hold_due`).
     pub(super) fn requeue_unread(self: &Arc<Self>, session: &Arc<Session>, digest: &DigestTurn) {
         let lead = digest.lead.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let lead = lead.filter(|_| session.meta().status != SessionStatus::Closed);
+        let lead = lead.filter(|_| session.read_meta(|m| m.status) != SessionStatus::Closed);
         if let Some(lead) = &lead {
             let q = QueuedPrompt {
                 prompt_id: lead.prompt_id.clone(),
@@ -523,6 +525,7 @@ impl Hub {
                 resume: false,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: false,
                 held: false,
                 awaiting_owner: false,
                 revision: 0,
@@ -561,7 +564,7 @@ impl Hub {
             std::mem::take(&mut *digest.taken.lock().unwrap_or_else(|e| e.into_inner()));
         // Once: a message that fails every turn it is in must not hold the queue again and again.
         taken.retain(|q| again || !q.requeued);
-        if taken.is_empty() || session.meta().status == SessionStatus::Closed {
+        if taken.is_empty() || session.read_meta(|m| m.status) == SessionStatus::Closed {
             // None go back: what an inbox digest charged for them goes (`queue_admission.rs`).
             let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             digest.release(session, &queue);
@@ -589,7 +592,7 @@ impl Hub {
         for q in &taken {
             position += 1;
             let text = prompt_text(&q.run.blocks);
-            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "requeued": true});
+            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "phoneAsApp": self.phone_record(q.run.control, q.run.full_access_device.as_deref()), "requeued": true});
             if let Some(agent) = &q.run.agent {
                 queued.set("fromAgent", json!(agent));
             }
@@ -740,6 +743,6 @@ fn blocks_bytes(blocks: &[Value]) -> usize {
         .sum()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "digest_tests.rs"]
 mod tests;

@@ -97,8 +97,8 @@ class InstrumentTokenTests(unittest.TestCase):
             tokens.validate(self.data)
 
     def test_version_needs_a_changelog_entry(self):
-        data = dict(self.data, version='0.2.0')
-        self.assertEqual(['schemas/instrument/CHANGELOG.md has no "## 0.2.0" entry'],
+        data = dict(self.data, version='99.0.0')
+        self.assertEqual(['schemas/instrument/CHANGELOG.md has no "## 99.0.0" entry'],
                          tokens.changelog_problems(data, (ROOT / tokens.CHANGELOG).read_text()))
 
     def test_off_token_entries_are_where_they_say(self):

@@ -32,8 +32,8 @@ impl Forward {
         host: &str,
         remote_socket: &str,
     ) -> Result<Self> {
-        let host = crate::cli::hosts::checked_host(host)?;
-        if !(remote_socket.starts_with('/') && crate::cli::hosts::plain_path(remote_socket)) {
+        let host = crate::hosts::checked_host(host)?;
+        if !(remote_socket.starts_with('/') && crate::hosts::plain_path(remote_socket)) {
             bail!("the remote socket {remote_socket:?} is not a plain absolute path");
         }
         // A short private folder: a Unix socket path has about 100 bytes, and TMPDIR is long.
@@ -225,6 +225,6 @@ pub(crate) fn forward_argv(host: &str, local: &Path, remote: &str) -> Vec<String
     argv
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "ssh_forward_tests.rs"]
 mod tests;

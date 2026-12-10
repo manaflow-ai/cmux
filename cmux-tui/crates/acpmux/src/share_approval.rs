@@ -70,7 +70,7 @@ impl SignedInMachinesConsent {
 
     /// This Mac's consent, read now (blocking file reads; call off any async runtime thread).
     pub fn read() -> Self {
-        let (granted, account) = crate::cli::cloud_join::signed_in_machines_granted_here();
+        let (granted, account) = crate::cloud_join::signed_in_machines_granted_here();
         Self { granted, account }
     }
 }
@@ -264,6 +264,6 @@ fn rfc3339(secs: u64) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "share_approval_tests.rs"]
 mod tests;

@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "eacbdb081ca129fd0a1d92dbb49f3fc1445a56a232c52a75e21e512cf03388b4";
+inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -48,9 +48,14 @@ struct ClientInfo;
 struct ClientSize;
 enum class ClientTransport;
 enum class CloseReason;
+struct CloseSizingPolicy;
 struct CloseTerminalResult;
 struct CloudConversationPresenceParticipant;
 struct ColorHex;
+struct ColumnDock;
+enum class ColumnDockEdge;
+enum class ColumnDockMode;
+enum class ColumnDockRole;
 enum class ColumnMoveDirection;
 struct ColumnPin;
 enum class ColumnSide;
@@ -80,6 +85,7 @@ enum class DetachReason;
 struct EmptyResult;
 struct ExportLayoutResult;
 struct ExportedPane;
+struct FloatingPane;
 struct FocusDirectionResult;
 enum class FrontendFocusTarget;
 struct FrontendJournalEvent;
@@ -120,6 +126,7 @@ struct ListAgentsResult;
 struct ListTerminalsResult;
 struct ListWorkspacesKnown;
 struct ListWorkspacesSince;
+struct ListWorkspacesSnapshot;
 struct LivePane;
 struct MachineListeningTcpResult;
 struct MachinePlatform;
@@ -143,6 +150,8 @@ struct PaneSurfaceResult;
 struct PhoneLinkOfferResult;
 struct PingResult;
 struct ProcessInfoResult;
+struct ProgramResumeRecord;
+struct ProgramResumeRecordsResult;
 enum class ProgramStatusState;
 struct ProviderWorkspaceMutationResult;
 struct ReadScreenResult;
@@ -226,6 +235,7 @@ struct SnapshotRequestHave;
 struct SnapshotRequestResult;
 enum class SplitDirection;
 struct SplitRespawn;
+enum class SplitSizingPolicy;
 struct SurfaceResult;
 struct Tab;
 struct TabAttention;
@@ -477,6 +487,7 @@ struct ListTerminalCommandsRequest;
 struct ListTerminalsRequest;
 struct ListWorkspaceGroupsRequest;
 struct ListWorkspacesRequest;
+struct LiveAutoRequest;
 struct MachineListeningTcpRequest;
 struct MachineUsageRequest;
 struct MarkWorkspacesProviderManagedRequest;
@@ -526,6 +537,7 @@ struct PinWorkspaceRequest;
 struct PingRequest;
 struct ProcessCensusRequest;
 struct ProcessInfoRequest;
+struct ProgramResumeRecordsRequest;
 struct PutBlobRequest;
 struct PutFrontendProjectionRequest;
 struct PutSessionRequest;
@@ -533,6 +545,7 @@ struct QuickTerminalRequest;
 struct ReadScreenRequest;
 struct ReadScrollbackRequest;
 struct ReattachViewRequest;
+struct RecordNotificationDeliveryRequest;
 struct RegisterBrowserProviderRequest;
 struct ReleaseAttachedViewSizeRequest;
 struct ReleaseSurfaceSizeRequest;
@@ -645,6 +658,7 @@ struct UrlOpenRequest;
 struct UrlOpenClaimRequest;
 struct UrlOpenResultRequest;
 struct UrlOpenSubscribeRequest;
+struct VaultEnvRequest;
 struct VtStateRequest;
 struct WaitForRequest;
 struct WsListenRequest;
@@ -665,6 +679,7 @@ struct ChiefChangedEvent;
 struct ClientAttachedEvent;
 struct ClientChangedEvent;
 struct ClientDetachedEvent;
+struct ClientDisconnectedByEvent;
 struct ClientListInvalidatedEvent;
 struct CloudConversationChangedEvent;
 struct CloudConversationLiveEvent;
@@ -1629,6 +1644,18 @@ struct ClientDetachedEvent {
     friend bool operator==(const ClientDetachedEvent&, const ClientDetachedEvent&) = default;
 };
 
+struct SizeDetachActor {
+    Field<std::string> device_name{};
+    Field<std::string> display_name{};
+    Field<std::string> user_id{};
+    friend bool operator==(const SizeDetachActor&, const SizeDetachActor&) = default;
+};
+
+struct ClientDisconnectedByEvent {
+    std::optional<SizeDetachActor> by{};
+    friend bool operator==(const ClientDisconnectedByEvent&, const ClientDisconnectedByEvent&) = default;
+};
+
 struct ClientFocusRequest {
     std::string client_id{};
     friend bool operator==(const ClientFocusRequest&, const ClientFocusRequest&) = default;
@@ -1656,6 +1683,7 @@ enum class ClientTransport {
 
 struct ClientInfo {
     std::vector<Id> attached{};
+    std::optional<std::vector<std::string>> capabilities{};
     std::uint64_t client{};
     std::uint64_t connected_seconds{};
     std::optional<std::string> kind{};
@@ -1670,7 +1698,14 @@ struct ClientListInvalidatedEvent {
     friend bool operator==(const ClientListInvalidatedEvent&, const ClientListInvalidatedEvent&) = default;
 };
 
+struct CloseSizingPolicy {
+    std::optional<bool> even{};
+    std::optional<bool> fit_columns{};
+    friend bool operator==(const CloseSizingPolicy&, const CloseSizingPolicy&) = default;
+};
+
 struct ClosePaneRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     Id pane{};
     friend bool operator==(const ClosePaneRequest&, const ClosePaneRequest&) = default;
@@ -1700,11 +1735,13 @@ struct CloseScreenRequest {
 };
 
 struct CloseSurfaceRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     Id surface{};
     friend bool operator==(const CloseSurfaceRequest&, const CloseSurfaceRequest&) = default;
 };
 
 struct CloseTabGroupRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     std::string group{};
     friend bool operator==(const CloseTabGroupRequest&, const CloseTabGroupRequest&) = default;
@@ -1726,6 +1763,7 @@ struct CloseTabGroupResult {
 };
 
 struct CloseTabsRequest {
+    Field<CloseSizingPolicy> close_sizing{};
     std::optional<bool> end_terminals{};
     Field<std::string> expected_generation{};
     Field<std::uint64_t> expected_revision{};
@@ -2155,6 +2193,33 @@ struct ColorsChangedEvent {
     std::optional<ColorHex> selection_fg{};
     std::optional<Id> surface{};
     friend bool operator==(const ColorsChangedEvent&, const ColorsChangedEvent&) = default;
+};
+
+enum class ColumnDockEdge {
+    left,
+    right,
+    top,
+    bottom,
+};
+
+enum class ColumnDockMode {
+    docked,
+    overlay,
+};
+
+enum class ColumnDockRole {
+    agent_chat,
+};
+
+struct ColumnDock {
+    std::optional<bool> allow_tabs{};
+    ColumnDockEdge edge{};
+    ColumnDockMode mode{};
+    std::optional<bool> permanent{};
+    std::optional<bool> pinned{};
+    std::optional<ColumnDockRole> role{};
+    Json::Object additional_properties{};
+    friend bool operator==(const ColumnDock&, const ColumnDock&) = default;
 };
 
 enum class ColumnMoveDirection {
@@ -2719,10 +2784,16 @@ struct ConversationSnapshotResult {
     friend bool operator==(const ConversationSnapshotResult&, const ConversationSnapshotResult&) = default;
 };
 
+enum class SplitSizingPolicy {
+    even,
+    halve,
+};
+
 struct ConversationTabSplit {
     Field<Id> around{};
     std::string direction{};
     Field<std::string> pane_id{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> split_id{};
     friend bool operator==(const ConversationTabSplit&, const ConversationTabSplit&) = default;
 };
@@ -3035,13 +3106,6 @@ struct DetachClientTarget {
     friend bool operator==(const DetachClientTarget&, const DetachClientTarget&) = default;
 };
 
-struct SizeDetachActor {
-    Field<std::string> device_name{};
-    Field<std::string> display_name{};
-    Field<std::string> user_id{};
-    friend bool operator==(const SizeDetachActor&, const SizeDetachActor&) = default;
-};
-
 struct DetachClientRequest {
     Field<SizeDetachActor> by{};
     DetachClientTarget client{};
@@ -3182,6 +3246,15 @@ struct FloatPaneRequest {
     Field<double> x{};
     Field<double> y{};
     friend bool operator==(const FloatPaneRequest&, const FloatPaneRequest&) = default;
+};
+
+struct FloatingPane {
+    double h{};
+    Id pane{};
+    double w{};
+    double x{};
+    double y{};
+    friend bool operator==(const FloatingPane&, const FloatingPane&) = default;
 };
 
 struct FlushLaunchSnapshotRequest {
@@ -3736,6 +3809,7 @@ struct KittyImageAlias {
 struct LayoutChangedEvent {
     std::optional<Id> active_pane{};
     std::optional<Layout> layout{};
+    std::optional<std::uint64_t> layout_revision{};
     Id screen{};
     std::optional<std::string> transaction{};
     std::optional<Id> workspace{};
@@ -3751,7 +3825,7 @@ struct LayoutRowNode {
 };
 
 struct LayoutColumnNode {
-    std::optional<JsonValue> dock{};
+    std::optional<ColumnDock> dock{};
     Id id{};
     Layout layout{};
     std::optional<std::vector<LayoutRowNode>> rows{};
@@ -3985,12 +4059,24 @@ struct ListWorkspacesSince {
     friend bool operator==(const ListWorkspacesSince&, const ListWorkspacesSince&) = default;
 };
 
+struct ListWorkspacesSnapshot {
+    Json value{};
+    friend bool operator==(const ListWorkspacesSnapshot&, const ListWorkspacesSnapshot&) = default;
+};
+
 struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
     Field<ListWorkspacesSince> since{};
+    Field<ListWorkspacesSnapshot> snapshot{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
+};
+
+struct LiveAutoRequest {
+    std::string op{};
+    Field<std::string> worktree{};
+    friend bool operator==(const LiveAutoRequest&, const LiveAutoRequest&) = default;
 };
 
 enum class NotificationLevel {
@@ -4260,6 +4346,7 @@ struct MoveTabGroupToSplitRequest {
     std::string group{};
     PaneRef pane{};
     Field<float> ratio{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> transaction{};
     friend bool operator==(const MoveTabGroupToSplitRequest&, const MoveTabGroupToSplitRequest&) = default;
 };
@@ -4311,8 +4398,10 @@ struct MoveTabToSplitRequest {
     std::string edge{};
     std::optional<bool> keep_focus{};
     Id pane{};
+    Field<std::string> pane_id{};
     Field<float> ratio{};
     Field<SplitRespawn> respawn{};
+    Field<SplitSizingPolicy> sizing{};
     Id surface{};
     Field<std::string> transaction{};
     friend bool operator==(const MoveTabToSplitRequest&, const MoveTabToSplitRequest&) = default;
@@ -4794,6 +4883,28 @@ struct ProcessInfoResult {
     friend bool operator==(const ProcessInfoResult&, const ProcessInfoResult&) = default;
 };
 
+struct ProgramResumeRecord {
+    std::uint64_t accepted_at_ms{};
+    std::vector<std::string> argv{};
+    std::optional<std::string> cwd{};
+    bool cwd_from_key{};
+    std::optional<std::uint64_t> exited_at_ms{};
+    std::uint32_t owner_pid{};
+    std::string state{};
+    std::string terminal_id{};
+    friend bool operator==(const ProgramResumeRecord&, const ProgramResumeRecord&) = default;
+};
+
+struct ProgramResumeRecordsRequest {
+    Field<std::string> terminal_id{};
+    friend bool operator==(const ProgramResumeRecordsRequest&, const ProgramResumeRecordsRequest&) = default;
+};
+
+struct ProgramResumeRecordsResult {
+    std::vector<ProgramResumeRecord> records{};
+    friend bool operator==(const ProgramResumeRecordsResult&, const ProgramResumeRecordsResult&) = default;
+};
+
 struct ProgramStatusChangedEvent {
     std::optional<ShownProgramStatus> program_status{};
     Id surface{};
@@ -4906,6 +5017,13 @@ struct ReattachViewResult {
     std::string participant{};
     SizeState state{};
     friend bool operator==(const ReattachViewResult&, const ReattachViewResult&) = default;
+};
+
+struct RecordNotificationDeliveryRequest {
+    std::string desktop{};
+    std::uint64_t notification{};
+    Field<std::string> reason{};
+    friend bool operator==(const RecordNotificationDeliveryRequest&, const RecordNotificationDeliveryRequest&) = default;
 };
 
 struct RegisterBrowserProviderRequest {
@@ -5322,12 +5440,13 @@ struct Screen {
     Id active_pane{};
     Field<std::string> color{};
     std::optional<std::vector<LayoutColumnNode>> columns{};
-    std::optional<JsonValue> floating{};
+    std::optional<std::vector<FloatingPane>> floating{};
     Field<std::string> group{};
     std::optional<std::vector<Id>> hidden_dividers{};
     Field<std::string> icon{};
     Id id{};
     Layout layout{};
+    std::optional<std::uint64_t> layout_revision{};
     std::optional<std::string> name{};
     std::vector<Pane> panes{};
     std::optional<bool> pinned{};
@@ -5352,6 +5471,7 @@ struct ScreenChangedEvent {
     Screen entity{};
     Field<std::uint64_t> index{};
     Id screen{};
+    Field<std::string> transaction{};
     Id workspace{};
     friend bool operator==(const ScreenChangedEvent&, const ScreenChangedEvent&) = default;
 };
@@ -5875,6 +5995,7 @@ struct SetHostSizePolicyResult {
 };
 
 struct SetLayoutSizesRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     std::uint64_t transaction{};
     std::vector<LayoutSizeValue> values{};
     friend bool operator==(const SetLayoutSizesRequest&, const SetLayoutSizesRequest&) = default;
@@ -5913,6 +6034,7 @@ struct SetRatioRequest {
 
 struct SetRowHeightsRequest {
     Id column{};
+    Field<std::uint64_t> expected_layout_revision{};
     std::optional<bool> fit{};
     std::vector<RowHeight> heights{};
     Field<std::uint64_t> transaction{};
@@ -5968,6 +6090,7 @@ struct SetSizePolicyResult {
 };
 
 struct SetSplitRatioRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     float ratio{};
     Id split{};
     Field<std::uint64_t> transaction{};
@@ -6027,6 +6150,7 @@ struct SetTerminalTailPinResult {
 };
 
 struct SetViewportPaneWidthRequest {
+    Field<std::uint64_t> expected_layout_revision{};
     Id pane{};
     Field<std::uint64_t> transaction{};
     float width{};
@@ -6095,6 +6219,7 @@ struct ShutdownDaemonRequest {
     std::optional<bool> end_terminals{};
     std::optional<bool> force{};
     std::string generation{};
+    Field<std::string> hand_listener_to{};
     std::optional<bool> if_idle{};
     std::optional<bool> keep_layout{};
     std::uint32_t pid{};
@@ -6173,6 +6298,7 @@ struct SplitRequest {
     Field<std::string> pane_id{};
     Field<std::uint16_t> rows{};
     Field<std::vector<std::string>> shell_args{};
+    Field<SplitSizingPolicy> sizing{};
     Field<std::string> split_id{};
     Field<std::string> tab_id{};
     Field<std::string> terminal_id{};
@@ -6694,11 +6820,16 @@ struct Tree {
     std::optional<std::uint64_t> lines_written_before_read{};
     std::optional<std::uint64_t> next{};
     std::optional<std::vector<Id>> order{};
+    std::optional<std::string> page_tree_revision{};
     std::optional<std::uint64_t> pane_revision{};
     std::optional<std::string> registry_id{};
     std::optional<std::vector<Id>> removed{};
     std::optional<std::uint64_t> seq{};
+    std::optional<bool> since_stale{};
+    std::optional<std::string> snapshot{};
+    std::optional<bool> snapshot_expired{};
     std::optional<std::uint64_t> terminal_revision{};
+    std::optional<bool> too_large{};
     std::optional<std::uint64_t> total{};
     std::optional<std::string> tree_revision{};
     std::optional<bool> unchanged{};
@@ -6784,6 +6915,7 @@ struct UpdateBrowserProfileRequest {
 };
 
 struct UpdateFrontendBrowserTabRequest {
+    Field<std::string> engine{};
     Field<std::string> favicon_url{};
     Field<std::string> owner{};
     Field<std::string> profile_id{};
@@ -6875,6 +7007,14 @@ struct UrlOpenResultRequest {
 struct UrlOpenSubscribeRequest {
     std::vector<std::string> terminal_ids{};
     friend bool operator==(const UrlOpenSubscribeRequest&, const UrlOpenSubscribeRequest&) = default;
+};
+
+struct VaultEnvRequest {
+    std::string access_token{};
+    std::string action{};
+    std::optional<JsonValue> params{};
+    std::string platform_origin{};
+    friend bool operator==(const VaultEnvRequest&, const VaultEnvRequest&) = default;
 };
 
 struct ViewportPaneWidthResult {
@@ -7224,6 +7364,12 @@ struct Codec<CloseReason> {
 };
 
 template <>
+struct Codec<CloseSizingPolicy> {
+    static Result<Json> encode(const CloseSizingPolicy& value);
+    static Result<CloseSizingPolicy> decode(const Json& value);
+};
+
+template <>
 struct Codec<CloseTerminalResult> {
     static Result<Json> encode(const CloseTerminalResult& value);
     static Result<CloseTerminalResult> decode(const Json& value);
@@ -7239,6 +7385,30 @@ template <>
 struct Codec<ColorHex> {
     static Result<Json> encode(const ColorHex& value);
     static Result<ColorHex> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDock> {
+    static Result<Json> encode(const ColumnDock& value);
+    static Result<ColumnDock> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockEdge> {
+    static Result<Json> encode(const ColumnDockEdge& value);
+    static Result<ColumnDockEdge> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockMode> {
+    static Result<Json> encode(const ColumnDockMode& value);
+    static Result<ColumnDockMode> decode(const Json& value);
+};
+
+template <>
+struct Codec<ColumnDockRole> {
+    static Result<Json> encode(const ColumnDockRole& value);
+    static Result<ColumnDockRole> decode(const Json& value);
 };
 
 template <>
@@ -7413,6 +7583,12 @@ template <>
 struct Codec<ExportedPane> {
     static Result<Json> encode(const ExportedPane& value);
     static Result<ExportedPane> decode(const Json& value);
+};
+
+template <>
+struct Codec<FloatingPane> {
+    static Result<Json> encode(const FloatingPane& value);
+    static Result<FloatingPane> decode(const Json& value);
 };
 
 template <>
@@ -7656,6 +7832,12 @@ struct Codec<ListWorkspacesSince> {
 };
 
 template <>
+struct Codec<ListWorkspacesSnapshot> {
+    static Result<Json> encode(const ListWorkspacesSnapshot& value);
+    static Result<ListWorkspacesSnapshot> decode(const Json& value);
+};
+
+template <>
 struct Codec<LivePane> {
     static Result<Json> encode(const LivePane& value);
     static Result<LivePane> decode(const Json& value);
@@ -7791,6 +7973,18 @@ template <>
 struct Codec<ProcessInfoResult> {
     static Result<Json> encode(const ProcessInfoResult& value);
     static Result<ProcessInfoResult> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecord> {
+    static Result<Json> encode(const ProgramResumeRecord& value);
+    static Result<ProgramResumeRecord> decode(const Json& value);
+};
+
+template <>
+struct Codec<ProgramResumeRecordsResult> {
+    static Result<Json> encode(const ProgramResumeRecordsResult& value);
+    static Result<ProgramResumeRecordsResult> decode(const Json& value);
 };
 
 template <>
@@ -8289,6 +8483,12 @@ template <>
 struct Codec<SplitRespawn> {
     static Result<Json> encode(const SplitRespawn& value);
     static Result<SplitRespawn> decode(const Json& value);
+};
+
+template <>
+struct Codec<SplitSizingPolicy> {
+    static Result<Json> encode(const SplitSizingPolicy& value);
+    static Result<SplitSizingPolicy> decode(const Json& value);
 };
 
 template <>
@@ -9798,6 +9998,12 @@ struct Codec<ListWorkspacesRequest> {
 };
 
 template <>
+struct Codec<LiveAutoRequest> {
+    static Result<Json> encode(const LiveAutoRequest& value);
+    static Result<LiveAutoRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<MachineListeningTcpRequest> {
     static Result<Json> encode(const MachineListeningTcpRequest& value);
     static Result<MachineListeningTcpRequest> decode(const Json& value);
@@ -10092,6 +10298,12 @@ struct Codec<ProcessInfoRequest> {
 };
 
 template <>
+struct Codec<ProgramResumeRecordsRequest> {
+    static Result<Json> encode(const ProgramResumeRecordsRequest& value);
+    static Result<ProgramResumeRecordsRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<PutBlobRequest> {
     static Result<Json> encode(const PutBlobRequest& value);
     static Result<PutBlobRequest> decode(const Json& value);
@@ -10131,6 +10343,12 @@ template <>
 struct Codec<ReattachViewRequest> {
     static Result<Json> encode(const ReattachViewRequest& value);
     static Result<ReattachViewRequest> decode(const Json& value);
+};
+
+template <>
+struct Codec<RecordNotificationDeliveryRequest> {
+    static Result<Json> encode(const RecordNotificationDeliveryRequest& value);
+    static Result<RecordNotificationDeliveryRequest> decode(const Json& value);
 };
 
 template <>
@@ -10806,6 +11024,12 @@ struct Codec<UrlOpenSubscribeRequest> {
 };
 
 template <>
+struct Codec<VaultEnvRequest> {
+    static Result<Json> encode(const VaultEnvRequest& value);
+    static Result<VaultEnvRequest> decode(const Json& value);
+};
+
+template <>
 struct Codec<VtStateRequest> {
     static Result<Json> encode(const VtStateRequest& value);
     static Result<VtStateRequest> decode(const Json& value);
@@ -10923,6 +11147,12 @@ template <>
 struct Codec<ClientDetachedEvent> {
     static Result<Json> encode(const ClientDetachedEvent& value);
     static Result<ClientDetachedEvent> decode(const Json& value);
+};
+
+template <>
+struct Codec<ClientDisconnectedByEvent> {
+    static Result<Json> encode(const ClientDisconnectedByEvent& value);
+    static Result<ClientDisconnectedByEvent> decode(const Json& value);
 };
 
 template <>

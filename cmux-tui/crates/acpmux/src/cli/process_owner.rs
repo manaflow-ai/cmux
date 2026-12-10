@@ -29,8 +29,8 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, Liveness, tree};
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// The environment names the owner is read from.
@@ -160,9 +160,18 @@ fn runner_liveness(mark: &str, table: &[tree::Started]) -> Liveness {
     }
 }
 
+/// `__bg-run` (one task) or `__bg-supervisor` (every task of its build): what holds a task.
+fn is_task_runner_arg(a: &str) -> bool {
+    #[cfg(unix)]
+    if a == crate::bg_supervisor::SUPERVISE_ARG {
+        return true;
+    }
+    a == crate::bg_run::RUN_ARG
+}
+
 fn runner_by_argv(pid: u32) -> Liveness {
     match tree::argv(pid) {
-        Some(argv) if argv.iter().any(|a| a == crate::bg_run::RUN_ARG) => Liveness::Live,
+        Some(argv) if argv.iter().any(|a| is_task_runner_arg(a)) => Liveness::Live,
         Some(_) => Liveness::Dead,
         None => Liveness::Unknown,
     }
@@ -233,10 +242,13 @@ fn read_record(hosts: &Path, session: &str) -> Record {
 /// the Bash hook.
 pub fn is_acpmux_own(argv: &[String]) -> bool {
     let own = [agent_host::HOST_ARG, crate::bg_run::RUN_ARG, crate::bg_hook::HOOK_ARG];
-    argv.iter().skip(1).any(|a| own.contains(&a.as_str()) || is_pipe_host(a)) || is_daemon_run(argv)
+    argv.iter()
+        .skip(1)
+        .any(|a| own.contains(&a.as_str()) || is_task_runner_arg(a) || is_pipe_host(a))
+        || is_daemon_run(argv)
 }
 
-pub(crate) use super::is_daemon_run;
+pub(crate) use crate::cli::is_daemon_run;
 
 /// The held pipes' host (`hub_carrier_pipe_host.rs`).
 fn is_pipe_host(arg: &str) -> bool {
@@ -366,7 +378,7 @@ pub(crate) async fn session_status(client: Option<&Client>, id: &str) -> Option<
     let client = client?;
     match client.request(method::MUX_INFO, json!({"sessionId": id})).await {
         Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
-        Err(e) if crate::cli::process_census::refused_as_no_session(&e) => Some("gone".to_owned()),
+        Err(e) if crate::process_census::refused_as_no_session(&e) => Some("gone".to_owned()),
         Err(_) => None,
     }
 }
@@ -574,6 +586,6 @@ pub(crate) fn log_kill(entry: &Value) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "process_owner_tests.rs"]
 mod tests;

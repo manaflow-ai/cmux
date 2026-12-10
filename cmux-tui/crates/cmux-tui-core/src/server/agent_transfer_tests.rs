@@ -24,11 +24,15 @@ use super::super::agent_session_attach_tests::{
 };
 use super::super::{BoundedOutbound, ClientTransport, MessageWriter, QueuedSink, remote_relay};
 use super::{
-    AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CAPABILITY, AgentTransferHost,
-    MAX_PAGE_BYTES, try_handle,
+    AGENT_TRANSFER_BEGIN_TOKEN_CAPABILITY, AGENT_TRANSFER_CAPABILITY,
+    AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY, AgentTransferHost, MAX_PAGE_BYTES, try_handle,
 };
 use crate::mux::Mux;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
+use crate::server::agent_transfer::MuxAgentTransferExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 // MARK: Fixtures
 
@@ -237,7 +241,7 @@ fn the_remote_relay_denies_every_agent_transfer_verb() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
     for frame in every_verb(surface, &home.text("work/project")) {
         assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
         remote_relay::handle_frame(&mux, client, &frame.to_string(), &writer);
@@ -255,10 +259,10 @@ fn every_verb_is_refused_on_every_untrusted_connection() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
     // A Unix connection that carries a paired install's link stamp is remote.
     mux.record_remote_check("inst_peer").unwrap();
-    let stamped = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let stamped = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_peer".into(),
         user: "42".into(),
@@ -300,6 +304,29 @@ fn a_cloud_host_receive_forwards_peer_control_rooted_at_home_work() {
     );
 }
 
+/// The NIGHTLY 784da23 move probe, 2026-12-03: a chat moved to its owner's own Cloud VM ran
+/// in bwrap, which refused the projected folder, and its first turn failed "the sandbox canary
+/// shows no sandbox". The owner's word on the owner's own VM asks acpmux to land it at the VM
+/// boundary, as a chat started there; acpmux's own refusal text of an older guard is matched.
+#[test]
+fn an_owner_cloud_receive_asks_for_the_vm_boundary() {
+    let fake = FakeAcpmux::start("xvmb");
+    let home = Home::new("vmb");
+    let mux = transfer_mux(&fake, "atx-vmb", &home, true);
+    mux.set_agent_start_host(Arc::new(|| AgentStartHost::OwnerCloud));
+    let mut client = Client::connect(&mux, "xvmb");
+    let owner = json!({"cmd":"agent-transfer-receive","manifest":manifest(),
+                       "cwd":home.text("work/project"),"vm_kind":"owner"});
+    assert_eq!(ok_data(&client.request(owner))["receive_id"], json!("rcv_1"));
+    let sent = fake.frame();
+    assert_eq!(
+        sent["params"]["guard"],
+        json!({"control": "peer", "roots": [home.canonical("work")], "vmBoundary": true})
+    );
+    assert!(super::older_guard("transfer.guard: unknown key \"vmBoundary\""));
+    assert!(!super::older_guard("transfer.guard: unknown key \"owner\""));
+}
+
 #[test]
 fn a_mac_receive_forwards_web_control_rooted_at_the_given_folder() {
     let fake = FakeAcpmux::start("xmac");
@@ -317,7 +344,7 @@ fn a_mac_receive_forwards_web_control_rooted_at_the_given_folder() {
 
 /// A Cloud machine that has run no chat has no acpmux up: a chat moved to it (Move to Cloud of a
 /// running turn) starts it once, as a first chat would, instead of the move stopping there with
-/// "this daemon has no acpmux or host to move chats with". Nothing else a move sends starts it.
+/// "this daemon has no acpmux or host to move chats with". A finish or write never starts it.
 #[test]
 fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     use std::sync::atomic::AtomicUsize;
@@ -341,6 +368,49 @@ fn a_receive_on_a_machine_whose_acpmux_is_down_starts_it_once() {
     // Up now: the next receive connects without starting it again.
     ok_data(&receive(&mut client, &home.text("work/project")));
     assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+/// A Mac whose acpmux is down (a side copy or fresh install that never started it) starts it once
+/// when the person moves a chat to Cloud: the source's info and begin open the move, as a receive
+/// does on the Cloud side, instead of refusing "this daemon has no acpmux or host".
+#[test]
+fn a_move_from_a_machine_whose_acpmux_is_down_starts_it_once() {
+    use std::sync::atomic::AtomicUsize;
+    let fake = FakeAcpmux::start("xsrcstart");
+    let home = Home::new("srcstart");
+    let mux = transfer_mux(&fake, "atx-srcstart", &home, false);
+    let surface = agent_tab(&mux, Some(SESSION));
+    let down = home.path.join("acpmux.sock");
+    mux.set_acpmux_socket(Some(down.clone()));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (counted, target) = (starts.clone(), fake.socket.clone());
+    mux.set_acpmux_starter(Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        std::os::unix::fs::symlink(&target, &down).map_err(|e| e.to_string())
+    })));
+    let mut client = Client::connect(&mux, "xsrcstart");
+    ok_data(&client.request(json!({"cmd":"agent-transfer-begin","surface":surface})));
+    skip_begin(&fake);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    // Up now: the next begin connects without starting it again.
+    let _ = client.request(json!({"cmd":"agent-transfer-begin","surface":surface}));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+}
+
+/// A receive whose acpmux starter fails answers with the starter's own error, so a failed Move
+/// to Cloud names its real cause instead of only "no acpmux or host" (#31209).
+#[test]
+fn a_receive_whose_acpmux_starter_fails_carries_the_starters_error() {
+    let fake = FakeAcpmux::start("xstartfail");
+    let home = Home::new("startfail");
+    let mux = transfer_mux(&fake, "atx-startfail", &home, true);
+    mux.set_acpmux_socket(Some(home.path.join("down.sock")));
+    mux.set_acpmux_starter(Some(Arc::new(|| Err("acpmux binary not found at /opt/acpmux".into()))));
+    let mut client = Client::connect(&mux, "xstartfail");
+    let reply = receive(&mut client, &home.text("work/project"));
+    assert_code(&reply, "agent_transfer.unavailable");
+    let error = reply["error"].as_str().unwrap_or_default();
+    assert!(error.contains("acpmux binary not found at /opt/acpmux"), "{reply}");
 }
 
 /// A move under way never starts acpmux: its finish on a daemon whose acpmux went away is
@@ -821,7 +891,7 @@ const TOKEN: &str = "sk-ant-oat01-moved-owner-token";
 /// the owner's login now. The owner's word on the owner's own Cloud VM forwards it to acpmux's
 /// finish, as `agent-session-credentials` takes one.
 #[test]
-fn an_owner_finish_forwards_the_login_to_acpmux() {
+fn an_owner_finish_forwards_the_setup_token_and_binding_to_acpmux() {
     let fake = FakeAcpmux::start("xcred");
     let home = Home::new("cred");
     let mux = transfer_mux(&fake, "atx-cred", &home, true);
@@ -831,16 +901,17 @@ fn an_owner_finish_forwards_the_login_to_acpmux() {
                        "cwd":home.text("work/project"),"vm_kind":"owner"});
     ok_data(&client.request(owner));
     let _ = fake.frame();
+    let binding = format!("claude-token:{}", "a".repeat(64));
+    let credentials = json!({"env":{"ANTHROPIC_AUTH_TOKEN":TOKEN},"connection":binding});
     let finish = client.request(json!({"cmd":"agent-transfer-finish","receive_id":"rcv_1",
-        "vm_kind":"owner","credentials":{"env":{"CLAUDE_CODE_OAUTH_TOKEN":TOKEN}}}));
+        "vm_kind":"owner","credentials":credentials}));
     ok_data(&finish);
     assert!(!finish.to_string().contains(TOKEN), "{finish}");
     let sent = fake.frame();
     assert_eq!(sent["method"], json!("_acpmux/transfer_finish"));
     assert_eq!(
         sent["params"],
-        json!({"receiveId":"rcv_1","cwd":home.canonical("work/project"),
-               "credentials":{"env":{"CLAUDE_CODE_OAUTH_TOKEN":TOKEN}}})
+        json!({"receiveId":"rcv_1","cwd":home.canonical("work/project"),"credentials":credentials})
     );
 }
 
@@ -1763,6 +1834,27 @@ fn a_begin_without_a_prepare_sends_todays_params() {
                                        "transfer_id":"xfer_1","have":0}));
     assert_code(&export, "agent_transfer.unknown_transfer");
     fake.no_frame();
+}
+
+#[test]
+fn a_tool_boundary_begin_asks_acpmux_to_wait_out_the_running_tool() {
+    let fake = FakeAcpmux::start("xboundary");
+    let home = Home::new("boundary");
+    let mux = transfer_mux(&fake, "atx-boundary", &home, false);
+    let advertised = run(&mux, json!({"cmd":"identify"}))["capabilities"].clone();
+    assert!(
+        advertised.as_array().unwrap().iter().any(|c| c == AGENT_TRANSFER_TOOL_BOUNDARY_CAPABILITY),
+        "{advertised}"
+    );
+    let surface = agent_tab(&mux, Some(SESSION));
+    let mut client = Client::connect(&mux, "xboundary");
+    let begun = client.request(json!({"cmd":"agent-transfer-begin","surface":surface,
+                                      "at_tool_boundary":true}));
+    ok_data(&begun);
+    assert_eq!(
+        fake.frame()["params"],
+        json!({"sessionId":SESSION,"interrupt":false,"atToolBoundary":true})
+    );
 }
 
 #[test]

@@ -198,7 +198,7 @@ fi
 # per-line sed: merges have left two entries on one line. Comparing whole
 # names (not a substring grep) keeps `SearchIndexTests.swift` from matching
 # the wired `SettingsSearchIndexTests.swift`.
-wired_names="$(grep -oE '/\* [^*]+ in Sources \*/' <<<"$tests_sources_block" \
+wired_names="$(grep -oE '/\* [^*]+ in Sources \*/' < <(printf '%s\n' "$tests_sources_block") \
   | sed -e 's#^/\* ##' -e 's# in Sources \*/$##' || true)"
 
 # Repo-relative paths of the Swift files to check. Plain command substitutions
@@ -237,10 +237,10 @@ while IFS= read -r rel; do
   else
     missing+=("${rel##*/}")
   fi
-done <<<"$unwired"
+done < <(printf '%s\n' "$unwired")
 
 is_wired() {
-  grep -qxF -- "$1" <<<"$wired_names"
+  grep -qxF -- "$1" < <(printf '%s\n' "$wired_names")
 }
 
 stale=()

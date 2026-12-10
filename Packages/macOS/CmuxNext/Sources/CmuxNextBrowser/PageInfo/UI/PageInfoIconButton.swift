@@ -18,9 +18,10 @@ final class PageInfoIconButton: NSButton {
         setAccessibilityLabel(label)
         wantsLayer = true
         layer?.cornerRadius = PageInfoStyle.buttonCornerRadius
+        layer?.cornerCurve = .continuous
         target = self
         action = #selector(press)
-        let side = PageInfoStyle.rowHeight - 4
+        let side = PageInfoStyle.iconButtonSide
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
     }
 
@@ -53,6 +54,7 @@ final class PageInfoIconButton: NSButton {
     }
 
     private func applyColors() {
+        layer?.cornerRadius = PageInfoStyle.buttonCornerRadius
         performWithTheme {
             layer?.backgroundColor = (isHovering ? PageInfoStyle.hover : .clear).cgColor
             contentTintColor = PageInfoStyle.secondaryText

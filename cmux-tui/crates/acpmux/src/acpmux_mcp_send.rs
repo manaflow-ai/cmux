@@ -48,7 +48,7 @@ const _: () = assert!(CALL_BUDGET.as_millis() < 60_000, "the call must end befor
 pub(super) fn tool() -> Value {
     json!({
         "name": "send",
-        "description": "Message another agent session (or host/name on a peer): the `cmux agent send` front door, not a shell command; for several, batch them in one call with messages. Returns promptId and deliveryId in seconds (the outbox retries). class question or block: the answer comes back to you as a report, so do not poll; else read replies with last. Steers into a running turn unless steer: false.",
+        "description": "Message another agent session (or host/name on a peer): the `cmux agent send` front door, not a shell command; for several, batch them in one call with messages. Returns promptId and deliveryId in seconds (the outbox retries). class question or block: the answer comes back as a report, so do not poll; else read replies with last. Steers into a running turn unless steer: false.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -57,9 +57,9 @@ pub(super) fn tool() -> Value {
                 "steer": {"type": "boolean", "description": "true (default): into a running turn at its next tool step; false: after it."},
                 "class": {"type": "string", "enum": ["block", "question", "result", "fyi", "blocker", "action"], "description": "block/blocker: you are stuck until it acts; question: you wait on its answer (both wake it). result/action (default): wakes it only if you started it or gave it work. fyi: wakes no one."},
                 "pr": {"type": "integer", "description": "The PR it is about; the receiver's inbox threads by it."},
-                "thread": {"type": "string", "description": "A topic or an inbox_read threadId (default: by the PR its first line names, else all yours)."},
+                "thread": {"type": "string", "description": "A topic or an inbox_read threadId (default: the PR its first line names, else all yours)."},
                 "file": {"type": "string", "description": "Instead of text: a file with it, any size."},
-                "attach": {"type": "array", "items": {"type": "string"}, "description": "Absolute file paths, any size: images show inline, others as links. Never a provider file id (libfile_...)."},
+                "attach": {"type": "array", "items": {"type": "string"}, "description": "Absolute file paths, any size: images inline, others as links. Never a provider file id (libfile_...)."},
                 "tag": {"type": "string", "description": "Instead of to: every live session with this tag (key or key=value), not you."},
                 "supersede": {"type": "string", "description": "A key: replaces your message still queued at the receiver under it."},
                 "notice": notice_schema("Send as a tool's notice (severity, title, links); text is its body."),
@@ -390,6 +390,25 @@ fn spool_message(text: String) -> Result<(String, Option<Arc<MessageFile>>), Str
 /// file is refused even when it is readable: a message goes to other sessions and peers, so it
 /// carries only the sender's own files.
 pub(super) fn read_message_file(path: &str) -> Result<(String, Option<Arc<MessageFile>>), String> {
+    use cmux_tui_util::retry::{Attempt, Patience};
+    // A file still being written (its size moved while it was read) is read again once it
+    // settles, for a couple of seconds, instead of asking the agent to send it again.
+    let changed = changed_while_read(&std::path::Path::new(path).display());
+    Patience::new("the message file to finish writing", std::time::Duration::from_secs(2))
+        .quiet()
+        .run(|| {
+            read_message_file_once(path)
+                .map_err(|e| if e == changed { Attempt::Retry(e) } else { Attempt::Fail(e) })
+        })
+}
+
+/// [`read_message_file`]'s refusal of a file whose size moved while it was read.
+fn changed_while_read(shown: &impl std::fmt::Display) -> String {
+    format!("{shown} kept changing while it was read: another program is still writing it")
+}
+
+/// One read of [`read_message_file`].
+fn read_message_file_once(path: &str) -> Result<(String, Option<Arc<MessageFile>>), String> {
     use std::io::Read;
     let path = std::path::Path::new(path);
     let shown = path.display();
@@ -431,9 +450,7 @@ pub(super) fn read_message_file(path: &str) -> Result<(String, Option<Arc<Messag
         ));
     }
     if bytes.len() as u64 != meta.len() {
-        return Err(format!(
-            "{shown} changed while it was read; send it again once writing finishes"
-        ));
+        return Err(changed_while_read(&shown));
     }
     let text = String::from_utf8(bytes).map_err(|_| {
         format!("{shown} is not UTF-8 text: send a binary file with acpmux send --attach")
@@ -664,7 +681,7 @@ pub(super) async fn aliases(daemon: &Arc<Client>, targets: &[Target]) -> Vec<Vec
                 }
                 let id = tokio::time::timeout_at(
                     deadline,
-                    crate::cli::resolve::control_route(&daemon, &name),
+                    crate::resolve::control_route(&daemon, &name),
                 )
                 .await
                 .ok()
@@ -819,16 +836,16 @@ pub(super) async fn relay(
         let why = "no session here or on a peer, and the send relay carries no attachments";
         return Some(target.row(false, "failed", Some(format!("{why}: {e:#}"))));
     }
-    let relay = crate::cli::send_relay::configured()?;
+    let relay = crate::send_relay::configured()?;
     // The session's name when its environment has one, else its id (an MCP server's environment
     // carries ACPMUX_SESSION_ID alone), so the relay always names the sender.
-    let from = crate::cli::send_relay::sender(None, crate::tool_env::var).or_else(|| {
+    let from = crate::send_relay::sender(None, crate::tool_env::var).or_else(|| {
         crate::tool_env::var(SESSION_ENV).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())
     });
     // The subagent that made the call (`subagent_call.rs`), named to the relay as a label.
     // parse_item already validated the explicit class; aliases use the canonical wire value.
     let class = target.item.class.as_deref().and_then(crate::prompt_class::PromptClass::parse);
-    let from = crate::cli::send_relay::RelayMetadata::new(from, sub, class);
+    let from = crate::send_relay::RelayMetadata::new(from, sub, class);
     let (session, text) = (target.key.clone(), target.text.clone());
     if call_end <= tokio::time::Instant::now() {
         let why = format!(
@@ -839,7 +856,7 @@ pub(super) async fn relay(
     }
     let deadline = relay_deadline(call_end);
     let done = tokio::task::spawn_blocking(move || {
-        let done = crate::cli::send_relay::relay_with_deadline(
+        let done = crate::send_relay::relay_with_deadline(
             &relay,
             &session,
             &text,
@@ -848,7 +865,7 @@ pub(super) async fn relay(
             Some(deadline),
         );
         if let Ok(done) = &done {
-            crate::cli::send_relay::audit_sent(&session, &text, &from, done);
+            crate::send_relay::audit_sent(&session, &text, &from, done);
         }
         done
     })
@@ -921,20 +938,18 @@ async fn queue(
     // daemon until `call_end` (Leo, 2026-11-27: "ok well we should be able to just hold those
     // messages"). The outbox runs an id once, so the message lands exactly once.
     let deadline = call_end.min(tokio::time::Instant::now() + RESTART_WAIT);
-    let (daemon, queued) =
-        crate::cli::output::through_restart(daemon, deadline, |daemon, resend| {
-            let mut prompt = prompt.clone();
-            prompt.resend |= resend;
-            let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
-            if let Some(after) = after
-                && let Some(mux) =
-                    request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
-            {
-                mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
-            }
-            async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
-        })
-        .await?;
+    let (daemon, queued) = crate::output::through_restart(daemon, deadline, |daemon, resend| {
+        let mut prompt = prompt.clone();
+        prompt.resend |= resend;
+        let mut request = prompt.params(&target.key, &target.text, target.item.steer, None);
+        if let Some(after) = after
+            && let Some(mux) = request.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+        {
+            mux.insert(crate::hub::outbox::AFTER_KEY.into(), json!(after));
+        }
+        async move { daemon.request(method::MUX_SEND_QUEUE, json!({"request": request})).await }
+    })
+    .await?;
     Ok((daemon, prompt, queued))
 }
 
@@ -1054,10 +1069,10 @@ fn batch_result(results: Vec<Value>) -> Value {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_send_sent_line_tests.rs"]
 mod sent_line_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_send_budget_nesting_tests.rs"]
 mod budget_nesting_tests;

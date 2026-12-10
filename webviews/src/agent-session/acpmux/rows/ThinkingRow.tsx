@@ -31,7 +31,14 @@ export const ThinkingRow = memo(
     useEffect(() => {
       if (live) setLiveGlyphTrigger(trigger);
     }, [live, trigger]);
-    if (row.queued !== undefined && cloudAgent && !waiting && experimentArm(cloudStartQuietLook) !== "thinking")
+    if (
+      row.queued !== undefined &&
+      !row.untimed &&
+      !row.headed &&
+      cloudAgent &&
+      !waiting &&
+      experimentArm(cloudStartQuietLook) !== "thinking"
+    )
       return <CloudAgentStartLine agent={cloudAgent} since={row.at} below={row.below} />;
     return (
       <Thinking
@@ -58,6 +65,7 @@ export const ThinkingRow = memo(
         waitAt={row.waitAt}
         turnTotal={row.turnTotal}
         untimed={row.untimed}
+        headed={row.headed}
         verbKey={row.verbKey}
         quietKey={row.quietKey}
         quietAt={row.quietAt}
@@ -96,6 +104,7 @@ export const ThinkingRow = memo(
     a.row.waitAt === b.row.waitAt &&
     a.row.turnTotal === b.row.turnTotal &&
     a.row.untimed === b.row.untimed &&
+    a.row.headed === b.row.headed &&
     a.row.verbKey === b.row.verbKey &&
     a.row.quietKey === b.row.quietKey &&
     a.row.quietAt === b.row.quietAt &&

@@ -28,9 +28,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, HostRecord, Liveness, tree};
-use crate::cli::output::print_json;
-use crate::cli::process_owner::{self, Owned, Verdict};
 use crate::client::Client;
+use crate::output::print_json;
+use crate::process_owner::{self, Owned, Verdict};
 use crate::rpc::method;
 
 /// Reads a JSON pointer without indexing: a missing key reads `null`.
@@ -52,6 +52,10 @@ fn kind(o: &Owned, daemon: Option<u32>, hosts: &[HostRow]) -> &'static str {
     }
     if has(crate::bg_run::RUN_ARG) {
         return "task-runner";
+    }
+    #[cfg(unix)]
+    if has(crate::bg_supervisor::SUPERVISE_ARG) {
+        return "task-supervisor";
     }
     if o.marks.as_ref().is_some_and(|m| m.task_mark.is_some()) {
         return "task";
@@ -781,6 +785,6 @@ fn log_state_removal(path: &Path) {
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "process_census_tests.rs"]
 mod tests;

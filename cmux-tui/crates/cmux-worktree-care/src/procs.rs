@@ -9,9 +9,11 @@
 //! (`inventory::Owner`) names a running session stays wherever that
 //! session's folder is.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
@@ -174,22 +176,10 @@ pub fn open_tree(folder: &Path) -> Result<Option<u32>, String> {
 
 #[cfg(unix)]
 fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
-    // lsof is in /usr/sbin on macOS, which a daemon's PATH may lack.
-    let mut dirs: Vec<PathBuf> = vec!["/usr/sbin".into(), "/usr/bin".into()];
-    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
-    let path = std::env::join_paths(dirs).map_err(|error| error.to_string())?;
-    let mut command = std::process::Command::new("lsof");
-    command
-        .env("PATH", path)
-        .args(["-w", "-t"])
-        // Preserve recursive checks for PR archives; lone files use lsof's operand form.
-        .args(if folder.is_dir() { [depth] } else { ["--"] })
-        .arg(folder)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output =
-        crate::git::run_within(command, OPEN_CHECK).map_err(|error| format!("lsof: {error}"))?;
+    if !folder.is_dir() {
+        return open_lone_file(folder);
+    }
+    let output = lsof(&["-w", "-t", depth], folder, OPEN_CHECK)?;
     let own = std::process::id();
     let pid = String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -198,16 +188,137 @@ fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
     if pid.is_some() {
         return Ok(pid);
     }
-    // lsof exits 1 both when nothing has the folder open and on an error;
-    // with warnings off (-w), only an error says something.
+    lsof_status(&output).map(|()| None)
+}
+
+/// How long one directory's open-file snapshot answers lone-file checks.
+/// Every lsof walks every process's open files, whatever it is asked, so a
+/// directory of many idle lone files (the tmp-files family: hours idle at
+/// least) costs one walk per window instead of one walk per file. A file
+/// opened inside the window after its snapshot is not seen; the per-file
+/// check had the same gap between its lsof and the removal.
+pub const SNAPSHOT_TTL: Duration = Duration::from_secs(15);
+#[cfg(unix)]
+const SNAPSHOT_LIMIT: Duration = Duration::from_secs(60);
+
+/// Open file -> a pid holding it, per directory, with when it was read.
+#[cfg(unix)]
+type Snapshot = (Instant, Arc<HashMap<PathBuf, u32>>);
+#[cfg(unix)]
+static SNAPSHOTS: Mutex<Option<HashMap<PathBuf, Snapshot>>> = Mutex::new(None);
+
+/// Whether a program other than this one has the lone file `file` open,
+/// from its directory's snapshot. lsof names files by their real path
+/// (`/private/tmp` on macOS), so both forms are looked up.
+#[cfg(unix)]
+fn open_lone_file(file: &Path) -> Result<Option<u32>, String> {
+    let real = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let dir = real.parent().unwrap_or(Path::new("/"));
+    let open = dir_snapshot(dir)?;
+    Ok(open.get(&real).or_else(|| open.get(file)).copied())
+}
+
+/// One bounded `lsof -F pn +d dir`, reused for `SNAPSHOT_TTL`. The lock is
+/// held across the read so callers racing on one directory share it. An
+/// error is not cached and fails the check closed.
+#[cfg(unix)]
+fn dir_snapshot(dir: &Path) -> Result<Arc<HashMap<PathBuf, u32>>, String> {
+    let mut guard = SNAPSHOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    if let Some((at, open)) = cache.get(dir)
+        && at.elapsed() < SNAPSHOT_TTL
+    {
+        return Ok(open.clone());
+    }
+    let output = lsof(&["-w", "-F", "pn", "+d"], dir, SNAPSHOT_LIMIT)?;
+    lsof_status(&output)?;
+    let open =
+        Arc::new(parse_lsof_pids(&String::from_utf8_lossy(&output.stdout), std::process::id()));
+    cache.retain(|_, (at, _)| at.elapsed() < SNAPSHOT_TTL);
+    cache.insert(dir.to_path_buf(), (Instant::now(), open.clone()));
+    Ok(open)
+}
+
+/// One bounded `lsof` of `folder` with `args` (the crate's only lsof spawn,
+/// the reviewed keep row in `scripts/cmux-next/process-scan-baseline.tsv`).
+#[cfg(unix)]
+fn lsof(args: &[&str], folder: &Path, limit: Duration) -> Result<std::process::Output, String> {
+    // lsof is in /usr/sbin on macOS, which a daemon's PATH may lack.
+    let mut dirs: Vec<PathBuf> = vec!["/usr/sbin".into(), "/usr/bin".into()];
+    dirs.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    let path = std::env::join_paths(dirs).map_err(|error| error.to_string())?;
+    let mut command = std::process::Command::new("lsof");
+    command
+        .env("PATH", path)
+        .args(args)
+        .arg(folder)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    crate::git::run_within(command, limit).map_err(|error| format!("lsof: {error}"))
+}
+
+/// lsof exits 1 both when nothing is open and on an error; with warnings off
+/// (-w), only an error says something.
+#[cfg(unix)]
+fn lsof_status(output: &std::process::Output) -> Result<(), String> {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if output.status.success() || (output.status.code() == Some(1) && stderr.is_empty()) {
-        Ok(None)
+        Ok(())
     } else if stderr.is_empty() {
         Err(format!("lsof: {}", output.status))
     } else {
         Err(format!("lsof: {stderr}"))
     }
+}
+
+/// Every file under `root` that a program other than this one has open, in
+/// one bounded `lsof -F pn +D root` (for a family of many small files, where
+/// one check per file would take minutes). A timeout or an error is an error,
+/// so the files stay.
+#[cfg(unix)]
+pub fn open_files_under(root: &Path, limit: Duration) -> Result<HashSet<PathBuf>, String> {
+    let output = lsof(&["-w", "-F", "pn", "+D"], root, limit)?;
+    lsof_status(&output)?;
+    Ok(parse_lsof(&String::from_utf8_lossy(&output.stdout), std::process::id()))
+}
+
+#[cfg(not(unix))]
+pub fn open_files_under(_root: &Path, _limit: Duration) -> Result<HashSet<PathBuf>, String> {
+    Ok(HashSet::new())
+}
+
+/// `lsof -F pn` output: the files of every process but `own`.
+pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
+    let mut set = HashSet::new();
+    let mut mine = false;
+    for line in text.lines() {
+        if let Some(pid) = line.strip_prefix('p') {
+            mine = pid.trim().parse::<u32>().ok() == Some(own);
+        } else if let Some(name) = line.strip_prefix('n')
+            && !mine
+        {
+            set.insert(PathBuf::from(name));
+        }
+    }
+    set
+}
+
+/// `lsof -F pn` output: each file of every process but `own`, with the
+/// first pid seen holding it.
+pub(crate) fn parse_lsof_pids(text: &str, own: u32) -> HashMap<PathBuf, u32> {
+    let mut map = HashMap::new();
+    let mut pid = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix('p') {
+            pid = value.trim().parse::<u32>().ok().filter(|pid| *pid != own);
+        } else if let Some(name) = line.strip_prefix('n')
+            && let Some(pid) = pid
+        {
+            map.entry(PathBuf::from(name)).or_insert(pid);
+        }
+    }
+    map
 }
 
 /// Windows: an open file there makes the removal itself fail.

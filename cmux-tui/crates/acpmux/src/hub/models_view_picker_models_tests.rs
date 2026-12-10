@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 #[test]
 fn harness_picker_order_survives_catalog_order_and_aliases() {
@@ -98,63 +97,6 @@ fn a_new_harness_model_needs_no_cmux_top_list_update() {
     assert_eq!(picker_models(&reported, &models), vec!["existing", "new-family"]);
 }
 
-/// A hub with Claude Code and the `cmux` router profile, discovered or user-written.
-fn router_hub(discovered: bool) -> std::sync::Arc<Hub> {
-    use crate::config::{Config, StoreMode};
-    let mut found = BTreeMap::new();
-    crate::config::add_cmux_router_with(&mut found, &|_| Some("/usr/bin/claude".into()), None);
-    let claude = HarnessProfile {
-        env: BTreeMap::new(),
-        description: None,
-        models: vec![],
-        model: None,
-        ..found["cmux"].clone()
-    };
-    let mut cfg = Config::default();
-    cfg.harnesses.insert("claude".into(), claude);
-    if discovered {
-        cfg.join_discovered(found);
-    } else {
-        cfg.harnesses.insert("cmux".into(), found["cmux"].clone());
-    }
-    cfg.store.mode = StoreMode::Memory;
-    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-    Hub::new(cfg, store)
-}
-
-fn models_row(reply: &Value, name: &str) -> Value {
-    reply["harnesses"].as_array().unwrap().iter().find(|h| h["harness"] == name).cloned().unwrap()
-}
-
-/// The discovered `cmux` profile is Claude's automatic fallback to the cmux model router,
-/// not an agent a person picks: pickers showed it as a "Cmux" harness above Claude Code
-/// (user, 2026-10-28). Both replies keep its row (a chat that failed over to it still needs
-/// its name, icon and models) and mark it `pickerHidden`.
-#[tokio::test]
-async fn the_discovered_cmux_router_fallback_is_hidden_from_pickers() {
-    let hub = router_hub(true);
-    assert_eq!(
-        hub.config.read().await.harnesses["claude"].fallback.as_deref(),
-        Some("cmux"),
-        "the router stays Claude's fallback"
-    );
-    let models = hub.models_catalog().await;
-    assert_eq!(models_row(&models, "cmux")["pickerHidden"], json!(true));
-    assert!(models_row(&models, "cmux")["models"].as_array().is_some_and(|m| !m.is_empty()));
-    assert_eq!(models_row(&models, "claude").get("pickerHidden"), None);
-    let view = hub.harnesses_view().await;
-    assert_eq!(view["harnesses"]["cmux"]["pickerHidden"], json!(true));
-    assert_eq!(view["harnesses"]["claude"].get("pickerHidden"), None);
-}
-
-/// A `cmux` profile the person wrote in their config is theirs to pick.
-#[tokio::test]
-async fn a_user_written_cmux_profile_stays_in_pickers() {
-    let hub = router_hub(false);
-    assert_eq!(models_row(&hub.models_catalog().await, "cmux").get("pickerHidden"), None);
-    assert_eq!(hub.harnesses_view().await["harnesses"]["cmux"].get("pickerHidden"), None);
-}
-
 /// Codex's `model/list` is what the account runs, so the picker keeps to it, but an older Codex
 /// lists no release newer than itself: GPT-6.2 Sol stayed hidden until the person updated Codex
 /// (Leo, 2026-11-20: "enable seeing new models even when ppl dont upgradetheir stuff"). A newer
@@ -227,4 +169,73 @@ fn a_later_dated_variant_is_not_a_newer_release() {
     assert_eq!(release_line("openai/gpt-6.2-sol"), "gpt-sol");
     assert_eq!(release_line("gpt-6.1-sol-healthcare"), "gpt-sol-healthcare");
     assert_eq!(release_line("gpt-5.6"), "gpt");
+}
+
+/// #74405: Gemini CLI 0.72's menu labels `gemini-3.1-pro-preview-customtools` with the raw id
+/// "gemini-3.1-pro-preview", and the picker showed that raw id beside display names. A row
+/// labelled with a catalog model's id is that model: its catalog name and metadata, under the
+/// CLI's own id (what picking it runs), the catalog id an alias; no second row for it.
+#[test]
+fn a_menu_row_labelled_with_a_catalog_id_takes_that_models_name() {
+    let catalog = gemini_catalog(true);
+    let curated = &catalog.harnesses[0];
+    let menu: Vec<(String, String)> = [
+        ("auto", "Auto"),
+        ("gemini-3.1-pro-preview-customtools", "gemini-3.1-pro-preview"),
+        ("gemini-2.5-pro", "gemini-2.5-pro"),
+    ]
+    .map(|(id, name)| (id.to_owned(), name.to_owned()))
+    .to_vec();
+    let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
+    let row = models
+        .iter()
+        .find(|m| m["id"] == "gemini-3.1-pro-preview-customtools")
+        .unwrap_or_else(|| panic!("{models:?}"));
+    assert_eq!(row["name"], "Gemini 3.1 Pro Preview", "{row}");
+    assert_eq!(row["curated"], true, "{row}");
+    assert_eq!(row["aliases"], json!(["gemini-3.1-pro-preview"]), "{row}");
+    assert!(!models.iter().any(|m| m["id"] == "gemini-3.1-pro-preview"), "{models:?}");
+    assert_eq!(models.iter().filter(|m| m["name"] == "Gemini 3.1 Pro Preview").count(), 1);
+    // A row listed by its own id keeps its catalog name too.
+    assert!(models.iter().any(|m| m["id"] == "gemini-2.5-pro" && m["name"] == "Gemini 2.5 Pro"));
+    assert_eq!(
+        picker_models(&menu, &models),
+        ["auto", "gemini-3.1-pro-preview-customtools", "gemini-2.5-pro"].map(str::to_owned)
+    );
+    // The menu names 3.1 Pro: only Neon is newer than it.
+    assert_eq!(newer_than_menu(curated, &catalog, &menu), ["gemini-4-neon"]);
+}
+
+/// #74405: deprecated Gemini 4 Argon led Gemini CLI's menu as "newer than its menu": a harness
+/// that runs any model id never has a deprecated catalog model promoted ahead of its own choices.
+#[test]
+fn a_deprecated_model_never_leads_a_menu_that_runs_any_model() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1, "generatedAt": "2026-12-04T00:00:00.000Z", "source": "live",
+            "harnesses": [{
+                "id": "gemini", "name": "Gemini CLI", "brand": "gemini", "families": ["gemini"],
+                "modelSource": "catalog", "runsAnyModel": true,
+                "models": [
+                    {"id": "gemini-4-neon", "ref": "google/gemini-4-neon", "name": "Gemini 4 Neon", "shortName": "4 Neon"},
+                    {"id": "gemini-4-argon", "ref": "google/gemini-4-argon", "name": "Gemini 4 Argon", "shortName": "4 Argon", "status": "deprecated"},
+                    {"id": "gemini-3.1-pro-preview", "ref": "google/gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro Preview", "shortName": "3.1 Pro Preview"}
+                ]
+            }],
+            "models": {
+                "google/gemini-4-neon": {"name": "Gemini 4 Neon", "releaseDate": "2026-11-18"},
+                "google/gemini-4-argon": {"name": "Gemini 4 Argon", "releaseDate": "2026-10-13"},
+                "google/gemini-3.1-pro-preview": {"name": "Gemini 3.1 Pro Preview", "releaseDate": "2026-02-19"}
+            },
+            "providers": {"google": {"name": "Google"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let curated = &catalog.harnesses[0];
+    let menu = vec![("gemini-3.1-pro-preview".to_owned(), "gemini-3.1-pro-preview".to_owned())];
+    assert_eq!(newer_than_menu(curated, &catalog, &menu), ["gemini-4-neon"]);
+    // Still offered, for the full list's Legacy section.
+    let models = offered(&HarnessKind::Acp, Some(curated), &catalog, &menu, false);
+    assert!(models.iter().any(|m| m["id"] == "gemini-4-argon"), "{models:?}");
 }

@@ -26,3 +26,28 @@ lrf_sign() {
   printf '{"payload":"%s","schema":1,"signatures":[{"key_id":"%s","sig":"%s"}]}\n' \
     "$(openssl base64 -A -in "$1")" "$(cat "$2/id")" "$(openssl base64 -A -in "$1.sig")" >"$3"
 }
+
+# DIR REQUIRED [EXTRA_KEYDIR]: adds an ML-DSA-87 partner to DIR's keys.json (requires OpenSSL 3.5+).
+# Writes DIR/pq.pem, DIR/pq_raw, DIR/pq_id, and rewrites DIR/keys.json (including EXTRA_KEYDIR if given).
+lrf_add_pq() {
+  openssl genpkey -algorithm ML-DSA-87 -out "$1/pq.pem" 2>/dev/null
+  openssl pkey -in "$1/pq.pem" -pubout -outform DER 2>/dev/null | tail -c 2592 >"$1/pq_raw"
+  lrf_pq_id="$(openssl dgst -sha256 -r "$1/pq_raw" | cut -c 1-16)"
+  printf '%s\n' "$lrf_pq_id" >"$1/pq_id"
+  lrf_extra=""
+  if [ -n "${3:-}" ]; then
+    lrf_extra=$(printf ',{"id":"%s","ed25519":"%s"}' "$(cat "$3/id")" "$(openssl base64 -A -in "$3/raw")")
+  fi
+  printf '{"keys":[{"id":"%s","ed25519":"%s","ml_dsa_87":{"id":"%s","key":"%s","required":%s}}%s]}\n' \
+    "$(cat "$1/id")" "$(openssl base64 -A -in "$1/raw")" "$lrf_pq_id" "$(openssl base64 -A -in "$1/pq_raw")" "$2" "$lrf_extra" \
+    >"$1/keys.json"
+}
+
+# PAYLOAD KEYDIR OUT: hybrid Ed25519 + ML-DSA-87 signed envelope.
+lrf_sign_hybrid() {
+  openssl pkeyutl -sign -rawin -inkey "$2/key.pem" -in "$1" -out "$1.sig"
+  openssl pkeyutl -sign -rawin -inkey "$2/pq.pem" -in "$1" -out "$1.pqsig"
+  printf '{"payload":"%s","schema":1,"signatures":[{"key_id":"%s","sig":"%s"},{"alg":"ml-dsa-87","key_id":"%s","sig":"%s"}]}\n' \
+    "$(openssl base64 -A -in "$1")" "$(cat "$2/id")" "$(openssl base64 -A -in "$1.sig")" \
+    "$(cat "$2/pq_id")" "$(openssl base64 -A -in "$1.pqsig")" >"$3"
+}

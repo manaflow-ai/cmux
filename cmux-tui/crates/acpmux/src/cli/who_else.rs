@@ -8,7 +8,7 @@
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// The session an agent's shell runs in.
@@ -113,6 +113,6 @@ pub async fn run(args: WhoElseArgs, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "who_else_tests.rs"]
 mod tests;

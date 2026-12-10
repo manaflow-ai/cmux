@@ -320,11 +320,7 @@ fn remove_dead_temporaries(dir: &std::path::Path) {
         else {
             continue;
         };
-        // SAFETY: kill with signal 0 only checks that the process exists.
-        let gone = pid > 0
-            && unsafe { libc::kill(pid, 0) } == -1
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if gone {
+        if cmux_process::pid::gone(pid) {
             let _ = crate::home_fs::remove_file(entry.path());
         }
     }
@@ -336,6 +332,6 @@ pub fn install_wrapper(_path: &std::path::Path, _script: &str) -> std::io::Resul
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no shell scripts here"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "cli_caller_tests.rs"]
 mod tests;

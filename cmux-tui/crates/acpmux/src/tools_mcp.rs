@@ -178,7 +178,7 @@ impl Daemon {
         };
         let client = if self.reached.load(std::sync::atomic::Ordering::Relaxed) {
             let deadline = tokio::time::Instant::now() + DAEMON_RETURN_WAIT;
-            crate::cli::output::until_daemon_answers(deadline, dial).await?
+            crate::output::until_daemon_answers(deadline, dial).await?
         } else {
             dial().await?
         };
@@ -424,6 +424,6 @@ fn response(id: &Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tools_mcp_tests.rs"]
 mod tests;

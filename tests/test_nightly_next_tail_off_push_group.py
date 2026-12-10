@@ -23,12 +23,14 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nightly_workflow_text  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_published_build.py"
-TEXT = WORKFLOW.read_text()
+# Moved step scripts inline (dispatch-published-in's ask is one).
+TEXT = nightly_workflow_text.nightly_text()
 JOBS = yaml.safe_load(TEXT)["jobs"]
 # The loop run keeps the GitHub release (the next decide reads its body and tag) and the dSYMs; the rest of the
 # tail runs where run_tail is true: the dispatched run, or main's, RC's and manual runs' own run.
@@ -189,9 +191,9 @@ else:
         if "nightly.yml" not in run or re.findall(r"-f (\w+)=", run) != ["nightly_next_post_publish"]:
             failures.append("dispatch-published-in must dispatch nightly.yml with only -f nightly_next_post_publish=")
     runs_on = workflow_jobs.single_runs_on(dispatch)
-    # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
-    # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+    # The dispatcher has App keys and runs on the owned one-job JIT runner.
+    expected = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
+    if runs_on != expected:
         failures.append("dispatch-published-in runs on the dedicated nightly JIT runner, never Blacksmith")
 if TEXT.count("-f nightly_next_post_publish=") > 1:
     failures.append("only dispatch-published-in dispatches a tail run")
@@ -265,7 +267,7 @@ if SCRIPT.exists():
     def run(mode: str, extra: dict[str, str]) -> tuple[int, dict[str, str], str]:
         with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
             proc = subprocess.run([sys.executable, str(SCRIPT), mode], env={**env, **extra, "GITHUB_OUTPUT": out.name},
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return proc.returncode, parse_outputs(out.read()), proc.stdout
 
     code, _, stdout = run("pack", {"RECORD_FILE": str(record_file)})
