@@ -47,6 +47,10 @@ struct ScreenFrameInput {
     /// The panes the held snap resized (``holdsSnapForContent``): notified via `notifyPaneMotionSettled()`
     /// when `presentHeldSnap()` commits so in-tree Chromium pages flush their geometry immediately.
     var snapResizedPanes: Set<PaneID> = []
+    /// The panes the held snap brings in (``holdsSnapForContent``: no size before it, a split's new pane). The snap
+    /// waits for their content's first picture with its other waits, inside the same bound
+    /// (`NSView.paneAwaitsFirstPicture`), so a new pane never comes in on its ground alone while its picture is drawn.
+    var snapNewPanes: Set<PaneID> = []
 
     /// A producer a change asked, held weakly: its pane's content owns it, and it can leave that content (its tab is
     /// switched away from, closed, or moved to another pane) before it reports.
