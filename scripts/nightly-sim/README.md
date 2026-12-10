@@ -53,6 +53,7 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 | `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
 | `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
 | `today-2026-12-10-no-publish.json` | replay of nightly-next 04:03-04:50Z on 2026-12-10 |
+| `retry-defers-to-stalled-owner.json` | a loop retry finds its commit's owner run building, which then fails: the retry ends red naming it, never green with nothing published |
 
 A scenario: `runs` (event, sha, `at` minute, inputs, run_id, per-run `steps`/`jobs`/`missing_files`), `state`
 (`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
