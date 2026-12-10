@@ -331,10 +331,14 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
         # and exited 126. Keep the re-entry classification when the launcher
         # names the bare `claude` command anywhere, including a fallback such
         # as `process.env.AGENT || "claude"` that a later spawn line resolves.
+        # Scan the whole file: the snippet stops at line 160 and misses a late
+        # fallback.
         case "$first_line" in
             *node*|*Node*)
                 local bare_claude='(^|[^[:alnum:]_-])claude([^[:alnum:]_-]|$)'
-                [[ "$snippet" =~ $bare_claude ]] || return 1
+                local launcher_text
+                launcher_text="$(cat "$target" 2>/dev/null || true)"
+                [[ "$launcher_text" =~ $bare_claude ]] || return 1
                 ;;
         esac
         local launcher_line
