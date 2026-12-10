@@ -59,14 +59,17 @@ import Testing
         #expect(LiveWorkspaceCreationBackend.unreadSurfaces(of: ws, in: quiet).isEmpty)
     }
 
-    /// T45 (Aziz: "Everything should be allowed by default."): the phone answers the trust question
-    /// itself (New Agent Chat's Trust Folder), so a start that can't ask points there, not to the Mac.
+    /// T45 (Aziz: "Everything should be allowed by default."): the phone asks the trust question
+    /// itself when a start is refused for it (``FolderTrustStartTests``); these words show only after
+    /// Not Now, and point at that question, never at the Mac.
     @Test func notTrustedYetPointsAtThePhonesOwnTrustQuestion() {
         let text = LiveWorkspaceCreationBackend.notTrustedYet(folder: "proj")
-        #expect(text == "Claude isn't trusted in proj yet. Start a New Agent Chat in proj and choose Trust Folder when it asks, then try again.")
+        #expect(text == "Claude isn't trusted in proj yet, so it didn't start. Choose Trust Folder when it asks to start there.")
         #expect(!text.contains("On the Mac"))
         let codex = LiveWorkspaceCreationBackend.notTrustedYet(folder: "proj", agent: "Codex")
-        #expect(codex.hasPrefix("Codex isn't trusted in proj yet."))
+        #expect(codex.hasPrefix("Codex isn't trusted in proj yet,"))
+        let marked = LiveWorkspaceCreationBackend.markedUntrusted(folder: "proj")
+        #expect(marked == "You marked proj Don't Trust, so agents can't start there. Choose Trust Folder when it asks to start there.")
     }
 
     /// The cmux model service down on the Mac (`route.unavailable`): a plain sentence, never
