@@ -155,6 +155,7 @@ final class CloudService {
         installIDs.preload(localStore: machines.local.store)
         auth.start()
         startCredentialProvider()
+        observers.append(CloudSessionNotice(source: auth).start())  // "Your cmux session expired" / offline, with Sign In or Retry
         observers.append(Task { [weak self] in
             guard let self else { return }
             await auth.awaitRestored()
@@ -169,8 +170,7 @@ final class CloudService {
                     self.hands.start()
                     self.readPlan(account: self.account)
                 } else {
-                    self.machines.cloudLimits = nil
-                    self.planReadError = nil
+                    (self.machines.cloudLimits, self.planReadError) = (nil, nil)
                     await self.installIdentity.unbind()
                     for share in await self.shareInstalls.ended(except: self.installIdentity) { await share.unbind() }
                     self.hands.stop()
