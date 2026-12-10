@@ -40,6 +40,12 @@ public final class SimulatorSurfaceSources {
         return raw
     }
 
+    /// The Mac's first booted simulator, listing the phones first when nothing has yet.
+    static func bootedSimulator(_ phones: PhoneService) async -> PhoneDeviceID? {
+        let listed = phones.devices.isEmpty ? ((try? await phones.reload()) ?? []) : phones.devices
+        return listed.first { $0.mode == .simulator && $0.state.isReady }?.id
+    }
+
     public func start(tab: String, onExit: @escaping @Sendable () -> Void) async throws -> (port: UInt16, secret: String) {
         guard let surface = Self.surface(of: tab), let shown = device(surface) else { throw Failure.notPhoneTab }
         // A phone tab with no phone yet (one a phone opened, before any Mac window showed it)
@@ -47,8 +53,10 @@ public final class SimulatorSurfaceSources {
         let id: PhoneDeviceID
         if let named = shown {
             id = named
-        } else if let fallback = try? await phones.defaultDevice(), fallback.mode == .simulator, fallback.state.isReady {
-            id = fallback.id
+        } else if let fallback = await Self.bootedSimulator(phones) {
+            // The first booted simulator, not `defaultDevice()`: that is a recording's phone first, which may be
+            // a real iPhone or an Android phone while a simulator is booted.
+            id = fallback
         } else {
             throw Failure.noPhone
         }

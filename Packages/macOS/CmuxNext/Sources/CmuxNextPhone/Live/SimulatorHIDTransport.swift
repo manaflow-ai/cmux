@@ -42,7 +42,7 @@ final class SimulatorHIDTransport {
         case none = 0, top = 1, left = 2, bottom = 3, right = 4
 
         /// The edge a touch that goes down at `x`, `y` (normalized 0...1) starts on. Only the bottom edge:
-        /// the Mac's tab snaps a finger in the bottom strip onto it (``PhoneScreenMapping/edgeSnapped(_:)``),
+        /// the Mac's tab and a paired phone's viewer move a finger in the bottom strip onto it (``PhoneEdgeSnap``),
         /// and nothing lands on the other edges' last point by itself.
         static func at(x: Double, y: Double) -> Edge { y >= 1 ? .bottom : .none }
     }

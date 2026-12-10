@@ -62,6 +62,15 @@ import Testing
         try await XcodePhoneBackend(runner: runner).boot(sim)
     }
 
+    /// A boot returns once the phone has finished starting (`bootstatus`), so the live screen watched after it
+    /// is not stuck on the boot logo; a phone another tab is booting waits the same way instead of failing.
+    @Test func aBootWaitsUntilThePhoneHasStarted() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["simctl", "boot"], PhoneCommandResult(status: 149, stderr: "Unable to boot device in current state: Booting"))
+        try await XcodePhoneBackend(runner: runner).boot(sim)
+        #expect(runner.runs.contains(["simctl", "bootstatus", sim.raw]))
+    }
+
     @Test func aFailedCommandCarriesItsStderr() async throws {
         let runner = FakePhoneRunner()
         runner.answer(["simctl", "io"], PhoneCommandResult(status: 164, stderr: "Invalid device: SIM-1\n"))

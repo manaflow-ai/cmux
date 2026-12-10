@@ -81,15 +81,28 @@ extension PhoneTabView {
     }
 
     @objc private func boot() {
-        guard let id = deviceID else { return }
+        // One boot at a time: a second click while it starts asked simctl to boot a booting phone.
+        guard let id = deviceID, bootingID != id else { return }
+        bootingID = id
         status.stringValue = PhoneStrings.booting
-        run { service in
-            try await service.boot(id)
-            // A screen watched while the phone was still starting stays black or on the boot logo, and one
-            // that failed then left its error up: now that it has finished starting (the boot waits), start over.
-            guard self.deviceID == id else { return }
-            self.status.stringValue = ""
+        syncControls()
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.service.boot(id)
+            } catch {
+                self.bootingID = nil
+                self.syncControls()
+                if self.deviceID == id { self.show(error) }
+                return
+            }
+            self.bootingID = nil
+            // A screen watched while the phone was still starting stays black or on the boot logo, and one that
+            // failed then left its error up: now that it has finished starting (the boot waits), start over.
+            guard !self.closed, self.deviceID == id else { return }
+            if self.status.stringValue == PhoneStrings.booting { self.status.stringValue = "" }
             self.stopLive()
+            self.syncControls()
             self.reloadFrame()
         }
     }

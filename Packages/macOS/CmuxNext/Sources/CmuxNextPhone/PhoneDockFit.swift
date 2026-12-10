@@ -20,11 +20,13 @@ enum PhoneDockFit {
 
     /// What to show of `wanted` in `width` points, in dock order, and whether the divider shows: only
     /// between a hardware button and a capture button, never at an end. Dropped first: the notes, Send,
-    /// then Screenshot and Record (Record last while `recording`, so a recording can always be stopped),
-    /// then Lock, App Switcher and Home.
+    /// then Record and Screenshot, then Lock, App Switcher and Home; while `recording`, Stop goes last of all,
+    /// so a recording can always be stopped.
     static func fit(_ wanted: Set<Control>, width: CGFloat, recording: Bool) -> (shown: [Control], divider: Bool) {
-        let capture: [Control] = recording ? [.record, .screenshot] : [.screenshot, .record]
-        let keep = ([.home, .switcher, .lock] + capture + [.send, .notes]).filter(wanted.contains)
+        // While recording, Stop comes before everything, so the narrowest dock can still end the recording.
+        let order: [Control] = recording ? [.record, .home, .switcher, .lock, .screenshot, .send, .notes]
+            : [.home, .switcher, .lock, .screenshot, .record, .send, .notes]
+        let keep = order.filter(wanted.contains)
         var shown: [Control] = []
         for control in keep where measure(shown + [control]) <= width { shown.append(control) }
         let ordered = Control.allCases.filter(shown.contains)

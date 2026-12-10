@@ -31,13 +31,6 @@ public struct PhoneScreenMapping: Sendable, Hashable {
         point("normalized_view_point", viewPoint).map { CGPoint(x: $0[0], y: $0[1]) }
     }
 
-    /// A finger that goes down in the screen's bottom band (the home indicator's strip, where nothing else
-    /// takes a touch) goes down on its very edge, where iOS starts its swipe up (home, unlock, the App
-    /// Switcher when held); a pointer rarely lands on the last row by itself.
-    public static func edgeSnapped(_ point: CGPoint) -> CGPoint {
-        point.y >= 0.97 ? CGPoint(x: point.x, y: 1) : point
-    }
-
     /// `viewPoint` in phone points (what ``PhoneInput/tap(_:)`` takes); nil outside the screen.
     public func devicePoint(viewPoint: CGPoint) -> PhonePoint? {
         point("device_point", viewPoint).map { PhonePoint(x: $0[0], y: $0[1]) }
@@ -49,5 +42,27 @@ public struct PhoneScreenMapping: Sendable, Hashable {
         guard let point = try? PhoneRules.decode([Double]?.self, "point", op, fields, what: "the screen point"),
               point.count == 2 else { return nil }
         return point
+    }
+}
+
+/// One finger on a live simulator: a finger that goes down in the screen's bottom band (the home
+/// indicator's strip, where nothing else takes a touch) goes down on its very edge, where iOS starts its
+/// swipe up (home, unlock, the App Switcher when held); a pointer rarely lands on the last row by itself.
+/// The whole touch moves by the same amount, so a click there stays a tap on the edge instead of a short
+/// flick up from it, and a drag up from it is the swipe. Only for live simulators: a still frame's tap
+/// becomes a swipe past its slop if its start moved alone.
+public struct PhoneEdgeSnap: Sendable {
+    /// How far up from the edge the bottom band reaches, as a fraction of the screen's height.
+    public static let band = 0.03
+    private var lift = 0.0
+
+    public init() {}
+
+    /// `point` (normalized 0...1) for `phase`, moved as this finger's first point was.
+    public mutating func apply(_ phase: PhoneTouch.Phase, _ point: CGPoint) -> CGPoint {
+        if phase == .began { lift = point.y >= 1 - Self.band ? 1 - point.y : 0 }
+        let moved = CGPoint(x: point.x, y: min(point.y + lift, 1))
+        if phase == .ended { lift = 0 }
+        return moved
     }
 }

@@ -32,6 +32,14 @@ public final class PhoneTabView: NSView {
     private var androidStream: (id: PhoneDeviceID, stream: AndroidScreenStream)?
     /// Where and when a touch on a still frame began (sent as one tap or swipe when it ends).
     private var stillTouch: (point: CGPoint, time: ContinuousClock.Instant)?
+    /// The live simulator's finger, moved onto the bottom edge when it goes down in the bottom strip.
+    var edgeSnap = PhoneEdgeSnap()
+    /// The phone this tab is booting: its Boot stays off and its status says so until the boot ends.
+    var bootingID: PhoneDeviceID?
+    /// The tab closed: work that finishes later (a boot) starts nothing.
+    private(set) var closed = false
+    /// The last error the status line shows, so a screen that then works clears it.
+    private var shownError: String?
     /// A wheel swipe is playing on the phone; notches meanwhile add up in ``wheelPending``.
     private var wheelBusy = false
     private var wheelPending: (from: CGPoint, to: CGPoint)?
@@ -62,6 +70,7 @@ public final class PhoneTabView: NSView {
 
     /// Stops observing; the App calls this when the tab closes.
     public func close() {
+        closed = true
         observation?.cancel()
         frameLoad?.cancel()
         // The screen lifts a held finger or key first, while input still reaches the phone it showed.
@@ -101,7 +110,9 @@ public final class PhoneTabView: NSView {
         }
         let caps = selected.map(service.capabilities) ?? []
         let ready = selected?.state.isReady == true
+        let booting = bootingID != nil && bootingID == deviceID && !ready
         bootButton.isHidden = !caps.contains(.boot) || ready
+        bootButton.isEnabled = !booting
         homeButton.isEnabled = ready
         lockButton.isEnabled = ready
         switcherButton.isEnabled = ready
@@ -118,6 +129,7 @@ public final class PhoneTabView: NSView {
         // A hint says what is true now, so one that stopped being true leaves (a booted phone kept "shut down").
         // A result or an error stays until the next one replaces it.
         let hint = recording ? PhoneStrings.recordingHint
+            : booting ? PhoneStrings.booting
             : selected?.state == .shutdown ? PhoneStrings.shutDownHint
             : ready && !caps.contains(.touch) ? PhoneStrings.stillFrameHint : ""
         if status.stringValue.isEmpty || PhoneStrings.hints.contains(status.stringValue) { status.stringValue = hint }
@@ -129,6 +141,7 @@ public final class PhoneTabView: NSView {
     }
 
     func reloadFrame() {
+        guard !closed else { return }
         guard let device = selected, device.state.isReady else {
             stopLive()
             screen.show(image: nil)
@@ -154,6 +167,7 @@ public final class PhoneTabView: NSView {
 
     func show(_ error: any Error) {
         status.stringValue = (error as? PhoneError)?.description ?? error.localizedDescription
+        shownError = status.stringValue
     }
 
     public func select(_ id: PhoneDeviceID) {
@@ -181,6 +195,7 @@ extension PhoneTabView {
         screen.onTouch = { [weak self] phase, point in
             guard let self else { return }
             if let udid = self.liveUDID, let live = self.service.live {
+                let point = self.edgeSnap.apply(phase, point)
                 do { try live.touchNow(phase, x: point.x, y: point.y, udid: udid) } catch { self.show(error) }
                 return
             }
@@ -213,6 +228,9 @@ extension PhoneTabView {
         do {
             liveWatch = try live.startScreen(device.id.raw) { [weak self] surface in self?.screen.show(surface: surface) }
             liveUDID = device.id.raw
+            // The screen works now: an error from before (a boot or a screen that did not start) no longer holds.
+            if let shownError, status.stringValue == shownError { status.stringValue = "" }
+            shownError = nil
             return true
         } catch {
             show(error)

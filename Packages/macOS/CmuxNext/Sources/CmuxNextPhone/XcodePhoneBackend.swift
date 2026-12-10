@@ -47,8 +47,8 @@ public struct XcodePhoneBackend: PhoneBackend {
     public func boot(_ id: PhoneDeviceID) async throws {
         try requireSimulator(id, "boot")
         let result = try await runner.run(["simctl", "boot", id.raw], deadline: .seconds(120))
-        // Booting a booted simulator is success for us.
-        guard result.status == 0 || result.stderr.contains("current state: Booted") else {
+        // Booting a booted (or booting: another tab, the CLI) simulator is success for us; bootstatus waits for it.
+        guard result.status == 0 || result.stderr.contains("current state: Booted") || result.stderr.contains("current state: Booting") else {
             throw PhoneError.commandFailed(command: "simctl boot", status: result.status, stderr: result.stderr)
         }
         // "Booted" comes before the phone draws its screen; a live screen watched before then stays black.

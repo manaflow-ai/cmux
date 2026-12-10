@@ -258,14 +258,9 @@ final class SimulatorStreamView: UIView, UIKeyInput {
         #if DEBUG
         EdgeSwipeProbe.count("simDown")
         #endif
-        model.touch("down", at: Self.edgeSnapped(normalized(point)))
-    }
-
-    /// A finger that goes down in the screen's bottom band (the home indicator's strip, where nothing
-    /// else takes a touch) goes down on its very edge, where iOS starts its swipe up: home, unlock, the
-    /// App Switcher when held. A finger rarely lands on the picture's last row by itself.
-    nonisolated static func edgeSnapped(_ point: CGPoint) -> CGPoint {
-        point.y >= 0.97 ? CGPoint(x: point.x, y: 1) : point
+        // A finger in the home indicator's strip is moved onto the edge by the Mac (`PhoneEdgeSnap`), the
+        // whole touch at once, so a swipe up from it goes home and a tap there stays a tap.
+        model.touch("down", at: normalized(point))
     }
 
     private func lift(_ touches: Set<UITouch>) {

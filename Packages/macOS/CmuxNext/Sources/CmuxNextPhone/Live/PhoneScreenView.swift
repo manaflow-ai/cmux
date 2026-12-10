@@ -196,7 +196,7 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         let rect = mapping.drawnRect
         let clamped = CGPoint(x: min(max(local.x, rect.minX), rect.maxX), y: min(max(local.y, rect.minY), rect.maxY))
         guard let point = mapping.normalized(viewPoint: phase == .began ? local : clamped) else { return }
-        onTouch?(phase, phase == .began ? PhoneScreenMapping.edgeSnapped(point) : point)
+        onTouch?(phase, point)
     }
 
     override public func keyDown(with event: NSEvent) {

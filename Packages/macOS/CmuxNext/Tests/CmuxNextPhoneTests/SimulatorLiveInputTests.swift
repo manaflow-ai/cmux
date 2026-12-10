@@ -93,9 +93,18 @@ final class FakeSimulatorHID: SimulatorHIDSending {
 
     /// A click in the home indicator's strip goes down on the screen's edge, so a drag up from it is iOS's
     /// swipe up (unlock, home, the App Switcher when held).
+    /// The whole finger moves with its start (review): a click there stays a tap on the edge, not a flick up
+    /// from it that could send the phone home.
     @Test func aClickInTheBottomStripStartsOnTheEdge() {
-        #expect(PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.4, y: 0.985)) == CGPoint(x: 0.4, y: 1))
-        #expect(PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.4, y: 0.5)) == CGPoint(x: 0.4, y: 0.5))
+        var drag = PhoneEdgeSnap()
+        #expect(drag.apply(.began, CGPoint(x: 0.4, y: 0.985)) == CGPoint(x: 0.4, y: 1))
+        #expect(abs(drag.apply(.ended, CGPoint(x: 0.4, y: 0.5)).y - 0.515) < 1e-9)
+        var click = PhoneEdgeSnap()
+        #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
+        #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
+        // Higher up, and the next finger after an edge one, a touch stays where it lands.
+        #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.5)) == CGPoint(x: 0.4, y: 0.5))
+        #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.6)) == CGPoint(x: 0.4, y: 0.6))
     }
 
     /// The App Switcher (the recent apps' cards) is Home pressed twice, as Simulator's Device > App Switcher.

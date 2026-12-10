@@ -45,6 +45,10 @@ import Testing
             #expect(PhoneDockFit.measure(fit.shown) <= max(width, PhoneDockFit.measure([])))
             if fit.divider { #expect(fit.shown.last.map { !$0.isHardware } == true && fit.shown.first?.isHardware == true) }
         }
+        // Stop stays at every width that holds one button (review: under ~177 pt it dropped for the hardware buttons).
+        for width in stride(from: PhoneDockFit.measure([.record]), through: 600, by: 1) {
+            #expect(PhoneDockFit.fit(all, width: width, recording: true).shown.contains(.record), "width \(width)")
+        }
         let narrow = PhoneDockFit.fit(all, width: 195 - PhoneDockFit.margin, recording: true)
         #expect(narrow.shown.contains(.record) && !narrow.shown.contains(.send) && !narrow.shown.contains(.notes))
         // Without hardware buttons there is never a divider.
@@ -63,5 +67,18 @@ import Testing
         tab.status.stringValue = PhoneStrings.saved("/tmp/shot.png")
         tab.syncControls()
         #expect(tab.status.stringValue == PhoneStrings.saved("/tmp/shot.png"))
+    }
+
+    /// Booting from the tab: the Boot button and a click on the outline stay off until the boot ends, and the
+    /// status says "Booting…", never "shut down", meanwhile (review: a second click showed simctl's error).
+    @Test func aBootingPhoneSaysSoAndCannotBeBootedTwice() async throws {
+        let shutDown = PhoneDeviceID(mode: .simulator, raw: "65012AB1-DD13-4B23-981E-A5EA94DE2A0E")
+        let tab = try await tab(showing: shutDown)
+        defer { tab.close() }
+        #expect(!tab.bootButton.isHidden && tab.bootButton.isEnabled)
+        tab.bootingID = shutDown
+        tab.syncControls()
+        #expect(!tab.bootButton.isEnabled)
+        #expect(tab.status.stringValue == PhoneStrings.booting)
     }
 }

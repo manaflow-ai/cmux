@@ -1,0 +1,14 @@
+{
+  "caption": "A simulator runs live in a tab: open the App Switcher from the dock under it, then go home.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "Boot the default simulator", "cmux": ["action", "run", "phone.boot"], "wait": 5},
+    {"title": "Open it in a phone tab", "cmux": ["action", "run", "phone.show"], "wait": 8},
+    {"title": "Go home first", "cmux": ["action", "run", "phone.button", "--button", "home"], "wait": 2},
+    {"title": "Open the App Switcher", "cmux": ["action", "run", "phone.button", "--button", "app-switch"], "wait": 3, "clip": true},
+    {"title": "Back home", "cmux": ["action", "run", "phone.button", "--button", "home"], "wait": 2.5, "clip": true},
+    {"title": "Stills", "wait": 1}
+  ],
+  "crop": [0.4, 0.0, 0.6, 1.0]
+}

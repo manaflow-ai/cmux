@@ -132,6 +132,8 @@ extension SimulatorSurfaceServer {
         private var applying: Task<Void, Never>?
         static let inputBacklog = 256
         private var wire = SurfaceSourceWire()
+        /// The phone's finger, moved onto the bottom edge when it goes down in the bottom strip.
+        private var edgeSnap = PhoneEdgeSnap()
         private var authorized = false
         /// Ends the session when no hello arrives in time; cancelled by the hello and by ``end()``.
         private var helloTimer: Task<Void, Never>?
@@ -343,11 +345,10 @@ extension SimulatorSurfaceServer {
             case "ended": phase = .ended
             default: return
             }
-            let point = CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1))
             // A finger that lands on the phone's bottom strip starts on the edge, as the Mac's tab does, so a
             // swipe up from the paired phone goes home too.
-            let start = phase == .began ? PhoneScreenMapping.edgeSnapped(point) : point
-            try? live.touchNow(phase, x: start.x, y: start.y, udid: udid)
+            let point = edgeSnap.apply(phase, CGPoint(x: min(max(x, 0), 1), y: min(max(y, 0), 1)))
+            try? live.touchNow(phase, x: point.x, y: point.y, udid: udid)
         }
 
         private func key(_ line: [String: SurfaceSourceValue]) {

@@ -101,7 +101,8 @@ import Testing
     @Test func aTouchThatStartsOnTheBottomRowCarriesTheBottomEdge() {
         #expect(SimulatorHIDTransport.Edge.bottom.rawValue == 3)
         #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 1) == .bottom)
-        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.5, y: 0.98)).y) == .bottom)
+        var snap = PhoneEdgeSnap()
+        #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: snap.apply(.began, CGPoint(x: 0.5, y: 0.98)).y) == .bottom)
         #expect(SimulatorHIDTransport.Edge.at(x: 0.5, y: 0.5) == .none)
         #expect(SimulatorHIDTransport.Edge.at(x: 0, y: 0) == .none)
     }
@@ -140,5 +141,15 @@ import Testing
         // After the hello the full limit applies again.
         big.maximumFrame = SurfaceSourceWire.maximumIncoming
         #expect(try big.next() == nil)
+    }
+
+    /// A phone's Simulator tab with no device named streams the Mac's booted simulator, even while a recording
+    /// runs on a real iPhone (review: `defaultDevice()` answers the recording's phone first, so it said none).
+    @Test func aPhoneOpenedSimulatorTabFindsTheBootedSimulator() async throws {
+        let runner = FakePhoneRunner()
+        runner.answer(["simctl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("simctl-list")))
+        runner.answer(["devicectl", "list"], PhoneCommandResult(status: 0, stdout: try fixture("devicectl-list")))
+        let phones = PhoneService(backend: XcodePhoneBackend(runner: runner), recordings: temporaryFolder(), scratch: temporaryFolder())
+        #expect(await SimulatorSurfaceSources.bootedSimulator(phones)?.raw == "6A05764C-FFD1-4B40-AA2E-AD27ADAC7A56")
     }
 }
