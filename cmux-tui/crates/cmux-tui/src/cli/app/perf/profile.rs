@@ -37,6 +37,7 @@ use super::report::{
 };
 use super::stats;
 
+// timeout: five seconds bounds one app-socket RPC; a stalled daemon reports no answer instead of hanging the profiler.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_EVERY: Duration = Duration::from_millis(100);
 /// At most this many visible chat pages are measured at once.
