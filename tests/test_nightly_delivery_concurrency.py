@@ -51,6 +51,9 @@ SHARED_NIGHTLY_GROUPS = {
     # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
     # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
     "macos-matrix-nightly": "macos-matrix-vm-host",
+    # Reserves one build source in R2 (nightly_next_signer_admission.py) and builds nothing; its group is keyed
+    # by the source sha with queue: max, so two runs of one sha admit it in turn and none is replaced.
+    "admit-nightly-next-source": "nightly-next-source-admission-",
 }
 
 

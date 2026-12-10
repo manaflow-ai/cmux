@@ -77,9 +77,10 @@ class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
         # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
         # keep-published-dsyms off the signer to the one-job JIT VM;
-        # ten again since #63757 added nightly-next-hedge.
-        self.assertEqual(len(JOBS), 10)
-        self.assertIn(REPUBLISH, JOBS)
+        # ten again since #63757 added nightly-next-hedge; seven since #78425 moved generate-nightly-deltas,
+        # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool.
+        self.assertEqual(len(JOBS), 7)
+        self.assertNotIn(REPUBLISH, JOBS)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
