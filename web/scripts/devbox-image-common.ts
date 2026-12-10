@@ -1588,6 +1588,37 @@ export function manifestEntryEpoch(entry: Pick<DevboxManifestEntry, "epoch" | "n
 }
 
 /**
+ * Source digests that landed without their bake: the defaults still run the
+ * sources before them. Each entry excuses exactly one drift, the defaults
+ * baked from `baked` against this checkout's `current`, so any further source
+ * change or another ladder still fails; tests/vm-image-manifest.test.ts fails
+ * once an entry is not needed. Promotion stays strict (promote-devbox-image.ts
+ * calls devboxSourceDriftProblems directly).
+ */
+export const DEVBOX_AWAITING_REBAKE = [
+  {
+    layers: "desktop",
+    schema: 2,
+    baked: "61f195418641",
+    current: "6db9de5acffb2c1b7cd22ef90b3d9529485a37c87e1747805bfb8de7d39dd8e7",
+  },
+] as const;
+
+export type DevboxAwaitingRebake = (typeof DEVBOX_AWAITING_REBAKE)[number];
+
+/** Whether a devboxSourceDriftProblems message is the drift pending excuses. */
+export function isAwaitingRebake(problem: string, pending: DevboxAwaitingRebake): boolean {
+  return problem.includes(
+    `baked from devbox sources ${pending.baked}… (schema ${pending.schema}), this checkout's ${pending.layers} sources are ${pending.current.slice(0, 12)}…;`,
+  );
+}
+
+/** Whether DEVBOX_AWAITING_REBAKE excuses a devboxSourceDriftProblems message. */
+export function devboxDriftAwaitingRebake(problem: string): boolean {
+  return DEVBOX_AWAITING_REBAKE.some((pending) => isAwaitingRebake(problem, pending));
+}
+
+/**
  * The invariant that makes the checked-in manifest describe the machine
  * users get: every default of `provider` was baked at the Dockerfile's
  * current CMUX_IMAGE_EPOCH (a bumped epoch without a promotion, or a

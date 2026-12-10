@@ -301,8 +301,14 @@ grow_or_keep_room() {
   grow_if_needed && return 0
   state_free_kb=$(free_kb "$state")
   if is_count "$state_free_kb" && [ "$state_free_kb" -ge "$STATE_CRITICAL_FREE_KB" ]; then
-    echo "cmux-tui-state-mount: state growth unavailable; continuing with ${state_free_kb}KiB free" >&2
-    return 0
+    # A registry migration needs the floor plus a rewrite-sized free area. If
+    # that floor is not met, do not start with a registry that can VACUUM into
+    # SQLITE_FULL. Images without a registry keep the full-disk fallback.
+    registry_kb=$(largest_registry_kb)
+    if [ "$state_free_kb" -ge "$STATE_MIN_FREE_KB" ] || [ "$registry_kb" -eq 0 ]; then
+      echo "cmux-tui-state-mount: state growth unavailable; continuing with ${state_free_kb}KiB free" >&2
+      return 0
+    fi
   fi
   echo "cmux-tui-state-mount: state filesystem is full (free=${state_free_kb:-unknown}KiB)" >&2
   return 1
