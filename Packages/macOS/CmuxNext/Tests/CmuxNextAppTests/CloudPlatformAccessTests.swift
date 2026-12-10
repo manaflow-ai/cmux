@@ -11,7 +11,7 @@ struct CloudPlatformAccessTests {
 
     private func access(allowed: Bool, reads: Reads) -> CloudPlatformAccess {
         CloudPlatformAccess(allowed: { allowed }, connection: { nil }, platform: { URL(string: "https://platform.test") },
-                            accessToken: { reads.tokens += 1; return "token" })
+                            accessToken: { _ in reads.tokens += 1; return "token" })
     }
 
     @Test func signedOutRefusesAnEnvironmentRequestWithoutReadingTheToken() async throws {

@@ -5,6 +5,8 @@ import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { BranchGlyph } from "./BranchGlyph";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { useLocationShortcut } from "./composerControls";
+import { environmentRows, useTeamEnvironments } from "./cloudTeamEnvironments";
+import { Icon } from "./icons/Icon";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
 import { ExtraFolderList } from "./ExtraFolderList";
 import type { ExtraFolderRows } from "./extraFolders";
@@ -114,6 +116,7 @@ export function FolderPopover({
   const cloningName = cloning ?? cloningRepository;
   const cloudFolders = sources?.cloudFolders;
   const cloud = cloudFolders !== undefined;
+  const environments = cloud ? sources?.environments : undefined;
   const github = sources?.github;
   // The repo wanted when Connect or Choose more repositories… started came back listed: it becomes the chat's
   // folder with no second click (Leo 2026-11-25).
@@ -235,6 +238,20 @@ export function FolderPopover({
       ),
     [cloudFolders, typed],
   );
+  const teamEnvironments = useTeamEnvironments(environments?.team, open);
+  const sourceRows = useMemo(() => {
+    if (!environments) return new Map<string, { id: string; name: string; kind: "environment" | "team" }>();
+    const rows = new Map<string, { id: string; name: string; kind: "environment" | "team" }>();
+    for (const { id, name } of environmentRows(teamEnvironments, t("composer.auto"))) {
+      if (matchesSourceQuery(name, typed)) rows.set(ENVIRONMENT + id, { id, name, kind: "environment" });
+    }
+    if (environments.teams.length > 1) {
+      for (const { id, name } of environments.teams) {
+        if (matchesSourceQuery(name, typed)) rows.set(TEAM + id, { id, name, kind: "team" });
+      }
+    }
+    return rows;
+  }, [environments, teamEnvironments, t, typed]);
   // Actions stay under the folders; arrows reach them after the last folder.
   // Add project… and No folder (always there; checked while nothing is picked and no new project is chosen).
   const pinned = sources ? [ACTION_ADD, ...(onNoProject ? [ACTION_NONE] : [])] : onBrowse ? [ACTION_BROWSE] : [];
@@ -250,15 +267,24 @@ export function FolderPopover({
   if (keeping && (!keptNow || keptNow.folds !== folds)) keptNow = shownRows(rowBlocks, folds);
   if (keptNow !== kept) setKept(keptNow);
   const listValues = useMemo(
-    () => (keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows)),
-    [keptNow, rowBlocks, current],
+    () => [
+      ...sourceRows.keys(),
+      ...(keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows)),
+    ],
+    [keptNow, rowBlocks, current, sourceRows],
   );
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
   const recentCloud = useMemo(() => (typed ? NO_VALUES : recentCloudRows(cloudRows)), [cloudRows, typed]);
   const sections = useMemo(() => {
     const headings = new Map<string, string>();
     let previousPeer: string | undefined;
+    let previousSource: "team" | "environment" | undefined;
     for (const value of listValues) {
+      const source = sourceRows.get(value);
+      if (source && source.kind !== previousSource) {
+        headings.set(value, t(source.kind === "team" ? "cloudOptions.team" : "project.cloudEnvironments"));
+        previousSource = source.kind;
+      }
       const folder = cloudRows.get(value);
       // A recent Cloud folder sits among the recents, named with its machine on its own line: no heading.
       if (!folder || recentCloud.has(value)) continue;
@@ -266,7 +292,7 @@ export function FolderPopover({
       previousPeer = folder.peer;
     }
     return headings;
-  }, [cloudRows, listValues, recentCloud]);
+  }, [cloudRows, listValues, recentCloud, sourceRows, t]);
   // A heading under other rows opens with a hairline; the list's first row has the field's line over it.
   const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
   const suggestions = [...pinned, ...listValues];
@@ -295,6 +321,8 @@ export function FolderPopover({
       .filter((value) => value !== ACTION_WORKTREE && !shown.get(value)?.worktree)
       .map((value): FitLine => {
         if (value === ACTION_NONE) return { text: t("project.noFolder"), kind: "row" };
+        const source = sourceRows.get(value);
+        if (source) return { text: source.name, kind: "row" };
         const repo = githubRows.get(value);
         if (repo) return { text: repo.fullName, kind: repo.private ? "lock" : "row" };
         const folder = cloudRows.get(value);
@@ -372,6 +400,19 @@ export function FolderPopover({
       browse();
       return;
     }
+    const source = sourceRows.get(value);
+    if (source && environments) {
+      if (source.kind === "team") {
+        if (source.id !== environments.team) {
+          environments.onPickTeam(source.id);
+          setQuery("");
+        }
+      } else {
+        environments.onPick(source.id);
+        close();
+      }
+      return;
+    }
     const cloudFolder = cloudRows.get(value);
     const repo = githubRows.get(value);
     close();
@@ -413,6 +454,29 @@ export function FolderPopover({
           <span className="acpmux-menu-label">{t("project.newWorktree")}</span>
         </span>
       );
+    const source = sourceRows.get(value);
+    if (source) {
+      const isTeam = source.kind === "team";
+      const checked = source.id === (isTeam ? environments?.team : environments?.current);
+      return (
+        <span
+          className="acpmux-location-row"
+          data-section={sections.get(value)}
+          data-divider={dividerOf(value)}
+          data-current={checked ? "" : undefined}
+          data-cloud-team={isTeam ? source.id : undefined}
+          data-cloud-environment={isTeam ? undefined : source.id}
+        >
+          <span className="acpmux-location-action-icon" aria-hidden="true">
+            <Icon name={isTeam ? "team" : "terminal"} size={14} row />
+          </span>
+          <span className="acpmux-menu-label">{source.name}</span>
+          <span className="acpmux-location-check" aria-hidden="true">
+            {checked && <CheckIcon />}
+          </span>
+        </span>
+      );
+    }
     const githubRepo = githubRows.get(value);
     const cloudFolder = cloudRows.get(value);
     if (githubRepo || cloudFolder) {
@@ -820,6 +884,8 @@ const ACTION_ADD = ACTION + "add";
 const ACTION_BROWSE = ACTION + "browse";
 const ACTION_NONE = ACTION + "none";
 const ACTION_WORKTREE = ACTION + "worktree";
+const ENVIRONMENT = "\u0000cloud:environment:";
+const TEAM = "\u0000cloud:team:";
 const GITHUB_REPO = "\u0000github:repo:";
 
 function CheckIcon() {
