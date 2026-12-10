@@ -2556,19 +2556,21 @@ class JudgeDeferTest(unittest.TestCase):
         self.assertEqual(pmb.defer_seconds("x"), pmb.DEFER_DEFAULT_SECONDS)
 
     def test_main_marks_the_deferral_for_the_workflow_step(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp}), \
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp, "env"))}), \
                 mock.patch("sys.stdout"):
             self.assertEqual(pmb.defer_judge(pmb.RateLimitDeferred("x", 1832.0)), pmb.DEFER_EXIT)
             self.assertTrue(Path(tmp, pmb.DEFER_MARK).exists())
+            self.assertEqual(Path(tmp, "env").read_text(), "POST_MERGE_JUDGE_DEFERRED=1\n")
 
     def test_the_workflow_step_names_the_deferral(self) -> None:
         doc = yaml.safe_load(WORKFLOW.read_text())
         steps = doc["jobs"]["judge"]["steps"]
         names = [st.get("name") for st in steps]
         self.assertIn(pmb.DEFER_STEP, names)
-        step = steps[names.index(pmb.DEFER_STEP)]
-        self.assertIn(pmb.DEFER_MARK, step["run"])
+        self.assertIn(pmb.FAIL_STEP, names)
         judge = next(st for st in steps if st.get("id") == "judge")
+        self.assertTrue(judge["continue-on-error"])
+        self.assertIn("POST_MERGE_JUDGE_DEFERRED", steps[names.index(pmb.DEFER_STEP)]["if"])
         self.assertIn("POST_MERGE_JUDGE_DEFER_SECONDS", judge["env"])
 
     def test_the_tick_reruns_a_deferred_judge_alone_and_starts_no_batch(self) -> None:

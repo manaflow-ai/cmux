@@ -53,7 +53,8 @@ pub struct Pane {
 
 /// A tab, as the dock rules read it. `kind` is `TabModel.kind`'s raw value (`pty`, `conversation`,
 /// `browser`, ...). The booleans stand for the optional or collection fields the rules only test for
-/// presence (`agent != nil` is `hasAgent`, `commandSinceMs != nil` is `commandRunning`, ...).
+/// presence (`agent != nil` is `hasAgent`, `runningCommandSinceMs != nil` is `commandRunning`: a quiet
+/// or interactive command such as an idle vim, ...).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Tab {

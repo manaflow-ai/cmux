@@ -6,7 +6,7 @@ A tag is the cloud build space `dev:<slug>` of its Mac and iPhone builds (X-Cmux
 shared one space, and each one's phone paired with the other's Mac (iPhone route audit, 2026-11-24, hole 4).
 The shared validator (scripts/lib/mobile-attach.sh `cmux_attach_validate_dev_tag`) now accepts only the
 canonical spelling, and refuses the tags that name an app of their own: `default` (the stable instance),
-`dev` (cmux Dev, dev.cmux.mobile.dev, which try.sh's fallback for an older commit builds in dev:dev),
+`dev` (cmux Dev, dev.cmux.mobile.dev, the untagged app the NIGHTLY attach and live code use),
 `demo` and `prod` (demo-build.sh's Demo and Production installs).
 
 Also demo-build.sh (hole 2): a Demo build is in the default space on purpose (it shows the person's real
@@ -26,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ATTACH = ROOT / "scripts/lib/mobile-attach.sh"
 RELOAD = ROOT / "scripts/reload.sh"
 REVIEW = ROOT / "cmux-next-ios/scripts/review.sh"
-TRY = ROOT / "cmux-next-ios/scripts/try.sh"
 DEMO = ROOT / "cmux-next-ios/scripts/demo-build.sh"
 SIM = ROOT / "scripts/ci/cmux-next-ios-sim.sh"
 PHONE_PREFIX = "dev.cmux.mobile."
@@ -121,30 +120,6 @@ class EntryPointTests(unittest.TestCase):
         block = text[text.index('if [[ "$mode" == handoff ]]; then\n  [[ ( $# -eq 2'):]
         block = block[:block.index("\nfi\n")]
         self.assertIn('cmux_attach_validate_dev_tag "$handoff_tag"', block)
-
-
-class TryFallbackTests(unittest.TestCase):
-    """try.sh builds an older commit through its handoff mode with tag dev: no real tagged build may share dev:dev."""
-
-    def fleet(self, extra=""):
-        with tempfile.TemporaryDirectory() as temp:
-            ci = Path(temp) / "cmux-ci"
-            ci.write_text('#!/bin/sh\n[ "$1" = run ] && echo "$@" > "%s/args"\nexit 0\n' % temp)
-            ci.chmod(0o755)
-            r = run([BASH, "-c", f'source "{TRY}"; {extra} SHA={"a" * 40} STATE="{temp}" TRY_LABEL=x CMUX_CI="{ci}"; '
-                     'try_fleet handoff; echo rc=$?'], env={"CMUX_CI": str(ci)})
-            return r, (Path(temp) / "args").exists()
-
-    def test_the_fallback_runs_while_dev_is_reserved(self):
-        r, sent = self.fleet()
-        self.assertIn("rc=0", r.stdout, r.stderr)
-        self.assertTrue(sent)
-
-    def test_the_fallback_refuses_if_dev_were_a_usable_tag(self):
-        r, sent = self.fleet("cmux_attach_tag_reserved() { return 1; };")
-        self.assertNotIn("rc=0", r.stdout)
-        self.assertIn("dev:dev", r.stderr)
-        self.assertFalse(sent)
 
 
 class DemoBuildNamingTests(unittest.TestCase):
