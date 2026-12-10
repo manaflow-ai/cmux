@@ -35,8 +35,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: seed-swiftpm-manifests
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      public: true
 
   seed:
     # Skipped while RUNNER_POOLS marks the label dead (runner_pools.py `_dead`): nothing waits on a seed, the next
