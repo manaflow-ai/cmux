@@ -321,6 +321,42 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
     # the real-binary side of the boundary.
     if [[ "$target_is_custom" == true ]]; then
         cmux_claude_wrapper_custom_target_is_direct_absolute_claude "$snippet" && return 1
+        # A configured Node launcher that names no bare `claude` lookup is the
+        # boundary where the real Claude binary starts (issue #79357): it
+        # resolves and execs a platform binary itself, so no wrapper pass
+        # follows it. It must take the non-shim branch below, which clears the
+        # re-entry guard variables before exec. Classified as a shim instead,
+        # the guard was exported into the launched Claude process, and every
+        # nested `claude` from a child shell hit the inherited target history
+        # and exited 126. Keep the re-entry classification when the launcher
+        # names the bare `claude` command anywhere: a spawn/lookup line that
+        # also carries the token, or an assignment of the bare token to a name.
+        case "$first_line" in
+            *node*|*Node*)
+                local node_line claude_reentry=false
+                while IFS= read -r node_line; do
+                    case "$node_line" in
+                        *'=claude'*|*'="claude"'*|*"='claude'"*|*'= "claude"'*|*"= 'claude'"*)
+                            claude_reentry=true
+                            break
+                            ;;
+                    esac
+                    case "$node_line" in
+                        *exec*|*spawn*|*which*|*'command -v'*)
+                            case "$node_line" in
+                                *claude*)
+                                    claude_reentry=true
+                                    break
+                                    ;;
+                            esac
+                            ;;
+                    esac
+                done <<< "$snippet"
+                if [[ "$claude_reentry" != true ]]; then
+                    return 1
+                fi
+                ;;
+        esac
         local launcher_line
         while IFS= read -r launcher_line; do
             if [[ "$launcher_line" == *'exec "'*'/claude" '* ||
