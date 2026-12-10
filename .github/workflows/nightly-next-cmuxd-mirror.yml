@@ -1,0 +1,59 @@
+name: nightly-next cmuxd-remote mirror
+
+# The app's signed cmuxd-remote manifest names
+# https://github.com/manaflow-ai/cmux/releases/download/nightly-next/cmuxd-remote-*-BUILD. A nightly-next build
+# published outside nightly.yml (no publish-nightly-next-github job) puts its cmuxd-remote set on the feed host
+# (files-next.cmux.com/nightly-next) only. Every 5 minutes this copies the newest build's set from the feed host
+# to the nightly-next release with this job's own GITHUB_TOKEN, checks the checksums, and fails unless all 5
+# manifest URLs (checksums plus 4 binaries) serve 200. No secret beyond GITHUB_TOKEN. Bridge until the manifest
+# names the feed host itself (RFD 0265, GitHub Zero).
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: nightly-next-cmuxd-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.repository_owner == 'manaflow-ai'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # upload assets to the nightly-next release
+    steps:
+      - name: Copy the newest build's cmuxd-remote set to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: https://files-next.cmux.com/nightly-next
+        run: |
+          set -uo pipefail
+          tag=nightly-next; GH="https://github.com/$REPO/releases/download/$tag"
+          code() { curl -s -o /dev/null -w '%{http_code}' -IL --max-time 20 "$1"; }
+          b=$(curl -fsS --max-time 30 "$BASE/appcast-arm64.xml?m=$(date +%s)" | grep -o -m1 '<sparkle:version>[0-9]*' | grep -o '[0-9]*$') \
+            || { echo "::error::feed unreadable"; exit 1; }
+          names=(cmuxd-remote-checksums-$b.txt cmuxd-remote-linux-arm64-$b cmuxd-remote-linux-amd64-$b
+                 cmuxd-remote-darwin-arm64-$b cmuxd-remote-darwin-amd64-$b cmuxd-remote-manifest-$b.json
+                 cmuxd-remote-THIRD_PARTY_LICENSES-$b.txt)
+          missing=0; for n in "${names[@]:0:5}"; do [ "$(code "$GH/$n")" = 200 ] || missing=1; done
+          [ $missing = 0 ] && { echo "$b: all 5 manifest URLs already serve 200"; exit 0; }
+          [ "$(code "$BASE/${names[0]}")" = 200 ] || { echo "$b: the feed host has no cmuxd-remote set yet"; exit 0; }
+          have=$(timeout 60 gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name') || exit 1
+          tmp=$(mktemp -d); up=()
+          for n in "${names[@]}"; do
+            curl -fsS --max-time 300 -o "$tmp/$n" "$BASE/$n" || { echo "::error::fetch $BASE/$n failed"; exit 1; }
+            printf '%s\n' "$have" | grep -qxF "$n" || up+=("$tmp/$n")
+          done
+          (cd "$tmp" && for n in "${names[@]:1:4}"; do
+             grep -q "^$(sha256sum "$n" | cut -d' ' -f1) " "${names[0]}" || { echo "::error::$n does not match ${names[0]}"; exit 1; }
+           done) || exit 1
+          [ ${#up[@]} = 0 ] || timeout 600 gh release upload "$tag" --repo "$REPO" "${up[@]}" || exit 1
+          bad=0; for n in "${names[@]:0:5}"; do c=$(code "$GH/$n"); [ "$c" = 200 ] || { echo "::error::$GH/$n serves $c"; bad=1; }; done
+          [ $bad = 0 ] && echo "$b: ${#up[@]} uploaded; all 5 manifest URLs serve 200"
+          exit $bad
