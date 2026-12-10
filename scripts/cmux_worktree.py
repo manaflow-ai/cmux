@@ -170,21 +170,27 @@ def can_clone_cheaply() -> bool:
     return libc() is not None
 
 
-def clone_supported(src_dir: Path, dst_dir: Path) -> bool:
-    """Whether a file in src_dir can be cloned into dst_dir: one volume that has clones
-    (APFS; btrfs or XFS with reflink=1). A probe file is cloned and both are removed."""
+def clone_probe(src_dir: Path, dst_dir: Path) -> Tuple[bool, Optional[str]]:
+    """Probe cloning between two directories and return a reason when it fails."""
     src_dir.mkdir(parents=True, exist_ok=True)
     probe = src_dir / f".cmux-worktree-probe-{os.getpid()}"
     copy = dst_dir / f".cmux-worktree-probe-{os.getpid()}"
     try:
         probe.write_bytes(b"probe")
         clone_path(probe, copy)
-        return True
-    except OSError:
-        return False
+        return True, None
+    except OSError as error:
+        code = errno.errorcode.get(error.errno or 0, "EUNKNOWN")
+        return False, f"{code}: {error.strerror or error}"
     finally:
         probe.unlink(missing_ok=True)
         copy.unlink(missing_ok=True)
+
+
+def clone_supported(src_dir: Path, dst_dir: Path) -> bool:
+    """Whether a file in src_dir can be cloned into dst_dir: one volume that has clones
+    (APFS; btrfs or XFS with reflink=1). A probe file is cloned and both are removed."""
+    return clone_probe(src_dir, dst_dir)[0]
 
 
 def physical_offset(path: Path) -> Optional[int]:
@@ -491,6 +497,7 @@ class AddResult:
     files_written: Optional[int] = None
     seed_moved: bool = False
     note: Optional[str] = None
+    clone_fallback: Optional[str] = None
     cargo: List[dict] = field(default_factory=list)
 
 
@@ -650,16 +657,21 @@ def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str]
     target_commit = git(path, "rev-parse", "HEAD").strip()
     oid_size = oid_size_of(repo)
     result = AddResult(str(path), target_commit, "checkout", 0.0)
+    clone_reason = None
     try:
         if os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1":
-            raise OSError(errno.ENOTSUP, "CMUX_WORKTREE_NO_CLONE=1")
-        if not (Seed(seed_dir).exists() and can_clone_cheaply()) and not clone_supported(seed_dir.parent, path):
-            raise OSError(errno.ENOTSUP, f"{path} and {seed_dir.parent} share no volume with clones")
+            clone_reason = "disabled by CMUX_WORKTREE_NO_CLONE=1"
+            raise OSError(errno.ENOTSUP, clone_reason)
+        if not (Seed(seed_dir).exists() and can_clone_cheaply()):
+            supported, clone_reason = clone_probe(seed_dir.parent, path)
+            if not supported:
+                raise OSError(errno.ENOTSUP, clone_reason or "clone probe failed")
         seed = ensure_seed(repo, seed_dir, target_commit)
         seed_commit, _ = clone_from_seed(seed, path, oid_size)
         result.method = "clone"
         result.seed_commit = seed_commit
     except (OSError, ValueError, GitError) as error:
+        result.clone_fallback = clone_reason or str(error)
         result.note = f"cloning failed, checked out instead: {error}"
         log(f"cmux-worktree: {result.note}")
         seed_commit = None
