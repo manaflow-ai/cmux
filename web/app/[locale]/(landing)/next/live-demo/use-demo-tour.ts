@@ -69,7 +69,7 @@ export type TourDriver = {
   quickOpenBrowser: () => void;
   splitTerminalRight: () => void;
   setTourTerminalCommand: (cmd: string) => void;
-  commitTourTerminalDiff: () => void;
+  commitTourTerminalCommand: () => void;
   previewDragAt: (x: number, y: number, showDropTop: boolean) => void;
   commitDragTopRight: () => void;
   clearTourTransient: () => void;
@@ -77,7 +77,6 @@ export type TourDriver = {
   openBackgroundPicker: () => void;
   previewBackground: (id: DemoBackgroundId | null, selIdx?: number) => void;
   closePalette: () => void;
-  selectBackground: (id: DemoBackgroundId) => void;
   completeAuditTurn: () => void;
 };
 
@@ -315,11 +314,11 @@ async function runTabsChapter(ctx: StepCtx): Promise<boolean> {
 
   ctx.driver.splitTerminalRight();
   if (!(await ctx.sleep(420))) return false;
-  if (!(await ctx.typeText("git diff", (s) => ctx.driver.setTourTerminalCommand(s), 72))) {
+  if (!(await ctx.typeText("cmux welcome", (s) => ctx.driver.setTourTerminalCommand(s), 60))) {
     return false;
   }
   if (!(await ctx.sleep(240))) return false;
-  ctx.driver.commitTourTerminalDiff();
+  ctx.driver.commitTourTerminalCommand();
   return ctx.sleep(680);
 }
 
@@ -381,10 +380,7 @@ async function walkBackgroundOptions(ctx: StepCtx): Promise<boolean> {
   return ctx.clickAt(
     "[data-tour='cp-bg-bierstadt-rockies']",
     [560, 410],
-    () => {
-      ctx.driver.selectBackground("bierstadt-rockies");
-      ctx.driver.closePalette();
-    },
+    () => ctx.driver.closePalette(),
     { fx: 0.48, durationMs: 140 },
   );
 }

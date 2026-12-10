@@ -143,7 +143,8 @@ describe("nightly download pages", () => {
       "Fix rate limiter race",
       "eu-west staging",
       "PR #418 · rate-limit",
-      "git diff",
+      "zsh",
+      "cmux welcome",
       "Opus 5.5",
     ]) {
       expect(html).toContain(`>${text}<`);

@@ -4,6 +4,10 @@
   --next-wall-pos: center 54%;
 }
 
+:root.dark {
+  --next-wall: url("/next/live/starry-night.webp");
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
