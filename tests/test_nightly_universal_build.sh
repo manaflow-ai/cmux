@@ -323,6 +323,9 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # vars.CI_NIGHTLY_MINI, set nowhere, out of it; #77113 sends rc/* to CI_NIGHTLY_ONLY_RUNNER).
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
   job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
+  # helper-build.sh picks the target into an array (--universal unless NIGHTLY_COMPILE_ARCHS is arm64) and passes it.
+  job == "helper" && /target=\(--universal\)/ { saw_universal_target=1 }
+  job == "helper" && saw_universal_target && /build-ghostty-cli-helper\.sh "\$\{target\[@\]\}"/ { saw_build=1 }
   # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
   job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }

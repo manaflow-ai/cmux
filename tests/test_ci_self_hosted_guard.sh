@@ -591,7 +591,6 @@ check_dmg_signing_uses_build_keychain() {
   for needle in \
     'CODESIGN_TOOL="${CMUX_CODESIGN_TOOL:-/usr/bin/codesign}"' \
     '"$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"' \
-    '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' \
     '--sign "$APPLE_SIGNING_IDENTITY"' \
     '"$CODESIGN_TOOL" --verify --verbose=2 "$out"' \
     'package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"' \
@@ -603,6 +602,14 @@ check_dmg_signing_uses_build_keychain() {
       exit 1
     fi
   done
+  # The DMG is signed in the job's own signing keychain: build.keychain, or since #78543 the per-job name
+  # scripts/ci/lib/signing-runtime-guard.sh gives (cmux_signing_keychain_name), which the helper must source.
+  if ! grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' "$nightly_helper" &&
+    ! { grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain "$(cmux_signing_keychain_name)"' "$nightly_helper" &&
+      grep -Fq -- 'source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"' "$nightly_helper"; }; then
+    echo "FAIL: nightly notarization helper must sign the DMG through the job's signing keychain before submission"
+    exit 1
+  fi
 
   if grep -Eq -- '--identity([=[:space:]]|$)' "$release_workflow"; then
     echo "FAIL: release.yml must not let create-dmg codesign outside build.keychain"
