@@ -16,12 +16,8 @@ extension RemoteTerminalService {
         return screen.defaultPane.flatMap(screen.pane) ?? screen.panes.first
     }
 
-    /// True when `tab` cannot reopen on `destination` (another session) without losing its chat or meeting the
-    /// daemon's refusal (cmux-tui `conversation_tab.machine_mismatch`):
-    /// - a reference to another computer's detached conversation (`remote` of kind conversation): reopening it there
-    ///   would start an empty chat and drop the reference; moving the conversation itself is later work;
-    /// - an agent tab whose record names a machine's own store (`registry:<id>`, cmux-tui `store_host`) that is not
-    ///   `destination`, or that already has a session: only that machine's `agent-session-start` binds a session there.
+    /// True when `tab` cannot reopen on `destination` without losing its chat or the daemon refusing it (cmux-tui
+    /// `conversation_tab.machine_mismatch`): a detached-conversation reference, or a `registry:` chat started or of another machine.
     @MainActor static func chatStaysOnItsMachine(_ tab: TabModel, destination: DaemonService) -> Bool {
         if tab.remote?.kind == .conversation { return true }
         guard let record = tab.agentSession, record.host.hasPrefix(MachineRegistry.registryHostPrefix) else { return false }
@@ -45,12 +41,8 @@ extension RemoteTerminalService {
         }
         // A browser, chat or page tab has no process to reference there: it reopens there on the same page.
         guard tab.kind == .pty || tab.kind == .remoteTerminal else {
-            // A chat of a machine's own store never leaves that machine (cmux-tui `conversation_tab.machine_mismatch`;
-            // remote-spaces-DESIGN.md rules 1 and 2, D8): refused here with the person's message, not the daemon's error.
-            if Self.chatStaysOnItsMachine(tab, destination: destination) {
-                registry.refuse(RemoteStrings.moveTabAcrossMachines)
-                return completion(false)
-            }
+            // A chat stays on its machine (remote-spaces-DESIGN.md rules 1 and 2, D8): the person's message, not the daemon's.
+            if Self.chatStaysOnItsMachine(tab, destination: destination) { registry.refuse(RemoteStrings.moveTabAcrossMachines); return completion(false) }
             return reopen(tab, in: target, closingOn: sourceConnection, on: destinationConnection, completion: completion)
         }
         let targetHandle = target.handle
