@@ -65,7 +65,7 @@ class PublicationOutcomeTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertEqual(workflow.count("  publication-outcome:\n"), 1)
         final = workflow.split("  publication-outcome:\n", 1)[1]
-        self.assertIn("    if: always()\n", final)
+        self.assertIn("    if: \"!cancelled()\"\n", final)
         self.assertIn("needs: [decide, build-nightly-app", final)
         self.assertGreaterEqual(workflow.count("      skip_reason:"), 2)
 

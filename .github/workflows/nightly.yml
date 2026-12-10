@@ -4533,7 +4533,7 @@ jobs:
     needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
     if: "!cancelled()"
     timeout-minutes: 5
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     permissions: {}
     outputs:
       outcome: ${{ steps.outcome.outputs.outcome }}
