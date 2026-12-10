@@ -6886,9 +6886,15 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
-      # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
+      # Claim before the CI-infra bootstrap steps can reach any secret-backed action. On an owned Mac no checkout has
+      # run yet (Checkout build ref above is GitHub-hosted only), so the script may not be on disk: the claim gate
+      # (step 1) already held the whole Mac, and the publication-tooling claim below runs the script itself.
+      # 2026-12-10 run 48451980253: `bash scripts/ci/signing-runner-claim.sh` exited 127 here on an owned Mac.
       - name: Claim the whole Mac for signing
-        run: bash scripts/ci/signing-runner-claim.sh
+        shell: bash
+        run: |
+          if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
+          else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs the script"; fi
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
@@ -6906,6 +6912,7 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
+      - *claim-publication-mac
       # The adoption holds the R2 publication keys, so a stray-process check comes first, as before every other set
       # of secrets. Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
       - name: Refuse stray processes before the source adoption
