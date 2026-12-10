@@ -379,25 +379,40 @@ jobs:
         env:
           FAT_LEG_MIN_GIB: "24"
           FAT_LEG_TARGET: ${{ matrix.target }}
+          # An owned elastic unit started from the warm pool has a small memory.max until its controller reads the job
+          # from the runner's Worker log and resizes the unit, one pass later (2026-12-08 20:48Z: an owned unit
+          # started with 8 GiB at 20:48:16 and this check failed at 20:48:27, before the resize; its aarch64 sibling
+          # was resized to 56 GiB 22 s after its start and built). While the smallest cap is such a unit's own
+          # (cmux-el-*.service), measure again for up to FAT_LEG_RESIZE_WAIT_S; any other small runner fails at once.
+          FAT_LEG_RESIZE_WAIT_S: "120"
           CGROUP_ROOT: /sys/fs/cgroup
           PROC_ROOT: /proc
         run: |
           set -euo pipefail
           # The least of MemTotal and every memory.max from this job's cgroup up to the root: what it can use.
-          limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
-          where="MemTotal"
-          rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
-          dir="$CGROUP_ROOT${rel%/}"
-          while :; do
-            if [[ -r "$dir/memory.max" ]]; then
-              value="$(<"$dir/memory.max")"
-              if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
-                limit=$value
-                where="memory.max of ${dir#"$CGROUP_ROOT"}"
+          measure() {
+            limit=$(( $(awk '/^MemTotal:/ {print $2}' "$PROC_ROOT/meminfo") * 1024 ))
+            where="MemTotal"
+            rel="$(sed -n 's/^0::\(.*\)$/\1/p' "$PROC_ROOT/self/cgroup" | head -n 1)"
+            dir="$CGROUP_ROOT${rel%/}"
+            while :; do
+              if [[ -r "$dir/memory.max" ]]; then
+                value="$(<"$dir/memory.max")"
+                if [[ "$value" =~ ^[0-9]+$ ]] && (( value < limit )); then
+                  limit=$value
+                  where="memory.max of ${dir#"$CGROUP_ROOT"}"
+                fi
               fi
-            fi
-            [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
-            dir="${dir%/*}"
+              [[ "$dir" == "$CGROUP_ROOT" || "$dir" != "$CGROUP_ROOT"/* ]] && break
+              dir="${dir%/*}"
+            done
+          }
+          measure
+          deadline=$(( SECONDS + ${FAT_LEG_RESIZE_WAIT_S:-0} ))
+          while (( limit < FAT_LEG_MIN_GIB * 1073741824 )) && [[ "$where" == "memory.max of "*/cmux-el-*.service ]] \
+              && (( SECONDS < deadline )); do
+            sleep 5
+            measure
           done
           gib="$(awk -v b="$limit" 'BEGIN { printf "%.1f", b / 1073741824 }')"
           if (( limit < FAT_LEG_MIN_GIB * 1073741824 )); then
@@ -887,7 +902,13 @@ jobs:
           # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
           # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
+          # The dependency entry is keyed on CARGO_HOME alone, not the checkout: the owned elastic runners give
+          # every slot its own checkout path (/data/work/elastic/wN/work/...), so a checkout-keyed entry hit only
+          # when a leg landed on the slot that saved it. The darwin tree leg missed cold (1958 crates, 26 min) in
+          # run 48373238450 (2026-12-09), the nightly's critical path. The workspace's own output is stripped before
+          # the save, and the per-commit delta below stays checkout-keyed. Cargo rebuilds what it cannot reuse.
+          cargo_home="$(printf '%s' "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          prefix="cmux-tui-cargo-v2-$LEG-$cargo_home-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -2592,7 +2613,9 @@ jobs:
           chmod +x dist/binaries/cmux-tui-x86_64-unknown-linux-musl
           dist/binaries/cmux-tui-x86_64-unknown-linux-musl --version >/tmp/cmux-tui-version.txt 2>&1 || \
             dist/binaries/cmux-tui-x86_64-unknown-linux-musl --help >/tmp/cmux-tui-version.txt 2>&1
-          python3 -m venv /tmp/cmux-tui-wheel-smoke
+          # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+          venv_python="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")"
+          "$venv_python" -m venv /tmp/cmux-tui-wheel-smoke
           /tmp/cmux-tui-wheel-smoke/bin/python -m pip install --no-index --find-links dist/pypi-wheels cmux=="$PYPI_VERSION"
           /tmp/cmux-tui-wheel-smoke/bin/cmux --help >/tmp/cmux-help.txt
           grep -i usage /tmp/cmux-help.txt
