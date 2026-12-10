@@ -189,10 +189,6 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
   };
 }
 
-/// The longest a frame's own work is read as running before its observers (`follow`'s `busy`); a longer
-/// gap between the timeline and the page's clock is a slowed timeline, not a frame.
-const BUSY_FRAME_CEILING_MS = 1000; // motion-allow: a clock-sanity bound, not an animation's duration
-
 /// Under load the growth lands in one step, as the transcript's folds do (conversation/fold.ts): a page
 /// that drops frames drew the field's height only on its late frames while the rows that move with it
 /// glided on the compositor, so the two parted and the composer jumped (Leo, 2026-12-08: "the composer
@@ -233,6 +229,10 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // ends in the rAF of the frame after it: a later resize (a window rewrap) is not an edit's growth.
       let editWaitingForResize = false;
       let editWait = 0;
+      // When the frame the edit's observer delivers in began, on the page's clock: its first rAF's time.
+      // Not `document.timeline`, which an outside playback rate slows (DevTools' animation speed, the
+      // no-thumb test's 0.1x) so that it trails the page's clock by time no frame ran.
+      let editFrameAt = -1;
       const endEditWait = () => {
         editWaitingForResize = false;
         if (scroller) markGrowthPending(scroller, false);
@@ -304,8 +304,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           const entry = entries[0];
           const measured = entry?.target === field ? field.getBoundingClientRect().height : undefined;
           if (editWaitingForResize && measured !== undefined) {
+            const frameAt = editFrameAt;
             endEditWait();
-            follow(measured, false, false, true);
+            follow(measured, false, false, frameAt);
           } else if (measured !== undefined) {
             shown = measured;
           }
@@ -391,18 +392,14 @@ export function fieldGrowth(external: () => boolean): Plugin {
           if (field.style.height === height) field.style.removeProperty("height");
         });
       };
-      // `inFrame`: told in a frame's observers, where the time since the frame began says how long it ran.
-      const follow = (measuredTo?: number, tile = false, afterLayout = false, inFrame = afterLayout) => {
+      // `frameAt`: told in a frame's observers, when that frame began (its rAF's time); how long it ran
+      // before them says whether the page is busy.
+      const follow = (measuredTo?: number, tile = false, afterLayout = false, frameAt = -1) => {
         const field = scroller;
         if (!field) return;
-        const frameStart = field.ownerDocument.timeline?.currentTime;
         // This frame already ran past the drop budget before its observers told the edit (the page is
         // busy): the growth lands in the frame its edit draws, field and rows together, as Reduce Motion's.
-        // A timeline slowed from outside (DevTools' animation speed, a test's `Animation.setPlaybackRate`)
-        // trails the page's clock by seconds that no frame ran: past a second the gap is not this frame's
-        // length, and the growth plays (its frames' own gaps still land it, `watchDroppedFrames`).
-        const ran = typeof frameStart === "number" ? performance.now() - frameStart : 0;
-        const busy = inFrame && ran >= FOLD_DROP_MS && ran < BUSY_FRAME_CEILING_MS;
+        const busy = frameAt >= 0 && performance.now() - frameAt >= FOLD_DROP_MS;
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
@@ -589,7 +586,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
           endEditWait();
           editWaitingForResize = true;
           markGrowthPending(scroller!, true);
-          editWait = requestAnimationFrame(() => {
+          editFrameAt = -1;
+          editWait = requestAnimationFrame((at) => {
+            editFrameAt = at;
             editWait = requestAnimationFrame(endEditWait);
           });
         },
