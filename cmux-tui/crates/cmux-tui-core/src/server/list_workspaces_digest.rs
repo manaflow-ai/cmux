@@ -112,7 +112,7 @@ fn row_id(row: &Value) -> Option<u64> {
 
 /// Adds `digests` to a reply that carries rows (a page's `workspaces`, a delta's `changed`),
 /// after they took the connection's shape.
-pub(super) fn add_digests(reply: &mut Value) {
+pub(in crate::server) fn add_digests(reply: &mut Value) {
     let Some(fields) = reply.as_object_mut() else { return };
     let key = if fields.get("delta") == Some(&json!(true)) { "changed" } else { "workspaces" };
     let Some(rows) = fields.get(key).and_then(Value::as_array).filter(|rows| !rows.is_empty())
@@ -148,7 +148,10 @@ fn shaped_rows(
 ///
 /// The cursor is read first, then the order, then the tree: a `since` from this cursor says
 /// every row that changed after the digests were made, and some that changed just before.
-pub(super) fn stale_with_digests(mux: &Mux, shape: tree_json::RowShape) -> anyhow::Result<Value> {
+pub(in crate::server) fn stale_with_digests(
+    mux: &Mux,
+    shape: tree_json::RowShape,
+) -> anyhow::Result<Value> {
     mux.revalidate_git_heads();
     let read = || mux.workspace_delta.cursor(|| mux.tree_revision(), || list_workspaces_reply(mux));
     // The first makes the ring's baseline when it has none; the order is then noted with it, so
@@ -186,7 +189,7 @@ pub(super) fn stale_with_digests(mux: &Mux, shape: tree_json::RowShape) -> anyho
 
 /// `rows` with `limit`: the rows of the workspaces `ids` name, as they are now, in the order
 /// asked.
-pub(super) fn rows_page(
+pub(in crate::server) fn rows_page(
     mux: &Mux,
     ids: &[u64],
     shape: tree_json::RowShape,
