@@ -5,8 +5,8 @@
 # clean 404) is built as it is. The app compiles now; build-nightly-app installs
 # the tree's attested client once its manifest is uploaded
 # (scripts/cmux-next/await-tree-client.sh), and publish-nightly waits for the
-# commit's tree-commit marker (await-nightly-tree-marker). A published tree or
-# a read failure leaves the decision to the resolver step after this one.
+# commit's tree-commit marker (await-nightly-tree-marker). A verified tree goes
+# to the next step as resolved_tree. On a read failure the next step searches.
 # A tree nothing will publish is not pending either: when every candidate's
 # cmux-tui artifacts runs ended (one at least ran) and no active run has the key
 # (pin-cmux-tui.sh tree-publisher, as await-tree-client.sh reads
@@ -40,11 +40,23 @@ set -euo pipefail
 key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 HEAD)"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no tree key for $TIP_SHA" >&2; exit 1; }
 rc=0
-bash scripts/cmux-next/pin-cmux-tui.sh verify-key "$key" >/dev/null || rc=$?
-if (( rc != 1 )); then
+verified="$(bash scripts/cmux-next/pin-cmux-tui.sh verify-key "$key")" || rc=$?
+record_resolution() {
+  printf 'tree_pending=false\nresolved_tree<<CMUX_TUI_RESOLUTION\n%s\nCMUX_TUI_RESOLUTION\n' "$1" >> "$GITHUB_OUTPUT"
+}
+if (( rc == 0 )); then
+  record_resolution "$(printf '%s\nkey=%s\nsource_commit=%s\ntip_key=%s\nbehind=0\nbehind_hours=0\n' "$verified" "$key" "$TIP_SHA" "$key")"
+  echo "tree $key of the tip is published by ${verified#commit=}"
+  {
+    echo "### cmux-tui client"
+    echo "- tree: \`$key\` (tip tree \`$key\`)"
+    echo "- build commit (app and daemon): \`$TIP_SHA\` (0 commits and 0 h behind the tip)"
+    echo "- publishing commit (manifest sha256 verified): \`${verified#commit=}\`"
+  } >> "$GITHUB_STEP_SUMMARY"
+  exit 0
+elif (( rc != 1 )); then
   echo "tree_pending=false" >> "$GITHUB_OUTPUT"
-  if (( rc == 0 )); then echo "tree $key of the tip is published; the resolver takes it"
-  else echo "::notice title=cmux-tui tree::could not tell whether tree $key is published (verify-key exit $rc); the resolver decides"; fi
+  echo "::notice title=cmux-tui tree::could not tell whether tree $key is published (verify-key exit $rc); the resolver decides"
   exit 0
 fi
 # NIGHTLY_TREE_MATCH (nightly.yml env, repository variable; default on): the app and every binary it bundles
@@ -56,11 +68,11 @@ fi
 # NIGHTLY_TREE_MATCH=off brings back the older-tree fallback below.
 if [[ "${NIGHTLY_TREE_MATCH:-on}" != off ]]; then
   match_rc=0
-  match="$(CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
+  match="$(CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_DISPATCH="" \
     bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null 2>/dev/null)" || match_rc=$?
   match_source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$match") | head -1)"
   if (( match_rc == 0 )) && [[ "$match_source" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "tree_pending=false" >> "$GITHUB_OUTPUT"
+    record_resolution "$match"
     echo "::notice title=cmux-tui tree::tree $key of the tip is not published yet; building ${match_source:0:12}, the newest commit whose own tree is published, so the app and its bundled binaries match (NIGHTLY_TREE_MATCH)"
     {
       echo "### Nightly build commit"
