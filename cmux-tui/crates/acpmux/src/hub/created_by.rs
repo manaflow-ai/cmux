@@ -127,6 +127,7 @@ fn unit_of(_pid: u32) -> Option<String> {
 
 /// A launchd job's label: launchd sets `XPC_SERVICE_NAME` to it for the job's processes. `0` (no
 /// job: a login shell) and an app's own (`application.…`, a person's terminal) name none.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn launchd_label(env: &[(String, String)]) -> Option<String> {
     let label = env.iter().find(|(k, _)| k == "XPC_SERVICE_NAME")?.1.trim();
     (label != "0" && !label.starts_with("application.")).then_some(label).and_then(one_name)
@@ -134,6 +135,7 @@ pub(crate) fn launchd_label(env: &[(String, String)]) -> Option<String> {
 
 /// A systemd unit from `/proc/<pid>/cgroup`: the deepest `.service` or `.timer` in its path,
 /// never a login's own `user@UID.service`; a `session-N.scope` (an ssh login) names none.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn systemd_unit(cgroup: &str) -> Option<String> {
     cgroup.lines().find_map(|line| {
         let path = line.rsplit_once(':')?.1;
