@@ -1284,14 +1284,7 @@ _spec = importlib.util.spec_from_file_location("failed_steps_log", Path(__file__
 steps_log = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(steps_log)
 
-# "Initialize containers" is a runner-hook job's prepare_job (a `container:` job on the owned pool: the hook asks the
-# controller for a machine there, before any step of the job runs), so its failure is the pool's, never the change's.
-# hq#53012 at 7deeeaa1 (run 48443900212, job 148802399556, 2026-12-10): 'Unbounded calls' failed there with "cmux
-# runner-hook: no machine took the job within 60 s; ... re-run as infra", every step of its own skipped, and was
-# refused own_red ("its log does not map one to one onto its steps": the hook's `Run .../runner-hook.sh` header is
-# no workflow step). A base run refused there is no base verdict either. Detector:
-# tests/test_base_red_excuse_runner_hook_lost.py PrepareJobRefused.
-SETUP_STEPS = frozenset({"Set up job", "Set up runner", "Initialize containers"})
+SETUP_STEPS = frozenset({"Set up job", "Set up runner"})
 # Rollups: jobs that only report other jobs' results, judged by those jobs, never by themselves. Only which
 # jobs are rollups is named here (workflow file, job id); the rest is derived from the workflows into
 # ROLLUPS_FILE by `base_red_excuse.py --write-rollups` (derive_rollups): each rollup's check name (its
@@ -8815,18 +8808,15 @@ def worker_crash(repo: str, name: str, job: dict, github, notes: list | None = N
 
 # Our runner hook's own words when the pool machine under a job is lost mid-step or gone before a step: the step's
 # result is unknown or the step never ran, so the red is the machine's, never the PR's. hq#52781 at 07e0c576
-# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on one pool machine)
-# failed on "cmux runner-hook: worker lost: <machine> stopped answering mid-step (silent for 51 s) ..." and "the job's
-# machine <machine> is gone (its session ended earlier in this job); this step did not run"; the classifier compared
+# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on owned-ovh-2)
+# failed on "cmux runner-hook: worker lost: owned-ovh-2 stopped answering mid-step (silent for 51 s) ..." and "the job's
+# machine owned-ovh-2 is gone (its session ended earlier in this job); this step did not run"; the classifier compared
 # them with main's green runs ("is not red on main") and the land stopped own_red twice, though each rerun passed.
 # land_judge's runner_lost_job read these words only for deterministic checks. Refused in merge_hold's setup words, the
 # red cmux-gh's land queue reruns once per (head, run) and keeps queued. Detector: tests/test_base_red_excuse_runner_hook_lost.py.
 RUNNER_HOOK_LOST = re.compile(r"##\[error\]\s*(cmux runner-hook: (?:worker lost: |the job's machine \S+ is gone|"
                               r"cannot send the step to the controller|the step channel was lost|"
-                              r"the controller no longer knows this job's step channel|"
-                              # prepare_job never got a machine (hq#53012, job 148802399556; its sibling
-                              # 148836881817 also printed "the runner sent no session state"): no step ran.
-                              r"no machine took the job|the runner sent no session state)[^\n]*)")
+                              r"the controller no longer knows this job's step channel)[^\n]*)")
 
 
 def runner_hook_lost(log: str | None) -> str | None:
