@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -96,6 +97,94 @@ class SlotPhase(unittest.TestCase):
         self.assertIn("setting up", msg)
         self.assertIn(loop.BASE_BRANCH, msg)
         self.assertNotEqual(msg, "no free slot")
+
+
+class SlotBusyAnswer(unittest.TestCase):
+    """A busy slot says who holds it and what it does; the lease's own holder waits for it; the client never reads a
+    bare "exited 0" (2026-12-09: a holder's push right after its lease built read "slot busy (lease NAME)")."""
+
+    def paths(self, root):
+        cache = loop.Path(root)
+        return {"cache": cache, "state": cache / "state.json", "lock": cache / "busy.lock"}
+
+    def test_busy_text_names_the_lease_setup_pid_and_time(self):
+        msg = loop.busy_text("a", {"owner": "lease ccns", "busy_pid": 123, "busy_since": 1000.0}, 1030.0)
+        self.assertTrue(msg.startswith("slot-a busy: lease ccns's setup (pid 123, since "))
+        self.assertIn("30 s", msg)
+        self.assertIn("a push of lane/x", loop.busy_text("a", {"owner": "lane/x"}))
+        self.assertIn("keep-warm", loop.busy_text("a", {"owner": loop.KEEP_WARM_OWNER}))
+
+    def hold(self, p, owner, seconds):
+        """Another process holds the slot's lock for `seconds`, as a lease's setup does."""
+        code = ("import fcntl,json,os,sys,time; p=sys.argv[1]; fh=open(p+'/busy.lock','a'); "
+                "fcntl.flock(fh,fcntl.LOCK_EX); json.dump({'busy':True,'owner':sys.argv[2],'busy_pid':os.getpid(),"
+                "'busy_since':time.time()},open(p+'/state.json','w')); print('held',flush=True); time.sleep(float(sys.argv[3]))")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(p["cache"]), owner, str(seconds)],
+                                stdout=subprocess.PIPE, text=True)
+        self.assertEqual(proc.stdout.readline().strip(), "held")
+        return proc
+
+    def test_non_holder_is_refused_at_once_with_the_holder_named(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = self.paths(root)
+            proc = self.hold(p, "lease ccns", 5)
+            try:
+                with self.assertRaises(loop.SlotBusy) as got:
+                    with loop.Busy(p, {}, "lane/other", slot="a"):
+                        pass
+                self.assertEqual(got.exception.code, loop.EXIT_BUSY)
+                self.assertIn("lease ccns's setup", got.exception.text)
+                self.assertIn(f"pid {proc.pid}", got.exception.text)
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+
+    def test_holder_waits_for_its_lease_setup_then_applies(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = self.paths(root)
+            proc = self.hold(p, "lease ccns", 1.5)
+            try:
+                t = time.monotonic()
+                state = {}
+                with loop.Busy(p, state, "lane/mine", wait_s=30, slot="a"):
+                    self.assertGreater(time.monotonic() - t, 0.5)
+                    self.assertEqual(state["owner"], "lane/mine")
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+
+    def test_holder_wait_is_bounded(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = self.paths(root)
+            proc = self.hold(p, "lease ccns", 30)
+            try:
+                with self.assertRaises(loop.SlotBusy) as got:
+                    with loop.Busy(p, {}, "lane/mine", wait_s=0.1, slot="a"):
+                        pass
+                self.assertIn("waited", got.exception.text)
+            finally:
+                proc.kill()
+                proc.wait()
+                proc.stdout.close()
+
+    def test_client_reads_the_answer_from_stdout_or_stderr(self):
+        R = subprocess.CompletedProcess
+        self.assertEqual(loop.apply_result(R([], 0, '{"ok": true}\n', ""))["ok"], True)
+        busy = loop.apply_result(R([], 6, "", 'loop 1 x\n{"ok": false, "error": "slot-a busy: x"}\n'))
+        self.assertEqual(busy["error"], "slot-a busy: x")
+        self.assertEqual(busy["exit"], 6)
+        none = loop.apply_result(R([], 0, "", "Traceback: boom\n"))
+        self.assertNotEqual(none["error"], "remote apply exited 0")
+        self.assertIn("boom", none["error"])
+
+    def test_streamed_keeps_stderr_and_stdout(self):
+        res = loop.streamed([sys.executable, "-c", "import sys; print('{\"ok\": true}'); print('log', file=sys.stderr)"],
+                            None, 30, False)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn('"ok"', res.stdout)
+        self.assertIn("log", res.stderr)
 
 
 class Snapshot(unittest.TestCase):
