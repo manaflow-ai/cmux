@@ -16,7 +16,7 @@ export function ClassicBanner() {
       href={crossEditionHref(locale, "/")}
       className="flex h-9 w-full items-center justify-center gap-1.5 bg-foreground px-4 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
     >
-      {t("tryV2")}
+      {t("tryV2")}<span className="hidden sm:inline" lang="en">— the next generation of cmux</span>
       <span aria-hidden="true">→</span>
     </a>
   );
