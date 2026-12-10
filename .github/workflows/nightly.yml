@@ -6784,7 +6784,8 @@ jobs:
       ZIG_DOWNLOAD_ATTEMPTS: "8"
       CMUX_CI_FLEET_CACHE_OFF: "1"
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+      # This lane and its prebuild/hedge only produce the arm64 DMG. Intel publishes separately.
+      NIGHTLY_COMPILE_ARCHS: arm64
       CHANNEL_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
       NIGHTLY_VARIANT: arm64
       BUNDLE_REMOTE_DAEMON_ASSETS: ${{ needs.decide.outputs.fast_build == 'true' || needs.decide.outputs.should_publish != 'true' }}
@@ -6798,8 +6799,8 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       CHANNEL_ENTITLEMENTS: ${{ needs.decide.outputs.entitlements }}
-      NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
-      NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+      NIGHTLY_LEGACY_VARIANT: universal
+      NIGHTLY_FEEDS: appcast-arm64.xml
       NIGHTLY_TRACK: ${{ needs.decide.outputs.track }}
       PUBLISH_TOOLING: *pub-tooling
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
@@ -6901,7 +6902,7 @@ jobs:
         name: Point the signing steps at the build products
         if: ${{ !env.LEFT_SLOT }}
         env:
-          VARIANTS: ${{ needs.decide.outputs.variants }}
+          VARIANTS: '["arm64"]'
           APP_NAME: ${{ needs.decide.outputs.app_name }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
       - *x55
