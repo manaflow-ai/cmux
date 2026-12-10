@@ -183,13 +183,16 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(result["mode"], "normal")  # a reload replaced it: live mode is not on
         self.assertEqual(live_mode.line(result), "Swift live mode: off, cmux DEV t runs its normal build")
 
-    def test_only_an_existing_app_file_patches_in_the_rest_waits_for_the_stop_build(self):
-        app, other = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift", f"{live_mode.SOURCES}/OtherKit/B.swift"  # not a CmuxNext module
+    def test_existing_next_module_files_patch_and_new_or_unsupported_files_wait(self):
+        app = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift"
+        design = f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+        other = f"{live_mode.SOURCES}/OtherModule/C.swift"
         new = f"{live_mode.SOURCES}/CmuxNextApp/New.swift"
-        built = {app: (1, "a"), other: (1, "b"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (1, "s")}
-        now_sources = {app: (2, "a2"), other: (2, "b2"), new: (2, "n"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (9, "s")}
+        same = f"{live_mode.SOURCES}/CmuxNextApp/Same.swift"
+        built = {app: (1, "a"), design: (1, "b"), other: (1, "c"), same: (1, "s")}
+        now_sources = {app: (2, "a2"), design: (2, "b2"), other: (2, "c2"), new: (2, "n"), same: (9, "s")}
         patchable, waiting = live_mode.changed_sources(built, now_sources)
-        self.assertEqual(patchable, [app])  # a touch with the same bytes is no edit
+        self.assertEqual(patchable, [app, design])  # a touch with the same bytes is no edit
         self.assertEqual(waiting, [new, other])
 
     def test_the_socket_is_found_under_the_account_home_when_home_is_another(self):
@@ -281,8 +284,9 @@ class LiveModeTests(unittest.TestCase):
         live_mode.save_sources(entry / "sources.json", live_mode.swift_sources(tree))
         live_mode.save_sources(root / "watch-baseline.json", live_mode.swift_sources(tree))
         app = self.bundle("live.app")
+        live_folder = Path(self.dir) / "tagged-live"
         live_mode.write_state(root, {"mode": "live", "app": str(app), "binary": live_mode.binary_id(app),
-                                     "tree": str(tree), "entry": str(entry)})
+                                     "tree": str(tree), "entry": str(entry), "folder": str(live_folder)})
         rel = str(source.relative_to(tree))
         waits, patched = [], []
         test = self
@@ -299,8 +303,8 @@ class LiveModeTests(unittest.TestCase):
                 live_mode.write_state(root, {**live_mode.read_state(root), "mode": "off"})
                 return None, set()
 
-        def apply_edits(tree_, entry_, files, folder=None):
-            patched.append(files)
+        def apply_edits(tree_, entry_, files, folder):
+            patched.append((files, folder))
             return {"files": files, "exit": 0, "seconds": 0.1,
                     "output": "patch.py: /live/patch-1-2.dylib lookup_s=0.001 compile_s=0.90 link_s=0.20 "
                               "place_s=0.001 total_s=1.20 started=100.000 files=1"}
@@ -316,7 +320,7 @@ class LiveModeTests(unittest.TestCase):
         finally:
             live_mode.file_events, live_mode.apply_edits, live_mode.swift_sources = saved
         test.assertEqual(len(scans), 1)  # the first pass (saves since the baseline); the event's save is rescanned alone
-        self.assertEqual(patched, [[rel]])
+        self.assertEqual(patched, [([rel], live_folder)])
         self.assertEqual(waits[1], 0.05)  # a patch waiting for the app's applied line is checked often
 
     def test_a_save_s_phases_join_the_app_s_applied_line(self):
