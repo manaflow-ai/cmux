@@ -239,6 +239,7 @@ scripts/ci/nightly-steps/app-build-release.sh
 scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 scripts/ci/nightly-steps/app-host-build-root.sh
 scripts/ci/nightly-steps/final-dmg-mount.sh
+scripts/ci/nightly-steps/helper-build.sh
 scripts/ci/nightly-steps/install-create-dmg.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh
@@ -563,6 +564,7 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_lipo_verify_arch_one_per_call.py
 tests/test_ci_macos_matrix_gate.py
 tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
@@ -629,6 +631,7 @@ tests/test_nightly_owned_minis_only.py
 tests/test_nightly_require_app_cmux_tui_tree.sh
 tests/test_nightly_sparkle_key.sh
 tests/test_nightly_tag_permission_probe.sh
+tests/test_nightly_trusted_routing.py
 tests/test_nightly_universal_build.sh
 tests/test_notarize_nightly_dmg.sh
 tests/test_r2_upload_requests.py
@@ -662,7 +665,6 @@ tests/test_testbox_target_prune.sh
 tests/test_upload_sentry_dsyms.sh
 tests/test_web_url_handler_rank.py
 tests/test_workflow_file_size.py
-tests/workflow_jobs.py
 web/app/lib/native-callback.ts
 web/bun.lock
 web/bunfig.toml

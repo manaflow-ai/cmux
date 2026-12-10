@@ -63,14 +63,6 @@ APP_TOKEN_EXEMPT = {
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
     ),
-    "admit-nightly-next-source": (
-        "reserves the build sha for the signer under release-next with the nightly-next R2 keys (the admission "
-        "record); it holds no release App key, writes nothing to a release and sends no github.token"
-    ),
-    "release-unadopted-nightly-next-source": (
-        "releases admit-nightly-next-source's R2 reservation when the signer did not adopt it, under the same "
-        "release-next environment and R2 keys; it writes nothing to a release and sends no github.token"
-    ),
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"

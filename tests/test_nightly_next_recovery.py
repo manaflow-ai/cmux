@@ -351,7 +351,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(gate_index, 0)
         helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
         self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
-        # The ci-stable overlay's read-only CI_INFRA_READ_TOKEN fetch is not a release credential (#78289, #78584).
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")

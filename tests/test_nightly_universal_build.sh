@@ -323,6 +323,9 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # vars.CI_NIGHTLY_MINI, set nowhere, out of it; #77113 sends rc/* to CI_NIGHTLY_ONLY_RUNNER).
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
   job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
+  # #78543 inlines scripts/ci/nightly-steps/helper-build.sh into the step text: --universal is its target array there.
+  job == "helper" && /^ +target=\(--universal\)$/ { saw_universal_target=1 }
+  job == "helper" && saw_universal_target && index($0, "./scripts/build-ghostty-cli-helper.sh \"${target[@]}\"") { saw_build=1 }
   # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
   job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
@@ -508,17 +511,19 @@ if ! awk '
   in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"/ { saw_arm64_dmg=1 }
   in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
   # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
-  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
+  # rc builds a universal DMG and copies that one to the legacy name; only that universal copy is allowed.
+  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !/cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
   END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"
   exit 1
 fi
 
-# NIGHTLY and nightly-next ship arm64 only (Leo, 2026-11-25; tests/test_nightly_next_arm64_only.py),
-# and since #76360 RC does too.
-if ! grep -Fq "const variants = ['arm64'];" "$WORKFLOW_FILE" || ! grep -Fq "const feeds = ['appcast-arm64.xml'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: every nightly.yml track builds and publishes arm64 only"
+# NIGHTLY and nightly-next ship arm64 only (Leo, 2026-11-25; tests/test_nightly_next_arm64_only.py);
+# a full RC builds universal, arm64 and x86_64 again and publishes their feeds.
+if ! grep -Fq "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" "$WORKFLOW_FILE" \
+  || ! grep -Fq "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" "$WORKFLOW_FILE"; then
+  echo "FAIL: NIGHTLY and nightly-next build and publish arm64 only; only a full RC builds Intel and universal"
   exit 1
 fi
 
@@ -560,7 +565,7 @@ if ! awk '
   /^  publish-nightly:/ { job="publish"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
   job == "verify" && /^    environment:/ { verify_env=1 }
-  # CI_INFRA_READ_TOKEN, the read-only token of the ci-stable overlay (tests/workflow_jobs.py READ_ONLY_SECRETS), is no credential.
+  # CI_INFRA_READ_TOKEN, the read-only token of the ci-stable overlay (READ_ONLY_SECRETS in tests/test_nightly_trusted_routing.py), is no credential.
   job == "verify" { line=$0; gsub(/secrets\.CI_INFRA_READ_TOKEN/, "", line); if (line ~ /secrets\./) verify_secret=1 }
   job == "verify" && /verify-diff-sidecar-artifact\.sh/ { sidecar=1 }
   job == "verify-dmg" && /^      - name: Verify final DMG artifact$/ { dmg=1 }
