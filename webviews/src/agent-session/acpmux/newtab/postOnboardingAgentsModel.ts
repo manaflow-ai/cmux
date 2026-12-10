@@ -1,4 +1,17 @@
+import type { HarnessHealth } from "../harnessHealthNoticeModel";
 import { INSTALL_COMMANDS, type HarnessRow, type HarnessStatus } from "../harnesses/harnessRows";
+
+export function indexHealthRows(rows: readonly unknown[] | undefined): Record<string, HarnessHealth> {
+  const out: Record<string, HarnessHealth> = {};
+  if (!rows) return out;
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const id = (row as { id?: unknown }).id;
+    if (typeof id !== "string" || !id) continue;
+    out[id] = row as HarnessHealth;
+  }
+  return out;
+}
 
 export const HIDDEN_HARNESSES = new Set(["chief", "unii", "cloud-v2", "gemini"]);
 const PRIMARY_ORDER: Readonly<Record<string, number>> = {
