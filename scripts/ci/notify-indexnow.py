@@ -122,7 +122,7 @@ def save_state(path: Path, entries: list[tuple[str, str]]) -> None:
     path.write_text(json.dumps({"submitted": [list(entry) for entry in entries]}, indent=0) + "\n")
 
 
-def run(config: dict, state_path: Path | None = None) -> dict:
+def run(config: dict, state_path: Path | None = None, now: datetime | None = None) -> dict:
     key = config["key"]
     if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9-]{8,128}", key):
         raise ValueError("Invalid IndexNow public key")
@@ -137,7 +137,7 @@ def run(config: dict, state_path: Path | None = None) -> dict:
     if deployed_key.decode("utf-8").strip() != key:
         raise ValueError("Deployed IndexNow key does not match the configured public key")
     _, sitemap = request(f"{ORIGIN}/sitemap.xml")
-    entries = select_entries(sitemap, lookback)
+    entries = select_entries(sitemap, lookback, now)
     already = load_state(state_path)
     urls = list(dict.fromkeys(url for url, modified in entries if (url, modified) not in already))
     result = submit_batches(config, urls) if urls else {"submitted": 0, "status": 0}
