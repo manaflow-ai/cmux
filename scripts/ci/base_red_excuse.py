@@ -774,7 +774,7 @@ class GitHub(_evidence.GitHub):
         if not paginate:
             return fetch(route)
         try:
-            return _evidence.gh_pages.pages(fetch, route, per_page=per_page)
+            return _evidence.gh_pages.pages(fetch, route, per_page=per_page, workers=PAGE_WORKERS)
         except _evidence.gh_pages.PageCapError as error:
             raise Refused(str(error)) from None
 
@@ -1482,6 +1482,9 @@ BASE_JOB_READS = 40
 # A run's job list carries every job's steps. GitHub answered the 34-job web run 41098664586's list with
 # HTTP 502 at 100 and 50 per page, every time, and at 30 it answered (2026-10-30).
 JOBS_PAGE = 30
+# Pages of one list read side by side once page 1 names its total_count (gh_pages.pages): a 13-attempt run's
+# filter=all job list was 25+ sequential pages, past land-judge's live bound by itself (cmux#78673, 2026-12-09).
+PAGE_WORKERS = 8
 # A job no feat-cmux-next push runs gets its base verdict from a dispatch: main's tip suite dispatcher
 # (cmux-next-tip-swift-suite-dispatch.yml), cmux-next-base-tier-kick.yml (the base Mac tier, at most
 # once every 15 minutes on the tip, cmuxterm-hq#5424), each a run named `<title><tested sha>`, or a hand
@@ -8803,6 +8806,26 @@ def worker_crash(repo: str, name: str, job: dict, github, notes: list | None = N
                       "never excused")
 
 
+# Our runner hook's own words when the pool machine under a job is lost mid-step or gone before a step: the step's
+# result is unknown or the step never ran, so the red is the machine's, never the PR's. hq#52781 at 07e0c576
+# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on owned-ovh-2)
+# failed on "cmux runner-hook: worker lost: owned-ovh-2 stopped answering mid-step (silent for 51 s) ..." and "the job's
+# machine owned-ovh-2 is gone (its session ended earlier in this job); this step did not run"; the classifier compared
+# them with main's green runs ("is not red on main") and the land stopped own_red twice, though each rerun passed.
+# land_judge's runner_lost_job read these words only for deterministic checks. Refused in merge_hold's setup words, the
+# red cmux-gh's land queue reruns once per (head, run) and keeps queued. Detector: tests/test_base_red_excuse_runner_hook_lost.py.
+RUNNER_HOOK_LOST = re.compile(r"##\[error\]\s*(cmux runner-hook: (?:worker lost: |the job's machine \S+ is gone|"
+                              r"cannot send the step to the controller|the step channel was lost|"
+                              r"the controller no longer knows this job's step channel)[^\n]*)")
+
+
+def runner_hook_lost(log: str | None) -> str | None:
+    """The first RUNNER_HOOK_LOST line of LOG (its machine was lost under the job), else None. Only a `##[error]`
+    line counts: a script that echoes the words prints them bare."""
+    found = RUNNER_HOOK_LOST.search(log or "")
+    return " ".join(found[1].split())[:300] if found else None
+
+
 def lost_runner_log(repo: str, name: str, job: dict, github) -> str:
     """JOB's log, after refusing a job that lost its runner (test_reds.lost_runner) as Infra. Its steps decide first, at
     no cost; a log GitHub cannot serve (a lost runner leaves none: BlobNotFound) has its check run's annotations read
@@ -8822,6 +8845,9 @@ def lost_runner_log(repo: str, name: str, job: dict, github) -> str:
         raise
     if why := test_reds.lost_runner(job, (), text):
         raise infra(name, job, why)
+    if said := runner_hook_lost(text):
+        raise Refused(f"'{name}' was refused at setup by its runner (job {job.get('id')}: its pool machine was lost: "
+                      f"{said}); it gets re-run, never excused")
     return text
 
 
