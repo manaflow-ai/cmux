@@ -1849,6 +1849,18 @@ class FleetGates(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(runner_pools.gates_queues(bad, now=NOW)[1], {})
 
+    def test_a_sibling_label_queue_is_its_leads_queue(self) -> None:
+        # 2026-12-09: three fat legs waited 100+ min on cmux-owned-build-x64 while the lead's own row read 41 s.
+        lead, sibling = "cmux-fleet-linux-x64", "cmux-owned-build-x64"
+        self.assertEqual(runner_pools.LEAD_SIBLINGS[lead], (sibling,))
+        reading = gates(NOW - dt.timedelta(seconds=30), {sibling: (3, 6000)})
+        reading["labels"] = {lead: {"queued": 1, "oldest_queued_s": 41, "busy": 59, "listening": 0}}
+        self.assertEqual(runner_pools.gates_queues(reading, now=NOW)[1], {lead: (4, 100.0)})
+        self.assertIn(lead, runner_pools.label_evidence(None, None, now=NOW, gates=reading)[0])
+        quiet = gates(NOW - dt.timedelta(seconds=30), {sibling: (0, 0)})
+        quiet["labels"] = reading["labels"]
+        self.assertEqual(runner_pools.gates_queues(quiet, now=NOW)[1], {lead: (1, 41 / 60)})
+
     def test_the_gcp_label_is_read_from_labels_and_idle_runners_keep_it_live(self) -> None:
         # ci_dash writes the owned GCP label's live queue under "labels" (not "queues"), beside busy and listening.
         # With it, a 2 min wait marks the GCP label full within one reading, and a newer short wait clears the full
