@@ -457,7 +457,11 @@ export function ModelConnectionRow({
         methodTag={methodTag}
         detail={stackChild ? stackMetaParts[0] : undefined}
         account={
-          stackChild ? stackMetaParts[1] : (builtin || nativeLogin) && showEmail ? (effectiveEmail ?? undefined) : undefined
+          stackChild
+            ? stackMetaParts[1]
+            : (builtin || nativeLogin) && showEmail
+              ? (effectiveEmail ?? undefined)
+              : undefined
         }
         noSep={stackChild}
         status={renameError ?? status}

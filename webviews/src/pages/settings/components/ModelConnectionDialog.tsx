@@ -398,34 +398,42 @@ export function ModelConnectionDialog({
               />
             </form>
           )}
-          {!unifiedMultiMethodStack && !accountFamily && !updateClaude && directClaude && !(allowClaudeToken && tokenPending) && (
-            <ClaudeLoginForm
-              models={models}
-              cloud={cloud}
-              busy={busy}
-              run={run}
-              onClose={onClose}
-              onCancel={onDismiss}
-              replace={target}
-              recover={recoverClaude}
-              blocked={claudeAttemptBlocked}
-              allowConnected={useSettingsClaudeLogin}
-              unavailable={localClaudeUnavailable}
-              error={error}
-            />
-          )}
-          {!unifiedMultiMethodStack && allowClaudeToken && !claudePending && !accountSignIn.running && !updateClaude && (
-            <ClaudeSetupTokenForm
-              compact={!!accountFamily || directClaude}
-              state={models.claudeToken}
-              unavailable={localClaudeUnavailable}
-              busy={busy}
-              run={run}
-              error={tokenPending || accountFamily ? error : null}
-              onDone={onClose}
-              onCancel={onDismiss}
-            />
-          )}
+          {!unifiedMultiMethodStack &&
+            !accountFamily &&
+            !updateClaude &&
+            directClaude &&
+            !(allowClaudeToken && tokenPending) && (
+              <ClaudeLoginForm
+                models={models}
+                cloud={cloud}
+                busy={busy}
+                run={run}
+                onClose={onClose}
+                onCancel={onDismiss}
+                replace={target}
+                recover={recoverClaude}
+                blocked={claudeAttemptBlocked}
+                allowConnected={useSettingsClaudeLogin}
+                unavailable={localClaudeUnavailable}
+                error={error}
+              />
+            )}
+          {!unifiedMultiMethodStack &&
+            allowClaudeToken &&
+            !claudePending &&
+            !accountSignIn.running &&
+            !updateClaude && (
+              <ClaudeSetupTokenForm
+                compact={!!accountFamily || directClaude}
+                state={models.claudeToken}
+                unavailable={localClaudeUnavailable}
+                busy={busy}
+                run={run}
+                error={tokenPending || accountFamily ? error : null}
+                onDone={onClose}
+                onCancel={onDismiss}
+              />
+            )}
           {!unifiedMultiMethodStack &&
             provider &&
             (provider.kind === "api-key" || provider.kind === "openai-endpoint") && (
