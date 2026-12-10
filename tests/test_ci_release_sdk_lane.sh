@@ -65,11 +65,25 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
     exit 1
   fi
 
-  if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must verify the app binary was built with a macOS 26 SDK" >&2
-    exit 1
-  fi
 done
+
+# The shipped release is always built with the macOS 26 SDK.
+if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$RELEASE_FILE"; then
+  echo "FAIL: release.yml must verify the app binary was built with a macOS 26 SDK" >&2
+  exit 1
+fi
+
+# CI's release-build checks the SDK of the Xcode it selected (#61194): 26 unless an
+# owned lane picked an Xcode 27. A literal 26 there reddened main's dispatched full
+# suite at 77b7bad6bb (Xcode_27.2, SDK 27.2, job 149067819613).
+if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
+  echo "FAIL: CI release-build must verify the SDK major it selected (CMUX_CI_REQUIRED_MACOS_SDK_MAJOR), not a literal" >&2
+  exit 1
+fi
+if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
+  echo "FAIL: CI release-build must require the macOS 26 SDK unless it selected an Xcode 27" >&2
+  exit 1
+fi
 
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
   echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2
