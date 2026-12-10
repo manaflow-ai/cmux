@@ -280,13 +280,10 @@ extension AppActions {
                 let terminals = WorkspaceClose.closing(workspace, on: daemon)
                 if !offline || hidden { undo?.offer() } // toasts v2: the close goes ahead, so its Undo shows
                 let close: @MainActor () async -> ActionWorkFailure? = {
-                    let failure = await daemon.failureOnceConnected("close-workspace", waits: offline, while: { services.machines.daemons.contains { $0 === daemon } }) { connection in
-                        try await ClosingWorkspaces.shared.refusal()
-                        try await WorkspaceClose.close(key, terminals: terminals, on: connection, awaitingReplyOn: daemon)
-                    }
+                    // Ends once the store holds the close (its personal group's emptiness and the row's lift read it).
+                    let failure = await WorkspaceClose.personsClose(key, terminals: terminals, on: daemon, waits: offline,
+                                                                    while: { services.machines.daemons.contains { $0 === daemon } })
                     if failure != nil { undo?.withdraw() }
-                    // Wait for the close event before deciding whether its personal group is empty.
-                    if failure == nil, let connection = daemon.connection { await daemon.appliedThroughReply(on: connection, after: "close workspace") }
                     if failure == nil, let personalGroup {
                         PersonalGroupLife(machines: services.machines).deleteIfEmpty(personalGroup, failed: { _ in controller?.sidebar.resync() })
                     }
