@@ -50,4 +50,21 @@ import Testing
         #expect(loaded.superview === region, "the band still draws the dead mount's view")
         #expect(failed.superview == nil)
     }
+
+    @Test func aMissingProviderRemovesTheDeadMountInsteadOfKeepingItsError() throws {
+        let region = SidebarRegionView(region: .top)
+        let failed = NSView()
+        var current: NSView? = failed
+        region.appView = { _ in current }
+        region.frame = NSRect(x: 0, y: 0, width: 240, height: 200)
+        region.update(Self.content(), width: 240)
+        #expect(failed.superview === region)
+
+        // The app disappeared from the provider while the layout still names its section.
+        current = nil
+        region.update(Self.content(), width: 240)
+
+        #expect(failed.superview == nil)
+        #expect(region.appViews[Self.id] == nil)
+    }
 }

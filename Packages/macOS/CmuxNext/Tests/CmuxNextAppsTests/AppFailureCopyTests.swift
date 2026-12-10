@@ -36,7 +36,12 @@ import Testing
         #expect(copy.location == nil)
     }
 
-    @Test(arguments: ["no such app", "mount: no such app"])
+    @Test(arguments: [
+        "no such app",
+        "mount: no such app",
+        "no such app/var/folders/fd/gnlv06wx1qd70d2kwn0pkrd00000gn/T/cmux-next-clipboard-images/clipboard-2026-12-07-001744-EFE15C5F.png",
+        "apps.unknown: no such app",
+    ])
     func aMissingAppSaysItIsNotInstalled(reason: String) {
         let copy = AppFailureCopy(reason: reason)
         #expect(copy.title == "This section's app isn't installed")

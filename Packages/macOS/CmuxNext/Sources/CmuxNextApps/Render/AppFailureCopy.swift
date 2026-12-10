@@ -28,7 +28,8 @@ struct AppFailureCopy: Equatable, Sendable {
             title = AppsStrings.failureTooLarge
             location = nil
             place = nil
-        } else if text == "no such app" || text.hasPrefix("apps.unknown") {
+        } else if text == "no such app" || text.hasPrefix("no such app:")
+                    || text.hasPrefix("no such app/") || text.hasPrefix("apps.unknown") {
             // The supervisor holds no app by this id (a local app whose folder is gone, a renamed id):
             // say so, not the supervisor's own words.
             title = AppsStrings.failureNotInstalled
