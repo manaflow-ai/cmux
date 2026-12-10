@@ -7,7 +7,8 @@
 // dialog over Settings, with steps) and `strip` (one line over the account list).
 // The code reaches only the visible text: no data attribute, label or log carries it. A pasted code
 // lives in this component's state until it is sent and is cleared then.
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 import { Button } from "../../../ui/Button";
 import { Dialog } from "../../../ui/Dialog";
 import { StatusGlyph } from "../../../ui/StatusGlyph";
@@ -40,6 +41,12 @@ export type DeviceSignInCardProps = {
   onInstall?(): void;
   /** Claude's page showed a code to paste back: sends it once. */
   onSubmitCode?(code: string): void;
+  /** Opens the waiting sign-in's page again (the host's open, the default browser). With it the card
+   * offers Open sign-in page and Copy link while it waits; without it neither (a host with its own). */
+  onOpenPage?(url: string): void;
+  /** Without `onOpenPage`: Open sign-in page as a real link the page's host opens in the default
+   * browser (Settings opens every clicked link that way). */
+  pageLink?: boolean;
   /** The ChatGPT signed-in arm to draw (gallery, tests); otherwise `chatgptSignedInLook`'s running arm. */
   chatgptArm?: "plan" | "account" | "row";
 };
@@ -87,6 +94,7 @@ function statusLine(strings: Strings, family: SignInFamily, view: SignInView): s
       if (view.way.kind === "code") return strings.t(view.copied ? "signIn.code.lead" : "signIn.code.leadNotCopied");
       return strings.t(view.way.kind === "approve" ? "signIn.approve.lead" : "signIn.paste.lead");
     case "signedIn":
+      if (view.account && view.plan) return strings.format("signIn.signedInPlan", view.account, view.plan);
       return view.account ? strings.format("signIn.signedIn", view.account) : strings.t("signIn.signedInPlain");
     case "expired":
       return strings.t("signIn.expired");
@@ -168,6 +176,106 @@ function ActionButtons({
   if (view.state === "starting" || view.state === "waiting")
     out.push(button("cancel", strings.t("signIn.cancel"), props.onCancel, false));
   return <span className="signin-actions">{out}</span>;
+}
+
+/** Whole minutes left until `expiresAtMs`, read again as each minute passes; null when unknown. */
+function useMinutesLeft(expiresAtMs: number | undefined): number | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiresAtMs === undefined || !Number.isFinite(expiresAtMs)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Wake when the shown minute changes, not on a fixed beat.
+    const tick = () => {
+      const at = Date.now();
+      setNow(at);
+      const left = expiresAtMs - at;
+      if (left > 0) timer = setTimeout(tick, (left % 60_000 || 60_000) + 50);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [expiresAtMs]);
+  if (expiresAtMs === undefined || !Number.isFinite(expiresAtMs)) return null;
+  return Math.ceil(Math.max(0, expiresAtMs - now) / 60_000);
+}
+
+/** "Expires in 9 min" under a waiting sign-in, when the daemon said when it stops working. */
+function Expiry({ view, strings }: { view: SignInView; strings: Strings }) {
+  const minutes = useMinutesLeft(view.state === "waiting" ? view.expiresAtMs : undefined);
+  if (view.state !== "waiting" || minutes === null || minutes <= 0) return null;
+  return (
+    <span className="signin-expiry">
+      {minutes <= 1 ? strings.t("signIn.expiresSoon") : strings.format("signIn.expiresIn", String(minutes))}
+    </span>
+  );
+}
+
+/** While a sign-in waits: the page again and its link, quiet beside the one action (t3code's and
+ * Orca's "copy sign-in link instead": another browser, profile or private window). */
+function PageLinks({
+  view,
+  strings,
+  onOpenPage,
+  pageLink,
+}: {
+  view: SignInView;
+  strings: Strings;
+  onOpenPage?: (url: string) => void;
+  pageLink?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (reset.current) clearTimeout(reset.current);
+    },
+    [],
+  );
+  // Only where the host opts in: the chat's card draws its own page row above this card.
+  if (view.state !== "waiting" || (!onOpenPage && !pageLink)) return null;
+  const url = view.url;
+  return (
+    <span className="signin-links">
+      {onOpenPage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="signin-link"
+          data-sign-in-link="openPage"
+          onClick={() => onOpenPage(url)}
+        >
+          {strings.t("signIn.openPage")}
+        </Button>
+      ) : (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="ui-button ui-btn signin-link"
+          data-variant="ghost"
+          data-size="sm"
+          data-sign-in-link="openPage"
+        >
+          {strings.t("signIn.openPage")}
+        </a>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="signin-link"
+        data-sign-in-link="copyLink"
+        onClick={() => {
+          void copyTextResult(url).then((done) => {
+            if (!done) return;
+            setCopied(true);
+            if (reset.current) clearTimeout(reset.current);
+            reset.current = setTimeout(() => setCopied(false), 1500);
+          });
+        }}
+      >
+        {copied ? strings.t("signIn.linkCopied") : strings.t("signIn.copyLink")}
+      </Button>
+    </span>
+  );
 }
 
 function Code({ code, strings, size }: { code: string; strings: Strings; size: "large" | "small" }) {
@@ -441,8 +549,15 @@ export function DeviceSignInCard(props: DeviceSignInCardProps) {
             : line}
         </span>
       </output>
+      <Expiry view={view} strings={strings} />
       {paste}
       {actions}
+      <PageLinks
+        view={view}
+        strings={strings}
+        {...(props.onOpenPage ? { onOpenPage: props.onOpenPage } : {})}
+        {...(props.pageLink ? { pageLink: true } : {})}
+      />
     </>
   );
 

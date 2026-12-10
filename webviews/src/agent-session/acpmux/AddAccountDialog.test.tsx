@@ -5,10 +5,11 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { AddAccountDialog } from "./AddAccountDialog";
+import { AddAccountDialog, AddAccountPanel } from "./AddAccountDialog";
 import { accountIdFor } from "./addAccountDialogModel";
 import type { NewChatAccount } from "./chatAccounts";
-import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
+import { ACCOUNT_ACTIONS, type AccountRunParams, type SignInStartWire } from "../../pages/shared/signIn/accountSignIn";
+import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -92,6 +93,32 @@ async function render(
   return dom.window.document.querySelector<HTMLElement>(".acpmux-add-account")!;
 }
 
+/// The inline panel the model picker draws (AddAccountPanel), with the props a test names.
+async function renderPanel(
+  family: string,
+  added: NewChatAccount[],
+  extra: Partial<Parameters<typeof AddAccountPanel>[0]> = {},
+) {
+  await render(family, added);
+  act(() => root?.unmount());
+  root = createRoot(dom!.window.document.getElementById("root")!);
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        variant="inline"
+        family={family}
+        add={async (account) => {
+          added.push(account);
+        }}
+        onClose={() => undefined}
+        onAdded={() => undefined}
+        {...extra}
+      />,
+    );
+  });
+  return dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+}
+
 const submit = (dialog: HTMLElement) =>
   act(async () => {
     dialog.querySelector("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
@@ -107,14 +134,17 @@ test("an id comes from the name and never takes one a route has", () => {
   expect(accountIdFor("cmux", "x", [])).toBe("cmux-2");
 });
 
-test("a ChatGPT account offers sign-in, the Codex CLI login found on this Mac, and an API key", async () => {
+test("a ChatGPT account offers sign-in, the account already on this Mac, and an API key", async () => {
   const added: NewChatAccount[] = [];
   const dialog = await render("codex", added, ["chatgpt-2"]);
   expect(dialog.querySelector("h2")?.textContent).toBe("Add a ChatGPT account");
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways).toEqual(["Sign in with ChatGPT", "Use the Codex CLI login on this Mac", "Use an API key"]);
+  expect(ways).toEqual(["Sign in with ChatGPT", "Use the account already on this Mac", "Use an API key"]);
   expect(dialog.textContent).toContain("Connect a separate account in your browser");
-  expect(dialog.textContent).toContain("Reuse your existing CLI sign-in");
+  expect(dialog.textContent).toContain("Keeps the sign-in Codex CLI already has here");
+  // No "CLI login" and no secret reference anywhere a person reads.
+  expect(dialog.textContent).not.toContain("CLI login");
+  expect(dialog.textContent).not.toContain("keychain:");
   expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
   // The default new login skips the number a route already has, and gets its own folder.
   await submit(dialog);
@@ -149,9 +179,8 @@ test("the buttons are the shared controls, not bare buttons", async () => {
 });
 
 test("an unavailable submit looks unavailable", async () => {
-  const dialog = await render("codex", []);
-  const key = dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')[2]!;
-  await act(async () => key.click());
+  const dialog = await render("claude", []);
+  await pickToken(dialog);
   const submit = dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!;
   expect(submit.disabled).toBe(true);
   expect(submit.hasAttribute("data-disabled")).toBe(true);
@@ -178,7 +207,7 @@ test("a Claude account offers a setup token beside the logins and an API key; Co
   const ways = [...claude.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
   expect(ways).toEqual([
     "Sign in with Claude",
-    "Use the Claude Code login on this Mac",
+    "Use the account already on this Mac",
     "Use a Claude setup token",
     "Use an API key",
   ]);
@@ -474,4 +503,154 @@ test("AddAccountPanel resets sending lock when add throws synchronously so retry
   await settleReact();
   expect(attempts).toBe(2);
   expect(addedIds).toEqual(["chatgpt-2"]);
+});
+
+/// A transport that records each step and answers a start with `start` (accountSignIn.ts's wire).
+function recording(runs: AccountRunParams[], start: Record<string, unknown>): AccountSignInTransport {
+  return {
+    run: async (params: AccountRunParams) => {
+      runs.push(params);
+      if (params.action === ACCOUNT_ACTIONS.start)
+        return {
+          ok: true as const,
+          value: { signIn: { loginId: "login-x", expiresAtMs: Date.now() + 60_000, ...start } as SignInStartWire },
+        };
+      return { ok: true as const, value: {} };
+    },
+  };
+}
+
+// Codex: Sign in with ChatGPT in the browser first (an org can turn device codes off), and its
+// one-time code as the second way, as Settings > Models offers them.
+test("Codex offers its one-time code beside the browser sign-in, and each asks the daemon for its own flow", async () => {
+  const runs: AccountRunParams[] = [];
+  const signIn = recording(runs, {
+    account: "chatgpt-2",
+    url: "https://auth.openai.com/codex/device",
+    userCode: "ABCD-1234",
+  });
+  const dialog = await render("codex", [], [], undefined, { signIn });
+  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
+  expect(ways).toEqual([
+    "Sign in with ChatGPT",
+    "Use a code instead",
+    "Use the account already on this Mac",
+    "Use an API key",
+  ]);
+  await submit(dialog);
+  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "codex", flow: "browser" });
+  act(() => root?.unmount());
+  root = undefined;
+  const again: AccountRunParams[] = [];
+  const second = await render("codex", [], [], undefined, {
+    signIn: recording(again, {
+      account: "chatgpt-2",
+      url: "https://auth.openai.com/codex/device",
+      userCode: "ABCD-1234",
+    }),
+  });
+  const code = [...second.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(
+    (input) => input.value === "code",
+  )!;
+  await act(async () => code.click());
+  expect(second.querySelector('footer button[type="submit"]')?.textContent).toContain("Get a code");
+  await submit(second);
+  expect(again[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "codex", flow: "device", name: "ChatGPT 2" });
+});
+
+// The page hands acpmux only a key's reference, never the key: an API key is pasted in Settings >
+// Models, which keeps it in the Keychain. No "keychain:NAME" field a person has nothing to type in.
+test("a Claude or Codex API key is pasted right here, without whitespace, and added as a key account", async () => {
+  for (const family of ["claude", "codex"]) {
+    const added: NewChatAccount[] = [];
+    let settings = 0;
+    const panel = await renderPanel(family, added, { openSettings: () => settings++ });
+    const key = [...panel.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(
+      (input) => input.value === "key",
+    )!;
+    await act(async () => key.click());
+    const field = panel.querySelector<HTMLInputElement>('input[name="apiKey"]')!;
+    expect(field.type).toBe("password");
+    const save = () => panel.querySelector<HTMLButtonElement>('footer button[type="submit"]')!;
+    expect(save().textContent).toBe("Save");
+    expect(save().disabled).toBe(true);
+    await typeInto(field, " sk-live-123\n456 ");
+    expect(save().disabled).toBe(false);
+    await act(async () => {
+      panel.querySelector("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(settings).toBe(0);
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ kind: "direct-api-key", family, secret: "sk-live-123456" });
+    // The key never shows in the panel's markup.
+    expect(panel.innerHTML).not.toContain("sk-live-123456");
+  }
+});
+
+// A CLI with one login of its own (Grok, Cursor, OpenCode, Gemini) signs in with its own card here:
+// the page, Copy link, a device code or an API key, as a chat's card does, never a terminal tab.
+test("a one-login CLI with its own card here signs in in the panel, not a terminal", async () => {
+  const terminal: string[] = [];
+  const steps: string[] = [];
+  const machineSignIn = {
+    agent: "grok" as const,
+    start: async () => {
+      steps.push("start");
+      return {
+        loginId: "login-g",
+        url: "https://accounts.x.ai/device",
+        userCode: "WXYZ-9876",
+        needsCode: false,
+        expiresAtMs: Date.now() + 60_000,
+      } as never;
+    },
+    open: () => undefined,
+    openOnMachine: async () => false,
+    finish: async () => true,
+    apiKey: async () => true,
+    gateway: async () => false,
+    cancel: () => undefined,
+    reserve: async () => undefined,
+    resend: async () => {},
+  };
+  const panel = await renderPanel("grok", [], {
+    harnessName: "Grok",
+    machineSignIn: machineSignIn as never,
+    logIn: async () => (terminal.push("login"), "opened"),
+  });
+  const card = panel.querySelector('[data-testid="add-account-agent-card"]');
+  expect(card).not.toBeNull();
+  // The card's own buttons are the panel's: no second Sign In, and no form around the card's forms.
+  expect(panel.querySelector('footer button[type="submit"]')).toBeNull();
+  expect(card!.closest("form")).toBeNull();
+  const start = [...card!.querySelectorAll<HTMLButtonElement>("button")].find((node) =>
+    /Grok|Sign in/i.test(node.textContent ?? ""),
+  )!;
+  await act(async () => start.click());
+  await settleReact();
+  expect(steps).toEqual(["start"]);
+  expect(terminal).toEqual([]);
+});
+
+// SuperGrok's, Copilot's and Kimi's device codes and OpenRouter's page run in Settings > Models: with
+// no sign-in of the agent's own here, the panel says so and goes there, not to a terminal.
+test("Copilot's Add account continues in Settings > Models, never a terminal", async () => {
+  const terminal: string[] = [];
+  let settings = 0;
+  const providers: (string | undefined)[] = [];
+  const panel = await renderPanel("copilot", [], {
+    harnessName: "Copilot",
+    openSettings: (provider) => {
+      settings++;
+      providers.push(provider);
+    },
+  });
+  expect(panel.textContent).toContain("Copilot signs in from Settings > Models.");
+  await act(async () => {
+    panel.querySelector("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(settings).toBe(1);
+  // Straight onto Copilot's add form in Settings > Models, not the page's top.
+  expect(providers).toEqual(["copilot"]);
+  expect(terminal).toEqual([]);
 });

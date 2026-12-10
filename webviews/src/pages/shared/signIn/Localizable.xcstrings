@@ -1196,127 +1196,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve on the sign-in page beside this window. It finishes by itself."
+            "value": "Approve on the sign-in page in your browser. It finishes by itself."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "وافق في صفحة تسجيل الدخول بجانب هذه النافذة. سيكتمل الأمر تلقائيًا."
+            "value": "وافق في صفحة تسجيل الدخول في متصفحك. سيكتمل الأمر تلقائيًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odobrite na stranici za prijavu pored ovog prozora. Završit će se samo."
+            "value": "Odobrite na stranici za prijavu u pregledniku. Završit će se samo."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Godkend på loginsiden ved siden af dette vindue. Det afsluttes af sig selv."
+            "value": "Godkend på loginsiden i din browser. Det afsluttes af sig selv."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bestätige auf der Anmeldeseite neben diesem Fenster. Der Rest passiert automatisch."
+            "value": "Bestätige auf der Anmeldeseite in deinem Browser. Der Rest passiert automatisch."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aprueba en la página de inicio de sesión junto a esta ventana. Termina por sí solo."
+            "value": "Aprueba en la página de inicio de sesión en tu navegador. Termina por sí solo."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approuvez sur la page de connexion à côté de cette fenêtre. La suite est automatique."
+            "value": "Approuvez sur la page de connexion dans votre navigateur. La suite est automatique."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approva nella pagina di accesso accanto a questa finestra. Il resto è automatico."
+            "value": "Approva nella pagina di accesso nel browser. Il resto è automatico."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このウインドウの横にあるサインインページで承認してください。自動的に完了します。"
+            "value": "ブラウザのサインインページで承認してください。自動的に完了します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "យល់ព្រមនៅលើទំព័រចូលនៅក្បែរផ្ទាំងនេះ។ វានឹងបញ្ចប់ដោយខ្លួនឯង។"
+            "value": "យល់ព្រមនៅលើទំព័រចូលក្នុងកម្មវិធីរុករករបស់អ្នក។ វានឹងបញ្ចប់ដោយខ្លួនឯង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창 옆의 로그인 페이지에서 승인하세요. 자동으로 완료됩니다."
+            "value": "브라우저의 로그인 페이지에서 승인하세요. 자동으로 완료됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Godkjenn på påloggingssiden ved siden av dette vinduet. Resten skjer automatisk."
+            "value": "Godkjenn på påloggingssiden i nettleseren. Resten skjer automatisk."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zatwierdź na stronie logowania obok tego okna. Reszta wykona się sama."
+            "value": "Zatwierdź na stronie logowania w przeglądarce. Reszta wykona się sama."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aprove na página de login ao lado desta janela. O resto é automático."
+            "value": "Aprove na página de login no seu navegador. O resto é automático."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подтвердите на странице входа рядом с этим окном. Остальное произойдет автоматически."
+            "value": "Подтвердите на странице входа в браузере. Остальное произойдет автоматически."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อนุมัติในหน้าลงชื่อเข้าใช้ข้างหน้าต่างนี้ แล้วจะเสร็จสิ้นเอง"
+            "value": "อนุมัติในหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณ แล้วจะเสร็จสิ้นเอง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu pencerenin yanındaki oturum açma sayfasında onaylayın. Gerisi kendiliğinden tamamlanır."
+            "value": "Tarayıcınızdaki oturum açma sayfasında onaylayın. Gerisi kendiliğinden tamamlanır."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Підтвердьте на сторінці входу поруч із цим вікном. Решта відбудеться автоматично."
+            "value": "Підтвердьте на сторінці входу в браузері. Решта відбудеться автоматично."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phê duyệt trên trang đăng nhập bên cạnh cửa sổ này. Phần còn lại sẽ tự hoàn tất."
+            "value": "Phê duyệt trên trang đăng nhập trong trình duyệt của bạn. Phần còn lại sẽ tự hoàn tất."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此窗口旁的登录页面上批准，之后会自动完成。"
+            "value": "在浏览器的登录页面上批准，之后会自动完成。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此視窗旁的登入頁面上核准，之後會自動完成。"
+            "value": "在瀏覽器的登入頁面上核准，之後會自動完成。"
           }
         }
       }
@@ -1592,127 +1592,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Paste this code on the sign-in page beside this window. It's already copied."
+            "value": "Paste this code on the sign-in page in your browser. It's already copied."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الصق هذا الرمز في صفحة تسجيل الدخول بجانب هذه النافذة. لقد تم نسخه بالفعل."
+            "value": "الصق هذا الرمز في صفحة تسجيل الدخول في متصفحك. لقد تم نسخه بالفعل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zalijepite ovaj kod na stranicu za prijavu pored ovog prozora. Već je kopiran."
+            "value": "Zalijepite ovaj kod na stranicu za prijavu u pregledniku. Već je kopiran."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Indsæt denne kode på loginsiden ved siden af dette vindue. Den er allerede kopieret."
+            "value": "Indsæt denne kode på loginsiden i din browser. Den er allerede kopieret."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Füge diesen Code auf der Anmeldeseite neben diesem Fenster ein. Er ist bereits kopiert."
+            "value": "Füge diesen Code auf der Anmeldeseite in deinem Browser ein. Er ist bereits kopiert."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pega este código en la página de inicio de sesión junto a esta ventana. Ya está copiado."
+            "value": "Pega este código en la página de inicio de sesión en tu navegador. Ya está copiado."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collez ce code sur la page de connexion à côté de cette fenêtre. Il est déjà copié."
+            "value": "Collez ce code sur la page de connexion dans votre navigateur. Il est déjà copié."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Incolla questo codice nella pagina di accesso accanto a questa finestra. È già copiato."
+            "value": "Incolla questo codice nella pagina di accesso nel browser. È già copiato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このウインドウの横にあるサインインページにこのコードをペーストしてください。コピー済みです。"
+            "value": "ブラウザのサインインページにこのコードをペーストしてください。コピー済みです。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បិទភ្ជាប់លេខកូដនេះនៅលើទំព័រចូលនៅក្បែរផ្ទាំងនេះ។ វាត្រូវបានចម្លងរួចហើយ។"
+            "value": "បិទភ្ជាប់លេខកូដនេះនៅលើទំព័រចូលក្នុងកម្មវិធីរុករករបស់អ្នក។ វាត្រូវបានចម្លងរួចហើយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창 옆의 로그인 페이지에 이 코드를 붙여넣으세요. 이미 복사되어 있습니다."
+            "value": "브라우저의 로그인 페이지에 이 코드를 붙여넣으세요. 이미 복사되어 있습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Lim inn denne koden på påloggingssiden ved siden av dette vinduet. Den er allerede kopiert."
+            "value": "Lim inn denne koden på påloggingssiden i nettleseren. Den er allerede kopiert."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wklej ten kod na stronie logowania obok tego okna. Jest już skopiowany."
+            "value": "Wklej ten kod na stronie logowania w przeglądarce. Jest już skopiowany."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cole este código na página de login ao lado desta janela. Ele já foi copiado."
+            "value": "Cole este código na página de login no seu navegador. Ele já foi copiado."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вставьте этот код на странице входа рядом с этим окном. Он уже скопирован."
+            "value": "Вставьте этот код на странице входа в браузере. Он уже скопирован."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "วางรหัสนี้ในหน้าลงชื่อเข้าใช้ข้างหน้าต่างนี้ คัดลอกไว้ให้แล้ว"
+            "value": "วางรหัสนี้ในหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณ คัดลอกไว้ให้แล้ว"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu kodu bu pencerenin yanındaki oturum açma sayfasına yapıştırın. Kod zaten kopyalandı."
+            "value": "Bu kodu tarayıcınızdaki oturum açma sayfasına yapıştırın. Kod zaten kopyalandı."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Вставте цей код на сторінці входу поруч із цим вікном. Його вже скопійовано."
+            "value": "Вставте цей код на сторінці входу в браузері. Його вже скопійовано."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dán mã này vào trang đăng nhập bên cạnh cửa sổ này. Mã đã được sao chép."
+            "value": "Dán mã này vào trang đăng nhập trong trình duyệt của bạn. Mã đã được sao chép."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将此代码粘贴到此窗口旁的登录页面。代码已复制。"
+            "value": "将此代码粘贴到浏览器的登录页面。代码已复制。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將此代碼貼到此視窗旁的登入頁面。代碼已拷貝。"
+            "value": "將此代碼貼到瀏覽器的登入頁面。代碼已拷貝。"
           }
         }
       }
@@ -1724,127 +1724,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter this code on the sign-in page beside this window."
+            "value": "Enter this code on the sign-in page in your browser."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أدخل هذا الرمز في صفحة تسجيل الدخول بجانب هذه النافذة."
+            "value": "أدخل هذا الرمز في صفحة تسجيل الدخول في متصفحك."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unesite ovaj kod na stranicu za prijavu pored ovog prozora."
+            "value": "Unesite ovaj kod na stranicu za prijavu u pregledniku."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Indtast denne kode på loginsiden ved siden af dette vindue."
+            "value": "Indtast denne kode på loginsiden i din browser."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gib diesen Code auf der Anmeldeseite neben diesem Fenster ein."
+            "value": "Gib diesen Code auf der Anmeldeseite in deinem Browser ein."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Escribe este código en la página de inicio de sesión junto a esta ventana."
+            "value": "Escribe este código en la página de inicio de sesión en tu navegador."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saisissez ce code sur la page de connexion à côté de cette fenêtre."
+            "value": "Saisissez ce code sur la page de connexion dans votre navigateur."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inserisci questo codice nella pagina di accesso accanto a questa finestra."
+            "value": "Inserisci questo codice nella pagina di accesso nel browser."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このウインドウの横にあるサインインページにこのコードを入力してください。"
+            "value": "ブラウザのサインインページにこのコードを入力してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "បញ្ចូលលេខកូដនេះនៅលើទំព័រចូលនៅក្បែរផ្ទាំងនេះ។"
+            "value": "បញ្ចូលលេខកូដនេះនៅលើទំព័រចូលក្នុងកម្មវិធីរុករករបស់អ្នក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창 옆의 로그인 페이지에 이 코드를 입력하세요."
+            "value": "브라우저의 로그인 페이지에 이 코드를 입력하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skriv inn denne koden på påloggingssiden ved siden av dette vinduet."
+            "value": "Skriv inn denne koden på påloggingssiden i nettleseren."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wpisz ten kod na stronie logowania obok tego okna."
+            "value": "Wpisz ten kod na stronie logowania w przeglądarce."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Digite este código na página de login ao lado desta janela."
+            "value": "Digite este código na página de login no seu navegador."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Введите этот код на странице входа рядом с этим окном."
+            "value": "Введите этот код на странице входа в браузере."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ป้อนรหัสนี้ในหน้าลงชื่อเข้าใช้ข้างหน้าต่างนี้"
+            "value": "ป้อนรหัสนี้ในหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu kodu bu pencerenin yanındaki oturum açma sayfasına girin."
+            "value": "Bu kodu tarayıcınızdaki oturum açma sayfasına girin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Введіть цей код на сторінці входу поруч із цим вікном."
+            "value": "Введіть цей код на сторінці входу в браузері."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nhập mã này vào trang đăng nhập bên cạnh cửa sổ này."
+            "value": "Nhập mã này vào trang đăng nhập trong trình duyệt của bạn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此窗口旁的登录页面输入此代码。"
+            "value": "在浏览器的登录页面输入此代码。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此視窗旁的登入頁面輸入此代碼。"
+            "value": "在瀏覽器的登入頁面輸入此代碼。"
           }
         }
       }
@@ -1977,6 +1977,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "拷貝"
+          }
+        }
+      }
+    },
+    "signIn.copyLink": {
+      "comment": "Button while a sign-in waits: copy the sign-in page's link, to open it in another browser or profile",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy link"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخ الرابط"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiraj link"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiér link"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link kopieren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar enlace"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copier le lien"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copia link"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクをコピー"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ចម្លងតំណ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "링크 복사"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopier lenke"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiuj link"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiar link"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать ссылку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คัดลอกลิงก์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bağlantıyı kopyala"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копіювати посилання"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sao chép liên kết"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷貝連結"
           }
         }
       }
@@ -2241,6 +2373,270 @@
           "stringUnit": {
             "state": "translated",
             "value": "此代碼在使用前已過期。"
+          }
+        }
+      }
+    },
+    "signIn.expiresIn": {
+      "comment": "Under a waiting sign-in: minutes left before its code or page expires; %lld is the number of minutes",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires in %lld min"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنتهي الصلاحية خلال %lld دقيقة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ističe za %lld min"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udløber om %lld min"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft in %lld Min. ab"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caduca en %lld min"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expire dans %lld min"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scade tra %lld min"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あと%lld分で期限切れ"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ផុតកំណត់ក្នុងរយៈពេល %lld នាទី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld분 후 만료"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utløper om %lld min"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wygasa za %lld min"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expira em %lld min"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Истекает через %lld мин"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุในอีก %lld นาที"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dk içinde sona eriyor"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спливає через %lld хв"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hết hạn sau %lld phút"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 分钟后过期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 分鐘後過期"
+          }
+        }
+      }
+    },
+    "signIn.expiresSoon": {
+      "comment": "Under a waiting sign-in: less than a minute left before its code or page expires",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expires in under a minute"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تنتهي الصلاحية خلال أقل من دقيقة"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ističe za manje od minute"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udløber om under et minut"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Läuft in weniger als einer Minute ab"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Caduca en menos de un minuto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expire dans moins d'une minute"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scade tra meno di un minuto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まもなく期限切れ"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ផុតកំណត់ក្នុងរយៈពេលតិចជាងមួយនាទី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1분 이내에 만료"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Utløper om under ett minutt"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wygasa za mniej niż minutę"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expira em menos de um minuto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Истекает меньше чем через минуту"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หมดอายุในไม่ถึงหนึ่งนาที"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir dakikadan kısa sürede sona eriyor"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Спливає менш ніж за хвилину"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hết hạn trong chưa đầy một phút"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不到一分钟后过期"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不到一分鐘後過期"
           }
         }
       }
@@ -3301,6 +3697,138 @@
         }
       }
     },
+    "signIn.linkCopied": {
+      "comment": "The Copy Link button for a moment after it copied the link",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copied"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم النسخ"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopirano"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopieret"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copié"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピーしました"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានចម្លង"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사됨"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopiert"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skopiowano"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copiado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировано"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คัดลอกแล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalandı"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопійовано"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã sao chép"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拷贝"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已拷貝"
+          }
+        }
+      }
+    },
     "signIn.newCode": {
       "comment": "Button: get a new one-time code after the old one expired",
       "extractionState": "manual",
@@ -3565,6 +4093,138 @@
         }
       }
     },
+    "signIn.openPage": {
+      "comment": "Button while a sign-in waits: open the provider's sign-in page again in the browser",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open sign-in page"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فتح صفحة تسجيل الدخول"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otvori stranicu za prijavu"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åbn loginside"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anmeldeseite öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir página de inicio de sesión"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir la page de connexion"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri pagina di accesso"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サインインページを開く"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើកទំព័រចូល"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "로그인 페이지 열기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Åpne påloggingsside"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz stronę logowania"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir página de login"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть страницу входа"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดหน้าลงชื่อเข้าใช้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum açma sayfasını aç"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Відкрити сторінку входу"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở trang đăng nhập"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开登录页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟登入頁面"
+          }
+        }
+      }
+    },
     "signIn.paste.continue": {
       "comment": "Button: send the pasted code",
       "extractionState": "manual",
@@ -3704,127 +4364,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approve on the sign-in page beside this window, then paste the code it shows here."
+            "value": "Approve on the sign-in page in your browser, then paste the code it shows here."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "وافق في صفحة تسجيل الدخول بجانب هذه النافذة، ثم الصق هنا الرمز الذي تعرضه."
+            "value": "وافق في صفحة تسجيل الدخول في متصفحك، ثم الصق هنا الرمز الذي تعرضه."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Odobrite na stranici za prijavu pored ovog prozora, pa ovdje zalijepite kod koji prikaže."
+            "value": "Odobrite na stranici za prijavu u pregledniku, pa ovdje zalijepite kod koji prikaže."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Godkend på loginsiden ved siden af dette vindue, og indsæt derefter koden, den viser, her."
+            "value": "Godkend på loginsiden i din browser, og indsæt derefter koden, den viser, her."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bestätige auf der Anmeldeseite neben diesem Fenster und füge dann den angezeigten Code hier ein."
+            "value": "Bestätige auf der Anmeldeseite in deinem Browser und füge dann den angezeigten Code hier ein."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aprueba en la página de inicio de sesión junto a esta ventana y luego pega aquí el código que muestra."
+            "value": "Aprueba en la página de inicio de sesión en tu navegador y luego pega aquí el código que muestra."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approuvez sur la page de connexion à côté de cette fenêtre, puis collez ici le code affiché."
+            "value": "Approuvez sur la page de connexion dans votre navigateur, puis collez ici le code affiché."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Approva nella pagina di accesso accanto a questa finestra, poi incolla qui il codice mostrato."
+            "value": "Approva nella pagina di accesso nel browser, poi incolla qui il codice mostrato."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このウインドウの横にあるサインインページで承認し、表示されたコードをここにペーストしてください。"
+            "value": "ブラウザのサインインページで承認し、表示されたコードをここにペーストしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "យល់ព្រមនៅលើទំព័រចូលនៅក្បែរផ្ទាំងនេះ រួចបិទភ្ជាប់លេខកូដដែលវាបង្ហាញនៅទីនេះ។"
+            "value": "យល់ព្រមនៅលើទំព័រចូលក្នុងកម្មវិធីរុករករបស់អ្នក រួចបិទភ្ជាប់លេខកូដដែលវាបង្ហាញនៅទីនេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창 옆의 로그인 페이지에서 승인한 다음, 표시된 코드를 여기에 붙여넣으세요."
+            "value": "브라우저의 로그인 페이지에서 승인한 다음, 표시된 코드를 여기에 붙여넣으세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Godkjenn på påloggingssiden ved siden av dette vinduet, og lim deretter inn koden den viser her."
+            "value": "Godkjenn på påloggingssiden i nettleseren, og lim deretter inn koden den viser her."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zatwierdź na stronie logowania obok tego okna, a potem wklej tutaj wyświetlony kod."
+            "value": "Zatwierdź na stronie logowania w przeglądarce, a potem wklej tutaj wyświetlony kod."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aprove na página de login ao lado desta janela e depois cole aqui o código exibido."
+            "value": "Aprove na página de login no seu navegador e depois cole aqui o código exibido."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подтвердите на странице входа рядом с этим окном, затем вставьте сюда показанный код."
+            "value": "Подтвердите на странице входа в браузере, затем вставьте сюда показанный код."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อนุมัติในหน้าลงชื่อเข้าใช้ข้างหน้าต่างนี้ แล้ววางรหัสที่แสดงไว้ที่นี่"
+            "value": "อนุมัติในหน้าลงชื่อเข้าใช้ในเบราว์เซอร์ของคุณ แล้ววางรหัสที่แสดงไว้ที่นี่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bu pencerenin yanındaki oturum açma sayfasında onaylayın, ardından gösterilen kodu buraya yapıştırın."
+            "value": "Tarayıcınızdaki oturum açma sayfasında onaylayın, ardından gösterilen kodu buraya yapıştırın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Підтвердьте на сторінці входу поруч із цим вікном, потім вставте сюди показаний код."
+            "value": "Підтвердьте на сторінці входу в браузері, потім вставте сюди показаний код."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phê duyệt trên trang đăng nhập bên cạnh cửa sổ này, rồi dán mã hiển thị vào đây."
+            "value": "Phê duyệt trên trang đăng nhập trong trình duyệt của bạn, rồi dán mã hiển thị vào đây."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此窗口旁的登录页面上批准，然后将显示的代码粘贴到这里。"
+            "value": "在浏览器的登录页面上批准，然后将显示的代码粘贴到这里。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此視窗旁的登入頁面上核准，然後將顯示的代碼貼到這裡。"
+            "value": "在瀏覽器的登入頁面上核准，然後將顯示的代碼貼到這裡。"
           }
         }
       }
@@ -5545,6 +6205,138 @@
         }
       }
     },
+    "signIn.signedInPlan": {
+      "comment": "Sign-in finished; %1$@ is the account's email or name, %2$@ its plan (Pro, Max, Plus)",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in as %1$@ · %2$@"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم تسجيل الدخول باسم %1$@ · %2$@"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prijavljeni ste kao %1$@ · %2$@"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget ind som %1$@ · %2$@"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Angemeldet als %1$@ · %2$@"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sesión iniciada como %1$@ · %2$@"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecté en tant que %1$@ · %2$@"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso effettuato come %1$@ · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ としてサインイン済み · %2$@"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានចូលជា %1$@ · %2$@"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@(으)로 로그인됨 · %2$@"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logget på som %1$@ · %2$@"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zalogowano jako %1$@ · %2$@"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conectado como %1$@ · %2$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вы вошли как %1$@ · %2$@"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้เป็น %1$@ · %2$@"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ olarak oturum açıldı · %2$@"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ви увійшли як %1$@ · %2$@"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đã đăng nhập bằng %1$@ · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已登录为 %1$@ · %2$@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已登入為 %1$@ · %2$@"
+          }
+        }
+      }
+    },
     "signIn.starting": {
       "comment": "While cmux asks the provider for a one-time sign-in code",
       "extractionState": "manual",
@@ -5684,127 +6476,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The sign-in page is open beside this window."
+            "value": "The sign-in page is open in your browser."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "صفحة تسجيل الدخول مفتوحة بجانب هذه النافذة."
+            "value": "صفحة تسجيل الدخول مفتوحة في متصفحك."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Stranica za prijavu je otvorena pored ovog prozora."
+            "value": "Stranica za prijavu je otvorena u pregledniku."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Loginsiden er åben ved siden af dette vindue."
+            "value": "Loginsiden er åben i din browser."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Anmeldeseite ist neben diesem Fenster geöffnet."
+            "value": "Die Anmeldeseite ist in deinem Browser geöffnet."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "La página de inicio de sesión está abierta junto a esta ventana."
+            "value": "La página de inicio de sesión está abierta en tu navegador."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La page de connexion est ouverte à côté de cette fenêtre."
+            "value": "La page de connexion est ouverte dans votre navigateur."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La pagina di accesso è aperta accanto a questa finestra."
+            "value": "La pagina di accesso è aperta nel browser."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このウインドウの横にサインインページが開いています。"
+            "value": "ブラウザでサインインページが開いています。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ទំព័រចូលត្រូវបានបើកនៅក្បែរផ្ទាំងនេះ។"
+            "value": "ទំព័រចូលត្រូវបានបើកក្នុងកម្មវិធីរុករករបស់អ្នក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 창 옆에 로그인 페이지가 열려 있습니다."
+            "value": "브라우저에 로그인 페이지가 열려 있습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Påloggingssiden er åpen ved siden av dette vinduet."
+            "value": "Påloggingssiden er åpen i nettleseren."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Strona logowania jest otwarta obok tego okna."
+            "value": "Strona logowania jest otwarta w przeglądarce."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "A página de login está aberta ao lado desta janela."
+            "value": "A página de login está aberta no seu navegador."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Страница входа открыта рядом с этим окном."
+            "value": "Страница входа открыта в браузере."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "หน้าลงชื่อเข้าใช้เปิดอยู่ข้างหน้าต่างนี้"
+            "value": "หน้าลงชื่อเข้าใช้เปิดอยู่ในเบราว์เซอร์ของคุณ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oturum açma sayfası bu pencerenin yanında açık."
+            "value": "Oturum açma sayfası tarayıcınızda açık."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сторінку входу відкрито поруч із цим вікном."
+            "value": "Сторінку входу відкрито в браузері."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trang đăng nhập đang mở bên cạnh cửa sổ này."
+            "value": "Trang đăng nhập đang mở trong trình duyệt của bạn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "登录页面已在此窗口旁打开。"
+            "value": "登录页面已在浏览器中打开。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "登入頁面已在此視窗旁開啟。"
+            "value": "登入頁面已在瀏覽器中開啟。"
           }
         }
       }

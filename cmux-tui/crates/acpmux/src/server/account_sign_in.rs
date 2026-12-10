@@ -833,6 +833,19 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     if let (Some(git), Some(obj)) = (git, reply.as_object_mut()) {
         obj.insert("git".to_owned(), Value::Bool(git));
     }
+    // Who signed in, so the card says "Signed in as a@b.com · Max": read from the login just written.
+    let (agent, store) = (p.agent, done.store.clone());
+    let who = tokio::task::spawn_blocking(move || super::agent_login::signed_in_as(agent, &store))
+        .await
+        .unwrap_or_default();
+    if let Some(obj) = reply.as_object_mut() {
+        if let Some(email) = who.email {
+            obj.insert("email".to_owned(), json!(email));
+        }
+        if let Some(plan) = who.plan {
+            obj.insert("plan".to_owned(), json!(plan));
+        }
+    }
     Ok(reply)
 }
 

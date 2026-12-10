@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { DeviceSignInCard } from "../../pages/shared/signIn/DeviceSignInCard";
 import { useAccountSignIn, type AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 import { ChoiceGroup } from "../../ui/ChoiceGroup";
@@ -8,22 +8,31 @@ import { AgentMark } from "../shared/AgentMark";
 import { CLAUDE_SETUP_TOKEN_COMMAND, normalizeClaudeToken } from "../shared/claudeSetupToken";
 import type { LoginOpened, NewChatAccount } from "./chatAccounts";
 import { checkToken } from "./claudeConnect";
+import type { CloudSignIn as MachineSignIn } from "./cloudAgentLogin";
+import { CloudSignIn } from "./conversation/CloudSignIn";
 import { CopyButton } from "./conversation/CopyButton";
 import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
-import { accountIdFor } from "./addAccountDialogModel";
+import { accountIdFor, SETTINGS_PROVIDER, SETTINGS_SIGN_IN } from "./addAccountDialogModel";
+import { openModelSettings } from "./links";
 import { signsInInPlace } from "./localAccountSignIn";
 
 type Kind = "direct-subscription" | "direct-api-key";
-/** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
- * sign-in run in a terminal (a CLI with one login: Antigravity, Gemini CLI, Copilot, OpenCode, ...);
- * token: a Claude setup token (`claude setup-token`, Claude only); key: an API key. */
-type Way = "new" | "cli" | "login" | "token" | "key";
+/** The ways in, as Settings > Models offers them (modelStacks.ts `methodsForStack`):
+ * new: a new account signed in in the browser; code: the same with a one-time code (Codex, for when
+ * the browser flow cannot finish; orgs can turn device codes off, so the browser stays first);
+ * cli: the account the CLI already has on this Mac; login: a CLI with one login of its own, signed in
+ * here (Antigravity's Google page, the agent's own card) or, with nothing in place, in a terminal;
+ * token: a Claude setup token (`claude setup-token`, Claude only); key: an API key;
+ * settings: a provider whose sign-in lives in Settings > Models (SuperGrok's, Copilot's and Kimi's
+ * device codes, OpenRouter's page) when this Mac cannot sign it in here. */
+type Way = "new" | "code" | "cli" | "login" | "token" | "key" | "settings";
 
 function WayIcon({ way, size = 15 }: { way: Way; size?: number }) {
   switch (way) {
     case "new":
     case "login":
+    case "settings":
       return (
         <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.4" />
@@ -32,6 +41,7 @@ function WayIcon({ way, size = 15 }: { way: Way; size?: number }) {
         </svg>
       );
     case "cli":
+    case "code":
       return (
         <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <rect x="2.5" y="3" width="11" height="7.5" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
@@ -62,35 +72,15 @@ function WayIcon({ way, size = 15 }: { way: Way; size?: number }) {
   }
 }
 
-function inlineTabLabel(way: Way): string {
-  switch (way) {
-    case "new":
-      return "Browser";
-    case "cli":
-      return "CLI login";
-    case "token":
-      return "Setup token";
-    case "key":
-      return "API key";
-    case "login":
-      return "Sign in";
-  }
-}
-
-function inlineCtaLabel(way: Way, signInText: string): string {
-  switch (way) {
-    case "new":
-      return "Sign in with browser";
-    case "cli":
-      return "Use CLI login";
-    case "token":
-      return "Save token";
-    case "key":
-      return "Save key";
-    case "login":
-      return signInText;
-  }
-}
+const TAB_LABEL: Record<Way, StringKey> = {
+  new: "picker.addTab.browser",
+  code: "picker.addTab.code",
+  cli: "picker.addTab.thisMac",
+  token: "picker.addTab.token",
+  key: "picker.addTab.key",
+  login: "picker.addTab.signIn",
+  settings: "picker.addTab.signIn",
+};
 
 function SelectedCheck() {
   return (
@@ -150,6 +140,13 @@ export type AddAccountProps = {
   signIn?: AccountSignInTransport;
   /** Runs the family's own login in a terminal, for a CLI with one login of its own. */
   logIn?(): Promise<LoginOpened>;
+  /** The agent's own sign-in on this Mac (harnessSignIn.ts, `_acpmux/agent_login`): the card a chat
+   * shows (its page, Copy link, a device or pasted code, an API key saved where the CLI reads it),
+   * for a CLI with one login of its own. Taken over the terminal `logIn`. */
+  machineSignIn?: MachineSignIn;
+  /** Opens Settings > Models, where a key is pasted into the Keychain and SuperGrok, Copilot and
+   * Kimi sign in with their device codes. */
+  openSettings?(provider?: string): void;
   kinds?: Kind[];
   /** The ids of the routes there are, so a new one never asks to replace one. */
   existing?: readonly string[];
@@ -170,6 +167,8 @@ export function AddAccountPanel({
   backLabel = "Accounts",
   signIn,
   logIn,
+  machineSignIn,
+  openSettings = openModelSettings,
   onClose,
   onAdded,
   variant = "inline",
@@ -185,22 +184,39 @@ export function AddAccountPanel({
   const known = BRANDS[family];
   // A CLI that keeps one login has no second folder to add: its "login on this Mac" was the login
   // the harness already runs on, so adding it changed nothing (cmux#68911). Its own sign-in instead.
+  // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
+  const inPlace = !!signIn && signsInInPlace(family);
+  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
+  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
+  const googleInPlace = !!signIn && family === "antigravity";
+  // Another CLI with one login: its own card here (the chat's), else Settings' sign-in, else a terminal.
+  const machineCard = !known && !googleInPlace ? machineSignIn : undefined;
+  const settingsSignIn = !known && !googleInPlace && !machineCard && SETTINGS_SIGN_IN.has(family);
+  const subscription = kinds.includes("direct-subscription");
   const ways: Way[] = [
-    ...(kinds.includes("direct-subscription")
+    ...(subscription
       ? known
-        ? (["new", "cli"] as const)
-        : logIn
+        ? ([
+            "new",
+            // ChatGPT's one-time code, beside its browser sign-in (the daemon's `flow: "device"`).
+            ...(family === "codex" && inPlace ? (["code"] as const) : []),
+            "cli",
+          ] as const)
+        : googleInPlace || machineCard || logIn
           ? (["login"] as const)
-          : (["cli"] as const)
+          : settingsSignIn
+            ? (["settings"] as const)
+            : (["cli"] as const)
       : []),
     // Claude's long-lived token from `claude setup-token`, the same one Settings > Cloud takes.
-    ...(kinds.includes("direct-subscription") && family === "claude" ? (["token"] as const) : []),
-    ...(kinds.includes("direct-api-key") ? (["key"] as const) : []),
+    ...(subscription && family === "claude" ? (["token"] as const) : []),
+    // The agent's own card offers its key itself (Use an API key); Antigravity's Google page does not.
+    ...(kinds.includes("direct-api-key") && !(machineCard && !googleInPlace) ? (["key"] as const) : []),
   ];
   const [way, setWay] = useState<Way>(initialWay && ways.includes(initialWay) ? initialWay : (ways[0] ?? "key"));
   const [name, setName] = useState("");
-  const [secret, setSecret] = useState("");
   const [token, setToken] = useState("");
+  const [apiKey, setApiKey] = useState("");
   const [pending, setPendingState] = useState(false);
   const sending = useRef(false);
   const [error, setError] = useState<string>();
@@ -208,11 +224,9 @@ export function AddAccountPanel({
   // The family's own name for a CLI cmux has no product name for ("gemini login"), never the
   // generic "CLI login", which the sentences around it would double ("the CLI login login").
   const cli = known ? t(known.cli) : (harnessName ?? family);
-  // A new Claude or ChatGPT login signs in right here, in the daemon's own sign-in.
-  const inPlace = !!signIn && signsInInPlace(family);
-  // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
-  // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
-  const googleInPlace = !!signIn && family === "antigravity";
+  // An API key is pasted where it is kept in the Keychain: Settings > Models (the page cannot hand
+  // acpmux a key itself, only a reference), or the agent's own card, which saves it where its CLI reads it.
+  const keyCard = family === "antigravity" ? machineSignIn : undefined;
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
     [signIn],
@@ -253,7 +267,7 @@ export function AddAccountPanel({
   };
   const newDefaultName = nextName();
   const defaultName =
-    way === "new"
+    way === "new" || way === "code"
       ? newDefaultName
       : way === "cli"
         ? t("picker.addName.cli", { cli })
@@ -262,29 +276,65 @@ export function AddAccountPanel({
           : t("picker.addName.key", { brand });
   const id = accountIdFor(name.trim(), defaultName, existing);
   const folder = `~/.cmux/accounts/${id}`;
-  const choices: { way: Way; title: string; detail: string }[] = ways.map((value) =>
-    value === "new"
-      ? { way: value, title: t("picker.addWay.new", { brand }), detail: t("picker.addWay.newDetail") }
-      : value === "cli"
-        ? {
-            way: value,
-            title: t("picker.addWay.cli", { cli }),
-            detail: t(known ? "picker.addWay.cliDetail" : "picker.addWay.cliDetailAny"),
-          }
-        : value === "login"
-          ? {
-              way: value,
-              title: t("picker.addWay.login", { cli }),
-              detail: googleInPlace ? t("picker.addWay.loginDetailBrowser") : t("picker.addWay.loginDetail", { cli }),
-            }
-          : value === "token"
-            ? { way: value, title: t("picker.addWay.token"), detail: t("picker.addWay.tokenDetail") }
-            : { way: value, title: t("picker.addWay.key"), detail: t("picker.addWay.keyDetail") },
-  );
+  const choice = (value: Way): { way: Way; title: string; detail: string } => {
+    switch (value) {
+      case "new":
+        return { way: value, title: t("picker.addWay.new", { brand }), detail: t("picker.addWay.newDetail") };
+      case "code":
+        return { way: value, title: t("picker.addWay.code"), detail: t("picker.addInfo.code", { brand }) };
+      case "cli":
+        return {
+          way: value,
+          title: t("picker.addWay.cli"),
+          detail: t(known ? "picker.addWay.cliDetail" : "picker.addWay.cliDetailAny", { cli }),
+        };
+      case "login":
+        return {
+          way: value,
+          title: t("picker.addWay.login", { cli }),
+          detail:
+            googleInPlace || machineCard
+              ? t("picker.addWay.loginDetailBrowser")
+              : t("picker.addWay.loginDetail", { cli }),
+        };
+      case "settings":
+        return {
+          way: value,
+          title: t("picker.addWay.login", { cli }),
+          detail: t("picker.addInfo.signInSettings", { brand: cli }),
+        };
+      case "token":
+        return { way: value, title: t("picker.addWay.token"), detail: t("picker.addWay.tokenDetail") };
+      case "key":
+        return {
+          way: value,
+          title: t("picker.addWay.key"),
+          detail:
+            keyCard || family === "claude" || family === "codex"
+              ? t("picker.addWay.keyDetail")
+              : t("picker.addInfo.keySettings"),
+        };
+    }
+  };
+  const choices = ways.map(choice);
+  // Claude's and Codex's own key is pasted right here: the app keeps it in the Keychain and acpmux gets
+  // only its reference (AgentPaneAddAccount.swift), as a setup token is.
+  const pasteKey = way === "key" && !keyCard && (family === "claude" || family === "codex");
+  // The way is drawn by the agent's own card (its buttons are the form's).
+  const cardWay = (way === "login" && !!machineCard) || (way === "key" && !!keyCard);
   const tokenCheck = checkToken(token);
-  const ready = way === "key" ? !!secret.trim() : way === "token" ? tokenCheck === "valid" : true;
+  const ready = way === "token" ? tokenCheck === "valid" : pasteKey ? apiKey.trim().length >= 8 : true;
   const submit = () => {
-    if (sending.current || !ready) return;
+    if (sending.current || !ready || cardWay) return;
+    if (pasteKey) {
+      addRoute();
+      return;
+    }
+    if (way === "settings" || way === "key") {
+      openSettings(SETTINGS_PROVIDER[family]);
+      onClose();
+      return;
+    }
     if (way === "login" && googleInPlace) {
       setError(undefined);
       // An older daemon with no in-place sign-in runs the terminal login it ran before.
@@ -326,17 +376,18 @@ export function AddAccountPanel({
         });
       return;
     }
-    if (way === "new" && inPlace) {
+    if ((way === "new" || way === "code") && inPlace) {
       setError(undefined);
       // The daemon names the account and its folder from the typed name; an older daemon without
       // the in-place sign-in gets the route this sheet added before.
-      // Codex signs in with ChatGPT in the browser (`codex login`): an org can turn off device codes.
+      // Codex signs in with ChatGPT in the browser (`codex login`): an org can turn off device codes,
+      // so its one-time code is the second way, asked for.
       session.start(
         family as "claude" | "codex",
         null,
         name.trim() || defaultName,
         () => addRoute(),
-        family === "codex" ? "browser" : undefined,
+        family === "codex" ? (way === "code" ? "device" : "browser") : undefined,
       );
       return;
     }
@@ -345,16 +396,17 @@ export function AddAccountPanel({
   const addRoute = () => {
     const account: NewChatAccount = {
       id,
-      kind: way === "key" ? "direct-api-key" : way === "token" ? CLAUDE_TOKEN_KIND : "direct-subscription",
+      kind: way === "token" ? CLAUDE_TOKEN_KIND : way === "key" ? "direct-api-key" : "direct-subscription",
       family,
       name: name.trim() || defaultName,
     };
-    if (way === "new") account.accountHome = folder;
+    if (way === "new" || way === "code") account.accountHome = folder;
     // A second ChatGPT login shares the CLI's conversations, so routing can move a chat onto it.
-    if (way === "new" && family === "codex") account.shadow = true;
-    if (way === "key") account.secret = secret.trim();
+    if ((way === "new" || way === "code") && family === "codex") account.shadow = true;
     // Every whitespace character out: a terminal that wrapped or padded the token gives back the one it printed.
     if (way === "token") account.secret = normalizeClaudeToken(token);
+    // A key has no whitespace: a wrapped or padded copy gives back the one the provider showed.
+    if (way === "key") account.secret = apiKey.replace(/\s+/g, "");
     sending.current = true;
     setPendingState(true);
     setError(undefined);
@@ -372,7 +424,11 @@ export function AddAccountPanel({
     }
     void request
       .then(
-        () => onAdded(account.id),
+        () => {
+          // The key now lives in the Keychain; the form keeps no copy of it.
+          if (account.secret) setApiKey("");
+          onAdded(account.id);
+        },
         (failure: unknown) => {
           setError(
             t("environment.saveFailed", {
@@ -387,11 +443,7 @@ export function AddAccountPanel({
       });
   };
   const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
-  const inlineTitle = known
-    ? `Add ${brand} account`
-    : harnessName
-      ? `Add ${harnessName} account`
-      : t("picker.addAccount");
+  const inlineTitle = known || harnessName ? t("picker.addInline", { brand }) : t("picker.addAccount");
   const brandMark = family === "codex" ? "openai" : family;
   // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
   // Cancel brings the form back.
@@ -444,10 +496,40 @@ export function AddAccountPanel({
     </header>
   );
   const activeChoice = choices.find((choice) => choice.way === way) ?? choices[0];
-  const inlineInfoText = way === "new" ? "Opens sign-in in your browser." : activeChoice?.detail;
-  const submitLabel = inline
-    ? inlineCtaLabel(way, t("harnesses.signIn"))
-    : t(way === "login" ? "harnesses.signIn" : "picker.addAccount");
+  const inlineInfoText = way === "new" ? t("picker.addInfo.browser") : activeChoice?.detail;
+  const ctaLabel = (value: Way) => {
+    switch (value) {
+      case "new":
+        return t("picker.addWay.new", { brand });
+      case "code":
+        return t("picker.addCta.code");
+      case "cli":
+        return t("picker.addCta.thisMac");
+      case "token":
+        return t("picker.addCta.token");
+      case "key":
+        return pasteKey ? t("turn.signIn.save") : t("picker.addCta.settings");
+      case "settings":
+        return t("picker.addCta.settings");
+      case "login":
+        return t("harnesses.signIn");
+    }
+  };
+  const submitLabel = inline || way !== "cli" ? ctaLabel(way) : t("picker.addAccount");
+  // The agent's own card: its sign-in, Copy link, code and key, with Back as the way out.
+  const card =
+    cardWay && (way === "key" ? keyCard : machineCard) ? (
+      <div className="acpmux-add-account-card" data-testid="add-account-agent-card">
+        <CloudSignIn
+          signIn={(way === "key" ? keyCard : machineCard)!}
+          rowId={undefined}
+          prompt={undefined}
+          keyOnly={way === "key"}
+          onSignedIn={() => added.current()}
+        />
+      </div>
+    ) : undefined;
+  const Shell = cardWay ? "div" : "form";
   const content = running ? (
     // The card has its own form (a pasted code), so it is never inside the sheet's.
     <div className="acpmux-add-account-signin" data-testid="add-account-signin">
@@ -457,9 +539,10 @@ export function AddAccountPanel({
       </div>
     </div>
   ) : (
-    <form
+    // The agent's own card has forms of its own (a code, a key), so the panel is no form around it.
+    <Shell
       className="acpmux-add-account-form"
-      onSubmit={(event) => {
+      onSubmit={(event: FormEvent) => {
         event.preventDefault();
         submit();
       }}
@@ -497,7 +580,7 @@ export function AddAccountPanel({
                     disabled={pending}
                     onChange={() => setWay(choice.way)}
                   />
-                  <span className="acpmux-add-account-tab-label">{inlineTabLabel(choice.way)}</span>
+                  <span className="acpmux-add-account-tab-label">{t(TAB_LABEL[choice.way])}</span>
                 </label>
               );
             })}
@@ -563,12 +646,13 @@ export function AddAccountPanel({
             </span>
           </div>
         )}
-        {way !== "login" && (
+        {card}
+        {(way === "new" || way === "code" || way === "cli" || way === "token" || pasteKey) && (
           <div className="acpmux-add-account-fields">
             <label className="acpmux-add-account-field">
               <span className="acpmux-add-account-field-head">
-                <span>{inline ? "Account label" : t("environment.name")}</span>
-                {inline && <span className="acpmux-add-account-field-opt">Optional</span>}
+                <span>{inline ? t("picker.addLabel") : t("environment.name")}</span>
+                {inline && <span className="acpmux-add-account-field-opt">{t("picker.addOptional")}</span>}
               </span>
               <input
                 name="name"
@@ -584,25 +668,31 @@ export function AddAccountPanel({
                 onChange={(event) => setName(event.target.value)}
               />
             </label>
-            {way === "key" && (
+            {pasteKey && (
               <label className="acpmux-add-account-field">
                 <span className="acpmux-add-account-field-head">
-                  <span>{t("picker.accountSecret")}</span>
-                  {inline && <span className="acpmux-add-account-field-opt">Keychain</span>}
+                  <span>{t("turn.signIn.keyLabel")}</span>
+                  {inline && <span className="acpmux-add-account-field-opt">{t("picker.addKeychain")}</span>}
                 </span>
                 <input
-                  name="secret"
-                  aria-label={t("picker.accountSecret")}
-                  value={secret}
-                  placeholder="keychain:NAME"
+                  name="apiKey"
+                  type="password"
+                  aria-label={t("turn.signIn.keyLabel")}
+                  value={apiKey}
+                  placeholder={family === "claude" ? "sk-ant-api03-…" : "sk-proj-…"}
                   required
                   maxLength={4096}
                   disabled={pending}
                   autoComplete="off"
                   spellCheck={false}
-                  onChange={(event) => setSecret(event.target.value)}
+                  data-1p-ignore=""
+                  data-lpignore="true"
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    setError(undefined);
+                  }}
                 />
-                <small>{t("picker.accountSecretHint")}</small>
+                <small>{t("turn.signIn.keyStored")}</small>
               </label>
             )}
             {way === "token" && (
@@ -624,7 +714,7 @@ export function AddAccountPanel({
                 <label className="acpmux-add-account-field">
                   <span className="acpmux-add-account-field-head">
                     <span>{t("picker.connectClaude.step2")}</span>
-                    {inline && <span className="acpmux-add-account-field-opt">Keychain</span>}
+                    {inline && <span className="acpmux-add-account-field-opt">{t("picker.addKeychain")}</span>}
                   </span>
                   <input
                     name="token"
@@ -656,7 +746,7 @@ export function AddAccountPanel({
             )}
           </div>
         )}
-        {inline && (way === "new" || way === "cli" || way === "login") && inlineInfoText && (
+        {inline && !cardWay && way !== "token" && inlineInfoText && (
           <p className="acpmux-add-account-info">{inlineInfoText}</p>
         )}
         {!inline && way === "new" && !inPlace && (
@@ -674,16 +764,18 @@ export function AddAccountPanel({
             <button type="button" className="acpmux-add-account-cancel-ghost" disabled={pending} onClick={onClose}>
               {t("switch.cancelPrompt")}
             </button>
-            <button
-              type="submit"
-              className="ui-button ui-btn"
-              data-variant="solid"
-              data-size="sm"
-              data-disabled={pending || !ready ? "" : undefined}
-              disabled={pending || !ready}
-            >
-              {submitLabel}
-            </button>
+            {!cardWay && (
+              <button
+                type="submit"
+                className="ui-button ui-btn"
+                data-variant="solid"
+                data-size="sm"
+                data-disabled={pending || !ready ? "" : undefined}
+                disabled={pending || !ready}
+              >
+                {submitLabel}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -698,21 +790,23 @@ export function AddAccountPanel({
             >
               {t("switch.cancelPrompt")}
             </DialogButton>
-            <DialogButton
-              dialogKey="return"
-              type="submit"
-              className="ui-button ui-btn"
-              data-variant="solid"
-              data-size="md"
-              data-disabled={pending || !ready ? "" : undefined}
-              disabled={pending || !ready}
-            >
-              {t(way === "login" ? "harnesses.signIn" : "picker.addAccount")}
-            </DialogButton>
+            {!cardWay && (
+              <DialogButton
+                dialogKey="return"
+                type="submit"
+                className="ui-button ui-btn"
+                data-variant="solid"
+                data-size="md"
+                data-disabled={pending || !ready ? "" : undefined}
+                disabled={pending || !ready}
+              >
+                {submitLabel}
+              </DialogButton>
+            )}
           </>
         )}
       </footer>
-    </form>
+    </Shell>
   );
   if (inline) {
     return (

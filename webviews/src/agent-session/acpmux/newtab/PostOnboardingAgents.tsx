@@ -1,8 +1,12 @@
 // Post-onboarding one-time inline agent list below the New Tab composer.
-// Reuses the real Harnesses health, in-place CLI install, and terminal login pipeline,
-// renders as bare hairline rows with an X dismiss button, and adapts its heading based on
-// whether 0 or 1+ agents are already ready on this Mac.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Reuses the real Harnesses health and in-place CLI install, renders as bare hairline rows with an X
+// dismiss button, and adapts its heading based on whether 0 or 1+ agents are already ready on this Mac.
+// Sign In opens the chat's own sign-in card (conversation/CloudSignIn.tsx) under the row, on a host
+// that signs agents in with no chat named (`signInFor`): every way acpmux has for the agent, as the
+// chat offers them (the provider's page with Open sign-in page and Copy link, the code to type or
+// paste, an API key, OpenCode's key page). Antigravity and OpenCode, which name no login command,
+// get Sign In there too. Without the card, Sign In runs the login command in a terminal tab.
+import { useCallback, useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../shared/AgentMark";
 import { WaitSpinner } from "../conversation/WaitSpinner";
@@ -10,6 +14,8 @@ import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
 import { harnessRows, type HarnessRow } from "../harnesses/harnessRows";
 import { HostCommandFailed, runHostCommand } from "../harnesses/hostCommand";
 import { installFailure, installProgress } from "../harnesses/installRetry";
+import type { CloudSignIn as AgentSignIn } from "../cloudAgentLogin";
+import { CloudSignIn } from "../conversation/CloudSignIn";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { openModelSettings } from "../links";
@@ -53,6 +59,7 @@ export function PostOnboardingAgents({
   initialHealthRows,
   refreshCatalog,
   onDismiss,
+  signInFor,
   signInPollMs = 3000,
 }: {
   catalog: PickerCatalog;
@@ -63,6 +70,9 @@ export function PostOnboardingAgents({
   initialHealthRows?: readonly unknown[];
   refreshCatalog?(): Promise<void>;
   onDismiss(): void;
+  /// The in-place sign-in for `harness` on this Mac (cloudAgentLogin.ts `newTabAgentLogin`); undefined
+  /// where there is none, and Sign In runs the terminal login.
+  signInFor?(harness: string): AgentSignIn | undefined;
   signInPollMs?: number;
 }) {
   const t = useT();
@@ -72,6 +82,8 @@ export function PostOnboardingAgents({
   const [progress, setProgress] = useState<Record<string, RowProgress | undefined>>({});
   const live = useRef(true);
   const launching = useRef(new Set<string>());
+  // The row whose sign-in card is open under it (one at a time).
+  const [signingIn, setSigningIn] = useState<string>();
 
   useEffect(() => {
     live.current = true;
@@ -294,61 +306,93 @@ export function PostOnboardingAgents({
                       ? t("harnesses.checking")
                       : undefined;
 
+          // The row's own sign-in card: Claude, Codex, Antigravity and OpenCode on a host that has it.
+          const card = signInFor?.(row.harness);
+          const open = card !== undefined && signingIn === row.harness && row.status !== "ready";
           return (
-            <li
-              key={row.harness}
-              className="nt-post-agents-row"
-              data-harness={row.harness}
-              data-status={doing?.kind === "failed" ? "failed" : row.status}
-            >
-              <div className="nt-post-agents-left">
-                <AgentMark agent={row.mark} size={15} />
-                <span className="nt-post-agents-name">{row.name}</span>
-                {hint && <span className="nt-post-agents-hint">{hint}</span>}
-              </div>
+            <Fragment key={row.harness}>
+              <li
+                className="nt-post-agents-row"
+                data-harness={row.harness}
+                data-status={doing?.kind === "failed" ? "failed" : row.status}
+              >
+                <div className="nt-post-agents-left">
+                  <AgentMark agent={row.mark} size={15} />
+                  <span className="nt-post-agents-name">{row.name}</span>
+                  {hint && <span className="nt-post-agents-hint">{hint}</span>}
+                </div>
 
-              <div className="nt-post-agents-right">
-                {busy ? (
-                  <WaitSpinner className="nt-post-agents-spinner" />
-                ) : doing?.kind === "failed" ? (
-                  // retry-prompt-ok: retries a failed harness install or sign-in only on explicit click
-                  <Button
-                    bare
-                    type="button"
-                    className="nt-post-agents-btn"
-                    onClick={() => {
-                      if (doing.retrySignIn && doing.login) runSignIn(row, doing.login);
-                      else if (doing.retryInstall) runInstall(row, doing.retryInstall);
-                      else void rescan(row);
+                <div className="nt-post-agents-right">
+                  {busy ? (
+                    <WaitSpinner className="nt-post-agents-spinner" />
+                  ) : doing?.kind === "failed" ? (
+                    // retry-prompt-ok: retries a failed harness install or sign-in only on explicit click
+                    <Button
+                      bare
+                      type="button"
+                      className="nt-post-agents-btn"
+                      onClick={() => {
+                        if (doing.retrySignIn && doing.login) runSignIn(row, doing.login);
+                        else if (doing.retryInstall) runInstall(row, doing.retryInstall);
+                        else void rescan(row);
+                      }}
+                    >
+                      {t("harnesses.retry")}
+                    </Button>
+                  ) : row.status === "ready" ? (
+                    <span className="nt-post-agents-ready">
+                      <Icon name="status.check" size={13} />
+                      <span>{t("harnesses.ready")}</span>
+                    </span>
+                  ) : card && (row.status === "signIn" || row.status === "unavailable") ? (
+                    <Button
+                      bare
+                      type="button"
+                      className="nt-post-agents-btn"
+                      aria-expanded={open}
+                      onClick={() => setSigningIn(open ? undefined : row.harness)}
+                    >
+                      {open ? t("turn.signIn.cancel") : t("harnesses.signIn")}
+                    </Button>
+                  ) : row.status === "signIn" && row.login ? (
+                    <Button
+                      bare
+                      type="button"
+                      className="nt-post-agents-btn"
+                      onClick={() => runSignIn(row, row.login!)}
+                    >
+                      {t("harnesses.signIn")}
+                    </Button>
+                  ) : row.status === "notInstalled" && row.install ? (
+                    <Button
+                      bare
+                      type="button"
+                      className="nt-post-agents-btn"
+                      onClick={() => runInstall(row, row.install!)}
+                    >
+                      {t("harnesses.install")}
+                    </Button>
+                  ) : (
+                    <Button bare type="button" className="nt-post-agents-btn" onClick={() => openModelSettings()}>
+                      {nt("postOnboarding.connectAction")}
+                    </Button>
+                  )}
+                </div>
+              </li>
+              {open && card && (
+                <li className="nt-post-agents-signin" data-harness={row.harness}>
+                  <CloudSignIn
+                    signIn={card}
+                    rowId={undefined}
+                    prompt={undefined}
+                    onSignedIn={() => {
+                      setSigningIn(undefined);
+                      void rescan(row);
                     }}
-                  >
-                    {t("harnesses.retry")}
-                  </Button>
-                ) : row.status === "ready" ? (
-                  <span className="nt-post-agents-ready">
-                    <Icon name="status.check" size={13} />
-                    <span>{t("harnesses.ready")}</span>
-                  </span>
-                ) : row.status === "signIn" && row.login ? (
-                  <Button bare type="button" className="nt-post-agents-btn" onClick={() => runSignIn(row, row.login!)}>
-                    {t("harnesses.signIn")}
-                  </Button>
-                ) : row.status === "notInstalled" && row.install ? (
-                  <Button
-                    bare
-                    type="button"
-                    className="nt-post-agents-btn"
-                    onClick={() => runInstall(row, row.install!)}
-                  >
-                    {t("harnesses.install")}
-                  </Button>
-                ) : (
-                  <Button bare type="button" className="nt-post-agents-btn" onClick={openModelSettings}>
-                    {nt("postOnboarding.connectAction")}
-                  </Button>
-                )}
-              </div>
-            </li>
+                  />
+                </li>
+              )}
+            </Fragment>
           );
         })}
       </ul>

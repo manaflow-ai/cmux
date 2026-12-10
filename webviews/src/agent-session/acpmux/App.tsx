@@ -677,9 +677,12 @@ import {
   type CloudSignIn,
   localAgentLogin,
   localApiKeyLogin,
+  LOGIN_AGENTS,
+  newTabAgentLogin,
   SIGN_IN_ON_MACHINE,
 } from "./cloudAgentLogin";
 import { cloudGitHubSignIn } from "./cloudGitHubSignIn";
+
 import { archiveRow, markUnreadRow } from "./header/archiveRow";
 import { archiveClosesTab, deleteClosesTab } from "./header/archiveClose";
 import { avatarRows } from "./header/avatarRow";
@@ -729,6 +732,7 @@ import {
 } from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
+import { type HarnessSignIn, HarnessSignInContext, machineSignInAgent } from "./harnessSignIn";
 import { ModelSwitchCatalog } from "./modelSwitch";
 import { localAccountSignIn, loginFor } from "./localAccountSignIn";
 import { ForkPendingLine } from "./ForkPendingLine";
@@ -4373,6 +4377,22 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             }),
           )
         : undefined,
+      // The New Tab's agent rows and the model picker's account card sign each agent in on this Mac
+      // with the same card (no chat named); a finished one checks the harnesses again.
+      newTabSignIns: Object.fromEntries(
+        LOGIN_AGENTS.map((harness) => [
+          harness,
+          rechecked(
+            // A chat on another machine signs its agents in there (cloudAgentLogin), never on this Mac.
+            newTabAgentLogin({
+              ...login,
+              harness,
+              model: undefined,
+              machineLogin: directClient.current?.supportsMachineLogin === true,
+            }),
+          ),
+        ]),
+      ) as Readonly<Record<string, CloudSignIn | undefined>>,
       healthSignIn:
         healthLocal && healthHarness
           ? rechecked(
@@ -4401,6 +4421,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     snapshot.switching?.code,
     snapshot.switching?.harness,
   ]);
+  // The model picker's account card signs a signed-out agent in here, in the New Tab's card.
+  const harnessSignIn = useCallback<HarnessSignIn>(
+    (harness) => {
+      const agent = machineSignInAgent(harness);
+      return agent ? chatSignIns.newTabSignIns[agent] : undefined;
+    },
+    [chatSignIns.newTabSignIns],
+  );
   // Declared before the turn actions, which read them (pane/useTurnActions.ts `turnActionsFrom`).
   const composerHandle = useRef<ComposerHandle | null>(null);
   // A prompt that timed out and returned to the composer, then was taken by acpmux, leaves it again.
@@ -12923,6 +12951,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         checking={harnessesChecking}
         initialHealthRows={healthRows}
         refreshCatalog={pickerState.refresh}
+        signInFor={(harness) => chatSignIns.newTabSignIns[harness]}
         onDismiss={() => setPostOnboardingAgentsOpen(false)}
       />
     ) : undefined;
@@ -13201,27 +13230,29 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   });
   return (
     <SignInContext.Provider value={signIn}>
-      <ChatAccountsContext.Provider value={chatAccounts}>
-        <UpdateOfferContext.Provider value={updateOffer}>
-          <HarnessUpdatesContext.Provider value={harnessUpdates}>
-            <AgentProgressContext.Provider value={progressStore}>
-              <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
-                <ClaudeConnectContext.Provider value={modelConnect}>
-                  <TranscriptRowsContext.Provider value={rowsRef}>
-                    <ModelSwitchCatalog.Provider value={catalog}>
-                      <RenderActionContext.Provider value={renderActionContext}>
-                        <NoticeSlot>{pane}</NoticeSlot>
-                      </RenderActionContext.Provider>
-                    </ModelSwitchCatalog.Provider>
-                    {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
-                    <InferenceConsentHost />
-                  </TranscriptRowsContext.Provider>
-                </ClaudeConnectContext.Provider>
-              </OpenBackgroundTasks.Provider>
-            </AgentProgressContext.Provider>
-          </HarnessUpdatesContext.Provider>
-        </UpdateOfferContext.Provider>
-      </ChatAccountsContext.Provider>
+      <HarnessSignInContext.Provider value={harnessSignIn}>
+        <ChatAccountsContext.Provider value={chatAccounts}>
+          <UpdateOfferContext.Provider value={updateOffer}>
+            <HarnessUpdatesContext.Provider value={harnessUpdates}>
+              <AgentProgressContext.Provider value={progressStore}>
+                <OpenBackgroundTasks.Provider value={quick ? undefined : openBackgroundTask}>
+                  <ClaudeConnectContext.Provider value={modelConnect}>
+                    <TranscriptRowsContext.Provider value={rowsRef}>
+                      <ModelSwitchCatalog.Provider value={catalog}>
+                        <RenderActionContext.Provider value={renderActionContext}>
+                          <NoticeSlot>{pane}</NoticeSlot>
+                        </RenderActionContext.Provider>
+                      </ModelSwitchCatalog.Provider>
+                      {/* The shared-data consent sheet, whoever asked for it (cloudV2Inference.ts). */}
+                      <InferenceConsentHost />
+                    </TranscriptRowsContext.Provider>
+                  </ClaudeConnectContext.Provider>
+                </OpenBackgroundTasks.Provider>
+              </AgentProgressContext.Provider>
+            </HarnessUpdatesContext.Provider>
+          </UpdateOfferContext.Provider>
+        </ChatAccountsContext.Provider>
+      </HarnessSignInContext.Provider>
     </SignInContext.Provider>
   );
 }

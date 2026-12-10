@@ -55,8 +55,9 @@ export type SignInStartWire = {
   added: boolean;
 };
 
-/** `account.sign_in.finish`'s answer. */
-export type SignInFinishWire = { signedIn: boolean; account: string };
+/** `account.sign_in.finish`'s answer. `email` and `plan` when the daemon names them (the account
+ * the page signed in, and its plan: Pro, Max, Plus). */
+export type SignInFinishWire = { signedIn: boolean; account: string; email?: string; plan?: string };
 
 /** One sign-in gesture as a page sends it to its host (`cmux.settings.accounts.run`,
  * `cmux.onboarding.accounts.run`): an ACCOUNT_ACTIONS action and its params. */
@@ -168,7 +169,15 @@ export function parseSignInFinish(reply: unknown): SignInFinishWire | undefined 
   if (!reply || typeof reply !== "object") return undefined;
   const value = reply as Partial<Record<keyof SignInFinishWire, unknown>>;
   if (typeof value.signedIn !== "boolean") return undefined;
-  return { signedIn: value.signedIn, account: typeof value.account === "string" ? value.account : "" };
+  const text = (raw: unknown) => (typeof raw === "string" && raw.trim() ? raw.trim() : undefined);
+  const email = text(value.email);
+  const plan = text(value.plan);
+  return {
+    signedIn: value.signedIn,
+    account: typeof value.account === "string" ? value.account : "",
+    ...(email ? { email } : {}),
+    ...(plan ? { plan } : {}),
+  };
 }
 
 /** A list row, or undefined when it is not one. */
@@ -217,8 +226,16 @@ export function signInFailure(error: unknown): SignInFailure {
 /** What the card draws. The code is in `waiting` only, for the card's own render. */
 export type SignInView =
   | { state: "starting" }
-  | { state: "waiting"; way: SignInStarted["way"]; copied: boolean; url: string; busy?: boolean }
-  | { state: "signedIn"; account: string | null }
+  | {
+      state: "waiting";
+      way: SignInStarted["way"];
+      copied: boolean;
+      url: string;
+      busy?: boolean;
+      /** When the code or page stops working (epoch ms), when the daemon said. */
+      expiresAtMs?: number;
+    }
+  | { state: "signedIn"; account: string | null; plan?: string }
   | { state: "expired" }
   | { state: "failed"; reason: Exclude<SignInFailure, "not_installed" | "expired"> }
   | { state: "notInstalled" };

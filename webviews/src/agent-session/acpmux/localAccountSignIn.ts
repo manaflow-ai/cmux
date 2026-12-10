@@ -25,10 +25,24 @@ export function signsInInPlace(family: string): family is InPlaceFamily {
   return (IN_PLACE_FAMILIES as readonly string[]).includes(family);
 }
 
+/// The families the transport starts a sign-in for: the in-place accounts, and Antigravity's own
+/// Google login (account_sign_in.rs `SIGN_IN_WAYS`: browser), which the picker's Add account signs in
+/// here (AddAccountDialog.tsx `googleInPlace`). It refused Antigravity before, so that sign-in failed.
+type StartFamily = InPlaceFamily | "antigravity";
+
+function startsHere(family: string): family is StartFamily {
+  return signsInInPlace(family) || family === "antigravity";
+}
+
 /// The acpmux calls the transport makes (AcpmuxDirectClient's, with no chat named: an account here is
 /// this Mac's, whatever chat the menu opened from).
 export type LocalSignInClient = {
-  accountSignInStart(family: InPlaceFamily, sessionId?: string, name?: string): Promise<unknown>;
+  accountSignInStart(
+    family: StartFamily,
+    sessionId?: string,
+    name?: string,
+    flow?: "browser" | "device",
+  ): Promise<unknown>;
   accountSignInFinish(loginId: string, sessionId?: string, code?: string): Promise<unknown>;
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown>;
 };
@@ -67,13 +81,16 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
     }
   };
   return {
+    // The card's Open sign-in page and Copy link (DeviceSignInCard `onOpenPage`): the page again, where
+    // the start opened it.
+    openPage: (url) => openURL(url),
     async run(params: AccountRunParams): Promise<AccountRunResult> {
       switch (params.action) {
         case ACCOUNT_ACTIONS.start: {
           const family = params.family;
-          if (!family || !signsInInPlace(family) || params.account)
-            return { ok: false, error: { reason: "unsupported" } };
-          const step = await call((live) => live.accountSignInStart(family, undefined, params.name));
+          if (!family || !startsHere(family) || params.account) return { ok: false, error: { reason: "unsupported" } };
+          // Codex's flow as asked (its one-time code, or the browser); none is the daemon's default.
+          const step = await call((live) => live.accountSignInStart(family, undefined, params.name, params.flow));
           if (step.ok === false) return step;
           // An older daemon: no sign-in, so the dialog adds the route as it did before.
           if (step.ok === "missing") return { ok: true, value: {} };

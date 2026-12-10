@@ -51,9 +51,10 @@ export function openAppLink(href: string): void {
 
 /// The model picker's Add account (the columns' account card and the list menu's Account rows): Settings >
 /// Models, where every account and provider is added (`<scheme>://settings/models`, DeepLink+AppLink
-/// `#/settings/models`). The chat draws no sign-in sheet of its own.
-export function openModelSettings(): void {
-  openAppLink(settingsLink("models"));
+/// `#/settings/models`). The chat draws no sign-in sheet of its own. With a provider (Settings'
+/// catalog id) the page opens straight on that provider's add form (`models.add.<provider>`).
+export function openModelSettings(provider?: string): void {
+  openAppLink(settingsLink(provider && TOKEN.test(provider) ? `models/models.add.${provider}` : "models"));
 }
 
 /// `<scheme>://session/<sessionId>[#turn-<turnId>]`, or undefined without a scheme or for an id a

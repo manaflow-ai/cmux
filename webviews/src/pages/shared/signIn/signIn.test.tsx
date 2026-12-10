@@ -251,3 +251,91 @@ test("a ChatGPT sign-in follows OpenAI's guidance in every arm: its plan, Manage
   await draw(<DeviceSignInCard family="codex" view={SIGN_IN_STATES.code} {...handlers} />);
   expect(document.body.querySelector(".signin-title")!.textContent).toBe("Sign in with ChatGPT");
 });
+
+// While a sign-in waits, a host that opts in (onOpenPage) gets the page again and Copy link, quiet
+// beside the one action: never another `data-sign-in-action`, and never the code in an attribute.
+test("a waiting sign-in offers Open sign-in page and Copy link where the host opts in", async () => {
+  const opened: string[] = [];
+  const root = await draw(
+    <DeviceSignInCard
+      family="claude"
+      view={SIGN_IN_STATES.paste}
+      {...handlers}
+      onOpenPage={(url) => opened.push(url)}
+    />,
+  );
+  const open = root.querySelector<HTMLElement>('[data-sign-in-link="openPage"]')!;
+  const copy = root.querySelector<HTMLElement>('[data-sign-in-link="copyLink"]')!;
+  expect(open.textContent).toBe("Open sign-in page");
+  expect(copy.textContent).toBe("Copy link");
+  expect(actionsIn(root)).toEqual(["continue", "cancel"]);
+  await act(async () => open.click());
+  expect(opened).toEqual(["https://claude.ai/oauth/authorize"]);
+  const written: string[] = [];
+  const clipboard = { writeText: async (text: string) => void written.push(text) };
+  Object.defineProperty(globalThis.navigator, "clipboard", { value: clipboard, configurable: true });
+  await act(async () => copy.click());
+  expect(written).toEqual(["https://claude.ai/oauth/authorize"]);
+  expect(copy.textContent).toBe("Copied");
+});
+
+// Settings has no open of its own, but its page opens a clicked link in the default browser: the
+// card's Open sign-in page is that link (a new-window target), with Copy link beside it.
+test("a host whose page opens clicked links gets Open sign-in page as a real link", async () => {
+  const root = await draw(<DeviceSignInCard family="codex" view={SIGN_IN_STATES.code} {...handlers} pageLink />);
+  const open = root.querySelector<HTMLAnchorElement>('a[data-sign-in-link="openPage"]')!;
+  expect(open.textContent).toBe("Open sign-in page");
+  expect(open.getAttribute("target")).toBe("_blank");
+  expect(open.getAttribute("href")).toBe((SIGN_IN_STATES.code as Extract<SignInView, { state: "waiting" }>).url);
+  expect(root.querySelector('[data-sign-in-link="copyLink"]')).not.toBeNull();
+});
+
+test("without the host's open, and once it ends, the card draws no page links", async () => {
+  const waiting = await draw(<DeviceSignInCard family="codex" view={SIGN_IN_STATES.code} {...handlers} />);
+  expect(waiting.querySelector("[data-sign-in-link]")).toBeNull();
+  const done = await draw(
+    <DeviceSignInCard
+      family="claude"
+      view={{ state: "signedIn", account: "you@example.com" }}
+      {...handlers}
+      onOpenPage={noop}
+    />,
+  );
+  expect(done.querySelector("[data-sign-in-link]")).toBeNull();
+});
+
+test("a waiting code says when it expires, in whole minutes, then under a minute", async () => {
+  const view = (ms: number): SignInView => ({
+    ...(SIGN_IN_STATES.code as Extract<SignInView, { state: "waiting" }>),
+    expiresAtMs: Date.now() + ms,
+  });
+  const later = await draw(<DeviceSignInCard family="codex" view={view(9 * 60_000 - 5_000)} {...handlers} />);
+  expect(later.querySelector(".signin-expiry")?.textContent).toBe("Expires in 9 min");
+  const soon = await draw(<DeviceSignInCard family="codex" view={view(30_000)} {...handlers} />);
+  expect(soon.querySelector(".signin-expiry")?.textContent).toBe("Expires in under a minute");
+  const unknown = await draw(<DeviceSignInCard family="codex" view={SIGN_IN_STATES.code} {...handlers} />);
+  expect(unknown.querySelector(".signin-expiry")).toBeNull();
+});
+
+test("a finished sign-in names the account's email and plan when the daemon says them", async () => {
+  expect(
+    adapter.parseSignInFinish({ signedIn: true, account: "claude-2", email: " you@example.com ", plan: "Max" }),
+  ).toEqual({
+    signedIn: true,
+    account: "claude-2",
+    email: "you@example.com",
+    plan: "Max",
+  });
+  expect(adapter.parseSignInFinish({ signedIn: true, account: "claude-2", plan: "" })).toEqual({
+    signedIn: true,
+    account: "claude-2",
+  });
+  const root = await draw(
+    <DeviceSignInCard
+      family="claude"
+      view={{ state: "signedIn", account: "you@example.com", plan: "Max" }}
+      {...handlers}
+    />,
+  );
+  expect(root.textContent).toContain("Signed in as you@example.com · Max");
+});

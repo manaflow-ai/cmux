@@ -265,3 +265,17 @@
   text-decoration: none;
   white-space: nowrap;
 }
+
+/* While a sign-in waits: the page again and Copy Link, quiet under the one action. */
+.signin-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1, 4px);
+  margin-inline-start: calc(-1 * var(--ds-space-2, 8px));
+}
+
+.signin-expiry {
+  color: var(--signin-muted);
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+}

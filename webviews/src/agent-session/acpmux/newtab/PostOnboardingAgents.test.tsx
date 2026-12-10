@@ -376,3 +376,209 @@ test("keeps Antigravity ready when model probe failed or when health arrives ahe
     ["codex", "signIn"],
   ]);
 });
+
+/// A stand-in for the chat's sign-in card transport (cloudAgentLogin.ts `CloudSignIn`), recording each step.
+function fakeSignIn(
+  agent: "claude" | "codex" | "antigravity" | "opencode",
+  steps: string[],
+  start: Record<string, unknown>,
+) {
+  return {
+    agent,
+    start: async () => {
+      steps.push(`start:${agent}`);
+      return { loginId: `login-${agent}`, needsCode: false, expiresAtMs: Date.now() + 60_000, ...start } as never;
+    },
+    open: (url: string) => steps.push(`open:${url}`),
+    openOnMachine: async () => false,
+    finish: async (_loginId: string, code?: string) => {
+      steps.push(`finish:${code ?? ""}`);
+      return code !== undefined;
+    },
+    apiKey: async () => {
+      steps.push("apiKey");
+      return true;
+    },
+    gateway: async () => false,
+    cancel: (loginId: string) => steps.push(`cancel:${loginId}`),
+    reserve: async () => undefined,
+    resend: async () => {},
+  };
+}
+
+test("Sign In opens the chat's sign-in card under the row, with Copy link, instead of a terminal tab", async () => {
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const steps: string[] = [];
+  const callNative = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "harness.health") return { health: { id: String(params?.id ?? ""), auth: "signedOut" } };
+    return {};
+  };
+  const installed = new Set(["claude", "codex"]);
+  const cards = {
+    claude: fakeSignIn("claude", steps, { url: "https://claude.ai/oauth/authorize?x=1", needsCode: true }),
+  };
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={makeCatalog(installed)}
+        acpmux={makeAcpmux(installed)}
+        callNative={callNative}
+        signInFor={(harness) => cards[harness as keyof typeof cards] as never}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+  await settleReact();
+
+  const button = document.querySelector<HTMLButtonElement>('[data-harness="claude"] .nt-post-agents-btn');
+  expect(button?.textContent).toBe("Sign In");
+  await act(async () => button?.click());
+  // The card opens under the row on its own line; nothing runs in a terminal.
+  const card = document.querySelector('.nt-post-agents-signin[data-harness="claude"]');
+  expect(card).not.toBeNull();
+  expect(calls.some((c) => c.method === "tab.open")).toBe(false);
+
+  // The card leads with the agent's own sign-in, and offers a key beside it.
+  const lead = card!.querySelector<HTMLButtonElement>(".cv-turn-error__primary");
+  expect(lead?.textContent).toBe("Sign in to Claude");
+  expect(card!.textContent).toContain("Use an API key");
+  await act(async () => lead?.click());
+  await settleReact();
+  expect(steps).toEqual(["start:claude", "open:https://claude.ai/oauth/authorize?x=1"]);
+  // Claude's page gives a code to paste back; the page can be opened again or its link copied.
+  expect(card!.textContent).toContain("Open sign-in page");
+  expect(card!.querySelector('[data-sign-in-action="copyLink"]')?.textContent).toBe("Copy link");
+
+  // Codex has no card here: its Sign In keeps the terminal login.
+  const codex = document.querySelector<HTMLButtonElement>('[data-harness="codex"] .nt-post-agents-btn');
+  expect(codex?.textContent).toBe("Sign In");
+  await act(async () => codex?.click());
+  expect(calls.some((c) => c.method === "tab.open" && c.params?.text === "codex login")).toBe(true);
+  expect(document.querySelector('.nt-post-agents-signin[data-harness="codex"]')).toBeNull();
+});
+
+test("Antigravity and OpenCode, which name no login command, sign in from their row with the card", async () => {
+  const steps: string[] = [];
+  const callNative = async (method: string, params?: Record<string, unknown>) =>
+    method === "harness.health" ? { health: { id: String(params?.id ?? ""), auth: "unknown" } } : {};
+  const installed = new Set<string>();
+  const catalog = makeCatalog(installed);
+  catalog.harnesses.push(
+    {
+      id: "opencode",
+      name: "OpenCode",
+      brand: "opencode",
+      installed: true,
+      pickable: true,
+      acpmuxHarness: "opencode",
+      models: [],
+    },
+    {
+      id: "antigravity",
+      name: "Antigravity",
+      brand: "gemini",
+      installed: true,
+      pickable: true,
+      acpmuxHarness: "antigravity",
+      models: [],
+    },
+  );
+  const acpmux = [
+    ...(makeAcpmux(installed) as unknown[]),
+    { id: "opencode", family: "opencode", available: false, unavailableReason: "signed out" },
+    { id: "antigravity", family: "antigravity", available: false, unavailableReason: "signed out" },
+  ] as unknown as AcpmuxSnapshot["catalog"];
+  const cards = {
+    opencode: fakeSignIn("opencode", steps, {}),
+    antigravity: fakeSignIn("antigravity", steps, {
+      url: "https://accounts.google.com/o/oauth2/auth?x=1",
+      needsCode: true,
+    }),
+  };
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={catalog}
+        acpmux={acpmux}
+        callNative={callNative}
+        signInFor={(harness) => cards[harness as keyof typeof cards] as never}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+  await settleReact();
+
+  for (const harness of ["opencode", "antigravity"]) {
+    const button = document.querySelector<HTMLButtonElement>(`[data-harness="${harness}"] .nt-post-agents-btn`);
+    expect(button?.textContent).toBe("Sign In");
+  }
+  // OpenCode signs in with a key only: its card is Use an API key, with the page that makes one.
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[data-harness="opencode"] .nt-post-agents-btn')?.click(),
+  );
+  const opencode = document.querySelector('.nt-post-agents-signin[data-harness="opencode"]');
+  expect(opencode?.querySelector(".cv-turn-error__primary")?.textContent).toBe("Use an API key");
+  // One card open at a time: Antigravity's replaces it.
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[data-harness="antigravity"] .nt-post-agents-btn')?.click(),
+  );
+  expect(document.querySelector('.nt-post-agents-signin[data-harness="opencode"]')).toBeNull();
+  const antigravity = document.querySelector('.nt-post-agents-signin[data-harness="antigravity"]');
+  expect(antigravity?.textContent).toContain("Use an API key");
+});
+
+test("a sign-in that finishes closes the card and reads the agent's health again", async () => {
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const steps: string[] = [];
+  let signedIn = false;
+  const callNative = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "harness.health")
+      return {
+        health: {
+          id: String(params?.id ?? ""),
+          auth: signedIn ? "signedIn" : "signedOut",
+          verdict: signedIn ? "ready" : undefined,
+        },
+      };
+    return {};
+  };
+  const installed = new Set(["claude"]);
+  const card = fakeSignIn("claude", steps, { url: "https://claude.ai/oauth/authorize?x=1", needsCode: true });
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={makeCatalog(installed)}
+        acpmux={makeAcpmux(installed)}
+        callNative={callNative}
+        signInFor={(harness) => (harness === "claude" ? (card as never) : undefined)}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+  await settleReact();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[data-harness="claude"] .nt-post-agents-btn')?.click(),
+  );
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>(".nt-post-agents-signin .cv-turn-error__primary")?.click(),
+  );
+  await settleReact();
+  const field = document.querySelector<HTMLInputElement>(".nt-post-agents-signin input");
+  expect(field).not.toBeNull();
+  signedIn = true;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!;
+    setter.call(field, "pasted-code");
+    field!.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await act(async () => field!.form?.requestSubmit());
+  await settleReact();
+  expect(steps).toContain("finish:pasted-code");
+  expect(document.querySelector(".nt-post-agents-signin")).toBeNull();
+  expect(
+    calls.some((c) => c.method === "harness.health" && c.params?.id === "claude" && c.params?.rescan === true),
+  ).toBe(true);
+  expect(document.querySelector('[data-harness="claude"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+});
