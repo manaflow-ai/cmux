@@ -10,6 +10,20 @@ import Testing
 struct UpdatedCardWordingTests {
     typealias W = UpdatedCardWording
 
+    @Test func invalidPatternPreservesText() {
+        let pattern = WordingPattern("(")
+        let text = "Updated card: café 🚀"
+
+        #expect(!pattern.test(text))
+        #expect(pattern.first(text) == nil)
+        #expect(pattern.matches(text).isEmpty)
+        #expect(pattern.replacingAll(in: text, with: "changed") == text)
+        #expect(pattern.replacingFirst(in: text, with: "changed") == text)
+        #expect(pattern.split(text) == [text])
+        #expect(pattern.replacingAll(in: "").isEmpty)
+        #expect(pattern.split("") == [""])
+    }
+
     // MARK: Fixtures (updated-card-summary.test.tsx)
 
     static func notes(_ build: String, _ items: [(title: String, pr: Int)]) -> ReleaseNotes {

@@ -12,19 +12,15 @@ nonisolated struct WordingPattern: Sendable {
         self.options = options
     }
 
-    var regex: NSRegularExpression {
-        do {
-            return try NSRegularExpression(pattern: source, options: options)
-        } catch {
-            preconditionFailure("UpdatedCardWording: bad pattern \(source): \(error)") // crash-allow: the patterns are literals, each compiled by UpdatedCardWordingTests
-        }
+    var regex: NSRegularExpression? {
+        try? NSRegularExpression(pattern: source, options: options)
     }
 
     static func whole(_ text: String) -> NSRange { NSRange(location: 0, length: (text as NSString).length) }
 
-    func test(_ text: String) -> Bool { regex.firstMatch(in: text, range: Self.whole(text)) != nil }
-    func first(_ text: String) -> NSTextCheckingResult? { regex.firstMatch(in: text, range: Self.whole(text)) }
-    func matches(_ text: String) -> [NSTextCheckingResult] { regex.matches(in: text, range: Self.whole(text)) }
+    func test(_ text: String) -> Bool { first(text) != nil }
+    func first(_ text: String) -> NSTextCheckingResult? { regex?.firstMatch(in: text, range: Self.whole(text)) }
+    func matches(_ text: String) -> [NSTextCheckingResult] { regex?.matches(in: text, range: Self.whole(text)) ?? [] }
 
     func group(_ match: NSTextCheckingResult, _ name: String, in text: String) -> String? {
         let range = match.range(withName: name)
@@ -38,7 +34,7 @@ nonisolated struct WordingPattern: Sendable {
 
     /// Every match replaced (JavaScript `replace` with a `g` pattern); `template` takes `$1`.
     func replacingAll(in text: String, with template: String = "") -> String {
-        regex.stringByReplacingMatches(in: text, range: Self.whole(text), withTemplate: template)
+        regex?.stringByReplacingMatches(in: text, range: Self.whole(text), withTemplate: template) ?? text
     }
 
     /// The first match replaced by `replacement`, literally (JavaScript `replace` without `g`).
