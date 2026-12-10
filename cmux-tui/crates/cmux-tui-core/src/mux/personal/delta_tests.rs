@@ -168,15 +168,14 @@ fn each_personal_changed_carries_what_list_personal_moved_by() {
     assert_eq!(apply(&after_room, revision, &delta), Some(created));
 }
 
-/// An event that states the state the previous one stated carries an empty
-/// delta on that base, so a frontend that holds it does nothing.
+/// The state the previous event stated, again, sends nothing: a state commit
+/// both passes `publish_resource_event` and emits for its own revision.
 #[test]
-fn a_second_event_for_the_same_state_carries_nothing_to_apply() {
+fn a_second_event_for_the_same_state_is_not_sent() {
     let mux = Mux::new_for_test("personal-delta-again", crate::SurfaceOptions::default());
     mux.emit_personal_changed(0);
     let events = mux.subscribe();
     mux.emit_personal_changed(0);
-    let (revision, delta) = personal_changes(&events).pop().unwrap();
-    let delta = delta.unwrap();
-    assert_eq!(delta, Arc::new(json!({"base_revision": revision})));
+    mux.emit_personal_changed_if_moved();
+    assert_eq!(personal_changes(&events), Vec::new());
 }

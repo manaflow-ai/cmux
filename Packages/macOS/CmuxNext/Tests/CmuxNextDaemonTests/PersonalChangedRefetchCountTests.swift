@@ -72,6 +72,34 @@ import Testing
         #expect(store.personal.revision == UInt64(40 + Self.presses))
     }
 
+    /// TRY-7 (12-10): the sidebar layout service read `sidebar_layout.get` on every move of `personal.revision`, so
+    /// each applied Cmd-N delta cost a request the refetch it replaced never did. A row change cannot change the
+    /// layout (it is not in `list-personal`); only a personal change without rows can.
+    @Test func cmdNRowsDoNotWakeTheLayoutAndALayoutChangeDoes() {
+        let store = Self.store(count: 200, revision: 40)
+        let layoutBefore = store.personal.layoutRevision
+        for press in 1...Self.presses {
+            let revision = UInt64(40 + press)
+            let event = Self.placedAtTop("new-\(press)", revision: revision, base: revision - 1)
+            _ = store.apply(batch: [DaemonEventEnvelope(sequence: UInt64(press), event: event)])
+        }
+        #expect(store.personal.layoutRevision == layoutBefore, "a Cmd-N row moved the layout signal")
+        // `sidebar_layout.update`: personal-changed whose delta has no rows.
+        let line = Data(#"{"event":"personal-changed","personal_revision":61,"delta":{"base_revision":60}}"#.utf8)
+        let event = DaemonEvent.decode(name: "personal-changed", line: line)
+        #expect(store.apply(batch: [DaemonEventEnvelope(sequence: 21, event: event)]) == .none)
+        #expect(store.personal.layoutRevision == 61)
+    }
+
+    /// A refetch reply read before the rows deltas applied meanwhile is older than the store: it must not step it back.
+    @Test func aRefetchReplyOlderThanAppliedRowsIsStale() {
+        var refetch = PersonalRefetch()
+        refetch.heldDelta(through: 45)
+        #expect(refetch.isStale(44))
+        #expect(!refetch.isStale(45))
+        #expect(!refetch.isStale(46))
+    }
+
     @Test func anEventWithoutRowsStillRefetches() {
         let store = Self.store(count: 10, revision: 5)
         let event = Self.placedAtTop("new", revision: 6, base: nil)
@@ -87,7 +115,7 @@ import Testing
         #expect(store.personal.revision == 5)
     }
 
-    @Test func rowsAfterARefetchIsOwedRefetchToo() {
+    @Test func rowsOnAChangeTheStoreHasNotSeenRefetchToo() {
         let store = Self.store(count: 10, revision: 5)
         let first = Self.placedAtTop("a", revision: 6, base: nil)
         let second = Self.placedAtTop("b", revision: 7, base: 6)

@@ -151,6 +151,26 @@ pub(crate) fn apply(base: &Value, revision: u64, delta: &Value) -> Option<Value>
 }
 
 impl Mux {
+    /// [`Self::emit_personal_changed`] when `personal_revision` moved past the state the last event stated: for
+    /// a commit that writes personal rows inside another fact and emits nothing itself (a created workspace's row,
+    /// `personal_order::place_created_rows`). One meta row read when nothing moved. Before the first event of a run
+    /// there is nothing stated, so nothing to compare: that run's first personal change states it.
+    pub(crate) fn emit_personal_changed_if_moved(&self) {
+        let stated = self
+            .personal_stated
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|stated| stated.revision);
+        let Some(stated) = stated else { return };
+        match self.read_registry_state(crate::workspace_registry::personal_store::personal_revision)
+        {
+            Ok(now) if now > stated => self.emit_personal_changed(now),
+            Ok(_) => {}
+            Err(error) => eprintln!("cmux-tui: personal revision unread after a commit: {error:#}"),
+        }
+    }
+
     /// Emit `personal-changed` for the personal state now, with the rows that
     /// changed since the state the previous one stated. Callers hold no
     /// registry lock. The stated state is held across the read and the emit,
@@ -160,6 +180,9 @@ impl Mux {
             self.personal_stated.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let stepped = self.personal_snapshot().and_then(|now| step(stated.as_ref(), &now));
         let (personal_revision, delta) = match stepped {
+            // The state the last event stated, again (a commit that also passed `emit_personal_changed_if_moved`):
+            // nothing to tell.
+            Ok((_, ref now)) if stated.as_ref() == Some(now) => return,
             Ok((delta, now)) => {
                 let revision = now.revision;
                 *stated = Some(now);

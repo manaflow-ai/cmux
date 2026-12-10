@@ -18,6 +18,9 @@ impl Mux {
             self.read_registry_state(crate::state::room_emptied::take_cascaded_personal_revision)
         {
             self.emit_personal_changed(personal_revision);
+        } else {
+            // A resource commit that wrote personal rows of its own (a created workspace's row) states them.
+            self.emit_personal_changed_if_moved();
         }
         // A terminal's first cwd report can precede its registration, and its
         // shell may then stay quiet. Each committed graph change is where such

@@ -72,6 +72,13 @@ public struct PersonalDelta: Sendable, Hashable, Decodable {
         return delta
     }
 
+    /// The change touched `list-personal` rows and so is a row change (a created workspace's row, a pin, a group
+    /// edit). A delta with no rows is a personal change outside `list-personal` (the sidebar layout's own write).
+    public var rowsOnly: Bool {
+        sessions != nil || profiles != nil || pins != nil || groups != nil || workspaces != nil || terminals != nil
+            || browserProfiles != nil
+    }
+
     /// `base` with this delta: nil when `base` is not its base or a splice does not fit.
     public func applied(to base: PersonalState) -> PersonalState? {
         guard base.revision == baseRevision else { return nil }
