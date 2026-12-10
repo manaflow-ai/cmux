@@ -468,7 +468,6 @@ pub(super) async fn place_chat(params: &Value) -> Value {
         let level = crate::host_pressure::level_for(&reading, crate::host_pressure::Level::Normal);
         HereBudget { level, over: verdict.over }
     });
-    let params = params;
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
 }
 

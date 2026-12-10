@@ -195,7 +195,7 @@ test("the chat's cloud controls draw only while Settings > Experiments' Cloud To
   expect(off.textContent).toBe("");
 });
 
-test("with AutoCloud on in Settings and Cloud Toggle off, the chip offers this chat AutoCloud off and on, both ways", async () => {
+test("with Cloud Toggle off, the chip offers this chat AutoCloud off and on, both ways", async () => {
   // Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud" and
   // "we're not putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION."
   expect(placeOf({ mode: "local", at: "local", modes: ["auto", "bogus", "local"] })?.modes).toEqual(["local", "auto"]);

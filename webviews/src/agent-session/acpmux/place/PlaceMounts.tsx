@@ -21,7 +21,7 @@ const SHIPPED_CONTROL: PlaceControlLook = "menu";
 const SHIPPED_MOVE: MoveProgressLook = "card";
 
 /// Whether the place controls draw: Cloud Toggle's switch, or a `place` whose app offers choices
-/// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
+/// (`place.modes`: each chat can turn AutoCloud on or off).
 /// AutoCloud's choice is available whenever the Cloud placement list includes it.
 function useOffered(place: PlaceState | undefined): boolean {
   const on = useCloudToggleOn();
