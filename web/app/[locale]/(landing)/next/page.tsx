@@ -11,6 +11,7 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
+import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
 import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
@@ -264,10 +265,18 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      {/* The same header as the rest of cmux.com. */}
-      <SiteHeader edition="next" />
+      {/* The same header as the cmux.com home page: the logo sits in the
+          hero instead. */}
+      <SiteHeader edition="next" hideLogo />
 
       <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
+        <div className="mb-10 flex items-center gap-4" data-dev="header">
+          <BrandLogoLink href={nextEditionHref("/")} className="shrink-0">
+            <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
+          </BrandLogoLink>
+          <p className="text-2xl font-semibold tracking-tight">cmux</p>
+        </div>
+
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
