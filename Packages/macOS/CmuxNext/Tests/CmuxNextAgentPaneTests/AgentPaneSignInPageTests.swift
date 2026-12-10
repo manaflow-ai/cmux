@@ -107,6 +107,12 @@ struct AgentPaneSignInPageTests {
         #expect(AgentPaneSignInPage.callbackPort(two) == nil)
         let elsewhere = URL(string: "https://evil.example/oauth?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback")!
         #expect(AgentPaneSignInPage.callbackPort(elsewhere) == nil)
+        let openai127 = URL(string: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback")!
+        #expect(AgentPaneSignInPage.callbackPort(openai127) == 1455)
+        let openaiLocal = URL(string: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1457%2Fauth%2Fcallback")!
+        #expect(AgentPaneSignInPage.callbackPort(openaiLocal) == 1457)
+        let openaiWrongPath = URL(string: "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fcallback")!
+        #expect(AgentPaneSignInPage.callbackPort(openaiWrongPath) == nil)
     }
 
     private actor NoHost: AgentPaneHostProviding {

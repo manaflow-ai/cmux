@@ -65,10 +65,14 @@ export function markOf(
 /** A ChatGPT sign-in's failure code in plain words. */
 export function chatgptErrorText(code: string): string {
   if (code === "access_denied") return t("settingsWindow.models.chatgpt.errorDenied");
-  if (code === "expired_token") return t("settingsWindow.models.chatgpt.deviceExpired");
+  if (code === "expired_token" || code === "timed_out" || code === "timeout")
+    return t("settingsWindow.models.chatgpt.deviceExpired");
   if (code === "network") return t("settingsWindow.models.chatgpt.deviceNetwork");
   if (code === "already_signed_in") return t("settingsWindow.models.chatgpt.deviceAlreadySignedIn");
   if (code === "no_chatgpt_account") return t("settingsWindow.models.chatgpt.errorNoPlan");
+  if (code === "port_busy") return t("settingsWindow.models.device.portBusy");
+  if (code === "keychain_locked") return t("settingsWindow.models.keychainLocked", "ChatGPT");
+  if (code === "keychain_other_build") return t("settingsWindow.models.keychainOtherBuild");
   return t("settingsWindow.models.chatgpt.errorOther");
 }
 

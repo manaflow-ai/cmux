@@ -198,7 +198,7 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("Connect with ChatGPT on an in-place host routes to the Codex stack inline drawer and uses in-place sign-in", async () => {
+test("Connect with ChatGPT on an in-place host routes to the Codex stack inline drawer and uses Sign in with ChatGPT browser OAuth", async () => {
   const rendered = await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
@@ -208,12 +208,51 @@ test("Connect with ChatGPT on an in-place host routes to the Codex stack inline 
   expect(drawer).not.toBeNull();
   expect(drawer.querySelector('[data-models-action="connectChatGPT"]')).toBeNull();
   expect(drawer.querySelector("[data-chatgpt]")).toBeNull();
+  const labelInput = drawer.querySelector<HTMLInputElement>("input")!;
+  await changeValue(labelInput, "Work ChatGPT");
   const signInButton = [...drawer.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Sign in with Codex",
+    (button) => button.textContent === "Sign in with ChatGPT",
   )!;
   expect(signInButton).not.toBeNull();
   await click(signInButton);
   await settle();
-  expect(rendered.provider.accountRuns.find((run) => run.action === "signInStart")).toMatchObject({ family: "codex" });
-  expect(rendered.provider.modelRuns.some((run) => run.action === "connectChatGPT")).toBe(false);
+  expect(rendered.provider.modelRuns).toContainEqual({ action: "connectChatGPT" });
+  expect(rendered.provider.accountRuns.some((run) => run.action === "signInStart")).toBe(false);
+
+  // Surface errors cleanly when browser OAuth fails after being started in this drawer.
+  await act(async () =>
+    rendered.provider.setModels({
+      ...rendered.provider.models!,
+      chatgpt: { attempt: null, error: "access_denied" },
+    }),
+  );
+  await settle();
+  expect(drawer.querySelector('[role="alert"]')?.textContent).toContain("canceled or access was denied");
+
+  // Completing browser OAuth applies the optional custom label and closes the inline drawer.
+  const models = structuredClone(rendered.provider.models!);
+  models.chatgpt = { attempt: null, error: null };
+  models.personal.connections.push({
+    id: "chatgpt-2",
+    credentialInstance: "fixture-chatgpt-2",
+    kind: "chatgpt-plan",
+    provider: "openai",
+    families: ["codex"],
+    label: "ChatGPT (org@example.com)",
+    email: "org@example.com",
+    plan: "team",
+    signedIn: true,
+    enabled: true,
+    defaultFor: [],
+    servesCloud: true,
+  });
+  await act(async () => rendered.provider.setModels(models));
+  await settle();
+  expect(rendered.provider.modelRuns).toContainEqual({
+    action: "rename",
+    id: "chatgpt-2",
+    instance: "fixture-chatgpt-2",
+    name: "Work ChatGPT",
+  });
+  expect(rendered.container.querySelector('[data-models-inline-add="codex"]')).toBeNull();
 });

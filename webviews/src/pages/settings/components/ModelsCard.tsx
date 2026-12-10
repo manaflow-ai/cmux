@@ -320,7 +320,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
   const allowClaudeToken = active?.id === "claude" && !setup?.target && !visitMachine && !environment && !machineName;
-  const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
+  const allowChatGPTBrowser = active?.id === "chatgpt";
   const awaitingSignIn =
     active?.id === devicePreset
       ? devicePending || locked

@@ -193,6 +193,7 @@ export function signInFailure(error: unknown): SignInFailure {
       return "expired";
     case "cancelled":
     case "access_denied":
+    case "denied":
       return "cancelled";
     case "shared_machine":
       return "shared_machine";

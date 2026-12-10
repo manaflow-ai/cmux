@@ -20,25 +20,36 @@ export function ChatGPTBrowserForm({
   models,
   busy,
   failure,
+  target,
   run,
   onClose,
 }: {
   models: ModelsState;
   busy: boolean;
   failure: string | null;
+  target?: string;
   run: Run;
   onClose(): void;
 }) {
   const { attempt, error } = models.chatgpt;
   const [started, setStarted] = useState(!!attempt);
   const [existing] = useState(
-    () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
+    () =>
+      new Set(
+        models.personal.connections
+          .filter(({ kind, signedIn }) => kind === "chatgpt-plan" && signedIn)
+          .map(({ id }) => id),
+      ),
   );
   const connected =
     started &&
     !attempt &&
     !error &&
-    models.personal.connections.some((row) => row.kind === "chatgpt-plan" && row.signedIn && !existing.has(row.id));
+    models.personal.connections.some((row) =>
+      target
+        ? row.id === target && row.kind === "chatgpt-plan" && row.signedIn
+        : row.kind === "chatgpt-plan" && row.signedIn && !existing.has(row.id),
+    );
   const close = useEffectEvent(onClose);
   useEffect(() => {
     if (connected) close();
@@ -69,7 +80,7 @@ export function ChatGPTBrowserForm({
         disabled={busy}
         onClick={() => {
           setStarted(true);
-          void run({ action: "connectChatGPT" });
+          void run({ action: "connectChatGPT", ...(target ? { id: target } : {}) });
         }}
       >
         {t(error || failure ? "settingsWindow.models.tryAgain" : "settingsWindow.cloud.chatgpt.signIn")}

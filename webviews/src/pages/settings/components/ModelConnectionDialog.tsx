@@ -402,16 +402,31 @@ export function ModelConnectionDialog({
                 error={error}
               />
             ) : isDeviceSignIn(provider.signIn) ? (
-              <ChatGPTDeviceForm
-                signIn={provider.signIn}
-                models={models}
-                busy={busy}
-                run={run}
-                onClose={onClose}
-                onCancel={onDismiss}
-                target={target}
-                error={error}
-              />
+              <>
+                <ChatGPTDeviceForm
+                  signIn={provider.signIn}
+                  models={models}
+                  busy={busy}
+                  run={run}
+                  onClose={onClose}
+                  onCancel={onDismiss}
+                  target={target}
+                  error={error}
+                />
+                {!cloud && standaloneChatGPT && target && !devicePending && !accountSignIn.running && (
+                  <div className="models-form">
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void run({ action: "connectChatGPT", id: target })}
+                    >
+                      {t("settingsWindow.cloud.chatgpt.signIn")}
+                    </Button>
+                  </div>
+                )}
+              </>
             ) : (
               <LocalSignInForm
                 signIn={provider.signIn}
@@ -426,7 +441,14 @@ export function ModelConnectionDialog({
           {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
               browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
           {!unifiedMultiMethodStack && browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={null}
+              target={target}
+              run={run}
+              onClose={onClose}
+            />
           )}
         </div>
       )}

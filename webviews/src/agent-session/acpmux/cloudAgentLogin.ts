@@ -137,15 +137,21 @@ export function signInURL(raw: unknown): string | undefined {
 /// chat's machine (AgentPaneSignInPage.swift).
 export const SIGN_IN_ON_MACHINE = "cmux-chat-machine";
 
-/// `raw` as Claude's automatic page (``LoginStart/autoUrl``): a ``signInURL`` with one `redirect_uri`
-/// exactly `http://localhost:<port>/callback`, plus that port; else undefined. acpmux
-/// (`agent_login::parse::auto_url`) and the host check the same.
+/// `raw` as a CLI or ChatGPT automatic page (``LoginStart/autoUrl``): a ``signInURL`` with one
+/// `redirect_uri` naming the provider's loopback callback (`/callback` or `/oauth2callback` on
+/// localhost; `/auth/callback` on localhost or 127.0.0.1 for `auth.openai.com`), plus that port.
 export function autoSignIn(raw: unknown): { url: string; port: number } | undefined {
   const url = signInURL(raw);
   if (!url) return undefined;
-  const redirects = new URL(url).searchParams.getAll("redirect_uri");
+  const parsed = new URL(url);
+  const redirects = parsed.searchParams.getAll("redirect_uri");
   if (redirects.length !== 1) return undefined;
-  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/.exec(redirects[0]!);
+  const host = parsed.hostname.toLowerCase();
+  const pattern =
+    host === "auth.openai.com"
+      ? /^http:\/\/(?:localhost|127\.0\.0\.1):([1-9][0-9]{0,4})\/auth\/callback$/
+      : /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/;
+  const match = pattern.exec(redirects[0]!);
   const port = match ? Number(match[1]) : NaN;
   return port >= 1 && port <= 65535 ? { url, port } : undefined;
 }

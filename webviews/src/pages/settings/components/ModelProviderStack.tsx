@@ -1,5 +1,5 @@
 // l10n-allow-file: collapsible provider stacks and multi-method inline account drawer.
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
 import { focusRoute } from "../../../ui/focusRoute";
@@ -38,7 +38,7 @@ import { ConnectionError, ConnectionRegion } from "./ModelConnectionFields";
 import { ModelConnectionRow, type RowAction } from "./ModelConnectionRow";
 import { ModelKeyForm } from "./ModelKeyForm";
 import { ModelProviderMark } from "./ModelProviderMark";
-import { modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
+import { chatgptErrorText, modelEndpointBackend, type Run, type SetupSelection } from "./modelConnections";
 import type { ProviderStack, StackItem, StackLoginMethod } from "./modelStacks";
 import { terminalSignIn, useSettingsSignIn } from "./useSettingsSignIn";
 
@@ -1038,6 +1038,13 @@ export function InlineAddAccountDrawer({
   const [label, setLabel] = useState("");
   const [cliBusy, setCliBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [chatgptBrowserStarted, setChatgptBrowserStarted] = useState(!!models.chatgpt.attempt);
+  const chatgptBeforeRef = useRef<Set<string>>(
+    new Set(
+      models.personal.connections.filter((row) => row.kind === "chatgpt-plan" && row.signedIn).map((row) => row.id),
+    ),
+  );
+  const chatgptCompletedRef = useRef(false);
   const kimiCatalog = providerById("kimi-code");
   const [kimiRegion, setKimiRegion] = useState(
     (models.deviceProvider === "kimi" ? models.deviceRegion : undefined) ?? kimiCatalog?.regions?.[0]?.id ?? "",
@@ -1086,6 +1093,34 @@ export function InlineAddAccountDrawer({
     tokenPending ||
     claudePending;
 
+  const newlyConnectedChatGPT =
+    stack.id === "codex" && chatgptBrowserStarted && !browserPending && !models.chatgpt.error
+      ? models.personal.connections.find(
+          (row) => row.kind === "chatgpt-plan" && row.signedIn && !chatgptBeforeRef.current.has(row.id),
+        )
+      : undefined;
+  const finishChatGPTBrowser = useEffectEvent((connected: ModelConnection) => {
+    const customLabel = label.trim();
+    if (!customLabel) {
+      completeAdd();
+      return;
+    }
+    void panelRun({
+      action: "rename",
+      id: connected.id,
+      instance: connected.credentialInstance ?? null,
+      name: customLabel,
+    }).then((ok) => {
+      if (!ok) setAccountLabel(connected.id, customLabel);
+      completeAdd();
+    });
+  });
+  useEffect(() => {
+    if (!newlyConnectedChatGPT || chatgptCompletedRef.current) return;
+    chatgptCompletedRef.current = true;
+    finishChatGPTBrowser(newlyConnectedChatGPT);
+  }, [newlyConnectedChatGPT]);
+
   const localClaudeUnavailable =
     stack.id === "claude"
       ? models.claudeLogin?.error === "update_claude"
@@ -1096,6 +1131,7 @@ export function InlineAddAccountDrawer({
       : undefined;
 
   const cancelAll = () => {
+    setChatgptBrowserStarted(false);
     if (accountSignIn.running) accountSignIn.card.onCancel?.();
     if (onCancel) {
       onCancel();
@@ -1133,6 +1169,17 @@ export function InlineAddAccountDrawer({
 
   const startBrowserSignIn = () => {
     setLocalError(null);
+    if (activeMethod?.accountFamily === "codex") {
+      // Sign in with ChatGPT (browser PKCE OAuth) works for both personal and org workspaces
+      // where device code authorization is disabled.
+      chatgptBeforeRef.current = new Set(
+        models.personal.connections.filter((row) => row.kind === "chatgpt-plan" && row.signedIn).map((row) => row.id),
+      );
+      chatgptCompletedRef.current = false;
+      setChatgptBrowserStarted(true);
+      void panelRun({ action: "connectChatGPT" });
+      return;
+    }
     if (activeMethod?.accountFamily) {
       const family = activeMethod.accountFamily;
       const fallback = () => {
@@ -1142,8 +1189,6 @@ export function InlineAddAccountDrawer({
       };
       if (accountSignIn.inPlace) {
         accountSignIn.begin(family, null, fallback, trimmedLabel || undefined);
-      } else if (family === "codex") {
-        void panelRun({ action: "connectChatGPT" });
       } else {
         fallback();
       }
@@ -1230,6 +1275,7 @@ export function InlineAddAccountDrawer({
               disabled={inFlight}
               onClick={() => {
                 setLocalError(null);
+                setChatgptBrowserStarted(false);
                 setMethodId(method.id);
               }}
             >
@@ -1273,14 +1319,28 @@ export function InlineAddAccountDrawer({
               />
             ) : (
               <>
-                <p className="row-help">Opens {stack.name} in your default browser.</p>
-                {(localError || error) && <ConnectionError>{localError ?? error}</ConnectionError>}
+                <p className="row-help">
+                  Opens {activeMethod.accountFamily === "codex" ? "ChatGPT" : stack.name} in your default browser.
+                </p>
+                {(localError ||
+                  (activeMethod.accountFamily === "codex" && chatgptBrowserStarted && models.chatgpt.error
+                    ? chatgptErrorText(models.chatgpt.error)
+                    : null) ||
+                  error) && (
+                  <ConnectionError>
+                    {localError ??
+                      (activeMethod.accountFamily === "codex" && chatgptBrowserStarted && models.chatgpt.error
+                        ? chatgptErrorText(models.chatgpt.error)
+                        : null) ??
+                      error}
+                  </ConnectionError>
+                )}
                 <div className="models-inline-actions">
                   <Button type="button" variant="ghost" size="sm" onClick={cancelAll}>
                     {t("settingsWindow.cancel")}
                   </Button>
                   <Button type="button" variant="solid" size="sm" disabled={inFlight} onClick={startBrowserSignIn}>
-                    Sign in with {stack.name}
+                    {activeMethod.accountFamily === "codex" ? "Sign in with ChatGPT" : `Sign in with ${stack.name}`}
                   </Button>
                 </div>
               </>

@@ -167,6 +167,16 @@ fn a_new_account_takes_the_macs_id_and_name() {
 }
 
 #[test]
+fn auto_chatgpt_placeholder_names_are_ignored() {
+    assert!(is_auto_chatgpt_name("ChatGPT"));
+    assert!(is_auto_chatgpt_name("ChatGPT 2"));
+    assert!(is_auto_chatgpt_name("  chatgpt 12 "));
+    assert!(!is_auto_chatgpt_name("Work"));
+    assert!(!is_auto_chatgpt_name("ChatGPT Work"));
+    assert!(!is_auto_chatgpt_name("ChatGPT "));
+}
+
+#[test]
 fn github_rows_never_carry_a_token() {
     let got = rows(&[
         GhAccount { login: "alice".into(), active: true, signed_in: true },
@@ -227,6 +237,7 @@ async fn a_cancelled_add_lists_nothing_and_removes_only_its_home() {
             account: Some(id.clone()),
             route: Some(id.clone()),
             add: Some(Add { id: id.clone(), file, home: home.clone(), made }),
+            chatgpt: None,
             busy: false,
         },
     );

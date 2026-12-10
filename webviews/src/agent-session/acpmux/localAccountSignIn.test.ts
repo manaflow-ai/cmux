@@ -80,6 +80,20 @@ test("a refusal comes back with its reason, never as nothing", async () => {
 test("a page that is not a provider's is never opened", () => {
   expect(pageToOpen({ ...START, url: "https://example.com/phish" })).toBeUndefined();
   expect(pageToOpen(START)).toBe(START.url);
+  const chatgptAuto =
+    "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback";
+  expect(
+    pageToOpen({
+      account: "codex",
+      loginId: "chatgpt:att-1",
+      url: chatgptAuto,
+      autoUrl: chatgptAuto,
+      callbackPort: 1455,
+      needsCode: false,
+      expiresAtMs: Date.now() + 60_000,
+      added: true,
+    }),
+  ).toBe(chatgptAuto);
 });
 
 test("the login for a harness or its family comes from acpmux's health rows, else the catalog", () => {

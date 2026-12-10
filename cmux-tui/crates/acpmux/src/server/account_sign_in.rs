@@ -232,6 +232,12 @@ pub struct Add {
     pub made: bool,
 }
 
+/// A local ChatGPT browser OAuth sign-in started via `hub.chatgpt.begin`.
+struct ChatgptPending {
+    attempt: String,
+    name: Option<String>,
+}
+
 /// A sign-in this family started.
 struct Pending {
     agent: Agent,
@@ -240,8 +246,21 @@ struct Pending {
     /// A route-backed account's id (`login_changed`'s route).
     route: Option<String>,
     add: Option<Add>,
+    /// Local Sign in with ChatGPT browser OAuth (instead of `--device-auth`).
+    chatgpt: Option<ChatgptPending>,
     /// A finish is waiting on it: a cancel only stops the CLI, and that finish cleans up.
     busy: bool,
+}
+
+fn is_auto_chatgpt_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("chatgpt") {
+        return true;
+    }
+    trimmed
+        .strip_prefix("ChatGPT ")
+        .or_else(|| trimmed.strip_prefix("chatgpt "))
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn pending() -> &'static StdMutex<HashMap<String, Pending>> {
@@ -394,11 +413,11 @@ pub(super) async fn handle(
         )));
     }
     match m {
-        method::MUX_ACCOUNT_SIGN_IN => sign_in(hub, params).await,
+        method::MUX_ACCOUNT_SIGN_IN => sign_in(hub, conn.origin, params).await,
         method::MUX_ACCOUNT_SIGN_IN_FINISH => finish(hub, params).await,
         method::MUX_ACCOUNT_SIGN_IN_CANCEL => {
             let id = need(params, "loginId")?;
-            Ok(json!({"cancelled": cancel(id)}))
+            Ok(json!({"cancelled": cancel_for_hub(hub, id).await}))
         }
         method::MUX_ACCOUNT_SWITCH => switch(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_REMOVE => remove(hub, need(params, "account")?).await,
@@ -408,7 +427,18 @@ pub(super) async fn handle(
     }
 }
 
-async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+async fn sign_in(hub: &Arc<Hub>, origin: Origin, params: &Value) -> Result<Value, RpcError> {
+    // On a local desktop (not a Cloud VM or peer-forwarded remote chat), adding a Codex/ChatGPT
+    // account uses Sign in with ChatGPT browser PKCE OAuth instead of `codex login --device-auth`,
+    // because org/Business/Enterprise workspaces disable device-code authorization by default.
+    if text(params, "account").is_none()
+        && text(params, "family") == Some("codex")
+        && text(params, "sessionId").is_none()
+        && origin != Origin::Peer
+        && !machine(hub).cloud_image()
+    {
+        return sign_in_chatgpt_browser(hub, params).await;
+    }
     let mut reservation: Option<ReservedId> = None;
     let (agent, account, route, home, add) = match (text(params, "account"), text(params, "family"))
     {
@@ -500,7 +530,7 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let login_id = started.login_id.clone();
     lock_pending().insert(
         login_id.clone(),
-        Pending { agent, account: account.clone(), route, add, busy: false },
+        Pending { agent, account: account.clone(), route, add, chatgpt: None, busy: false },
     );
     if let Some(mut guard) = reservation {
         guard.release();
@@ -545,6 +575,159 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     Ok(reply)
 }
 
+async fn sign_in_chatgpt_browser(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    machine(hub).refuse_shared().map_err(error)?;
+    let custom_name = text(params, "name")
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && !is_auto_chatgpt_name(n))
+        .map(|n| n.chars().take(NAME_MAX).collect::<String>());
+    let (dir, home) = routes::places(&*hub.config.read().await);
+    let places = crate::chatgpt::Places { routes: dir, home };
+    let announcer = hub.clone();
+    let finished = move |status: &crate::chatgpt::Status| {
+        if matches!(status, crate::chatgpt::Status::Done(_)) {
+            super::connections::announce_later(&announcer);
+        }
+    };
+    let begun = hub.chatgpt.begin(places, None, finished).await.map_err(|f| {
+        let why = if f.code == "port_busy" { reason::BUSY } else { reason::FAILED };
+        error(LoginError::new(why, f.message))
+    })?;
+    let login_id = format!("chatgpt:{}", begun.attempt);
+    let attempt = begun.attempt.clone();
+    lock_pending().insert(
+        login_id.clone(),
+        Pending {
+            agent: Agent::Codex,
+            account: Some("codex".into()),
+            route: None,
+            add: None,
+            chatgpt: Some(ChatgptPending { attempt, name: custom_name }),
+            busy: false,
+        },
+    );
+    let cleanup_hub = hub.clone();
+    let cleanup_id = login_id.clone();
+    let _expiry = hub.scope.spawn_until_cancelled("account-sign-in-chatgpt-expiry", async move {
+        tokio::time::sleep(login::EXPIRY.saturating_add(std::time::Duration::from_secs(5))).await;
+        let stale = {
+            let mut table = lock_pending();
+            match table.get(&cleanup_id) {
+                Some(p) if !p.busy => table.remove(&cleanup_id),
+                _ => None,
+            }
+        };
+        if let Some(p) = stale
+            && let Some(chatgpt) = p.chatgpt
+        {
+            let _ = cleanup_hub.chatgpt.cancel(&chatgpt.attempt).await;
+        }
+    });
+    let expires_at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+        .saturating_add(login::EXPIRY.as_millis() as u64);
+    Ok(json!({
+        "account": "codex",
+        "loginId": login_id,
+        "url": begun.url,
+        "autoUrl": begun.url,
+        "callbackPort": begun.port,
+        "pageHosts": ["auth.openai.com"],
+        "needsCode": false,
+        "expiresAtMs": expires_at_ms,
+        "added": true,
+    }))
+}
+
+async fn finish_chatgpt_browser(
+    hub: &Arc<Hub>,
+    login_id: &str,
+    attempt: &str,
+    custom_name: Option<String>,
+) -> Result<Value, RpcError> {
+    let waited = hub.chatgpt.wait(attempt, login::EXPIRY).await;
+    let _ = lock_pending().remove(login_id);
+    match waited {
+        Ok(crate::chatgpt::Status::Done(id)) => {
+            let config = hub.config.read().await.clone();
+            let (dir, state) = routes::places(&config);
+            let route_id = id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(name) = custom_name {
+                    let _ = routes::edit(dir.as_deref(), &route_id, |file| {
+                        file.name = Some(name);
+                        Ok(())
+                    });
+                }
+                if !super::accounts::has_usable_default(dir.as_deref(), &state, "codex")
+                    && let Err(e) =
+                        routes::set_default_binding(&config, "family:codex", Some(&route_id))
+                {
+                    tracing::warn!(
+                        account = %route_id,
+                        error = %e,
+                        "account sign-in: auto-bind default for ChatGPT browser account"
+                    );
+                }
+            })
+            .await;
+            super::connections::announce_later(hub);
+            Ok(json!({"signedIn": true, "account": id}))
+        }
+        Ok(crate::chatgpt::Status::Pending) => {
+            let _ = hub.chatgpt.cancel(attempt).await;
+            Err(error(LoginError::new(reason::EXPIRED, "the sign-in expired: start again")))
+        }
+        Ok(crate::chatgpt::Status::Cancelled) => {
+            Err(error(LoginError::new("cancelled", "the ChatGPT sign-in was cancelled")))
+        }
+        Ok(crate::chatgpt::Status::Failed(code)) => {
+            let (why, msg) = match code.as_str() {
+                "access_denied" => (reason::DENIED, "the ChatGPT sign-in was declined"),
+                "timeout" | "expired_token" => {
+                    (reason::EXPIRED, "the sign-in expired: start again")
+                }
+                "port_busy" => (reason::BUSY, "another ChatGPT sign-in holds the callback port"),
+                "already_signed_in" => {
+                    ("already_signed_in", "this ChatGPT account is already connected")
+                }
+                "no_chatgpt_account" => {
+                    ("no_chatgpt_account", "this OpenAI account has no ChatGPT plan")
+                }
+                _ => (reason::FAILED, "ChatGPT sign-in did not finish"),
+            };
+            Err(error(LoginError::new(why, msg)))
+        }
+        Ok(crate::chatgpt::Status::WrongAccount { .. }) => {
+            Err(error(LoginError::new(reason::FAILED, "ChatGPT approved a different account")))
+        }
+        Err(f) => Err(error(LoginError::new(reason::UNKNOWN_LOGIN, f.message))),
+    }
+}
+
+async fn cancel_for_hub(hub: &Arc<Hub>, login_id: &str) -> bool {
+    let chatgpt_attempt = {
+        let mut table = lock_pending();
+        match table.get(login_id) {
+            Some(p) if p.chatgpt.is_some() => {
+                let attempt = p.chatgpt.as_ref().map(|c| c.attempt.clone());
+                if !p.busy {
+                    table.remove(login_id);
+                }
+                attempt
+            }
+            _ => None,
+        }
+    };
+    if let Some(attempt) = chatgpt_attempt {
+        let _ = hub.chatgpt.cancel(&attempt).await;
+        return true;
+    }
+    cancel(login_id)
+}
+
 /// Stops sign-in `login_id` and drops what its add made. Whether one was running.
 pub fn cancel(login_id: &str) -> bool {
     let taken = {
@@ -566,7 +749,7 @@ pub fn cancel(login_id: &str) -> bool {
 
 async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let login_id = need(params, "loginId")?.to_owned();
-    {
+    let chatgpt = {
         let mut table = lock_pending();
         let Some(p) = table.get_mut(&login_id) else {
             return Err(error(LoginError::new(
@@ -578,6 +761,10 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             return Err(error(LoginError::new(reason::BUSY, "this sign-in is already finishing")));
         }
         p.busy = true;
+        p.chatgpt.as_ref().map(|c| (c.attempt.clone(), c.name.clone()))
+    };
+    if let Some((attempt, custom_name)) = chatgpt {
+        return finish_chatgpt_browser(hub, &login_id, &attempt, custom_name).await;
     }
     let code = params.get("code").and_then(Value::as_str);
     let done = login::finish(&login_id, code, None).await;

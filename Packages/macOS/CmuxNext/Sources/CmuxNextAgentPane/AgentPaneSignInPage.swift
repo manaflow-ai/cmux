@@ -62,19 +62,36 @@ public struct AgentPaneSignInPage {
     public static func callbackPort(_ url: URL) -> UInt16? { Self().claudeCallbackPort(url) }
 
     public func claudeCallbackPort(_ url: URL) -> UInt16? {
-        guard allowed(url, forClaude: true) || (allowed(url) && url.host?.lowercased() == "accounts.google.com"),
+        let host = url.host?.lowercased()
+        let isClaude = allowed(url, forClaude: true)
+        let isGoogle = allowed(url) && host == "accounts.google.com"
+        let isOpenAI = allowed(url) && host == "auth.openai.com"
+        guard isClaude || isGoogle || isOpenAI,
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let redirects = items.filter { $0.name == "redirect_uri" }
-        guard redirects.count == 1, let redirect = redirects[0].value,
-              redirect.hasPrefix("http://localhost:") else { return nil }
-        let rest = redirect.dropFirst("http://localhost:".count)
+        guard redirects.count == 1, let redirect = redirects[0].value else { return nil }
         let digits: Substring
-        if rest.hasSuffix("/callback") {
-            digits = rest.dropLast("/callback".count)
-        } else if rest.hasSuffix("/oauth2callback") {
-            digits = rest.dropLast("/oauth2callback".count)
+        if isOpenAI {
+            let rest: Substring
+            if redirect.hasPrefix("http://127.0.0.1:") {
+                rest = redirect.dropFirst("http://127.0.0.1:".count)
+            } else if redirect.hasPrefix("http://localhost:") {
+                rest = redirect.dropFirst("http://localhost:".count)
+            } else {
+                return nil
+            }
+            guard rest.hasSuffix("/auth/callback") else { return nil }
+            digits = rest.dropLast("/auth/callback".count)
         } else {
-            return nil
+            guard redirect.hasPrefix("http://localhost:") else { return nil }
+            let rest = redirect.dropFirst("http://localhost:".count)
+            if rest.hasSuffix("/callback") {
+                digits = rest.dropLast("/callback".count)
+            } else if rest.hasSuffix("/oauth2callback") {
+                digits = rest.dropLast("/oauth2callback".count)
+            } else {
+                return nil
+            }
         }
         guard let port = UInt16(digits), port > 0, String(port) == digits else { return nil }
         return port

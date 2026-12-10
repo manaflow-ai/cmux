@@ -180,6 +180,17 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",
   });
+  // Sign in with ChatGPT browser OAuth redirects to 127.0.0.1:<port>/auth/callback on auth.openai.com.
+  const chatgptAuto =
+    "https://auth.openai.com/oauth/authorize?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=s";
+  expect(
+    adapter.parseSignInStart({ ...base, url: chatgptAuto, autoUrl: chatgptAuto, callbackPort: 1455 })?.way,
+  ).toEqual({ kind: "approve" });
+  // Claude still rejects 127.0.0.1 and /auth/callback redirects.
+  const claude127 = "https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1%3A54545%2Fcallback";
+  expect(adapter.parseSignInStart({ ...base, url: claude127, autoUrl: claude127, callbackPort: 54545 })?.way).toEqual({
+    kind: "paste",
+  });
   // Only a provider's own https page.
   expect(adapter.parseSignInStart({ ...base, url: "https://evil.example.com/login", userCode: "X" })).toBeUndefined();
   expect(adapter.parseSignInStart({ ...base, url: "http://github.com/login/device", userCode: "X" })).toBeUndefined();

@@ -155,6 +155,7 @@ struct Attempt {
 pub struct Begun {
     pub attempt: String,
     pub url: String,
+    pub port: u16,
 }
 
 /// The daemon's Sign in with ChatGPT: its sign-in attempts and the one-refresh-per-account locks.
@@ -310,7 +311,7 @@ impl Service {
             on_finish(&status);
         });
         *entry.task.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
-        Ok(Begun { attempt, url })
+        Ok(Begun { attempt, url, port })
     }
 
     fn prune(&self) {
