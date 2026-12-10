@@ -24,7 +24,7 @@ import { chiefPrincipal } from "./brain-io.ts"
  *   default chief's grant (models, chiefs) is the person's; no archive by a Chief.
  */
 const Args = Type.Object({
-  action: Type.Union([Type.Literal("list"), Type.Literal("get"), Type.Literal("create"), Type.Literal("update"), Type.Literal("create_channel"), Type.Literal("invite")]),
+  action: Type.Union([Type.Literal("list"), Type.Literal("get"), Type.Literal("create"), Type.Literal("clone"), Type.Literal("update"), Type.Literal("create_channel"), Type.Literal("invite")]),
   chief: Type.Optional(Type.String({ description: "The Chief's id (agent_...) or its name; for get and update." })),
   // Lengths are checked where they are stored (chief.create/update, configure's patchError), not in the schema the model reads.
   display_name: Type.Optional(Type.String()),
@@ -35,10 +35,10 @@ const Args = Type.Object({
   title: Type.Optional(Type.String({ description: "create_channel: the channel's name." })),
   people: Type.Optional(Type.Array(Type.String(), { description: "create_channel and invite: email addresses or account ids (user_...) to invite." }))
 })
-type ArgsT = { action: "list" | "get" | "create" | "update" | "create_channel" | "invite"; chief?: string; display_name?: string; role?: string; personality?: string; instructions?: string; model?: string; title?: string; people?: Array<string> }
+type ArgsT = { action: "list" | "get" | "create" | "clone" | "update" | "create_channel" | "invite"; chief?: string; display_name?: string; role?: string; personality?: string; instructions?: string; model?: string; title?: string; people?: Array<string> }
 
 export const CHIEFS_DESCRIPTION =
-  "See, make and edit the person's other Chiefs. action list returns every Chief; get returns one (chief: its id or name). create makes a new Chief (display_name required; role, personality, instructions) that runs on your own model; the answer says whether its brain is on, and you tell the person exactly that (never that it answers when it is not on). update changes another Chief (chief plus display_name, role, personality or instructions). create_channel makes a channel: a group chat the person owns with its own new Chief scoped to it (title required; display_name, role, personality and instructions shape that Chief; people are invited at once). invite adds people (emails or user_ ids) to a channel (chief: the channel's Chief, or the channel's conversation id). You cannot give a Chief more than you hold, edit a Chief that holds more than you, change the default Chief's grant, or delete a Chief (the person does)."
+  "See, make and edit the person's other Chiefs. action list returns every Chief; get returns one (chief: its id or name). create makes a new Chief (display_name required; role, personality, instructions) that runs on your own model; clone copies a source Chief's prompt profile and agent-dispatch capability into a new Chief (chief: source id or name; display_name optional). The answer says whether its brain is on, and you tell the person exactly that (never that it answers when it is not on). update changes another Chief (chief plus display_name, role, personality or instructions). create_channel makes a channel: a group chat the person owns with its own new Chief scoped to it (title required; display_name, role, personality and instructions shape that Chief; people are invited at once). invite adds people (emails or user_ ids) to a channel (chief: the channel's Chief, or the channel's conversation id). You cannot give a Chief more than you hold, edit a Chief that holds more than you, change the default Chief's grant, or delete a Chief (the person does)."
 
 interface Record0 { id: string; display_name: string; is_default: boolean; rev: number; archived_at: string | null; created_by?: string; channel?: { conversation: string; title: string } }
 
@@ -124,21 +124,26 @@ export const manageChiefs = async (env: Env, agent: string, owner: string, args:
     const on = cfg.enabled && env.CHIEF_BRAIN_ENABLED === "1"
     return `${JSON.stringify({ ...made, ...profile, invited, brain: on ? { state: "started" } : { state: "not_started" } }, null, 2)}\n${on ? "The channel and its Chief are ready; the Chief answers in the channel." : "The channel exists, but its Chief's brain is NOT on here, so it will not answer yet. Tell the person exactly that."}`
   }
-  if (args.action === "create") {
-    if (!args.display_name) throw new Error("chiefs: create needs display_name")
+  if (args.action === "create" || args.action === "clone") {
+    const source = args.action === "clone" ? resolve(all, args.chief) : undefined
+    const sourceConfig = source ? await settings(env, source.id).status() : undefined
+    const displayName = args.display_name ?? (source ? `${source.display_name} clone` : undefined)
+    if (!displayName) throw new Error("chiefs: create needs display_name")
     // agents.allowedClasses (P17-4): the /v1/ops create checks the session's team; a Chief has none, so every team of the owner must allow chiefs.
     for (const { team } of await user(env, owner).homeTeamsOf(owner)) {
       if (!(await signInRules(env, team, owner)).allowed_classes.includes("mux")) throw new ChiefsRefused("policy.denied", "a team of this person does not allow chiefs (agents.allowedClasses)")
     }
-    const frame = { t: "op" as const, op: "chief.create", params: { display_name: args.display_name }, idempotency_key: `chiefs:${agent}:${key}`, origin: "script" as const }
+    const frame = { t: "op" as const, op: "chief.create", params: { display_name: displayName }, idempotency_key: `chiefs:${agent}:${key}`, origin: "script" as const }
     const made = committed((await user(env, owner).chiefManage(owner, agent, frame)).frames)
-    const cfg = await configured(env, made.id, owner, { enabled: true, model: me.model, compactor_model: me.compactor_model, chiefs: true, ...profile })
+    const clonedProfile = sourceConfig ? { role: sourceConfig.config.role, personality: sourceConfig.config.personality, instructions: sourceConfig.config.instructions } : {}
+    const cfg = await configured(env, made.id, owner, { enabled: true, model: me.model, compactor_model: me.compactor_model, chiefs: true, ...clonedProfile, ...profile })
     // The truth about its brain: on only when its settings say enabled and this deployment forwards wakes to brains.
     const brain = cfg.enabled && env.CHIEF_BRAIN_ENABLED === "1" ? { state: "started" } : { state: "not_started", reason: cfg.enabled ? "brains_off" : "not_enabled" }
     const note = brain.state === "started"
       ? "Its brain is on: it answers in its own conversation. Tell the person so."
       : "Its brain is NOT on here, so it will not answer. Tell the person plainly that the new Chief exists but does not answer yet."
-    return `${JSON.stringify({ ...made, ...profile, brain }, null, 2)}\n${note}`
+    const cloneNote = args.action === "clone" ? " The prompt profile and agent-dispatch capability were cloned; copy memory separately with `memory import-from` when the source memory is available." : ""
+    return `${JSON.stringify({ ...made, ...(args.action === "clone" ? clonedProfile : profile), brain }, null, 2)}\n${note}${cloneNote}`
   }
   const target = resolve(all, args.chief)
   if (target.id === agent) throw new ChiefsRefused("chief_self_edit_denied", "change yourself through the person")

@@ -781,7 +781,7 @@ prompt when your brain next starts.",
 /// The refusal of an action `chiefs` does not have.
 fn no_action(action: &str) -> String {
     format!(
-        "chiefs: no action {action}; one of list, get, create, update, history, undo, create_channel"
+        "chiefs: no action {action}; one of list, get, create, clone, update, history, undo, create_channel"
     )
 }
 
@@ -893,17 +893,57 @@ impl ProfileClient {
                     .map_err(manage_denied)?;
                 Ok(pretty(&v.get("value").cloned().unwrap_or(v)))
             }
-            "create" | "update" => {
+            "create" | "clone" | "update" => {
                 let picture = match path {
                     Some(p) => Some(read_picture(p)?),
                     None => None,
                 };
-                let (id, mut record) = if action == "create" {
-                    if !fields.contains_key("display_name") {
+                let (id, mut record) = if matches!(action, "create" | "clone") {
+                    let create_fields = if action == "clone" {
+                        let source = resolve(&listed()?)?;
+                        let source_value = self
+                            .v2_raw(
+                                "chief.profile.get",
+                                Map::from_iter([("chief".into(), json!(source))]),
+                                false,
+                                None,
+                            )
+                            .map_err(manage_denied)?;
+                        let mut cloned = Map::new();
+                        for key in [
+                            "display_name",
+                            "role",
+                            "personality",
+                            "instructions",
+                            "tools",
+                            "harnesses",
+                            "self_edit",
+                            "harness",
+                            "model",
+                            "effort",
+                        ] {
+                            if let Some(value) = source_value.get(key) {
+                                cloned.insert(key.to_owned(), value.clone());
+                            }
+                        }
+                        if let Some(name) = args.get("display_name") {
+                            cloned.insert("display_name".into(), name.clone());
+                        } else if let Some(name) = cloned
+                            .get("display_name")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                        {
+                            cloned.insert("display_name".into(), json!(format!("{name} clone")));
+                        }
+                        cloned
+                    } else {
+                        fields.clone()
+                    };
+                    if !create_fields.contains_key("display_name") {
                         return Err("chiefs: create needs display_name".to_owned());
                     }
                     let made = self
-                        .v2_raw("chief.profile.create", fields.clone(), true, None)
+                        .v2_raw("chief.profile.create", create_fields, true, None)
                         .map_err(manage_denied)?;
                     let record = made.get("value").cloned().unwrap_or(made);
                     let id = record
@@ -962,6 +1002,8 @@ impl ProfileClient {
                 }
                 let note = if action == "create" {
                     brain_note(&record)
+                } else if action == "clone" {
+                    "The new Chief has the source's prompt, grants and engine, including its agent-dispatch tools. Copy its memory separately with `optchat-chief memory import-from chief:<source-home> ...` if the source is local."
                 } else {
                     "A changed name or picture shows at once; changed text reaches that Chief's \
 system prompt when its brain next starts."
