@@ -15,6 +15,8 @@ const useShown = ({ sessionId, fallback }: Props) => {
   return shown.sessionId === sessionId ? shown.presence : undefined;
 };
 
+export const useHasLivePresence = (props: Props): boolean => Boolean(useShown(props)?.viewing?.length);
+
 /// Who else has the chat open, in the header.
 function LivePresenceStackView(props: Props) {
   const presence = useShown(props);

@@ -67,6 +67,20 @@ mod lock_wait;
 pub(crate) mod hung_holder;
 #[cfg(unix)]
 pub(crate) mod listener_handover;
+/// Windows hands no listener over (the keeper and handover are unix-only): the next daemon
+/// takes no connection's state.
+#[cfg(not(unix))]
+pub(crate) mod listener_handover {
+    /// Never on Windows.
+    pub(crate) fn takes_initialized() -> bool {
+        false
+    }
+
+    /// Never on Windows.
+    pub(crate) fn takes_prompts() -> bool {
+        false
+    }
+}
 #[cfg(unix)]
 pub(crate) mod listener_keeper;
 mod managed_unit;
@@ -1819,7 +1833,7 @@ mod account_home;
 #[cfg(debug_assertions)]
 #[allow(unused_imports)]
 pub(crate) use account_home::TEST_ACCOUNT_HOME_ENV;
-pub(crate) use account_home::home_is_accounts;
+pub(crate) use account_home::{account_home, home_is_accounts};
 
 #[path = "daemon/v2_handle.rs"]
 mod v2_handle;

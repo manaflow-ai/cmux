@@ -442,3 +442,82 @@ fn compaction_drops_the_records_no_reader_takes_back() {
     assert_eq!(answer, &json!({"id": "th", "preview": text, "turnsOmitted": 40}));
     assert!(stats.bytes_after * 10 < stats.bytes_before, "{stats:?}");
 }
+
+/// A chat logged before the tap left a prompt's bodies out (cmuxterm-hq#9263) holds each prompt
+/// three times: the ACP request, Claude's stdin line (an image's bytes under `source`) and the
+/// `user_message` a reader takes back. An unread-only pass leaves the two outbound copies' bodies
+/// out, the transcript reads the same, and a second pass finds nothing more: the log does not
+/// grow back past what the tap writes now.
+#[test]
+fn an_unread_pass_leaves_out_the_prompt_bodies_an_old_log_kept() {
+    let (_home, store) = Home::new();
+    let text = "a pasted prompt ".repeat(400);
+    let image = "iVBORw0KGgo".repeat(2000);
+    let records = [
+        record(
+            1,
+            "out",
+            "session/prompt",
+            json!({"jsonrpc": "2.0", "id": 1,
+            "method": "session/prompt", "params": {"sessionId": "a", "prompt": [
+                {"type": "text", "text": text},
+                {"type": "image", "mimeType": "image/png", "data": image}]}}),
+        ),
+        record(
+            2,
+            "out",
+            "claude.stdin",
+            json!({"type": "user", "session_id": "s",
+            "message": {"role": "user", "content": [{"type": "text", "text": text},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                    "data": image}}]}}),
+        ),
+        record(
+            3,
+            "in",
+            "session/update",
+            json!({"jsonrpc": "2.0", "method": "session/update",
+            "params": {"sessionId": "a", "update": {"sessionUpdate": "user_message_chunk",
+                "content": {"type": "text", "text": text}}}}),
+        ),
+        record(
+            4,
+            "out",
+            "session/prompt",
+            json!({"jsonrpc": "2.0", "id": 2,
+            "method": "session/prompt", "params": {"sessionId": "a",
+                "prompt": [{"type": "text", "text": "short"}]}}),
+        ),
+        record(5, "mux", "status", json!({"status": "closed"})),
+    ];
+    closed(&store, "p1");
+    for r in &records {
+        store.append("p1", r).unwrap();
+    }
+    store.close_log("p1");
+    let staged =
+        store.stage_compaction("p1", CompactMode::Unread { archive: None }).unwrap().unwrap();
+    let stats = staged.stats;
+    assert!(store.commit_compaction("p1", staged).unwrap(), "{stats:?}");
+    assert_eq!(stats.trimmed, 2, "{stats:?}");
+    assert!(stats.bytes_after * 4 < stats.bytes_before, "{stats:?}");
+    let after = log(&store, "p1");
+    let seqs: Vec<u64> = after.iter().map(|r| r.seq).collect();
+    assert_eq!(seqs, [1, 2, 3, 4, 5]);
+    for seq in [3, 4, 5] {
+        assert_eq!(after[seq - 1], records[seq - 1], "{seq}");
+    }
+    assert_eq!(
+        after[0].msg["params"]["prompt"],
+        json!([{"type": "text"},
+        {"type": "image", "mimeType": "image/png"}])
+    );
+    assert_eq!(
+        after[1].msg["message"]["content"],
+        json!([{"type": "text"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png"}}])
+    );
+    // Regrowth: the pass is idempotent, so a log it has bounded stays bounded.
+    let again = store.stage_compaction("p1", CompactMode::UnreadDryRun).unwrap().map(|s| s.stats);
+    assert!(again.is_none_or(|s| s.trimmed == 0 && s.dropped == 0), "{again:?}");
+}

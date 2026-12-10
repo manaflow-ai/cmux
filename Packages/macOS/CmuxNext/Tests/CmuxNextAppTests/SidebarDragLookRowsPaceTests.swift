@@ -10,6 +10,9 @@ import Testing
 /// look made a row view for each that found none waiting: a page of them, in the turn the card should start to move
 /// in. A held drag's look now makes no workspace row view in the pointer's turn: the rows that find no view waiting
 /// get theirs after the frames that follow, two a frame, the ones on screen first, from the bottom up.
+/// A group's lift hands the rows it brings in the views of the lifted rows its card does not show
+/// (`SidebarLiftRowsThereTests`), so those rows find one: the rows here are the lift's own with those views taken
+/// away again, as rows a look brings in with nothing to hand them.
 /// Counts and identities, not times: they never flake. Prints `DRAG-LOOK-PACE` lines.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(5))) struct SidebarDragLookRowsPaceTests {
     static let group = GroupID("lp-big")
@@ -85,45 +88,53 @@ import Testing
         return drag
     }
 
+    /// Lifts the group and takes away the views of the rows its lift brought into the window: they stand in the
+    /// look with no view, and none waits for them (none is parked and no spare is made). `SidebarListView.showLookRows`
+    /// of them is then a look that brings in rows it has no view to hand.
+    static func liftAndTakeAway(_ h: Harness) throws -> (drag: SidebarListDrag, entered: [SidebarRow]) {
+        let before = Set(h.list.rowViews.keys)
+        let drag = try lift(h.list)
+        let entered = h.reached.filter { !before.contains($0.key) }
+        for row in entered {
+            h.list.rowViews.removeValue(forKey: row.key)?.removeFromSuperview()
+        }
+        return (drag, entered)
+    }
+
     /// Ends the drag as Escape does and lets its card land.
     static func end(_ list: SidebarListView) {
         list.cancelDrag()
         if let landing = list.landing { list.finishLand(landing, then: nil) }
     }
 
-    @Test func aLiftsTurnGivesNoViewToARowThatFindsNoneWaiting() throws {
+    @Test func aLooksPassGivesNoViewToARowThatFindsNoneWaiting() throws {
         let h = Self.make(framesFollow: true)
         defer { h.window.close() }
-        let before = Set(h.list.rowViews.keys)
-        // Every row view the list holds before the lift, shown or waiting: a view that is not one of them was made
-        // in the lift's turn. (The count of views made in the turn is printed, not asserted: it is the card's too.)
-        let held = Set(h.list.subviews.compactMap { $0 as? SidebarRowView }.map(ObjectIdentifier.init))
-        let made = SidebarPerfCounters.count(.rowViewsMade)
-        let drag = try Self.lift(h.list)
+        let (drag, entered) = try Self.liftAndTakeAway(h)
         defer { Self.end(h.list) }
-        let entered = h.reached.filter { !before.contains($0.key) }
-        let drawn = entered.filter { h.list.rowViews[$0.key] != nil }
-        let new = drawn.filter { row in h.list.rowViews[row.key].map { !held.contains(ObjectIdentifier($0)) } ?? false }
-        print("DRAG-LOOK-PACE lift entered=\(entered.count) drawn in the turn=\(drawn.count) in a view made in the turn=\(new.count) "
-            + "row views made in the turn=\(SidebarPerfCounters.count(.rowViewsMade) - made)")
         try #require(entered.count >= 8, "the lift brought only \(entered.count) rows into the window")
-        #expect(new.isEmpty, "the lift's turn made a view for \(new.count) of the \(entered.count) rows that came in")
-        #expect(drawn.count < entered.count, "every row that came in was drawn in the lift's turn, with no view waiting for them")
+        let made = SidebarPerfCounters.count(.rowViewsMade)
+        h.list.showLookRows(entered)
+        let drawn = entered.filter { h.list.rowViews[$0.key] != nil }
+        let nowMade = SidebarPerfCounters.count(.rowViewsMade) - made
+        print("DRAG-LOOK-PACE look entered=\(entered.count) drawn in the pass=\(drawn.count) row views made in the pass=\(nowMade)")
+        #expect(nowMade == 0, "the look's pass made \(nowMade) row views")
+        #expect(drawn.isEmpty, "the look's pass drew \(drawn.count) of \(entered.count) rows, with no view waiting for them")
         #expect(drag.lookRowsWait, "the drag does not know rows of its look wait for a view")
-        #expect(!h.frames.waiting.isEmpty, "nothing waits for the frame after the lift")
+        #expect(!h.frames.waiting.isEmpty, "nothing waits for the frame after the look")
     }
 
     @Test func theFramesThatFollowGiveThemTheirViewsTwoAFrameTheOnesOnScreenFirstFromTheBottomUp() throws {
         let h = Self.make(framesFollow: true)
         defer { h.window.close() }
-        let before = Set(h.list.rowViews.keys)
-        let drag = try Self.lift(h.list)
+        let (drag, entered) = try Self.liftAndTakeAway(h)
         defer { Self.end(h.list) }
-        let entered = h.reached.filter { !before.contains($0.key) }
         try #require(entered.count >= 8, "the lift brought only \(entered.count) rows into the window")
         try #require(entered.contains(where: { h.onScreen($0) }) && entered.contains(where: { !h.onScreen($0) }),
                      "the rows that came in are not both on screen and past the window's edge")
+        h.list.showLookRows(entered)
         let waited = entered.filter { h.list.rowViews[$0.key] == nil }.count
+        try #require(waited >= 8, "only \(waited) of the \(entered.count) rows wait for a view")
         var frames = 0, lowest = CGFloat.greatestFiniteMagnitude
         while frames < 200, drag.lookRowsWait {
             let waiting = entered.filter { h.list.rowViews[$0.key] == nil }
@@ -154,8 +165,8 @@ import Testing
         }
     }
 
-    /// A view that waits (here: parked for another row) is taken in the lift's turn, as before: only making one waits.
-    @Test func aRowThatFindsAViewWaitingTakesItInTheLiftsTurn() throws {
+    /// A view that waits (here: parked for another row) is taken in the look's pass, as before: only making one waits.
+    @Test func aRowThatFindsAViewWaitingTakesItInTheLooksPass() throws {
         let h = Self.make(framesFollow: true)
         defer { h.window.close() }
         let parked = (0..<h.list.rowPool.limit).map { index -> SidebarRowView in
@@ -164,12 +175,11 @@ import Testing
             h.list.recycle(view)
             return view
         }
-        let before = Set(h.list.rowViews.keys)
-        let drag = try Self.lift(h.list)
+        let (drag, entered) = try Self.liftAndTakeAway(h)
         defer { Self.end(h.list) }
-        let entered = h.reached.filter { !before.contains($0.key) }
         try #require(entered.count >= 8, "the lift brought only \(entered.count) rows into the window")
         try #require(entered.count <= parked.count, "\(entered.count) rows came in, \(parked.count) views waited")
+        h.list.showLookRows(entered)
         let taken = entered.filter { row in parked.contains { $0 === h.list.rowViews[row.key] } }
         #expect(taken.count == entered.count, "\(entered.count - taken.count) of \(entered.count) rows did not take a view that waited")
         #expect(!drag.lookRowsWait, "rows wait for a frame with a view waiting for each")
@@ -197,7 +207,8 @@ import Testing
     @Test func aDragThatEndsBeforeTheFramesLeavesNoRowWithoutAView() throws {
         let h = Self.make(framesFollow: true)
         defer { h.window.close() }
-        let drag = try Self.lift(h.list)
+        let (drag, entered) = try Self.liftAndTakeAway(h)
+        h.list.showLookRows(entered)
         try #require(drag.lookRowsWait, "no row of the look waits for a view")
         Self.end(h.list)
         for row in h.reached where h.list.rowViews[row.key] == nil {

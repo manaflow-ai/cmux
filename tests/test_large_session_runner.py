@@ -879,6 +879,11 @@ class Script(unittest.TestCase):
                      "--base-from", "--target", "--base-app"):
             self.assertIn(f"      {flag})", text, flag)
 
+    def test_a_fixture_run_that_asks_for_a_sample_passes_its_seconds_to_the_fixture_launch_and_one_that_does_not_passes_none(self):
+        text = text_of(SCRIPT)
+        self.assertIn('      --fixture-sample) [[ "$2" =~ ^[1-9][0-9]*$ ]] || die', text)  # seconds, or the run is refused
+        self.assertIn('--out "$out" ${fixture_sample:+--sample-launch "$fixture_sample"} )', text)
+
 
 if __name__ == "__main__":
     unittest.main()

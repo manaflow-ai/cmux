@@ -2578,6 +2578,17 @@ pre.cv-math-source {
 .acpmux-older-loading {
   height: 32px;
 }
+/* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
+   mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
+   smaller loading spinner?"). It takes no click or scroll. */
+.acpmux-pane-mark {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  color: var(--agent-muted);
+  pointer-events: none;
+  z-index: 1;
+}
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
 .acpmux-pane-loading {

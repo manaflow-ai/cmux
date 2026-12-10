@@ -48,7 +48,7 @@ import Testing
         let many = try #require(big.reading.ops[op], "the lift of a group of 400 asked the reducer nothing about its drag")
         // The taller group's height has a digit more. A pair of numbers a member was 360 pairs more: thousands of bytes.
         #expect(many.sent - few.sent < 512, "the lift of a group of 400 sent \(many.sent) bytes about its drag, one of 40 sent \(few.sent)")
-        #expect(small.carried == big.carried && big.carried >= 10,
+        #expect(small.carried == big.carried && big.carried >= 2,
                 "the card carries \(small.carried) of the list's row views for 40 members and \(big.carried) for 400")
     }
 

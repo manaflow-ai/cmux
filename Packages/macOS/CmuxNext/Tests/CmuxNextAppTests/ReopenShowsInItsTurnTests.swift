@@ -99,8 +99,11 @@ struct ReopenShowsInItsTurnTests {
             try await PinnedPageTests.until({ made.allSatisfy { store.tab(surface: $0)?.terminalID != nil } }, report: { "setup: the new tabs are not listed" })
             let group = try #require(try await connection.createTabGroup(tabs: made).groupID, "setup: the daemon made no group")
             try await PinnedPageTests.until({ made.allSatisfy { store.tab(surface: $0)?.tabGroup == group } }, report: { "setup: the three tabs are not in one group" })
-            pane.syncStripFromStore()
+            // The strip follows the store a step later (each tab's item is mapped again in its own step), so the set-up
+            // waits for the strip itself: read in the store's turn, it listed the three tabs with no group.
             let listed = { pane.stripModel.orderedTabs.map { Listed(id: $0.id.rawValue, group: $0.groupID?.rawValue) } }
+            try await PinnedPageTests.until({ listed().filter { $0.group == group.rawValue }.count == 3 },
+                                            report: { "setup: the strip does not list the three tabs in one group: \(listed())" })
             let before = listed()
             let closedID = try #require(store.tab(surface: made[member])?.id, "setup: no tab to close")
             // No closure inside a `#require` here: one there and the next closure of the same type after it were compiled as one function.

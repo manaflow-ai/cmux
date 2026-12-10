@@ -17,8 +17,8 @@ import Testing
 /// stand-in opened on the last pinned tab's own edge and slid over the divider to its slot, the pinned tabs' gap
 /// opening before it and closing after it (edge problems on 6 refreshes).
 ///
-/// Want: the reopened tab stands in its own slot after the chip from its first frame, the chip does not move
-/// under it, and no strip shows between it and the next tab.
+/// Want: the reopened tab stands in its own slot after the chip from its first frame, on the chip's edge on
+/// every tick (the chip never under or over it), and no strip shows between it and the next tab.
 ///
 /// Two seams. The slot and the group: `Array<TabItem>.placing(_:after:inPagesSlot:joining:rejoining:)`, the
 /// strip `NewTabSuccession` lists while a tab is made. The frames: `TabCloseMotionTests`' strip in the app's pane
@@ -90,7 +90,9 @@ import Testing
     }
 
     /// The group's first tab opens (listed in its group, as a reopened one is): on every tick its left edge is
-    /// where the chip ends, the chip stays where it was, and the next member's left edge is its right edge.
+    /// where the chip ends and the next member's left edge is its right edge. Where that edge is, is not asked:
+    /// this strip's tabs share its width, so the tab before the chip narrows to make room and the chip slides
+    /// with it (26 pt here), the opening tab on its edge all the way.
     @Test func aGroupsFirstTabOpensAtTheChipsEdge() throws {
         try TabCloseMotionTests.withMotion(reduce: false) {
             try #require(Motion.tabs.animatesMovement, "SETUP: animation speed is off on this host")
@@ -99,17 +101,17 @@ import Testing
             let strip = rig.strip
             let chip = try #require(strip.groups.chips["G"], "SETUP: the group has no chip").layer
             let member = try #require(strip.cells["g2"])
-            let lead = member.layer.frame.minX - chip.frame.maxX, rest = chip.frame.maxX
+            let lead = member.layer.frame.minX - chip.frame.maxX
             try #require(chip.frame.width > 8 && abs(lead) < 12, "SETUP: the chip (\(chip.frame)) does not stand before the group's first tab (\(member.layer.frame))")
 
             let frames = try Self.open(Self.tab("g1", in: "G"), at: 1, in: rig, before: chip, after: "g2")
             // An open may start `openStartWidth` under what stands before it (0 today: our tabs do not overlap).
             let under = strip.metrics.chrome.openStartWidth
-            let off = frames.filter { $0.lead - lead > 0.5 || $0.lead - lead < -under - 0.5 || abs($0.trail) > 0.75 || abs($0.edge - rest) > 0.5 }
-            #expect(off.isEmpty, "the group's first tab left the chip's edge or the next member, or the chip moved, on \(off.count) of \(frames.count) ticks (\(lead) pt after the chip at rest, the chip's edge at \(rest)):\n\(Self.table(frames))")
+            let off = frames.filter { $0.lead - lead > 0.5 || $0.lead - lead < -under - 0.5 || abs($0.trail) > 0.75 }
+            #expect(off.isEmpty, "the group's first tab left the chip's edge or the next member on \(off.count) of \(frames.count) ticks (\(lead) pt after the chip at rest):\n\(Self.table(frames))")
             let first = try #require(strip.cells["g1"])
-            #expect(abs(first.layer.frame.minX - chip.frame.maxX - lead) < 0.5 && abs(chip.frame.maxX - rest) < 0.5,
-                    "the open ends with the group's first tab at \(first.layer.frame) and the chip at \(chip.frame): want the tab \(lead) pt after the chip, the chip's edge at \(rest)")
+            #expect(abs(first.layer.frame.minX - chip.frame.maxX - lead) < 0.5,
+                    "the open ends with the group's first tab at \(first.layer.frame) and the chip at \(chip.frame): want the tab \(lead) pt after the chip")
         }
     }
 
