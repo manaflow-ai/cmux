@@ -73,10 +73,10 @@ describe("nightly download pages", () => {
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next demos are real cmux NEXT recordings, each with a phone encode and poster", () => {
+  test("/next demos are real cmux NEXT recordings (Chief a live mock), each with a phone encode and poster", () => {
     const html = render(NextNightlyPage, "en");
     const names = [...new Set([...html.matchAll(/src="\/next\/([\w-]+?)(?:-1032)?\.mp4"/g)].map((m) => m[1]))];
-    expect(names).toEqual(["demo", "chief", "browser-use", "computer-use", "sessions"]);
+    expect(names).toEqual(["demo", "browser-use", "computer-use", "sessions"]);
     for (const name of names) {
       expect(html).toContain(`src="/next/${name}-1032.mp4" type="video/mp4" media="(max-width: 640px)"`);
       expect(html).toContain(`poster="/next/${name}-poster.webp"`);
@@ -85,8 +85,11 @@ describe("nightly download pages", () => {
       }
     }
     // Muted and inline; the server never autoplays or downloads a clip.
-    expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
+    expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(4);
     expect(html).not.toMatch(/<video[^>]*autoPlay/);
+    // Chief is the tour's own Chief window, not a recording.
+    expect(html).toContain('class="chief-mock sc-win"');
+    expect(html).toContain('aria-label="Message Chief"');
     // Each demo sits beside the features it shows; Browser Use and Computer
     // Use share one section.
     for (const demo of Object.values(enMessages.next.landing.showcases)) {

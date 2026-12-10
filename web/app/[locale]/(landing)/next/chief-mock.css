@@ -1,0 +1,79 @@
+/* The /next Chief demo (chief-mock.tsx): the tour's Chief window, still,
+   on a DesktopStage desktop. */
+
+.chief-mock {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.chief-mock .cmux-demo {
+  width: 100%;
+  height: 100%;
+}
+
+/* A screenshot sent to Chief: the Chief settings popover. */
+.cmux-demo .cm-chief-attach {
+  margin-bottom: 4px;
+}
+
+.cmux-demo .chief-shot {
+  width: 236px;
+  padding: 14px 10px 10px;
+  border-radius: 14px;
+  background: #1e1e20;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 10px 30px -10px rgba(0, 0, 0, 0.6);
+  color: #e8eaef;
+  font-size: 11px;
+  text-align: center;
+}
+
+.cmux-demo .chief-shot-av {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #a3a6ad, #7c7f86);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cmux-demo .chief-shot-name {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.cmux-demo .chief-shot-sub {
+  margin-top: 1px;
+  font-size: 9.5px;
+  color: #a1a4ab;
+}
+
+.cmux-demo .chief-shot-group {
+  margin-top: 8px;
+  padding: 2px 9px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  text-align: left;
+}
+
+.cmux-demo .chief-shot-group > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 5px 0;
+}
+
+.cmux-demo .chief-shot-group > div + div {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.cmux-demo .chief-shot-group > div > span + span {
+  color: #c7c8cd;
+}
