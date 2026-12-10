@@ -177,8 +177,8 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
-/// The growth event starts the rows' lead in its task, then takes the room in the next task so the
-/// observer frame does not render the transcript. Tests that inspect the placed room cross that task.
+/// The growth event takes the room in its task after the observer frame, so tests that inspect the
+/// placed room cross that task.
 const growthRoomTaken = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
@@ -1022,6 +1022,7 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(chat.gap()).toBeCloseTo(rest, 0);
         // A line deleted: the same, down.
         await act(async () => fieldGrows(chat.stack.field, 40));
+        await growthRoomTaken();
         expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
         expect(plays.list.slice(1)).toEqual([
           { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
