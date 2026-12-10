@@ -226,7 +226,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('background_build.py join --state "$state" acpmux', script)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
-        self.assertEqual(self.index(RELEASE) + 1, self.index(BUNDLE))
+        # Only the golden shadow compare (#76012) may sit between them: it reads the build, never fails the job.
+        between = self.app_steps[self.index(RELEASE) + 1:self.index(BUNDLE)]
+        for step in between:
+            self.assertTrue(step.get("name", "").startswith("Shadow: "), step.get("name"))
+            self.assertIs(step.get("continue-on-error"), True, step.get("name"))
+        self.assertLessEqual(len(between), 1)
         run = self.step(BUNDLE)["run"]
         for helper, script, require in (("optchat-chief", "bundle-optchat-chief.sh", "CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1"),
                                         ("mobile-host", "bundle-mobile-host.sh", "CMUX_NEXT_REQUIRE_MOBILE_HOST=1"),

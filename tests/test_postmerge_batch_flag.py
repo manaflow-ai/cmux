@@ -88,7 +88,8 @@ class PreflightStep(unittest.TestCase):
             env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "EVENT_NAME": "push",
                    "REF": "refs/heads/feat-cmux-next", "SHA": "aaaa", "REPOSITORY": "o/r",
                    "SERVER_URL": "https://example.invalid", "GH_TOKEN": "t", "GITHUB_OUTPUT": str(out),
-                   "POSTMERGE_BATCH_RUN": batch_run}
+                   "POSTMERGE_BATCH_RUN": batch_run,
+                   "SWIFT_TIP_COVERED": ""}  # no prior Swift tip verdict: the batch flag alone decides
             subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True, timeout=30)
             return out.read_text()
 
