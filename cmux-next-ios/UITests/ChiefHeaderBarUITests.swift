@@ -133,8 +133,10 @@ final class ChiefHeaderBarUITests: XCTestCase {
     @MainActor
     private func assertHeaderOnTheRow(_ app: XCUIApplication, _ step: String, buttons: CGRect, name: CGRect,
                                       file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(name.minY - buttons.minY, Self.nameBelowButtonsTop, accuracy: 1.5,
-                       "\(step): the name capsule (\(name)) is not \(Self.nameBelowButtonsTop) pt under the bar buttons' top (\(buttons)); \(probe(app))",
+        // The row's top from the button's middle: Teams' frame is its glyph's (36 pt), Back's its glass (44 pt).
+        let rowTop = buttons.midY - 22
+        XCTAssertEqual(name.minY - rowTop, Self.nameBelowButtonsTop, accuracy: 1.5,
+                       "\(step): the name capsule (\(name)) is not \(Self.nameBelowButtonsTop) pt under the bar buttons' row top (\(rowTop), \(buttons)); \(probe(app))",
                        file: file, line: line)
     }
 
@@ -149,9 +151,13 @@ final class ChiefHeaderBarUITests: XCTestCase {
         guard look == "dark",
               let glass = Self.brightSpan(in: shot.image, around: CGPoint(x: more.midX, y: more.midY), threshold: threshold) else { return }
         print("CMUX_CHIEF_HEADER \(step) moreGlass=\(glass) teams=\(teams) more=\(more)")
-        XCTAssertEqual(glass.width, glass.height, accuracy: 1.5, "\(step): the … glass is \(glass.width) by \(glass.height), not a circle",
+        // The bar's row is 44 pt tall (Teams' glass): a circle is as wide. Its height is read only over the
+        // pushed page's plain black; on the root the transcript's bubbles behind run on past the glass.
+        XCTAssertEqual(glass.width, 44, accuracy: 1.5, "\(step): the … glass is \(glass.width) wide, not a 44 pt circle (\(glass))",
                        file: file, line: line)
-        XCTAssertEqual(glass.height, 44, accuracy: 1.5, "\(step): the … glass is \(glass.height) tall, not Teams' 44", file: file, line: line)
+        if step.hasSuffix("pushed") {
+            XCTAssertEqual(glass.height, 44, accuracy: 1.5, "\(step): the … glass is \(glass.height) tall, not 44", file: file, line: line)
+        }
     }
 
     /// The bright run through `point` along its row and its column, in points.
