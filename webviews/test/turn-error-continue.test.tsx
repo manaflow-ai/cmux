@@ -431,4 +431,7 @@ test("capacity: no red card once the continuation thinks, before it writes", asy
   expect(failed!.recovered).toBe(true);
   await act(async () => root.render(<TurnFooter row={failed!} />));
   expect(host.querySelector(".cv-turn-error")).toBeNull();
+  // It fails again and its thought folds away: the first card stays gone, the new one draws.
+  const again = footers([...failedTurn, prompt("p1~resume-1", 35_000), thinking, summary("s2", 50_000)]);
+  expect(again.map((row) => row.recovered)).toEqual([true, undefined]);
 });
