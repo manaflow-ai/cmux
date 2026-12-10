@@ -771,7 +771,7 @@ def slot_rustup_home(p) -> str | None:
     The webview bundle builds cmux-github-refs for wasm32 (webviews/scripts/gen-github-refs-wasm.mjs runs `rustup
     target add` when the target is missing). On a Mac whose rustup toolchains link into the fleet's read-only
     toolchain volume (/Users/Shared/cmux-toolchain/current), that add fails with "Read-only file system", and every
-    slot build at the tip failed: aws-m4pro-7's keep-warm and leases, 2026-12-10, so its slots stayed off the tip and
+    slot build at the tip failed: one slot Mac's keep-warm and leases, 2026-12-10, so its slots stayed off the tip and
     a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
     the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
     is left as it is."""
@@ -1625,7 +1625,7 @@ def remote_apply(args) -> int:
     if not state["_idle"] and lease and not args.background:
         # Someone waits on a lease's build and on its holder's pushes: it runs at normal priority on the slot's own
         # cores (the -j cap stays the slot's, RFD 0106), never niced under the host's CI. Niced at load 25-40 on a
-        # 14-core CI Mac, a lease took 24 min at p50 and 52 at p95 (aws-m4pro-7/8, 2026-12-09..10).
+        # 14-core CI Mac, a lease took 24 min at p50 and 52 at p95 (two slot Macs, 2026-12-09..10).
         state["_interactive"] = True
         out["priority"] = "slot-cores"
     # The lease's own holder waits for its lease's setup (or its own earlier push) to let go of the slot, never a
@@ -2408,7 +2408,7 @@ def _remote_lease(args) -> int:
     out["remote_total_s"] = round(time.monotonic() - T, 2)
     if not out["ok"]:
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
-        # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (cmux35:a, 2026-12-10, a PR
+        # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
         with LeaseLock(p):
             held = read_lease(p)
