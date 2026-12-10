@@ -36,10 +36,11 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         let reply: JSONValue
         do {
             reply = try await acpmux.request("_acpmux/sessions", .object(params), timeout: .seconds(20))
-        } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.message, isForPerson: true)
         } catch where AcpmuxHub.isChannelFailure(error) {
+            // A link that dropped, or a credential the Mac app replaced: the channel comes back.
             throw ConnectionInterrupted()
+        } catch let error as AcpmuxConnection.RPCError {
+            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
         }
         return Self.chatPage(reply)
     }
@@ -151,7 +152,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             reply = try await acpmux.request("_acpmux/archive", .object(["sessionId": .string(chat.id), "archived": .bool(archived)]),
                                              timeout: .seconds(20))
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.message, isForPerson: true)
+            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
         }
         // acpmux answers with the session's summary, tags included.
         if let now = Self.listing(reply) { return now }
@@ -169,7 +170,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.session_cancel_ownership" {
             throw AgentChatOwnedByMac(error.message)
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.message, isForPerson: true)
+            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
         }
     }
 
@@ -240,7 +241,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         do {
             info = try await acpmux.request("_acpmux/info", .object(["sessionId": .string(session)]), timeout: .seconds(15))
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.message, isForPerson: true)
+            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
         }
         if let peer = info["peer"]?.stringValue, !peer.isEmpty { throw Self.remoteChatFolder }
         guard let cwd = info["cwd"]?.stringValue, !cwd.isEmpty else {
@@ -307,7 +308,7 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
         } catch let error as AcpmuxConnection.RPCError where error.reason == "remote.adopt_refused" {
             return .refused
         } catch let error as AcpmuxConnection.RPCError {
-            throw WorkspaceCreationError(error.message, isForPerson: true)
+            throw WorkspaceCreationError(error.shownMessage(mac: link.target?.name), isForPerson: true)
         }
         guard let chat = reply["sessionId"]?.stringValue, !chat.isEmpty else {
             throw WorkspaceCreationError("The Mac didn't open the chat")
