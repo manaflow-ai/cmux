@@ -511,11 +511,15 @@ def take_wait(fetch: Fetch, repo: str, run_id: str, sleep=time.sleep, clock=time
 def sign_only(fetch: Fetch, repo: str, run_id: str) -> bool:
     """The run has the off-signer build: the signer must not compile (it fails instead). An unreadable API reads as
     sign-only too, since the build job is the default and a signer compile is what Leo ordered away."""
+    may_compile = os.environ.get("NIGHTLY_NEXT_BUILD_OFF_SIGNER", "") == "off"
     try:
         name, _ = producer_job(jobs(fetch, repo, run_id))
     except Exception:  # noqa: BLE001
-        return os.environ.get("NIGHTLY_NEXT_BUILD_OFF_SIGNER", "") != "off"
-    return name == BUILD_JOB
+        return not may_compile
+    # Either producer means the app is compiled off the signer, so the signer never compiles it again. Run 48629897618:
+    # the compile guest (nightly-next-prebuild) made the app, the take's download ran out its bound, and the signer
+    # compiled for 33 min on its 16 GiB work volume, which then had no room for the DMG's R2 read-back.
+    return name == BUILD_JOB or (name == PREBUILD_JOB and not may_compile)
 
 
 def sha256_file(path: Path) -> str:
