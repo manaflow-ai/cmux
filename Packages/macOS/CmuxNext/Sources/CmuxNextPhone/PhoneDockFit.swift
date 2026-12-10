@@ -9,6 +9,8 @@ enum PhoneDockFit {
     /// Room around the dock inside the pane.
     static let margin: CGFloat = 24
     static let divider: CGFloat = 1
+    /// The dock capsule's height: an icon with 4 pt above and below.
+    static let height: CGFloat = icon + 8
     static let notesWidth: CGFloat = 180
 
     enum Control: Hashable, CaseIterable {

@@ -1073,7 +1073,7 @@
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Home"
+            "value": "Home-Taste"
           }
         },
         "en": {
@@ -1097,7 +1097,7 @@
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Home"
+            "value": "Tasto Home"
           }
         },
         "ja": {

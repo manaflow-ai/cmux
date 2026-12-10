@@ -30,10 +30,10 @@ extension PhoneTabView {
         let dockRow = NSStackView(views: [homeButton, switcherButton, lockButton, dockDivider,
                                           shotButton, recordButton, notesField, sendButton])
         dockRow.orientation = .horizontal
-        dockRow.edgeInsets = NSEdgeInsets(top: 4, left: PhoneDockFit.inset, bottom: 4, right: PhoneDockFit.inset)
+        dockRow.edgeInsets = NSEdgeInsets(top: 0, left: PhoneDockFit.inset, bottom: 0, right: PhoneDockFit.inset)
         dockRow.spacing = PhoneDockFit.spacing
-        let dock = PhoneTabChrome.glass(dockRow, radius: 22)
-        let pill = PhoneTabChrome.glass(PhoneTabChrome.inset(picker, horizontal: 14), radius: 16)
+        let dock = PhoneTabChrome.glass(dockRow, height: PhoneDockFit.height)
+        let pill = PhoneTabChrome.glass(PhoneTabChrome.inset(picker, horizontal: 14), height: 28)
         screen.setAccessibilityLabel(PhoneStrings.screenLabel)
         connectScreen()
         status.textColor = .secondaryLabelColor

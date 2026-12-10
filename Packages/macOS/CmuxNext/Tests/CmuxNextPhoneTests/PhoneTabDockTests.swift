@@ -34,6 +34,10 @@ import Testing
         let box = try #require(tab.picker.superview)
         #expect(tab.picker.frame.minX >= 14)
         #expect(box.bounds.maxX - tab.picker.frame.maxX >= 14)
+        // The pill is a capsule around the text, so its corner follows its height (the concentric-containers guard).
+        let shell = try #require(box.superview)
+        #expect(abs(shell.frame.height - 28) < 0.5)
+        #expect(abs(tab.picker.frame.midY - box.bounds.midY) < 1)
     }
 
     /// A 195 pt pane while recording drew Send over the red stop button: what does not fit leaves whole,

@@ -4,12 +4,14 @@ import AppKit
 /// (their names stay for VoiceOver), and one large Boot button over a shut down phone.
 @MainActor
 enum PhoneTabChrome {
-    /// `content` in a rounded glass shell (Liquid Glass on macOS 26, a HUD material before).
-    static func glass(_ content: NSView, radius: CGFloat) -> NSView {
+    /// `content` in a glass capsule `height` points tall (Liquid Glass on macOS 26, a HUD material before).
+    /// A capsule around capsule controls is concentric with them at any padding.
+    static func glass(_ content: NSView, height: CGFloat) -> NSView {
         content.translatesAutoresizingMaskIntoConstraints = false
+        content.heightAnchor.constraint(equalToConstant: height).isActive = true
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.cornerRadius = radius
+            glass.cornerRadius = height / 2
             glass.contentView = content
             return glass
         }
@@ -18,7 +20,7 @@ enum PhoneTabChrome {
         material.blendingMode = .withinWindow
         material.state = .active
         material.wantsLayer = true
-        material.layer?.cornerRadius = radius
+        material.layer?.cornerRadius = height / 2
         material.layer?.cornerCurve = .continuous
         material.layer?.masksToBounds = true
         material.addSubview(content)
@@ -39,8 +41,7 @@ enum PhoneTabChrome {
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: horizontal),
             content.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -horizontal),
-            content.topAnchor.constraint(equalTo: box.topAnchor),
-            content.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            content.centerYAnchor.constraint(equalTo: box.centerYAnchor),
         ])
         return box
     }
