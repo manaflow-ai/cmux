@@ -118,6 +118,10 @@ extension WorkspacesChannelLostTests {
         // The Mac's daemon answers nothing: the check stays on its way.
         let rig = try await rig(untilLive: false, cached: [row]) { $0.mutesDaemon = true }
         defer { rig.stop() }
+        try await Task.sleep(for: .milliseconds(1500)) // test: diagnostic, the bind's first turn
+        let rows = rig.store.workspaces.filter { $0.macID == "m1" }.count
+        let state = "rows=\(rows) all=\(rig.store.workspaces.count) held=\(rig.store.macRowsHeld) phase=\(rig.phase) source=\(String(describing: rig.store.macData["m1"]?.source)) spent=\(rig.live.rowsHoldSpent) cursor=\(KeptList.cursor("m1") != nil) pages=\(WorkspaceSync.listsFirstPage("m1")) rebind=\(rig.session.workspacesRebind != nil) loads=\(rig.session.workspacesLoadsInFlight)"
+        #expect(rig.store.macRowsHeld == ["m1"], "\(state)")
         try await eventually("the kept rows to be held as live") { rig.store.macRowsHeld == ["m1"] }
         #expect(rig.phase.isStale, "last-known underneath until the Mac answers")
         #expect(!Self.dims(rig), "kept rows of a linked Mac dimmed during the check")
