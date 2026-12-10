@@ -143,9 +143,9 @@ extension AppActions {
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty, space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
         let first = invocation["machine"] == nil && WindowProfiles.visible(windows.registry.members(of: pick), profile: space, machines: services.machines).isEmpty ? space : nil // the window shows none of it: this is its first
-        // A plain one in a Space that shows none here while its first workspace is on its way here: that one (`takeFirstWorkspace`).
-        if first != nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil,
-           let take = services.remoteSpaces.coordinator.takeFirstWorkspace(of: space, window: pick, stillShown: { windows.states[pick]?.profileID == space }, show: { made in if let state = windows.states[pick], services.workspace(id: made) != nil || windows.claims.pending[made] == pick { windows.claim(workspaceID: made, in: state) } }, again: { newWorkspace(services, invocation, waited: waited) }) { return services.registry.track(take) }
+        // A plain one in a Space the window shows, and shows none of, while the window's own first one is on its way: that one (`FirstWorkspaces.take`).
+        if first != nil, windows.states[pick]?.profileID == space, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil,
+           let take = services.remoteSpaces.coordinator.firstWorkspaces.take(of: space, window: pick, stillShown: { windows.states[pick]?.profileID == space }, show: { made in if let state = windows.states[pick], services.workspace(id: made) != nil || windows.claims.pending[made] == pick { windows.claim(workspaceID: made, in: state) } }, again: { services.registry.capturingWork { newWorkspace(services, invocation, waited: waited) } }) { return services.registry.trackOrRefuse(take) }
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
         let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: space, windowID: pick)
@@ -174,7 +174,7 @@ extension AppActions {
         if decision.refusal != nil { // the app's own words for Rust's refusal
             if let spaceRefusal { return services.registry.refuse(spaceRefusal) } // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
             if services.remoteSpaces.startCloudWorkspace(spawn, space: space, window: pick) { return }
-            services.registry.track(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
+            services.registry.trackOrRefuse(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
@@ -192,7 +192,7 @@ extension AppActions {
         let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
-        let create = services.remoteSpaces.coordinator.firstWorkspaceCreate(of: first, window: target, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
+        let create = services.remoteSpaces.coordinator.firstWorkspaces.create(of: first, window: target, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
         let run = { services.registry.trackOrReport(Task {
             var pageMade = false
             var made: String?

@@ -109,17 +109,8 @@ public final class RemoteSpaceCoordinator {
     /// Spaces whose next ready belongs to a new workspace that waits for the host (``refusal``): that run makes the
     /// workspace, and the ready only shows the space, so one Cmd-N while the host connects makes exactly one.
     @ObservationIgnored private var retriesOwnReady: [ProfileID: Int] = [:]
-    /// Each window's first workspace of a Space while its create runs on a remote computer (``firstWorkspaceCreate``): made
-    /// while the window showed none of the Space (entering it, the host's ready, a new workspace there), and the create
-    /// can sit out a link drop and land after the reconnect. A new workspace asked for meanwhile in that window takes it
-    /// (``takeFirstWorkspace``), and the host's ready waits for it (``awaitFirstWorkspace``). `made` ends with its id, nil
-    /// when its create failed.
-    @ObservationIgnored private var firstWorkspaces: [FirstWorkspaceSlot: (made: Task<String?, Never>, run: UUID)] = [:]
-
-    private struct FirstWorkspaceSlot: Hashable {
-        let space: ProfileID
-        let windowID: String
-    }
+    /// Each window's first workspace of a Space while its create runs on a remote computer: one act, one workspace.
+    public let firstWorkspaces = FirstWorkspaces()
 
     public init(host: Host) {
         self.host = host
@@ -207,58 +198,6 @@ public final class RemoteSpaceCoordinator {
         retriesOwnReady[space] = count > 1 ? count - 1 : nil
     }
 
-    /// Starts the first workspace of `space` in window `windowID` (`start` claims it and returns its create): the window
-    /// entered the Space while it showed none, or its host came up for it. On a remote computer it is kept as that
-    /// window's first workspace until the create ends: a link that drops under it holds it until the reconnect, and the
-    /// window still shows nothing. While one is on its way there, a second is never started (the window left the Space
-    /// and came back, or the host's ready came meanwhile).
-    public func startFirstWorkspace(space: ProfileID, windowID: String, on daemon: DaemonService,
-                                    start: () -> () async throws -> String) {
-        guard firstWorkspaces[FirstWorkspaceSlot(space: space, windowID: windowID)] == nil else { return }
-        let create = firstWorkspaceCreate(of: space, window: windowID, on: daemon, start())
-        Task { _ = try? await create() } // task-owner: the create's own deadlines bound it; a failure releases the window's claim
-    }
-
-    /// `create`, a new workspace of `space` in window `window` (nil `space`: the window shows one of it already), kept
-    /// from now until it ends as that window's first workspace of the Space when it runs on a remote computer
-    /// (``firstWorkspaces``), unless one is on its way there already.
-    public func firstWorkspaceCreate(of space: ProfileID?, window: String?, on daemon: DaemonService?,
-                                     _ create: @escaping () async throws -> String) -> () async throws -> String {
-        guard let space, let window, let daemon, !daemon.isLocal, firstWorkspaces[FirstWorkspaceSlot(space: space, windowID: window)] == nil else { return create }
-        let slot = FirstWorkspaceSlot(space: space, windowID: window), run = UUID(), (ended, end) = AsyncStream<String?>.makeStream()
-        firstWorkspaces[slot] = (Task { for await made in ended { return made }; return nil }, run) // task-owner: ends with the create
-        return { [weak self] in
-            var made: String?
-            defer { end.yield(made); end.finish(); if self?.firstWorkspaces[slot]?.run == run { self?.firstWorkspaces[slot] = nil } }
-            let id = try await create()
-            made = id
-            return id
-        }
-    }
-
-    /// The host's ready while a first workspace of `space` is on its way to window `windowID`: `then` (a re-check that makes
-    /// one if that create failed or did not land in the Space) runs once it ends. False when none is on its way.
-    public func awaitFirstWorkspace(of space: ProfileID, window windowID: String, then: @escaping @MainActor () -> Void) -> Bool {
-        guard let first = firstWorkspaces[FirstWorkspaceSlot(space: space, windowID: windowID)] else { return false }
-        // task-owner: ends with that create (its own deadlines bound it).
-        Task { _ = await first.made.value; then() }
-        return true
-    }
-
-    /// A plain new workspace in window `windowID` while `space` shows none there and its first one is on its way: that one,
-    /// never a second (one act, one workspace; R5-R7 in scripts/cmux-next/remote-space-ssh-live.py). Once it ends, while
-    /// `stillShown()` (the window still shows the Space), it `show`s it, or runs `again` if it failed. Nil: none on its way.
-    public func takeFirstWorkspace(of space: ProfileID, window windowID: String, stillShown: @escaping @MainActor () -> Bool,
-                                   show: @escaping @MainActor (String) -> Void, again: @escaping @MainActor () -> Void) -> ActionWork? {
-        guard let first = firstWorkspaces[FirstWorkspaceSlot(space: space, windowID: windowID)] else { return nil }
-        return Task { () -> ActionWorkFailure? in
-            let made = await first.made.value
-            guard stillShown() else { return nil }
-            if let made { show(made) } else { again() }
-            return nil
-        }
-    }
-
     private func arrivalDeadline(of space: ProfileID) -> Duration? {
         guard case .connecting(_, let machineID?) = resolution(for: space) else { return nil }
         return host.arrivalDeadline(machineID)
@@ -341,7 +280,7 @@ public final class RemoteSpaceCoordinator {
         waitTasks[space]?.cancel()
         waitTasks[space] = nil
         retriesOwnReady[space] = nil
-        firstWorkspaces = firstWorkspaces.filter { $0.key.space != space }
+        firstWorkspaces.forget(space)
         if pending[space] != nil { pending[space] = nil } // a quiet write would re-run every observer of `pending`
         host.localDaemon().send("update-profile") { connection in
             _ = try await connection.request(UpdateProfileRequest(profile: space, defaultSessionID: .clear))
@@ -387,7 +326,7 @@ public final class RemoteSpaceCoordinator {
         bindTasks.removeValue(forKey: space)?.cancel()
         waitTasks.removeValue(forKey: space)?.cancel()
         retriesOwnReady[space] = nil
-        firstWorkspaces = firstWorkspaces.filter { $0.key.space != space }
+        firstWorkspaces.forget(space)
         if pending[space] != nil { pending[space] = nil }
     }
 
