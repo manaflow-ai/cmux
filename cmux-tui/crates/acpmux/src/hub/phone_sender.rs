@@ -12,12 +12,12 @@
 //!   of that name since the record was written (`Pairing::phone_named`): then no device, and the
 //!   run is refused (`remote.full_access_ended`).
 //! - The name is `phone-` and the phone's link device id
-//!   (`MobileHostPairedDevices.acpmuxRecordName`): a random UUID the phone makes and keeps per account, which the backend binds to the account
-//!   that registered it. Only a phone paired over the account's link gets a record. So the name is
-//!   the same on each of the owner's Macs, while the phone stays on that account, and no other
-//!   phone's: a chat read back on another of the owner's Macs (a move that kept it Local) names
-//!   the same phone there, under that Mac's own pairing and Full access for it, or no phone when
-//!   that Mac has not paired it.
+//!   (`MobileHostPairedDevices.acpmuxRecordName`): a random UUID the phone makes and keeps per
+//!   account, which the backend binds to the account that registered it. Only a phone paired over
+//!   the account's link gets a record. So the name is the same on each of the owner's Macs, while
+//!   the phone stays on that account, and no other phone's: a chat read back on another of the
+//!   owner's Macs (a move that kept it Local) names the same phone there, under that Mac's own
+//!   pairing and Full access for it, or no phone when that Mac has not paired it.
 //! - A record written before records named their sender has no [`KEY`]. Read back, at every
 //!   restart until it runs, it runs as the daemon before ran it: a queued prompt, its copy put back
 //!   in the queue, a continuation or a carried turn for no machine (the Mac app's), a Retry for the
