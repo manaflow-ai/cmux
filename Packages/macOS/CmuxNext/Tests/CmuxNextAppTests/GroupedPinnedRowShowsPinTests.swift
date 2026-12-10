@@ -106,6 +106,9 @@ import Testing
         pinned.isPinnedInGroup = true
         var icon = SidebarWorkspace(id: iconID, title: "Docs", icon: .favicon(PinnedSummaryDensityTests.favicon), activity: .working(progress: nil))
         icon.isPinnedInGroup = true
+        // Agent work draws only on a row whose agent is working (the row rules turn `.working` to idle otherwise, as
+        // `SidebarRowCornerBadgeTests` sets it): without this the row has no spinner to draw at all.
+        icon.agentWorking = true
         var tab = SidebarWorkspace(id: tabID, title: "A page", icon: .favicon(PinnedSummaryDensityTests.favicon))
         tab.isPinnedInGroup = true
         tab.iconFromShownTab = true
