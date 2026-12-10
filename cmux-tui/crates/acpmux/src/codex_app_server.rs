@@ -533,11 +533,8 @@ pub fn is_launch(program: &str, args: &[String]) -> bool {
 /// Codex's own (`agent::command` edits only those), and `CODEX_PATH` does not replace it.
 pub fn is_launcher(program: &str, first: Option<&str>) -> bool {
     let name = Path::new(program).file_stem().and_then(|n| n.to_str()).unwrap_or("");
-    LAUNCHER_PROGRAMS.contains(&name) && first == Some("codex")
+    matches!(name, "sr2" | "subrouter2") && first == Some("codex")
 }
-
-/// The program names [`is_launcher`] reads as a gateway launcher.
-pub const LAUNCHER_PROGRAMS: &[&str] = &["sr2", "subrouter2"];
 
 /// `is_launcher` for a profile's argv.
 pub fn is_profile_launcher(argv: &[String]) -> bool {

@@ -581,7 +581,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         // A launcher is known by its program name (`codex_app_server::is_launcher`): a file named
         // anything else is no launcher, so its start would be refused `remote.mode_not_asking`.
-        let gateway = dir.path().join(crate::codex_app_server::LAUNCHER_PROGRAMS.first().unwrap());
+        // The fixture takes the first name `is_launcher` matches from its own source, so the test
+        // names none itself and follows the list when it changes.
+        let source = include_str!("../codex_app_server.rs");
+        let launcher = source
+            .split("pub fn is_launcher(")
+            .nth(1)
+            .and_then(|body| body.split("matches!(name, \"").nth(1))
+            .and_then(|names| names.split('"').next())
+            .expect(
+                "codex_app_server::is_launcher matches a program name: `matches!(name, \"..\"`",
+            );
+        let gateway = dir.path().join(launcher);
         std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
