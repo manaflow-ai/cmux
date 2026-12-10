@@ -558,7 +558,7 @@ export function XHomePage() {
             </div>
             <div className="x-post-text">
               <p>
-                Asking Chief to spin up a read-only Opus agent while reviewing PRs right beside my
+                Asking Chief to spin up a read-only Astra agent while reviewing PRs right beside my
                 terminal diff is genuinely hard to go back from.
               </p>
             </div>

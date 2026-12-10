@@ -169,6 +169,7 @@ jobs:
     # job skips the upload below, so this leaves room for the longest one seen.
     timeout-minutes: 30
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "900"
     steps:
       - name: Checkout the GitHub API wait

@@ -38,6 +38,7 @@ jobs:
     # wait ends in the wrapper's own failure before the next run starts.
     timeout-minutes: 14
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
       GH_BUDGET_WAIT_MAX_SECONDS: "540"
     steps:
