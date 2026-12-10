@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
-import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
+import { cloudMachinesHost, refreshCloudMachines, currentCloudAccountGeneration, useCloudPlan, useCloudTeams } from "../cloudMachines";
 import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
@@ -105,7 +105,8 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const envScopeKey = `${value.environment ?? ""}|${cwd ?? ""}|${repo ?? ""}`;
+  const generation = currentCloudAccountGeneration();
+  const envScopeKey = JSON.stringify([generation, value.environment, cwd, repo]);
   const [envLookup, setEnvLookup] = useState<{
     key: string;
     matched: CloudEnvironment | null;
@@ -122,9 +123,9 @@ export function CloudOptionsMenu({
     const scopeKey = envScopeKey;
     void call("cloud.environment.list", {})
       .then((list) => {
-        if (mine !== envReadSeq.current) return;
+        if (mine !== envReadSeq.current || generation !== currentCloudAccountGeneration()) return;
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        publishCloudEnvironments(environments);
+        publishCloudEnvironments(environments, generation);
         const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
         const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
         setEnvLookup({ key: scopeKey, matched, active });
@@ -132,7 +133,7 @@ export function CloudOptionsMenu({
       .catch(() => {
         if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
       });
-  }, [call, cwd, envScopeKey, locked, open, repo, value.environment]);
+  }, [call, cwd, envScopeKey, generation, locked, open, repo, value.environment]);
 
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the

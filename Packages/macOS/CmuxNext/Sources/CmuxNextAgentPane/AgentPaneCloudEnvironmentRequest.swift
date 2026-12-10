@@ -5,7 +5,7 @@ import Foundation
 public nonisolated struct AgentPaneCloudEnvironmentRequest: Equatable, Sendable {
     public static let methods: Set<String> = [
         "cloud.environment.list", "cloud.environment.get", "cloud.environment.update", "cloud.environment.derive",
-        "cloud.environment.create",
+        "cloud.environment.create", "cloud.environment.selectTeam",
     ]
     public let action: String
     public let team: String?
@@ -19,6 +19,9 @@ public nonisolated struct AgentPaneCloudEnvironmentRequest: Equatable, Sendable 
         guard team == nil || team is String,
               let data = try? JSONSerialization.data(withJSONObject: fields),
               let params = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
+        if action == "selectTeam" {
+            guard let id = team as? String, !id.isEmpty, id.utf8.count <= 128, fields.isEmpty else { return nil }
+        }
         self.action = String(action)
         self.team = team as? String
         self.params = params

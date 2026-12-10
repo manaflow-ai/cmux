@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { currentCloudPlan, useCloudTeams } from "../cloudMachines";
+import { currentCloudAccountGeneration, currentCloudPlan, useCloudTeams } from "../cloudMachines";
 import { cloudOptionsForSend } from "./cloudOptionsModel";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 
@@ -17,6 +17,11 @@ export function useChatCloudOptions(
 } {
   const teams = useCloudTeams();
   const key = projectKey(project);
+  const generation = currentCloudAccountGeneration();
+  const activeTeam = teams.find((team) => team.active)?.id;
+  const [folder, setFolder] = useState<{ chat: string; generation: number; team: string; id?: string }>();
+  const folderPick =
+    folder?.chat === chat && folder.generation === generation && folder.team === activeTeam ? folder : undefined;
   const [held, setHeld] = useState<{ chat: string; project?: string; value: CloudOptionsState }>(() => ({
     chat,
     ...(key ? { project: key } : {}),
@@ -34,18 +39,31 @@ export function useChatCloudOptions(
   // render drew the composer again on every pane event.
   const pick = useMemo<CloudOptionsPick>(
     () => ({
-      value,
-      onChange: (patch) =>
+      value: folderPick ? { ...value, team: undefined, environment: folderPick.id } : value,
+      folderEnvironment: {
+        current: folderPick?.id,
+        onPick: (id, team) => setFolder({ chat, generation, team, id }),
+      },
+      onChange: (patch) => {
+        if ("team" in patch || "environment" in patch) setFolder(undefined);
         setHeld((current) => {
           const base = current.chat === chat && current.project === key ? current.value : value;
           const next = mergeCloudOptions(base, patch);
           saveProjectCloudOptions(key, next);
           return { chat, ...(key ? { project: key } : {}), value: next };
-        }),
+        });
+      },
     }),
-    [chat, key, value],
+    [chat, folderPick, generation, key, value],
   );
-  return { pick, forSend: () => cloudOptionsForSend(value, currentCloudPlan(), teams) };
+  return {
+    pick,
+    forSend: () => cloudOptionsForSend(
+      generation === currentCloudAccountGeneration() ? pick.value : { ...value, environment: undefined },
+      currentCloudPlan(),
+      teams,
+    ),
+  };
 }
 
 /// The options after a switch: another chat, or another project, starts with that project's remembered options

@@ -592,7 +592,7 @@ public final class AgentPaneModel {
         // tip's control in this page (picked Cloud there), and the page holds that pick.
         case .featureTips(.claim), .featureTips(.keep(id: _, state: "closed")): break
         case .reply(let reply) where reply.isPassive: break
-        case .cloudEnvironment(let request) where request.action != "update": break
+        case .cloudEnvironment(let request) where request.action != "update" && request.action != "selectTeam": break
         case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
@@ -821,6 +821,7 @@ public final class AgentPaneModel {
                                        localRequest: onCloudRepositoryLocal)
         case .cloudEnvironment(let request):
             guard let onCloudEnvironment else { return Self.unsupported("cloud.environment.\(request.action)") }
+            if request.action == "selectTeam", !transport.gestures.consumeFreshGesture() { return Self.transportFailure(.gestureRequired) }
             // The person's own click; or, on a Mac whose administrator's profile forces "Computer use can act
             // as me", a click another process posted (``AgentPaneActAsMe/managedCovers``).
             if request.action == "update" || request.action == "create", !transport.gestures.consume(),

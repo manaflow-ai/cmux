@@ -1257,6 +1257,7 @@ export function ComposerContext({
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
               macPaths={cloudSide && cloudListsThisMac}
+              cloudEnvironment={cloudPicked && !started ? runMode?.cloudOptions?.folderEnvironment : undefined}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }

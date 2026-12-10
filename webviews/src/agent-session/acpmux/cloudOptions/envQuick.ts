@@ -15,6 +15,7 @@ import {
 } from "../../../pages/cloud/environmentModel";
 import { KEY_SHAPED, mergeDotenv, parseDotenv, type DotenvPair } from "../../../pages/shared/dotenv";
 import { AUTO_ENVIRONMENT, autoEnvironment } from "../cloudEnvironmentChoice";
+import { currentCloudAccountGeneration } from "../cloudMachines";
 import { guessProjectRepo } from "../projectRepos";
 
 /// The platform's rule for a variable's name (environmentModel.ts `validateEnvironment`).
@@ -154,44 +155,48 @@ export function resolveCloudEnvironmentForStart(
   return fallback && environmentHasConfiguration(fallback) ? fallback.id : undefined;
 }
 
-let cachedEnvironments: CloudEnvironment[] = [];
-let cachedEnvironmentsAt = 0;
-let environmentsInFlight: Promise<CloudEnvironment[]> | null = null;
+let cachedEnvironments: { generation: number; at: number; items: CloudEnvironment[] } | undefined;
+let environmentsInFlight: { generation: number; request: Promise<CloudEnvironment[]> } | undefined;
 
-export function publishCloudEnvironments(environments: readonly CloudEnvironment[]): void {
-  cachedEnvironments = [...environments];
-  cachedEnvironmentsAt = Date.now();
+export function publishCloudEnvironments(environments: readonly CloudEnvironment[], generation: number): void {
+  if (generation !== currentCloudAccountGeneration()) return;
+  cachedEnvironments = { generation, at: Date.now(), items: [...environments] };
+}
+
+export function currentCloudEnvironments(): CloudEnvironment[] | undefined {
+  return cachedEnvironments?.generation === currentCloudAccountGeneration() ? cachedEnvironments.items : undefined;
 }
 
 export function cachedCloudEnvironmentForStart(cwd: string | undefined, repo?: string): string | undefined {
-  return resolveCloudEnvironmentForStart(cachedEnvironments, cwd, repo);
+  return resolveCloudEnvironmentForStart(currentCloudEnvironments() ?? [], cwd, repo);
 }
 
 export function refreshCloudEnvironments(
   call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   maxAgeMs = 10_000,
 ): Promise<CloudEnvironment[]> {
-  if (cachedEnvironmentsAt > 0 && Date.now() - cachedEnvironmentsAt < maxAgeMs) {
-    return Promise.resolve(cachedEnvironments);
+  const generation = currentCloudAccountGeneration();
+  if (cachedEnvironments?.generation === generation && Date.now() - cachedEnvironments.at < maxAgeMs) {
+    return Promise.resolve(cachedEnvironments.items);
   }
-  if (environmentsInFlight) return environmentsInFlight;
-  const req = call("cloud.environment.list", {})
+  if (environmentsInFlight?.generation === generation) return environmentsInFlight.request;
+  const current = () => generation === currentCloudAccountGeneration() ? currentCloudEnvironments() ?? [] : [];
+  const request = call("cloud.environment.list", {})
     .then((list) => {
-      if (Array.isArray(list)) publishCloudEnvironments(list as CloudEnvironment[]);
-      return cachedEnvironments;
+      if (Array.isArray(list)) publishCloudEnvironments(list as CloudEnvironment[], generation);
+      return current();
     })
-    .catch(() => cachedEnvironments)
+    .catch(current)
     .finally(() => {
-      if (environmentsInFlight === req) environmentsInFlight = null;
+      if (environmentsInFlight?.request === request) environmentsInFlight = undefined;
     });
-  environmentsInFlight = req;
-  return req;
+  environmentsInFlight = { generation, request };
+  return request;
 }
 
 export function resetCloudEnvironmentCacheForTest(): void {
-  cachedEnvironments = [];
-  cachedEnvironmentsAt = 0;
-  environmentsInFlight = null;
+  cachedEnvironments = undefined;
+  environmentsInFlight = undefined;
 }
 
 /// The environment the chat starts in: its own pick when the account still has it, else an environment matching

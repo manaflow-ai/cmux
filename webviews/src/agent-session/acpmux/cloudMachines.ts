@@ -219,6 +219,7 @@ const listeners = new Set<() => void>();
 let inFlight: Promise<void> | undefined;
 /// Bumped by a reset: a reply to a read asked before it is dropped.
 let generation = 0;
+export const currentCloudAccountGeneration = () => generation;
 
 function publish(next: readonly CloudMachine[]): void {
   if (JSON.stringify(next) === JSON.stringify(machines)) return;

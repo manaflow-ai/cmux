@@ -3,6 +3,8 @@ import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { BranchGlyph } from "./BranchGlyph";
+import type { FolderEnvironmentPick } from "./cloudOptions/types";
+import { useFolderCloudEnvironments } from "./folderCloudEnvironments";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
@@ -58,6 +60,7 @@ export function FolderPopover({
   cloningRepository,
   pendingRepository,
   macPaths = false,
+  cloudEnvironment,
   remote = false,
 }: {
   label: string;
@@ -88,6 +91,7 @@ export function FolderPopover({
   /// Cloud picked for a chat from this Mac, whose list is this Mac's folders (ComposerContext cloudListsThisMac):
   /// a typed Mac path is offered too, and the Cloud start copies it.
   macPaths?: boolean;
+  cloudEnvironment?: FolderEnvironmentPick;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -249,14 +253,17 @@ export function FolderPopover({
   let keptNow = keeping ? kept : undefined;
   if (keeping && (!keptNow || keptNow.folds !== folds)) keptNow = shownRows(rowBlocks, folds);
   if (keptNow !== kept) setKept(keptNow);
-  const listValues = useMemo(
+  const folderValues = useMemo(
     () => (keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows)),
     [keptNow, rowBlocks, current],
   );
+  const environmentRows = useFolderCloudEnvironments(cloudEnvironment, open, typed);
+  const listValues = environmentRows.size ? [...environmentRows.keys(), ...folderValues] : folderValues;
   // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
   const recentCloud = useMemo(() => (typed ? NO_VALUES : recentCloudRows(cloudRows)), [cloudRows, typed]);
   const sections = useMemo(() => {
     const headings = new Map<string, string>();
+    for (const [value, row] of environmentRows) if (row.heading) headings.set(value, row.heading);
     let previousPeer: string | undefined;
     for (const value of listValues) {
       const folder = cloudRows.get(value);
@@ -266,7 +273,7 @@ export function FolderPopover({
       previousPeer = folder.peer;
     }
     return headings;
-  }, [cloudRows, listValues, recentCloud]);
+  }, [cloudRows, environmentRows, listValues, recentCloud]);
   // A heading under other rows opens with a hairline; the list's first row has the field's line over it.
   const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
   const suggestions = [...pinned, ...listValues];
@@ -295,6 +302,8 @@ export function FolderPopover({
       .filter((value) => value !== ACTION_WORKTREE && !shown.get(value)?.worktree)
       .map((value): FitLine => {
         if (value === ACTION_NONE) return { text: t("project.noFolder"), kind: "row" };
+        const environment = environmentRows.get(value);
+        if (environment) return { text: environment.label, kind: "row" };
         const repo = githubRows.get(value);
         if (repo) return { text: repo.fullName, kind: repo.private ? "lock" : "row" };
         const folder = cloudRows.get(value);
@@ -360,6 +369,11 @@ export function FolderPopover({
       .catch(() => undefined);
   };
   const submit = (value: string) => {
+    const environment = environmentRows.get(value);
+    if (environment) {
+      environment.select?.();
+      return;
+    }
     if (value === ACTION_ADD) {
       // GitHub is read here as its repos are offered, never before (cmux#53226).
       github?.onOpen();
@@ -385,6 +399,19 @@ export function FolderPopover({
     } else if (value && value !== current && (shown.has(value) || value === typedPath)) onPick(value);
   };
   const row = (value: string) => {
+    const environment = environmentRows.get(value);
+    if (environment)
+      return (
+        <span
+          className="acpmux-location-row"
+          data-section={sections.get(value)}
+          data-divider={dividerOf(value)}
+          data-current={environment.checked ? "" : undefined}
+        >
+          <span className="acpmux-menu-label">{environment.label}</span>
+          {environment.checked && <CheckIcon />}
+        </span>
+      );
     if (value === ACTION_ADD || value === ACTION_BROWSE)
       return (
         <span className="acpmux-location-action" data-choose={value === ACTION_BROWSE ? "" : undefined}>
@@ -663,7 +690,8 @@ export function FolderPopover({
           inputClassName="acpmux-location-search"
           listClassName="acpmux-location-folders"
           itemClassName="acpmux-menu-item"
-          isItemCurrent={(value) => shown.has(value) && value === current}
+          isItemCurrent={(value) => environmentRows.get(value)?.checked ?? (shown.has(value) && value === current)}
+          isItemDisabled={(value) => environmentRows.has(value) && !environmentRows.get(value)?.select}
           itemLabel={(value) => {
             const place = shown.get(value);
             if (!place?.disclosure) return undefined;

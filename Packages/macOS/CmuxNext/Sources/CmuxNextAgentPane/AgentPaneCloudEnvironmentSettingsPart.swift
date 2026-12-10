@@ -19,7 +19,8 @@ public final class AgentPaneCloudEnvironmentSettingsPart: PageProvider {
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard op == Self.op else { throw PageError.unknownOp(op) }
         guard let method = params["method"]?.stringValue,
-              let request = AgentPaneCloudEnvironmentRequest(method: method, params: (params["params"] ?? .object([:])).foundationObject as? [String: Any])
+              let request = AgentPaneCloudEnvironmentRequest(method: method, params: (params["params"] ?? .object([:])).foundationObject as? [String: Any]),
+              request.action != "selectTeam"
         else { throw PageError.invalidParams("method (cloud.environment.list, get, update, create or derive) and params are required") }
         if request.action == "update" || request.action == "create" {
             guard context.page == PageDescriptor.settings.id, context.userGesture else {

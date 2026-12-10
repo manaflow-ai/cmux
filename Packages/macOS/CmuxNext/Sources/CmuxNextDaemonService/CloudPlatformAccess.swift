@@ -17,22 +17,37 @@ public struct CloudPlatformAccess {
     /// The install's access token for the signed-in team, read only once a call is allowed.
     public let accessToken: @MainActor (String?) async throws -> String
 
+    private let selectTeam: @MainActor (String) async throws -> Void
+
     public init(
         allowed: @escaping @MainActor () -> Bool,
         connection: @escaping @MainActor () -> DaemonConnection?,
         platform: @escaping @MainActor () -> URL?,
-        accessToken: @escaping @MainActor (String?) async throws -> String
+        accessToken: @escaping @MainActor (String?) async throws -> String,
+        selectTeam: @escaping @MainActor (String) async throws -> Void
     ) {
         self.allowed = allowed
         self.connection = connection
         self.platform = platform
         self.accessToken = accessToken
+        self.selectTeam = selectTeam
     }
 
     /// One Cloud environment editor request (`cloud.environment.list/get/update/create/derive`), for the composer's
     /// Environment chip and Settings alike, so both edit the same environments.
     public func run(_ request: AgentPaneCloudEnvironmentRequest) async -> [String: Any] {
-        await request.run(allowed: allowed(), connection: connection(), platform: platform()) {
+        if request.action == "selectTeam" {
+            guard allowed(), let team = request.team else {
+                return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled")
+            }
+            do {
+                try await selectTeam(team)
+                return AgentPaneReply.success()
+            } catch {
+                return AgentPaneReply.failure(code: "cloud_environment.team_switch_failed", message: "cloud_environment.team_switch_failed")
+            }
+        }
+        return await request.run(allowed: allowed(), connection: connection(), platform: platform()) {
             try await accessToken(request.team)
         }
     }

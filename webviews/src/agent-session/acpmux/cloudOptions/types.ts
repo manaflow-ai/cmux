@@ -37,7 +37,13 @@ export type CloudOptionsSectionProps = {
 };
 
 /// What the composer's run rows carry for the menu (sandboxRun.ts `RunModeRows.cloudOptions`).
+export type FolderEnvironmentPick = {
+  current?: string;
+  onPick(environment: string | undefined, team: string): void;
+};
+
 export type CloudOptionsPick = {
   value: CloudOptionsState;
+  folderEnvironment?: FolderEnvironmentPick;
   onChange(patch: Partial<CloudOptionsState>): void;
 };
