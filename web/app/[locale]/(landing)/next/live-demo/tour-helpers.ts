@@ -223,7 +223,7 @@ export function buildTourSplitLayout(
     title: "Home / X",
     browserTab: "x-home",
   };
-  const termTab = createTerminalTabItem("git diff", GLASS_DIFF_LINES);
+  const termTab = createTerminalTabItem("zsh", GLASS_DIFF_LINES);
 
   if (draggedToTopRight) {
     const chatPane: PaneLeaf = {

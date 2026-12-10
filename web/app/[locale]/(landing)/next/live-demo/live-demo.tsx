@@ -283,7 +283,7 @@ type TryPrompt = { paneId: string; text: string } | null;
 
 /** A visitor's own prompt in a pane (not Chief). */
 // The window rests on the tree painting, the same one the tour picks.
-const DEFAULT_BACKGROUND: DemoBackgroundId = "bierstadt-rockies";
+const DEFAULT_BACKGROUND: DemoBackgroundId = "desktop";
 
 const paneTryPrompt = (prompt: TryPrompt) => (prompt && prompt.paneId !== "chief" ? prompt : null);
 
@@ -368,7 +368,7 @@ function DemoWindowStage({ stageRef, rigRef, ...p }: DemoWindowStageProps) {
                 <div
                   key={layer.id}
                   className={`cm-art-layer${p.effectiveBackground === layer.id ? " on" : ""}`}
-                  style={{ backgroundImage: `url(${layer.image})` }}
+                  style={{ backgroundImage: layer.id === "desktop" ? "var(--next-wall)" : `url(${layer.image})` }}
                   aria-hidden="true"
                 />
               ))}
@@ -661,7 +661,6 @@ export function LiveDemo({ label }: { label: string }) {
     setModelPickerPaneId(null);
     setChiefDraft("");
     setChiefTyping(false);
-    setBackgroundId(DEFAULT_BACKGROUND);
     setPreviewBackgroundId(null);
     setSidebarOpen(true);
 
@@ -873,7 +872,7 @@ export function LiveDemo({ label }: { label: string }) {
           };
         });
       },
-      commitTourTerminalDiff: () => {
+      commitTourTerminalCommand: () => {
         setLayouts((prev) => {
           const cur = prev[TOUR_CUSTOM_WS_ID];
           if (!cur) return prev;
@@ -883,10 +882,8 @@ export function LiveDemo({ label }: { label: string }) {
             ...prev,
             [TOUR_CUSTOM_WS_ID]: updateTabInPane(cur, hit.pane.id, hit.tab.id, (tab) => ({
               ...tab,
-              title: "git diff",
               promptMode: false,
               typedCommand: undefined,
-              diffLines: defaultSampleDiff(true),
             })),
           };
         });
@@ -931,10 +928,6 @@ export function LiveDemo({ label }: { label: string }) {
       closePalette: () => {
         setPaletteQuery(null);
         setPaletteSubpage("root");
-        setPreviewBackgroundId(null);
-      },
-      selectBackground: (id: DemoBackgroundId) => {
-        setBackgroundId(id);
         setPreviewBackgroundId(null);
       },
       completeAuditTurn: () => {
@@ -1021,7 +1014,7 @@ export function LiveDemo({ label }: { label: string }) {
         splitRight: () => {
           setActiveId(targetWsId);
           mutateLayoutFor(targetWsId, (l) =>
-            splitPaneWithTab(l, paneId, createTerminalTabItem("git diff", defaultSampleDiff(true)), "right"),
+            splitPaneWithTab(l, paneId, createTerminalTabItem("zsh", defaultSampleDiff(true)), "right"),
           );
         },
         splitDown: () => {
@@ -1337,7 +1330,7 @@ export function LiveDemo({ label }: { label: string }) {
       stopTourOnInteract();
       const newTab =
         kind === "terminal"
-          ? createTerminalTabItem("git diff", defaultSampleDiff(false))
+          ? createTerminalTabItem("zsh", defaultSampleDiff(false))
           : createBrowserTabItem("localhost");
       mutateActiveLayout((l) => splitPaneWithTab(l, paneId, newTab, "right"));
     },

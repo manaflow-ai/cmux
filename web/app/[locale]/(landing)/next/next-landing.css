@@ -4,6 +4,10 @@
   --next-wall-pos: center 54%;
 }
 
+:root.dark {
+  --next-wall: url("/next/live/dahl-cloud-study.avif");
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
@@ -293,7 +297,7 @@
   box-shadow: inset 0 0 0 1px var(--next-chip-ring), var(--next-chip-shadow);
   /* The negative block margins keep the chip out of the line box, so each
      subtitle line stays exactly 24px like the home page's. */
-  vertical-align: -4px;
+  vertical-align: middle;
   margin: -4px 1px;
   position: relative;
   cursor: pointer;
@@ -327,7 +331,7 @@
 .next-chip-stack {
   display: inline-flex;
   align-items: center;
-  vertical-align: -4px;
+  vertical-align: middle;
   margin: -4px 3px;
 }
 
