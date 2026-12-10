@@ -2,8 +2,8 @@
   "files": [
     {
       "path": "commands.ts",
-      "sha256": "72600ff64ab0b82f2814db3253be748361dc279b21d5afea44ad8d67c12300b8",
-      "size": 175924
+      "sha256": "b7dbe706155920565eaf3d962d38ffa0a346c532101bddb58a9aad062a22cc22",
+      "size": 175974
     },
     {
       "path": "events.ts",
@@ -17,17 +17,17 @@
     },
     {
       "path": "metadata.ts",
-      "sha256": "f95c350f18e828f0dca0c2deeecf05925033b5f277232261b3643ad6e378c4a4",
-      "size": 936265
+      "sha256": "96425c99fdfb16734dc79e892561bf98250eaa9f99cf2573a0025f46ff72a389",
+      "size": 939312
     },
     {
       "path": "types.ts",
-      "sha256": "6152b637b8f6bcdb415c9ae9c4aee324bb754bf7f2a1ecb0c8cf046f1e03ce45",
-      "size": 60739
+      "sha256": "c0a38da5b468c06de4487917d2aa1108ef319230c1dfb6cbeee4a06ddbebc56c",
+      "size": 61055
     }
   ],
   "format": 1,
-  "ir_sha256": "903ce1d2a95182a9424e5d96efa5ad696459ce67bf7140a8580ed4d7e096b3cf",
+  "ir_sha256": "9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82",
   "language": "typescript",
   "mux_protocol": 12,
   "schema_version": 2

@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "903ce1d2a95182a9424e5d96efa5ad696459ce67bf7140a8580ed4d7e096b3cf";
+pub const ir_sha256 = "9d11891510c4b74edd6c2e574a87a9a1e6e3cc3515479ce5113521e05cec9a82";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1571,6 +1571,9 @@ pub const ListWorkspacesSince = struct {
     epoch: []const u8,
     seq: u64,
 };
+
+/// true to take a snapshot on the first page, false for none, or the snapshot id string the first page named.
+pub const ListWorkspacesSnapshot = wire.Value;
 
 pub const LivePane = struct {
     active_tab: u64,
@@ -3923,11 +3926,16 @@ pub const Tree = struct {
     lines_written_before_read: ?u64 = null,
     next: ?u64 = null,
     order: ?[]const Id = null,
+    page_tree_revision: ?[]const u8 = null,
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
     removed: ?[]const Id = null,
     seq: ?u64 = null,
+    since_stale: ?bool = null,
+    snapshot: ?[]const u8 = null,
+    snapshot_expired: ?bool = null,
     terminal_revision: ?u64 = null,
+    too_large: ?bool = null,
     total: ?u64 = null,
     tree_revision: ?[]const u8 = null,
     unchanged: ?bool = null,
@@ -3943,11 +3951,16 @@ pub const Tree = struct {
         "lines_written_before_read",
         "next",
         "order",
+        "page_tree_revision",
         "pane_revision",
         "registry_id",
         "removed",
         "seq",
+        "since_stale",
+        "snapshot",
+        "snapshot_expired",
         "terminal_revision",
+        "too_large",
         "total",
         "tree_revision",
         "unchanged",
@@ -7849,6 +7862,7 @@ pub const ListWorkspacesRequest = struct {
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
+    snapshot: wire.Field(ListWorkspacesSnapshot) = .absent,
 };
 
 pub const ListWorkspacesResult = Tree;
@@ -7866,6 +7880,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
+                .{ .name = "snapshot", .since = null, .capability = "list-workspaces-snapshot-v1" },
             },
         },
         request,

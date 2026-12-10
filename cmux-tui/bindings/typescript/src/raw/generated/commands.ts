@@ -1609,6 +1609,7 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
+  "snapshot"?: (T.ListWorkspacesSnapshot) | null;
 }
 export type ListWorkspacesResult = T.Tree;
 
