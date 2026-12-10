@@ -177,6 +177,7 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
+const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
@@ -1001,7 +1002,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const rest = chat.gap();
         const before = chat.tops();
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
-        await act(async () => fieldGrows(chat.stack.field, 62));
+        await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
         // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
         // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
         expect(moved(before, chat.tops())).toEqual([]);
@@ -1040,6 +1044,7 @@ for (const list of ["shipped", "anchored"] as const) {
           markGrowthPending(field, false);
           chat.stack.draw(88);
           fieldGrows(field, 62);
+          await nextFrame();
         });
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
@@ -1125,7 +1130,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
+          await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
           expect(plays.list.length).toBe(1);
           await chat.wheelBy(-600);
           expect(plays.calls).toEqual(HELD);
@@ -1145,7 +1153,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const chat = await mount("rise-held-rest", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
+          await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // The field lands, and the stack reports its height once more.
@@ -1163,7 +1174,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const chat = await mount("rise-quiet", { card: 88 }, { rows: history });
         const plays = playsOnThread();
         try {
-          await act(async () => fieldGrows(chat.stack.field, 62));
+          await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
@@ -1186,7 +1200,10 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         const place = () => [chat.scroller().scrollTop, chat.scroller().scrollHeight];
         const was = place();
-        await act(async () => fieldGrows(chat.stack.field, 62));
+        await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
         await chat.stack.set({ ask: 60 });
