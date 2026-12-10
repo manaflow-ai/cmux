@@ -17,11 +17,9 @@ use crate::state::closed_history::ReopenRequest;
 use crate::state::closed_history_delete::DeleteRequest;
 use crate::state::store::StateCommit;
 use crate::state::tab_state_store::TabStateUpdate;
-use crate::state::window_records::WindowRecordChange;
 use crate::state::{
     closed_history_query, palette_usage_store, personal_state_store, projects_store,
     screen_state_store, sidebar_doc_store, sidebar_layout_store, tab_state_store,
-    window_record_store,
 };
 use crate::workspace_registry::{ResourcePatchCommit, WorkspacePresentationUpdate};
 use crate::{Mux, ResourceSelectors, WorkspaceMutation};
@@ -136,7 +134,7 @@ pub(crate) fn handles(operation: ResourceOperation) -> bool {
 
 /// Map a state failure to its typed protocol error. Registry validation
 /// failures are `bad request: ...`.
-fn state_error(error: anyhow::Error) -> ResourceError {
+pub(super) fn state_error(error: anyhow::Error) -> ResourceError {
     if error.downcast_ref::<ResourceError>().is_none()
         && let Some(reason) = error.to_string().strip_prefix("bad request: ")
     {
@@ -168,15 +166,20 @@ fn status_set_meta(
     Ok(meta)
 }
 
-fn mutation(request: &ParsedResourceRequest) -> Result<WorkspaceMutation, ResourceError> {
+pub(super) fn mutation(
+    request: &ParsedResourceRequest,
+) -> Result<WorkspaceMutation, ResourceError> {
     request.mutation().map_err(resource_operation_error)
 }
 
-fn ensure_session(mux: &Mux, selectors: &ResourceSelectors) -> Result<(), ResourceError> {
+pub(super) fn ensure_session(
+    mux: &Mux,
+    selectors: &ResourceSelectors,
+) -> Result<(), ResourceError> {
     mux.resolve_resource_path(crate::ResourceTarget::Session, selectors).map(|_| ())
 }
 
-fn state_result(mux: &Mux, commit: StateCommit) -> Result<Value, ResourceError> {
+pub(super) fn state_result(mux: &Mux, commit: StateCommit) -> Result<Value, ResourceError> {
     mutation_result(mux, commit.result, commit.revision, commit.replayed)
 }
 
@@ -184,7 +187,7 @@ fn patch_result(mux: &Mux, commit: ResourcePatchCommit) -> Result<Value, Resourc
     mutation_result(mux, commit.result, commit.revision, commit.replayed)
 }
 
-fn string(fields: &Map<String, Value>, name: &str) -> Option<String> {
+pub(super) fn string(fields: &Map<String, Value>, name: &str) -> Option<String> {
     fields.get(name).and_then(Value::as_str).map(str::to_string)
 }
 
@@ -261,7 +264,7 @@ fn strip_request(request: &ParsedResourceRequest) -> Result<StripRequest, Resour
     ))
 }
 
-fn read<T>(
+pub(super) fn read<T>(
     mux: &Mux,
     read: impl FnOnce(&rusqlite::Connection) -> anyhow::Result<T>,
 ) -> Result<T, ResourceError> {
@@ -694,30 +697,8 @@ pub(crate) fn dispatch(
             state_result(mux, commit)
         }
         // Window records (personal, one writer per record)
-        Op::WindowRecordList => {
-            ensure_session(mux, selectors)?;
-            read(mux, window_record_store::record_snapshots).map(Value::Array)
-        }
-        Op::WindowRecordPut | Op::WindowRecordDelete => {
-            ensure_session(mux, selectors)?;
-            let change = if operation == Op::WindowRecordPut {
-                WindowRecordChange::Put {
-                    record: fields.get("record").cloned().unwrap_or_default(),
-                }
-            } else {
-                WindowRecordChange::Delete
-            };
-            let commit = mux
-                .state_window_record(
-                    &mutation(&request)?,
-                    &operation_name(operation),
-                    &string(fields, "install_id").unwrap_or_default(),
-                    &string(fields, "window_id").unwrap_or_default(),
-                    expected_revision(fields)?,
-                    change,
-                )
-                .map_err(state_error)?;
-            state_result(mux, commit)
+        Op::WindowRecordList | Op::WindowRecordPut | Op::WindowRecordDelete => {
+            crate::state::window_record_route::dispatch(mux, &request)
         }
         // Sidebar section layout (personal, sidebar-layout-v1)
         Op::SidebarLayoutGet => {

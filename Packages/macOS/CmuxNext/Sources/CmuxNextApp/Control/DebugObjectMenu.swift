@@ -70,7 +70,7 @@ enum DebugObjectMenu {
             case "browserMore":
                 guard let entry = page(controller) else { return failure("the focused pane shows no browser page") }
                 entry.chrome?.toolbarButtons.presentGlass(BrowserToolbarHandlers.overflowMenu(
-                    for: entry, registry: services.registry, settings: services.settings), from: .overflow)
+                    for: entry, services: services), from: .overflow)
                 answer["menu"] = .string(menu)
             case "browserProfile":
                 guard let entry = page(controller) else { return failure("the focused pane shows no browser page") }
