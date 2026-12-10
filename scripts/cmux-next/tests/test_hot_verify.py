@@ -2919,6 +2919,29 @@ class LookBeforeCopyTest(unittest.TestCase):
         self.assertTrue(any(e.startswith("before (NIGHTLY's copy, not the change)") for e in written["errors"]))
 
 
+class SetThemeTest(unittest.TestCase):
+    UNAVAILABLE = {"error": {"code": "unavailable", "message": "settings are not available"}}
+
+    def test_a_build_that_takes_debug_appearance_keeps_its_shots_when_settings_never_connect(self):
+        """cmux#78469's gesture look (2026-12-10): bench builds of the base and the head answered every settings.set
+        with "unavailable"; debug.appearance had already put the copy in the mode, so the look goes on."""
+        def rpc(sock, method, params=None, timeout=0):
+            return {"ok": True} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            hv.set_theme("/tmp/s.sock", "dark")
+
+    def test_a_release_build_still_fails_when_settings_never_connect(self):
+        def rpc(sock, method, params=None, timeout=0):
+            return {"error": {"code": "method_not_found"}} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            with self.assertRaises(hv.LookError):
+                hv.set_theme("/tmp/s.sock", "dark")
+
+
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
         from types import SimpleNamespace
@@ -2971,6 +2994,40 @@ class IsolatedHarnessTest(unittest.TestCase):
                              env=env, prepared=prepared)
             self.assertEqual(seen["env"], env)
             self.assertIs(seen["prepared"], prepared)
+
+    def test_kit_ocr_compiles_the_kits_reader_once_and_hands_it_to_the_runner(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ocr.swift").write_text("print(1)\n")
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            calls = []
+
+            def run(argv, **_):
+                calls.append(argv)
+                Path(argv[-1]).write_text("#!/bin/sh\n")
+                Path(argv[-1]).chmod(0o755)
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                first = hv.kit_ocr(kit, run=run)
+                second = hv.kit_ocr(kit, run=run)
+            self.assertNotEqual(first, hv.NO_OCR)
+            self.assertTrue(first.startswith(str(root / "cache" / "ocr-")))
+            self.assertEqual(first, second)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["swiftc", "-O"])
+
+    def test_kit_ocr_without_a_source_or_a_compile_is_the_missing_reader(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                self.assertEqual(hv.kit_ocr(kit), hv.NO_OCR)
+                (root / "ocr.swift").write_text("x\n")
+                failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
+            self.assertEqual(failed, hv.NO_OCR)
 
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3028,6 +3085,13 @@ class IsolatedHarnessTest(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "config unavailable"):
                     hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
             prepared.finish.assert_called_once()
+
+
+class KitLookSkipsOnboarding(unittest.TestCase):
+    def test_the_kit_launch_passes_skip_onboarding_to_the_app(self):
+        self.assertIn("--skip-onboarding", hv.KIT_APP_ARGS)
+        source = Path(hv.__file__).read_text()
+        self.assertIn('launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS]', source)
 
 
 class LaunchBound(unittest.TestCase):
@@ -3109,7 +3173,9 @@ class LaunchFailureTest(unittest.TestCase):
             side.dir.return_value = root
             gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
                        "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
-            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+            # A release build (the published NIGHTLY): no debug.appearance either, so the give-up fails the look.
+            release = {"error": {"code": "method_not_found", "message": "debug.appearance"}}
+            with unittest.mock.patch.object(hv, "rpc", return_value=release), \
                     unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
                 with self.assertRaises(hv.LookError) as caught:
                     hv.set_theme("/tmp/look.sock", "light", side, os.getpid())

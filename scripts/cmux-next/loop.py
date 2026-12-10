@@ -870,7 +870,7 @@ def slot_cas(p) -> Path:
     return CAS_ROOT / p["cache"].name  # slot-a, slot-b
 
 
-def write_shim(p, cores: int) -> None:
+def write_shim(p, cores: int, live: bool = False) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
     unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
@@ -882,7 +882,11 @@ def write_shim(p, cores: int) -> None:
     # FileSpecificDiagnosticConsumer::subconsumerForLocation, bad_optional_access), twice on ultra2 slot a's setup
     # after slot b filled the shared store (2026-12-09). Its own store still makes the slot's next build replay.
     cas_dir = slot_cas(p)
-    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
+    # A live code build compiles without the cache: scripts/live-code/patch.py replays a file's frontend compile
+    # from the build log, and a cached compile job (-cache-compile-job) reads its inputs from the CAS tree, not the
+    # disk, so every CmuxNextApp patch failed "error opening input file .../GeneratedStringSymbols_*.swift" and the
+    # push rebuilt (2026-12-10). The cache missed every job of those live builds anyway (0 hits of 9220, of 1273).
+    cas = "" if os.environ.get("LOOP_CAS") == "0" or live else str(cas_dir)
     if cas:
         cas_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -934,7 +938,7 @@ def ensure_shim(p, state) -> None:
     diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
     if state.get("_shim"):
         return
-    write_shim(p, int(state.get("cores") or 6))
+    write_shim(p, int(state.get("cores") or 6), live=state.get("build") == "live")
     state["_shim"] = True
 
 
@@ -1103,6 +1107,22 @@ def rust_changed(p, state, sha: str) -> bool:
     return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
 
 
+def pinned_commit(p, want: str) -> str | None:
+    """The full SHA of commit `want` in the slot's checkout, fetched from origin by name when it is a full SHA the
+    branch fetch did not bring; None when origin does not serve it."""
+    def resolve() -> str | None:
+        res = run(["git", "-C", str(p["checkout"]), "rev-parse", "--verify", "--quiet", f"{want}^{{commit}}"],
+                  check=False)
+        return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+    if found := resolve():
+        return found
+    if re.fullmatch(r"[0-9a-f]{40}", want):
+        run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin", want],
+            check=False, timeout=600)
+        return resolve()
+    return None
+
+
 def cargo_build(p, state, force: bool = False) -> float | None:
     """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
     sha = git(p, "rev-parse", "HEAD")
@@ -1123,6 +1143,8 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
+# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+LIVE_STAMP = ".loop-live-units"
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
@@ -1158,7 +1180,71 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                     touched += 1
                 except OSError:
                     pass
+    try:
+        (prof / LIVE_STAMP).write_text(f"{now}\n")
+    except OSError:
+        pass
     return touched
+
+
+# Lines of a build's output kept, with the second they arrived, in history.jsonl's "marks": reload.sh's own
+# "==> step" lines and the web bundle builders' "== NAME (N s)" lines. reload.sh times only what follows its
+# log's opening ("reload succeeded in Ns"), so a push's "build" phase showed 951 s of which the log accounted
+# for 269 s, and nothing said where the rest went.
+MARK = re.compile(r"^(==> |== |web bundles |sync-app-runtime: |warning: )")
+
+
+def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[subprocess.CompletedProcess, list]:
+    """run() for a build: stdout and stderr kept apart as run() keeps them, and every line also written to
+    `out_path` as it arrives, prefixed with the seconds since the start (`+  12.3 `), so build.out reads as a
+    timeline while the build runs and after. Returns the result and the MARK lines as [seconds, line]."""
+    import threading
+    t0 = time.monotonic()
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="replace", bufsize=1)
+    lock = threading.Lock()
+    kept: dict[str, list[str]] = {"out": [], "err": []}
+    marks: list = []
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w") as fh:
+        def pump(stream, name):
+            for line in stream:
+                at = round(time.monotonic() - t0, 1)
+                with lock:
+                    kept[name].append(line)
+                    fh.write(f"+{at:7.1f} {line}" if line.endswith("\n") else f"+{at:7.1f} {line}\n")
+                    fh.flush()
+                    if MARK.match(line):
+                        marks.append([at, line.rstrip()[:160]])
+        readers = [threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
+                   threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True)]
+        for r in readers:
+            r.start()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            for r in readers:
+                r.join(timeout=10)
+    res = subprocess.CompletedProcess(argv, proc.returncode, "".join(kept["out"]), "".join(kept["err"]))
+    return res, marks
+
+
+def live_since(prof: Path) -> float | None:
+    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+    try:
+        return float((prof / LIVE_STAMP).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# run may never print, and then the CAS counts were never read.
+RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
 
 def cas_counts(log: Path) -> dict:
@@ -1167,10 +1253,13 @@ def cas_counts(log: Path) -> dict:
     try:
         with log.open(errors="replace") as fh:
             for line in fh:
-                # Xcode 27.2: "note: local cache hit for key: llvmcas://..." / "... cache miss for key: ...".
-                if "cache hit for key" in line:
+                # Xcode 27.2 writes "note: Replay cache hit (in target ...)", "note: replay cache hit" and a bare
+                # "Cache hit"; older remarks read "local cache hit for key: llvmcas://...". Only "cache hit for key"
+                # was counted, so every Debug build reported 0/0.
+                m = CAS_REMARK.search(line)
+                if m and m.group(1).lower() == "hit":
                     hits += 1
-                elif "cache miss for key" in line:
+                elif m:
                     misses += 1
     except OSError:
         pass
@@ -1179,9 +1268,9 @@ def cas_counts(log: Path) -> dict:
 
 def live_build(p, state) -> str:
     env = build_env(p, state)
-    res = run(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]), f"warm-{state['slot']}"], state),
-              cwd=p["checkout"], env=env, check=False, timeout=5400)
-    (p["cache"] / "build.out").write_text((res.stdout or "") + (res.stderr or ""))
+    res, state["_marks"] = run_marked(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]),
+                                                    f"warm-{state['slot']}"], state),
+                                      p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
     if res.returncode != 0 or not app or not Path(app).is_dir():
         tail = "\n".join(((res.stderr or "") + (res.stdout or "")).splitlines()[-30:])
@@ -1196,20 +1285,21 @@ def debug_build(p, state) -> str:
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
     keep.parent.mkdir(parents=True, exist_ok=True)
-    res = run(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag", f"warm-{state['slot']}", "--build-only",
-                            "--keep-app", str(keep), "--derived-data", str(p["dd_debug"])], state),
-              cwd=p["checkout"], env=env, check=False, timeout=5400)
+    res, state["_marks"] = run_marked(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag",
+                                                    f"warm-{state['slot']}", "--build-only", "--keep-app", str(keep),
+                                                    "--derived-data", str(p["dd_debug"])], state),
+                                      p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     text = (res.stdout or "") + (res.stderr or "")
-    (p["cache"] / "build.out").write_text(text)
     lines = text.splitlines()
     app = next((lines[i + 1].strip() for i, l in enumerate(lines) if l.startswith("App path:") and i + 1 < len(lines)), "")
     if not app and keep.is_dir() and res.returncode == 0:
         app = str(keep)
     if not app or not Path(app).is_dir():
         raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
-    log_line = next((l for l in lines if l.startswith("==> log: ")), "")
-    if log_line:
-        state["cas"] = cas_counts(Path(log_line[len("==> log: "):].strip()))
+    log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
+        (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
+    if log:
+        state["cas"] = cas_counts(Path(log))
     return app
 
 
@@ -1731,28 +1821,39 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    t_wait = time.monotonic()
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else 0, slot=args.slot):
         try:
+            # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
+            # lease's own build showed no phase at all, only its total.
+            if (waited := time.monotonic() - t_wait) >= 1:
+                phases["wait"] = round(waited, 2)
             t = time.monotonic()
             if args.fetch:
                 run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
                      f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
+                phases["fetch"] = round(time.monotonic() - t, 2)
                 sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
                 if args.want_sha and not sha.startswith(args.want_sha):
-                    raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
+                    # The branch moved past the commit the push named: build that commit, never fail. It failed
+                    # after the holder's wait instead. An ancestor of the new tip is already here; any other full
+                    # SHA is fetched by name.
+                    sha = pinned_commit(p, args.want_sha)
+                    if not sha:
+                        raise RuntimeError(f"origin/{args.fetch} moved past {args.want_sha[:12]}, which origin no "
+                                           f"longer serves")
             else:
                 sha = args.sha
             if PULL_REF.match(str(args.branch or "")):
                 sha = onto_base(p, state, sha, out)
             out["sha"] = sha
-            # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
-            # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
-            # build" and the slot stayed wedged until someone hand-edited it (2026-12-10). Leo (2026-12-06): "stop
-            # needing this ceremony all the time". The JSON keeps mode=clean, the files, and phases.build's seconds.
-            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
-            if clean:
-                out.update(mode="clean", clean_files=clean[:10])
-                log(f"slot-{args.slot}: {', '.join(clean[:3])} changed: a full rebuild")
+            # A change to build config (Package.swift, the project, ...) takes the slot's rebuild rung, never a
+            # refusal. The build still reuses the slot's warm DerivedData and Xcode's incremental planner. Keep the
+            # project files in the result so callers can explain the rung without counting it as a cold/full build.
+            project_files = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
+            if project_files:
+                out["project_files"] = project_files[:10]
+                log(f"slot-{args.slot}: {', '.join(project_files[:3])} changed: rebuilding incrementally")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1763,9 +1864,15 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
+            rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
-                rung = "rebuild"  # a Debug slot has no live code build to patch
+                # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
+                # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
+                # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
+                # slot push had ever patched Swift (2026-12-10).
+                state["build"] = "live"
+                out["switched"] = "live"
+                rung = "rebuild"
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
@@ -1831,13 +1938,35 @@ def remote_apply(args) -> int:
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
+        if marks := state.pop("_marks", None):
+            state["last"]["marks"] = marks
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
+        if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
+            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
     print(json.dumps(out))
     if out.get("needs_clean"):
         return EXIT_CLEAN
     return 0 if out["ok"] else 1
+
+
+# A push the running app shows without a relaunch is one UI edit -> visible reading for NOW's speed chain
+# (leo-workspace tools/now_speed_chain_source.py pools every host's ledger rows): the same {at, seconds} line
+# scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
+# unknown while slots patched (2026-12-10).
+UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
+UI_LEDGER_RUNGS = ("swift-live", "web-live")
+
+
+def ui_ledger(seconds: float, source: str) -> None:
+    try:
+        UI_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with UI_LEDGER.open("a") as fh:
+            fh.write(json.dumps({"at": at, "seconds": round(float(seconds), 3), "source": source}) + "\n")
+    except OSError:
+        pass
 
 
 KEEP_WARM_LABEL = "ai.manaflow.cmux-warm-keep"
@@ -2021,7 +2150,9 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched. Returns the bytes freed."""
+    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
+    units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
     prof = cargo_out(p)
     if cap <= 0 or not prof.is_dir():
@@ -2043,13 +2174,24 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     if total <= cap:
         return 0
     goal = cap * 0.8
+    live = live_since(prof)
+    if live is None:
+        # No cargo build has marked its live units yet: a profile from before touch_live_units, or every build since
+        # skipped cargo because no Rust changed. Oldest-first then drops the dependency units the next build reuses
+        # (a warm Mac 2026-12-10, after the deploy of the live mark: 15.7 GiB dropped from an unmarked profile), so
+        # keep it until the next cargo build marks them; trim_cargo's whole-target cap and the disk floor still bound it.
+        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, but no build marked its live units yet; "
+            f"kept until the next cargo build does")
+        return 0
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
         aside.mkdir(exist_ok=True)
-        for _, path, size in sorted(sized, key=lambda r: r[0]):
+        for mtime, path, size in sorted(sized, key=lambda r: r[0]):
             if total - freed <= goal:
                 break
+            if mtime >= live - 1:
+                continue
             try:
                 os.rename(path, aside / f"{path.parent.name}--{path.name}")
             except OSError:
@@ -2063,6 +2205,9 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         drop(aside, f"cargo {prof.name} over {cap / GIB:g} GiB: {moved} least recently written entries", report)
     else:
         aside.rmdir()
+    if total - freed > cap:
+        log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
+            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
@@ -2429,20 +2574,37 @@ def fetch_target(p, args) -> tuple[str, str]:
 def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
+    claimed: dict = {}
     try:
-        return _remote_lease(args)
-    except Exception as e:  # noqa: BLE001 - any crash after the lease was written must not keep the slot
+        return _remote_lease(args, claimed)
+    except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
         p = slot_paths(args.slot)
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                write_lease(p, None)
+        drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
-                          "error": f"lease {args.id} failed and was given back: {type(e).__name__}: {e}"[-800:]}))
+                          "error": f"lease {args.id} failed; its claim was given back if still owned: "
+                                   f"{type(e).__name__}: {e}"[-800:]}))
         return 1
 
 
-def _remote_lease(args) -> int:
+def same_initial_lease(held: dict | None, claimed: dict) -> bool:
+    return bool(held and claimed and all(held.get(k) == claimed.get(k) for k in ("id", "taken_at", "holder")))
+
+
+def drop_initial_lease(p, claimed: dict) -> None:
+    with LeaseLock(p):
+        if same_initial_lease(read_lease(p), claimed):
+            write_lease(p, None)
+
+
+def require_initial_lease(p, claimed: dict) -> dict:
+    """Caller holds LeaseLock. Never resurrect an expired claim or overwrite its successor."""
+    held = live_lease(p)
+    if not same_initial_lease(held, claimed):
+        raise RuntimeError("initial lease lost or expired; lease again")
+    return held
+
+
+def _remote_lease(args, claimed: dict) -> int:
     T = time.monotonic()
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2470,18 +2632,19 @@ def _remote_lease(args) -> int:
             print(json.dumps(out))
             return EXIT_NONE_FREE
         write_lease(p, lease)
+        claimed.update(lease)
     out["lease"] = lease
     out["preempted"] = preempt_keep_warm(p)
     try:
         sha, label = fetch_target(p, args)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        with LeaseLock(p):
-            write_lease(p, None)
+        drop_initial_lease(p, claimed)
         out["error"] = f"fetch: {e}"[-800:]
         print(json.dumps(out))
         return 1
-    lease["sha"] = sha
     with LeaseLock(p):
+        lease = require_initial_lease(p, claimed)
+        lease["sha"] = sha
         write_lease(p, lease)
     out["fetch_s"] = round(time.monotonic() - T, 2)
     buf = __import__("io").StringIO()
@@ -2491,15 +2654,16 @@ def _remote_lease(args) -> int:
         code = remote_apply(argparse.Namespace(slot=args.slot, sha=sha, fetch=None, want_sha=None, branch=label,
                                                rebuild=False, background=False, json=True, allow_clean=True,
                                                owner=f"lease {args.holder}", lease=args.id, holder=args.holder))
-    except SystemExit as e:  # Busy: a push (not keep-warm) holds the slot; the caller tries the next one
+    except SlotBusy as e:  # Cancellation is not busy: propagate it and let the claim expire normally.
         sys.stdout = real
-        with LeaseLock(p):
-            write_lease(p, None)
-        out["error"] = (e.text if isinstance(e, SlotBusy) else str(e.code))[-400:]
+        drop_initial_lease(p, claimed)
+        out["error"] = e.text[-400:]
         print(json.dumps(out))
         return EXIT_NONE_FREE
     finally:
         sys.stdout = real
+    with LeaseLock(p):
+        require_initial_lease(p, claimed)
     try:
         applied = json.loads(buf.getvalue().strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -2547,17 +2711,18 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
-    if not out["ok"]:
+    with LeaseLock(p):
+        held = require_initial_lease(p, claimed)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
-                write_lease(p, held)
-                out["expires_at"] = held["expires_at"]
-    print(json.dumps(out))
+        if not out["ok"]:
+            held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+            write_lease(p, held)
+            out["expires_at"] = held["expires_at"]
+        # A renewal during the build may have changed expiry. Report the current claim while locked.
+        out["lease"] = held
+        print(json.dumps(out))
     return 0 if out["ok"] else 1
 
 

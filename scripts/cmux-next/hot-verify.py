@@ -1826,6 +1826,37 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
     return results
 
 
+# A kit with no text reader: a shot's "with"/"without" check then fails on its own, naming this path.
+NO_OCR = "/nonexistent/ocr"
+
+
+def kit_ocr(kit, run=subprocess.run) -> str:
+    """The kit's text reader (KIT/ocr.swift) compiled once per source version into the cache, as pr-capture's
+    ocr_tool does on a mini. A look passed NO_OCR here, so every shot with a "with"/"without" check failed "the
+    shot's text was not read: /nonexistent/ocr" (cmux#79121's look, 2026-12-10). NO_OCR when there is no source
+    or it does not compile."""
+    source = Path(kit.__file__).with_name("ocr.swift")
+    if not source.is_file():
+        return NO_OCR
+    reader = cache_dir() / f"ocr-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+    if os.access(reader, os.X_OK):
+        return str(reader)
+    reader.parent.mkdir(parents=True, exist_ok=True)
+    # Compiled to a private name, then moved: two looks on one worker never run a half-written binary.
+    partial = reader.with_name(f"{reader.name}.{os.getpid()}")
+    try:
+        done = run(["swiftc", "-O", str(source), "-o", str(partial)], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"hot-verify: the kit's text reader did not compile: {str(error)[:200]}", file=sys.stderr)
+        return NO_OCR
+    if done.returncode != 0 or not partial.is_file():
+        print(f"hot-verify: the kit's text reader did not compile: exit {done.returncode}: "
+              f"{(done.stderr or '').strip()[-300:]}", file=sys.stderr)
+        return NO_OCR
+    os.replace(partial, reader)
+    return str(reader)
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -1838,7 +1869,7 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
-    runner = kit.Steps(steps, out, "/nonexistent/ocr", str(Path(kit.__file__).with_name("private-terms.json")))
+    runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -1898,6 +1929,14 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
         prepared.finish()
         raise
     return env, prepared
+
+
+# The app's own arguments for a kit look's copy. A kit look launches the copy shown on a fresh defaults domain, so
+# cmux 2.0's first-launch walk opened full screen over the app and every click of the look landed on it (cmux#79121's
+# look, 2026-12-10: "Load video" never clicked, every step ok). --skip-onboarding is the app's switch that shows no
+# first-run walk (AppEnvironment.launchSteps); a look of the onboarding itself opens it from the palette
+# (Immersive Onboarding).
+KIT_APP_ARGS = ("--skip-onboarding",)
 
 
 def kit_launch_args(env: dict) -> list[str]:
@@ -2665,10 +2704,18 @@ def daemon_logs(side) -> list[str]:
 def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
-    rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
     answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
                                            "appearance.theme", THEMES[mode])
+    if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
+            and "error" not in appearance:
+        # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
+        # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
+        # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
+        # which must not cost the look its shots.
+        log(f"theme {mode}: by debug.appearance only; {control_settings.failure('settings.set appearance.theme', answer)}")
+        return
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
@@ -3098,7 +3145,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["ffi_baseline"] = apply_ffi_baseline(rules, planned, side)
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
-        launch_args = ["--shown", *kit_launch_args(step_env)] if kit is not None else []
+        launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
