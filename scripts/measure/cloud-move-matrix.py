@@ -32,8 +32,8 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 import tempfile
+import time
 from pathlib import Path
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
