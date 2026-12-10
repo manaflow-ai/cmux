@@ -24,7 +24,13 @@ pub fn initialize(text: &str) -> Option<String> {
     }
     let mut value = serde_json::from_str::<Value>(text).ok()?;
     let changed = match &mut value {
-        Value::Array(items) => items.iter_mut().fold(false, |any, item| ask(item) || any),
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= ask(item);
+            }
+            changed
+        }
         other => ask(other),
     };
     changed.then(|| value.to_string())
