@@ -44,11 +44,13 @@ jobs:
                  "cmuxd-remote-THIRD_PARTY_LICENSES-$b.txt")
           missing=0; for n in "${names[@]:0:5}"; do [ "$(code "$GH/$n")" = 200 ] || missing=1; done
           [ $missing = 0 ] && { echo "$b: all 5 manifest URLs already serve 200"; exit 0; }
-          [ "$(code "$BASE/${names[0]}")" = 200 ] || { echo "$b: the feed host has no cmuxd-remote set yet"; exit 0; }
+          # The feed host keeps a build's set under cmuxd-remote/BUILD/ (or, from older publishers, at the top).
+          SRC="$BASE/cmuxd-remote/$b"; [ "$(code "$SRC/${names[0]}")" = 200 ] || SRC="$BASE"
+          [ "$(code "$SRC/${names[0]}")" = 200 ] || { echo "$b: the feed host has no cmuxd-remote set yet"; exit 0; }
           have=$(timeout 60 gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name') || exit 1
           tmp=$(mktemp -d); up=()
           for n in "${names[@]}"; do
-            curl -fsS --max-time 300 -o "$tmp/$n" "$BASE/$n" || { echo "::error::fetch $BASE/$n failed"; exit 1; }
+            curl -fsS --max-time 300 -o "$tmp/$n" "$SRC/$n" || { echo "::error::fetch $SRC/$n failed"; exit 1; }
             printf '%s\n' "$have" | grep -qxF "$n" || up+=("$tmp/$n")
           done
           (cd "$tmp" && for n in "${names[@]:1:4}"; do
