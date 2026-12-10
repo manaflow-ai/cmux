@@ -56,8 +56,8 @@ pub(crate) fn try_dispatch(raw_args: &mut Vec<String>) -> Option<i32> {
         return None;
     }
     let rest = command_args.get(1..).unwrap_or_default();
-    let in_app = is_inside_cmux_next(&global)
-        && pane_context::app_reachable(global.app_socket.as_deref());
+    let in_app =
+        is_inside_cmux_next(&global) && pane_context::app_reachable(global.app_socket.as_deref());
     match plan_ssh(rest, in_app) {
         SshPlan::PassThrough => None,
         SshPlan::RunTui(stripped) => {
@@ -205,7 +205,10 @@ fn parse_native_ssh(args: &[String]) -> Option<NativeSshRequest> {
                 binary = value.split_once('=').map(|(_, v)| v.to_owned());
                 index += 1;
             }
-            value if value.starts_with("--remote-state-dir=") || value.starts_with("--state-dir=") => {
+            value
+                if value.starts_with("--remote-state-dir=")
+                    || value.starts_with("--state-dir=") =>
+            {
                 state_dir = value.split_once('=').map(|(_, v)| v.to_owned());
                 index += 1;
             }
@@ -357,7 +360,9 @@ fn print_success(output: OutputMode, request: &NativeSshRequest, result: &Value)
 /// Matches Swift's `SSHDestination.description.lowercased()` so both sides compute the same ControlPath.
 pub(super) fn split_ssh_destination(raw: &str) -> (String, Option<u16>, String) {
     let trimmed = raw.trim();
-    let without_scheme = if trimmed.len() >= 6 && trimmed.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("ssh://")) {
+    let without_scheme = if trimmed.len() >= 6
+        && trimmed.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("ssh://"))
+    {
         let rest = trimmed.get(6..).unwrap_or_default();
         rest.strip_suffix('/').unwrap_or(rest)
     } else {
@@ -386,7 +391,8 @@ pub(super) fn split_ssh_destination(raw: &str) -> (String, Option<u16>, String) 
         Some(u) => format!("{u}@{host}"),
         None => host.to_owned(),
     };
-    let host_canon = if host.contains(':') && port.is_some() { format!("[{host}]") } else { host.to_owned() };
+    let host_canon =
+        if host.contains(':') && port.is_some() { format!("[{host}]") } else { host.to_owned() };
     let canonical = match (user, port) {
         (Some(u), Some(p)) => format!("{u}@{host_canon}:{p}"),
         (Some(u), None) => format!("{u}@{host_canon}"),

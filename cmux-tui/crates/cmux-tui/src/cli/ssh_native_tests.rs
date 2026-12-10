@@ -50,7 +50,10 @@ fn top_level_ssh_outside_cmux_next_falls_through_to_tui() {
 #[test]
 fn explicit_tui_flag_strips_flag_and_runs_tui_even_inside_cmux_next() {
     let args = vec!["--tui".to_owned(), "austinwang@macbook-pro-171".to_owned()];
-    assert_eq!(plan_ssh(&args, true), SshPlan::RunTui(vec!["austinwang@macbook-pro-171".to_owned()]));
+    assert_eq!(
+        plan_ssh(&args, true),
+        SshPlan::RunTui(vec!["austinwang@macbook-pro-171".to_owned()])
+    );
 
     let trailing = vec!["austinwang@macbook-pro-171".to_owned(), "--tui".to_owned()];
     assert_eq!(
