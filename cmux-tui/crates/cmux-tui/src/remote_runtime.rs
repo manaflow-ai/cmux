@@ -939,6 +939,8 @@ async fn run_client(
             }))
             .map_err(|_| anyhow!("remote client owner stopped during startup"))?;
 
+        let mut linked_at = std::time::Instant::now();
+        let mut backoff = Duration::ZERO;
         let outcome = loop {
             let session = link.session().clone();
             let message = match link_life::serve_session(&session, &socket, &mut shutdown).await {
@@ -952,11 +954,12 @@ async fn run_client(
                 }
                 link_life::Served::Ended(message) => message,
             };
-            if !recovering || !session.lost(&message) {
+            if !recovering || !session.gone() {
                 let _ = session.connection.close().await;
                 break Err(anyhow!("remote connection terminated: {message}"));
             }
             let lost = link.lost(message);
+            backoff = link_life::relink_backoff(linked_at.elapsed(), backoff);
             eprintln!(
                 "{}: {}; opening a new session to the same terminals",
                 link_life::RELINKING_LINE,
@@ -964,6 +967,17 @@ async fn run_client(
             );
             let relink = link_life::relink_options(&options, lost.session());
             let relinking = lost.relink().await;
+            if !backoff.is_zero() {
+                // A bounded, intentional wait (a daemon that keeps losing new sessions), not
+                // synchronization: the owner's stop ends it at once.
+                let stopped = tokio::select! {
+                    () = tokio::time::sleep(backoff) => false,
+                    () = wait_for_shutdown(&mut shutdown) => true,
+                };
+                if stopped {
+                    break Ok(());
+                }
+            }
             match dial_first_connection(
                 &relink,
                 shutdown.clone(),
@@ -977,6 +991,7 @@ async fn run_client(
                         ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
                     sidecars.relink(&connection, &multiplexer).await;
                     link = relinking.linked(LinkedSession { connection, multiplexer, route });
+                    linked_at = std::time::Instant::now();
                 }
                 Err(error) => {
                     break Err(

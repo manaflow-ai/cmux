@@ -78,16 +78,20 @@ impl SshConnectionError {
         matches!(self, Self::Exited { stderr, .. } if ssh_refused_permanently(stderr))
     }
 
-    /// The host or the network is not there now (ssh exits 255 for
-    /// "Network is unreachable", a refused or timed out TCP connect, a
-    /// closed connection; or it was stopped by a signal; or the master never
-    /// became ready in time), and it did not say it was refused: a later
-    /// dial, on a network change or after a capped backoff, may succeed.
+    /// The host or the network is not there now: ssh exited 255 and said so
+    /// ([`SSH_TRANSIENT_FAILURES`]: no network, no route, a refused or timed
+    /// out TCP connect, a closed connection, no name server), and did not say
+    /// it was refused. A later dial, on a network change or after a capped
+    /// backoff, may succeed. Anything else is not: an ssh that says nothing
+    /// (`LogLevel QUIET` hides a refused login too), a bad configuration, a
+    /// signal, or a master that never became ready in time (a person who did
+    /// not type the password: a redial would only prompt again).
     pub fn is_transient(&self) -> bool {
         match self {
-            Self::Timeout => true,
-            Self::Exited { status: None | Some(255), stderr } => !ssh_refused_permanently(stderr),
-            Self::Exited { .. } | Self::Io(_) => false,
+            Self::Exited { status: Some(255), stderr } => {
+                !ssh_refused_permanently(stderr) && ssh_failed_transiently(stderr)
+            }
+            Self::Exited { .. } | Self::Io(_) | Self::Timeout => false,
         }
     }
 }
@@ -141,6 +145,34 @@ pub const SSH_PERMANENT_REFUSALS: &[&str] = &[
     "has changed and you have requested strict checking",
     "No matching host key type",
 ];
+
+/// What ssh prints when the network or the host is not there now: a later dial may succeed.
+/// Matched without regard to case. A name that does not resolve is here: offline, the name server
+/// is what is missing (a mistyped name stays in the connecting state with this reason, which the
+/// app shows).
+pub const SSH_TRANSIENT_FAILURES: &[&str] = &[
+    "Network is unreachable",
+    "Network is down",
+    "No route to host",
+    "Host is down",
+    "Connection refused",
+    "Connection timed out",
+    "Operation timed out",
+    "Connection reset",
+    "Connection closed by",
+    "Broken pipe",
+    "kex_exchange_identification",
+    "Could not resolve hostname",
+    "Temporary failure in name resolution",
+    "Name or service not known",
+    "nodename nor servname provided",
+];
+
+/// Whether ssh's stderr says the network or host is not there now ([`SSH_TRANSIENT_FAILURES`]).
+pub fn ssh_failed_transiently(stderr: &str) -> bool {
+    let stderr = stderr.to_lowercase();
+    SSH_TRANSIENT_FAILURES.iter().any(|failure| stderr.contains(&failure.to_lowercase()))
+}
 
 /// Whether ssh's stderr says the host refused it ([`SSH_PERMANENT_REFUSALS`]).
 pub fn ssh_refused_permanently(stderr: &str) -> bool {
@@ -504,6 +536,9 @@ impl Drop for PendingMaster {
 /// (an exit event, not a poll): stdout's end of file comes before the exit can be read. `None`
 /// when a signal stopped it or it still runs; it is ended and reaped then, as a pending master is.
 async fn exit_code_within(process: MasterProcess, limit: Duration) -> Option<i32> {
+    // Off the exit hook's list first: if the blocking task never runs, the process is dropped
+    // with no `PendingMaster`, and the hook must not signal its (by then maybe reused) pid.
+    live_masters::unregister(&process.child);
     tokio::task::spawn_blocking(move || {
         let mut pending = PendingMaster(Some(process));
         let child = &mut pending.0.as_mut()?.child;

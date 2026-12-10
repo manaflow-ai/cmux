@@ -323,11 +323,23 @@ fn ssh_refusals_are_permanent_and_unreachable_hosts_are_not() {
     assert!(ssh_bootstrap_failure_is_retryable(&master(
         "ssh: connect to host build port 22: Network is unreachable"
     )));
-    assert!(ssh_bootstrap_failure_is_retryable(&master("")));
+    assert!(ssh_bootstrap_failure_is_retryable(&master(
+        "ssh: Could not resolve hostname build: nodename nor servname provided, or not known"
+    )));
     assert!(!ssh_bootstrap_failure_is_retryable(&master(
         "leo@build: Permission denied (publickey)."
     )));
     assert!(!ssh_bootstrap_failure_is_retryable(&master("Host key verification failed.")));
+    // An ssh that says nothing (`LogLevel QUIET` hides a refused login too) or a bad
+    // configuration is not redialed: a redial would prompt again or fail the same way.
+    assert!(!ssh_bootstrap_failure_is_retryable(&master("")));
+    assert!(!ssh_bootstrap_failure_is_retryable(&master(
+        "/home/leo/.ssh/config: line 3: Bad configuration option: foo"
+    )));
+    // A master that never became ready (a person did not type the password) is not either.
+    assert!(!ssh_bootstrap_failure_is_retryable(&anyhow::Error::new(BootstrapError::Connection(
+        cmux_remote::ssh_control::SshConnectionError::Timeout,
+    ))));
     // Warnings and per-key lines that ssh writes before a connection that goes on: a transport
     // failure after one is still retryable, not a refusal.
     for warning in [

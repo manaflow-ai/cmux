@@ -716,14 +716,24 @@ fn connect_with_flags(
                     None;
                 let mut finished = connected.runtime.subscribe_finished();
                 let mut sessions = connected.runtime.subscribe_sessions();
+                // A renewal seen by the wait below; the wait wakes on it, so the owner hears
+                // of a new session at once rather than at the next tick.
+                let mut renewal_seen = false;
+                let mut sessions_open = true;
+                // The session the owner last heard of, read off the sessions channel (not the
+                // snapshot, which may already be the next session's).
+                let mut announced = format!("{:?}", sessions.borrow_and_update().connection.session_id());
                 while !crate::shutdown_requested()
                     && !connected.runtime.is_finished()
                     && owner.is_none_or(parent_process_is)
                 {
-                    let renewed = sessions.has_changed().unwrap_or(false);
-                    if renewed {
-                        sessions.borrow_and_update();
-                    }
+                    let renewed = std::mem::take(&mut renewal_seen)
+                        || sessions.has_changed().unwrap_or(false);
+                    let previous_session = renewed.then(|| {
+                        let current =
+                            format!("{:?}", sessions.borrow_and_update().connection.session_id());
+                        std::mem::replace(&mut announced, current)
+                    });
                     let snapshot = connected.runtime.connection_snapshot().await;
                     let mut topology = snapshot.clone();
                     if let Some(path) = topology.transport.selected_path.as_mut() {
@@ -739,8 +749,8 @@ fn connect_with_flags(
                             serde_json::json!({
                                 "event": "session-renewed",
                                 "local_socket": connected.runtime.info().local_socket.display().to_string(),
-                                "previous_session": previous.as_ref().map(|previous| previous.session_id.clone()),
-                                "session": snapshot.session_id,
+                                "previous_session": previous_session,
+                                "session": announced,
                                 "route": cmux_remote::provider::sanitized_route_text(&connected.runtime.current_session().route),
                             })
                         );
@@ -760,12 +770,17 @@ fn connect_with_flags(
                     }
                     tokio::select! {
                         _ = finished.changed() => {},
+                        changed = sessions.changed(), if sessions_open => match changed {
+                            Ok(()) => renewal_seen = true,
+                            Err(_) => sessions_open = false,
+                        },
                         _ = tokio::time::sleep(Duration::from_millis(100)) => {},
                     }
                 }
-                // The session is gone for good (it outlived the daemon's
-                // resume lease): say so, typed, so the owner stops
-                // redialing it and offers a new session.
+                // The session is gone for good and no new one opened (the
+                // link relinks a lost session by itself; this is what is
+                // left when that relink ended too): say so, typed, so the
+                // owner stops redialing it and offers a new session.
                 if connected.runtime.session_unavailable() {
                     println!(
                         "{}",

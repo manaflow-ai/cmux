@@ -51,6 +51,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -326,7 +327,17 @@ class Link:
         if not install:
             cmd.append("--no-install")
         log = open(self.workdir / "connect.log", "ab")
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        # Every line gets the wall clock it arrived at, so a slow recovery can be read step by step.
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+
+        def pump(stream, sink):
+            for raw in iter(stream.readline, b""):
+                sink.write(f"{time.time():.3f} ".encode() + raw)
+                sink.flush()
+            sink.close()
+
+        threading.Thread(target=pump, args=(self.proc.stdout, log), daemon=True).start()
 
     def admin(self, request: dict, timeout: float) -> dict:
         path = self.sock + ".admin"
@@ -370,6 +381,7 @@ class Link:
         kids = self.ssh_children()
         for pid in kids:
             os.kill(pid, signal.SIGKILL)
+        print(f"     t={time.time():.3f} drop: SIGKILL ssh {kids}", flush=True)
         return kids
 
     def stop(self, sig=signal.SIGTERM):
@@ -399,6 +411,12 @@ class Link:
                 pass
         self.leaked = []
         return ended
+
+    def log_text(self) -> str:
+        try:
+            return (self.workdir / "connect.log").read_text(errors="replace")
+        except OSError:
+            return ""
 
     def log_tail(self) -> str:
         try:
@@ -1123,11 +1141,14 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         cmd = f'"{binary}" daemon restart --session {shlex.quote(args.session)}' + (f" --socket {sock.group(1)}" if sock else "")
         t0 = mono()
         code, out = host.sh(cmd + " 2>&1", timeout=180)
-        # The link's logical session lives in the host's sidecar, which ends with its daemon: the client then
-        # reports `session-unavailable` and exits, and the app starts a new connect. Measure that path too.
+        # The link's logical session lives in the host's sidecar, which ends with its daemon. The link opens
+        # a new session by itself (`session-renewed` on its JSON stream); an older client reported
+        # `session-unavailable` and exited, and the app started a new connect. Measure that path too.
+        # `daemon restart` returns once the new daemon answers: the time after it is "usable after back".
         relinked = ""
+        after_back = None
         try:
-            time_to_usable(link, t1, "RSM-DAEMON", timeout=30)
+            after_back = time_to_usable(link, t1, "RSM-DAEMON", timeout=30)
         except Exception as e:
             ended = link.proc.poll() is not None
             relinked = (f"link ENDED ({'session-unavailable' if 'session-unavailable' in link.log_tail() else e}), "
@@ -1144,10 +1165,14 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             t1.surface = surface
         st, ev = survivors("daemon")
         ok = code == 0 and ident.get("pid") != before_pid and surface is not None and st == "PASS" and not relinked
+        renewed = link.log_text().count('"session-renewed"')
+        back = f"{after_back:.2f}s after the daemon was back, " if after_back is not None else ""
         res.add("PASS" if ok else "FAIL", row,
                 f"exit {code}; daemon pid {before_pid} -> {ident.get('pid')}, build {str(ident.get('build_commit'))[:12]}; "
-                f"terminal {'kept' if surface is not None else 'GONE'}; {relinked}usable {dt:.2f}s after the restart began; {ev}",
-                **{f"{row}_to_usable_s": round(dt, 2)})
+                f"terminal {'kept' if surface is not None else 'GONE'}; {relinked}usable {back}{dt:.2f}s after the restart began; "
+                f"session-renewed events so far {renewed}; {ev}",
+                **{f"{row}_to_usable_s": round(dt, 2),
+                   **({f"{row}_after_back_s": round(after_back, 2)} if after_back is not None else {})})
         return ident
 
     # 8. (c) Daemon restart on the host.

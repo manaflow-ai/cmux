@@ -43,23 +43,13 @@ pub struct LinkedSession {
 
 impl LinkedSession {
     /// The daemon no longer has this session (it outlived the resume lease, or the daemon that
-    /// held it ended). Permanent for this session: only a new one continues.
+    /// held it ended: a restart or an update, whose new daemon refuses to resume it). Permanent
+    /// for this session: only a new one continues, and a new session cures it. A refusal (a
+    /// revoked device, a changed key) is not this: the relink's own dial ends on it.
     pub fn gone(&self) -> bool {
         self.connection.session_unavailable() || self.multiplexer.session_unavailable()
     }
-
-    /// The session ended in a way a new session cures: the daemon no longer has it, or the
-    /// daemon closed it (a daemon that stops for a restart or an update closes its sessions).
-    /// `reason` is what the session's services said when they stopped. A refusal (a revoked
-    /// device, a changed key) is not cured this way: the relink's own dial ends on it.
-    pub(super) fn lost(&self, reason: &str) -> bool {
-        self.gone() || reason == SESSION_CLOSED
-    }
 }
-
-/// What the session's services say when the daemon closed the session
-/// (`cmux_remote::service`'s reader at the end of the session's frames).
-const SESSION_CLOSED: &str = "remote session closed";
 
 /// The first dial is in flight; no session yet.
 pub(super) struct Connecting;
@@ -143,9 +133,10 @@ impl Link<Relinking> {
 
 /// The options of a relink's dial: a new session id; the follow-up auth (an invitation was
 /// spent on the first connect, which enrolled this client); the daemon key the lost session
-/// proved, so a relink never reaches another daemon; no `--upgrade` and no SSH bootstrap (the
+/// proved, so a relink never reaches another daemon; and no `--upgrade` and no SSH bootstrap (the
 /// host already has the binary the link ran, and a probe could reinstall over a binary a person
-/// replaced on purpose); and no bound on attempts, so a cut of any length ends linked again.
+/// replaced on purpose). The reconnect policy is the link's own: with no bound (the default) a
+/// cut of any length ends linked again; a bound the owner set still ends the link.
 pub(super) fn relink_options(
     options: &ClientRuntimeOptions,
     lost: &LinkedSession,
@@ -159,9 +150,31 @@ pub(super) fn relink_options(
     next.daemon_took_ik = lost.connection.daemon_takes_ik();
     next.ssh_bootstrap.upgrade = false;
     next.ssh_bootstrap.forced_command = true;
-    next.reconnect.maximum_attempts = None;
-    next.reconnect.maximum_duration = None;
     next
+}
+
+/// A session that lived at least this long before it was lost is relinked at once.
+const RELINK_STABLE: std::time::Duration = std::time::Duration::from_secs(60);
+/// The first wait before a relink after a session that lived less than [`RELINK_STABLE`].
+const RELINK_FIRST_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
+/// The longest wait between relinks.
+const RELINK_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long to wait before the next relink. A session that lived [`RELINK_STABLE`] relinks at
+/// once (a daemon restart, a long cut: the terminal must be usable again in under a second). A
+/// daemon that keeps losing new sessions (a crash loop) gets a doubling wait, so the link does
+/// not open session after session on it.
+pub(super) fn relink_backoff(
+    lived: std::time::Duration,
+    previous: std::time::Duration,
+) -> std::time::Duration {
+    if lived >= RELINK_STABLE {
+        std::time::Duration::ZERO
+    } else if previous.is_zero() {
+        RELINK_FIRST_BACKOFF
+    } else {
+        previous.saturating_mul(2).min(RELINK_MAX_BACKOFF)
+    }
 }
 
 /// How serving one session ended.
