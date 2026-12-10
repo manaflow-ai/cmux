@@ -168,11 +168,10 @@ concurrency:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  # Why: docs/ci/nightly-workflow-notes/2026-12-09-top-env.md (BASH_ENV, NIGHTLY_TREE_MATCH)
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Main's promote guard reads this exact line (promote-nightly-next.mjs G5); see resolve-tree-pending.sh.
   NIGHTLY_NEXT_TREE_AT_INSTALL: v1
-  # The app and every bundled binary come from one commit's cmux-tui tree (resolve-tree-pending.sh, require-app-cmux-tui-tree.sh); off: the older-tree fallback.
   NIGHTLY_TREE_MATCH: ${{ vars.NIGHTLY_TREE_MATCH || 'on' }}
   CREATE_DMG_VERSION: 8.0.0
   # An optional read-only source cache checked before github.com (scripts/cmux-next/lib/rbh-source.sh); unset reads nothing.
@@ -4161,7 +4160,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
@@ -4437,7 +4436,7 @@ jobs:
           name: macos-matrix-dmg-recovered-${{ github.run_attempt }}
           path: recovered/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
@@ -5022,7 +5021,7 @@ jobs:
           name: macos-matrix-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report
       - name: Upload the leg's verdict
         if: always()
         continue-on-error: true
@@ -5031,7 +5030,7 @@ jobs:
           name: macos-matrix-leg-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix/leg.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-dmg-wait-on-a-shared-runner-the-vm-l-l5033.md
   macos-matrix-dmg:
@@ -7278,7 +7277,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
