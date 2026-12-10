@@ -736,6 +736,7 @@ impl Brain {
                 &policy,
             )
         });
+        self.state.kept_turn = None;
         let stale = self
             .state
             .kept_session
@@ -2788,6 +2789,54 @@ pub(super) struct KeptTurn {
     pub moved: bool,
 }
 
+impl KeptTurn {
+    /// The kept turn as [`crate::state::HostState::kept_turn`] stores it.
+    pub(super) fn to_state(&self) -> crate::state::KeptTurnState {
+        crate::state::KeptTurnState {
+            session: self.kept.session.clone(),
+            after: self.kept.after,
+            context: self.kept.context,
+            cost_total: self.kept.cost_total,
+            sig: self.sig,
+            view_identity: self
+                .view_identity
+                .iter()
+                .map(|(n, b)| (n.l, n.i, *b))
+                .collect(),
+            seen_end: self.seen_end,
+            tokens: self.tokens,
+            conversation: self.conversation.clone(),
+        }
+    }
+
+    /// The kept turn a restarted host takes up from `state`: the one for its kept session,
+    /// unless the old host stopped mid-turn (that turn's prompt may sit in the session).
+    pub(super) fn restore(state: &crate::state::HostState, mid_turn: bool) -> Option<KeptTurn> {
+        let saved = state.kept_turn.as_ref().filter(|_| !mid_turn)?;
+        if state.kept_session.as_deref() != Some(saved.session.as_str()) {
+            return None;
+        }
+        Some(KeptTurn {
+            kept: turn::Kept {
+                session: saved.session.clone(),
+                after: saved.after,
+                context: saved.context,
+                cost_total: saved.cost_total,
+            },
+            sig: saved.sig,
+            view_identity: saved
+                .view_identity
+                .iter()
+                .map(|(l, i, b)| (optchat_core::NodeId::new(*l, *i), *b))
+                .collect(),
+            seen_end: saved.seen_end,
+            tokens: saved.tokens,
+            conversation: saved.conversation.clone(),
+            moved: false,
+        })
+    }
+}
+
 /// A kept session's context past this many tokens is not prompted again:
 /// a fresh session reads the view, which compaction keeps small. 160k since
 /// 2026-11-19: a live Chief's fresh first request is already 80-107k (the
@@ -2996,7 +3045,7 @@ impl Brain {
                 if !uncached && !steer_left && tokens < KEEP_MAX_TOKENS =>
             {
                 self.state.kept_session = Some(kept.session.clone());
-                self.kept = Some(KeptTurn {
+                let turn = KeptTurn {
                     kept,
                     sig,
                     view_identity,
@@ -3004,7 +3053,11 @@ impl Brain {
                     tokens,
                     conversation,
                     moved,
-                });
+                };
+                // On disk too, so the host that follows an update's handoff prompts it
+                // again; a session running moved work is drained, never carried over.
+                self.state.kept_turn = (!moved).then(|| turn.to_state());
+                self.kept = Some(turn);
             }
             _ if moved => {
                 (self.log)(&format!(
