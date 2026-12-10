@@ -22,6 +22,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { teardownDom } from "../../../../test/support/domTeardown";
 import { mountedSettled } from "../../../../test/support/mountedSettled";
+import { mountedTranscript } from "../../../../test/support/mountedTranscript";
 import type { AcpmuxRow } from "../model";
 
 const VIEW = 600;
@@ -369,10 +370,15 @@ function fieldGrows(field: HTMLElement, to: number) {
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
 
-for (const list of ["shipped", "anchored"] as const) {
+for (const list of ["shipped", "anchored", "tanstack"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
     // Named both ways, so the case draws the list it says whichever one is the default.
-    dom.window.location.hash = list === "anchored" ? "#tanstackVirtual=0&anchoredList=1" : "#anchoredList=0";
+    dom.window.location.hash =
+      list === "tanstack"
+        ? "#tanstackVirtual=1"
+        : list === "anchored"
+          ? "#tanstackVirtual=0&anchoredList=1"
+          : "#tanstackVirtual=0&anchoredList=0";
     const stack = makeStack(parts);
     const host = doc.createElement("div");
     doc.body.append(host);
@@ -395,6 +401,9 @@ for (const list of ["shipped", "anchored"] as const) {
     };
     await render();
     await mountedSettled(dom.window);
+    expect(mountedTranscript(host), "mounted transcript implementation").toBe(
+      list === "tanstack" ? "TanStackTranscript" : list === "anchored" ? "AnchoredList" : "TranscriptView",
+    );
     const scroller = () => host.querySelector<HTMLElement>(".acpmux-scroll")!;
     const rowNodes = () => [...host.querySelectorAll<HTMLElement>(".acpmux-row")];
     return {
@@ -448,6 +457,110 @@ for (const list of ["shipped", "anchored"] as const) {
   };
 
   describe(`the ${list} list`, () => {
+    test("growth and observer catch-up do no transcript work until the next frame, using the latest target", async () => {
+      const chat = await mount("field-frame", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      const field = chat.stack.field;
+      const bounds = field.getBoundingClientRect;
+      let reads = 0;
+      field.getBoundingClientRect = function () {
+        reads++;
+        return bounds.call(this);
+      };
+      try {
+        await act(async () => {
+          fieldGrows(field, 62);
+          fieldGrows(field, 84);
+          chat.stack.hear();
+          await Promise.resolve();
+          expect(reads).toBe(0);
+          expect(plays.list).toEqual([]);
+          // The field's animation advances before the deferred callback. Its original start still
+          // defines the rows' whole motion; the shared startTime advances both curves together.
+          chat.stack.draw(100);
+          await nextFrame();
+        });
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -44px"]]);
+      } finally {
+        field.getBoundingClientRect = bounds;
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("the prompt field grows a line: the room takes its end height once, and the rows go home on the field's curve", async () => {
+      const chat = await mount("field-grows", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      try {
+        const rest = chat.gap();
+        const before = chat.tops();
+        // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
+        await act(async () => {
+          fieldGrows(chat.stack.field, 62);
+          await nextFrame();
+        });
+        // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
+        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(plays.list).toEqual([
+          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+        ]);
+        // A frame of the motion: the field draws taller, and nothing is placed.
+        await chat.stack.set({ card: 100 });
+        expect(moved(before, chat.tops())).toEqual([]);
+        // It lands: the room takes the end height once, where the rise drew the rows.
+        fieldRests(chat.stack.field);
+        await chat.stack.set({ card: 110 });
+        // The landing was heard during the guarded observer turn. It is replayed next frame,
+        // then the room is adopted in the idle lane, after the growth's frame has painted.
+        await act(async () => {
+          await nextFrame();
+          await new Promise<void>((resolve) => pageLanes().idle("test:growth-room-settled", () => resolve()));
+        });
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        expect(chat.gap()).toBeCloseTo(rest, 0);
+      } finally {
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    test("the stack's observer hears of a new line before the field's motion starts: no row moves until it does", async () => {
+      const chat = await mount("field-observer-first", { card: 88 }, { rows: history });
+      const plays = playsOnThread();
+      const field = chat.stack.field;
+      try {
+        const before = chat.tops();
+        let early: string[] = ["not read"];
+        await act(async () => {
+          // The edit laid the field out at its text's height; its growth starts in its own observer,
+          // which this round tells after the stack's.
+          markGrowthPending(field, true);
+          chat.stack.draw(110);
+          chat.stack.hear();
+          early = moved(before, chat.tops());
+          // The field's observer, in the same round: its motion starts from the height it showed.
+          markGrowthPending(field, false);
+          chat.stack.draw(88);
+          fieldGrows(field, 62);
+          await nextFrame();
+        });
+        // Taken at the text's height, the rows led the field by the line for a frame.
+        expect(early).toEqual([]);
+        // The rows ride the field up on `translate`; the room waits for it to land.
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
+      } finally {
+        markGrowthPending(field, false);
+        plays.stop();
+        await chat.unmount();
+      }
+    });
+
+    // The synthetic layout below models the two original engines. TanStack shares the growth
+    // contract above; its full scroll geometry is exercised in the real-browser fixtures.
+    if (list === "tanstack") return;
+
     test("at rest the last row's foot is the rest gap over the stack", async () => {
       const chat = await mount("rest", { tray: 32 }, { rows: history });
       try {
@@ -992,106 +1105,6 @@ for (const list of ["shipped", "anchored"] as const) {
         expect(chat.under()).toBe(0);
         expect(chat.gap()).toBeCloseTo(rest, 0);
       } finally {
-        await chat.unmount();
-      }
-    });
-
-    test("growth and observer catch-up do no transcript work until the next frame, using the latest target", async () => {
-      const chat = await mount("field-frame", { card: 88 }, { rows: history });
-      const plays = playsOnThread();
-      const field = chat.stack.field;
-      const bounds = field.getBoundingClientRect;
-      let reads = 0;
-      field.getBoundingClientRect = function () {
-        reads++;
-        return bounds.call(this);
-      };
-      try {
-        await act(async () => {
-          fieldGrows(field, 62);
-          fieldGrows(field, 84);
-          chat.stack.hear();
-          await Promise.resolve();
-          expect(reads).toBe(0);
-          expect(plays.list).toEqual([]);
-          // The field's animation advances before the deferred callback. Its original start still
-          // defines the rows' whole motion; the shared startTime advances both curves together.
-          chat.stack.draw(100);
-          await nextFrame();
-        });
-        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -44px"]]);
-      } finally {
-        field.getBoundingClientRect = bounds;
-        plays.stop();
-        await chat.unmount();
-      }
-    });
-
-    test("the prompt field grows a line: the room takes its end height once, and the rows go home on the field's curve", async () => {
-      const chat = await mount("field-grows", { card: 88 }, { rows: history });
-      const plays = playsOnThread();
-      try {
-        const rest = chat.gap();
-        const before = chat.tops();
-        // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
-        await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
-        // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
-        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
-        expect(moved(before, chat.tops())).toEqual([]);
-        expect(plays.list).toEqual([
-          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
-        ]);
-        // A frame of the motion: the field draws taller, and nothing is placed.
-        await chat.stack.set({ card: 100 });
-        expect(moved(before, chat.tops())).toEqual([]);
-        // It lands: the room takes the end height once, where the rise drew the rows.
-        fieldRests(chat.stack.field);
-        await chat.stack.set({ card: 110 });
-        // The landing was heard during the guarded observer turn. It is replayed next frame,
-        // then the room is adopted in the idle lane, after the growth's frame has painted.
-        await act(async () => {
-          await nextFrame();
-          await new Promise<void>((resolve) => pageLanes().idle("test:growth-room-settled", () => resolve()));
-        });
-        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
-        expect(chat.gap()).toBeCloseTo(rest, 0);
-      } finally {
-        plays.stop();
-        await chat.unmount();
-      }
-    });
-
-    test("the stack's observer hears of a new line before the field's motion starts: no row moves until it does", async () => {
-      const chat = await mount("field-observer-first", { card: 88 }, { rows: history });
-      const plays = playsOnThread();
-      const field = chat.stack.field;
-      try {
-        const before = chat.tops();
-        let early: string[] = ["not read"];
-        await act(async () => {
-          // The edit laid the field out at its text's height; its growth starts in its own observer,
-          // which this round tells after the stack's.
-          markGrowthPending(field, true);
-          chat.stack.draw(110);
-          chat.stack.hear();
-          early = moved(before, chat.tops());
-          // The field's observer, in the same round: its motion starts from the height it showed.
-          markGrowthPending(field, false);
-          chat.stack.draw(88);
-          fieldGrows(field, 62);
-          await nextFrame();
-        });
-        // Taken at the text's height, the rows led the field by the line for a frame.
-        expect(early).toEqual([]);
-        // The rows ride the field up on `translate`; the room waits for it to land.
-        expect(moved(before, chat.tops())).toEqual([]);
-        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
-      } finally {
-        markGrowthPending(field, false);
-        plays.stop();
         await chat.unmount();
       }
     });
