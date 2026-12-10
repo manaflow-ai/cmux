@@ -58,4 +58,14 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           POINTER_HEAD: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
-        run: python3 scripts/ci/app_pointer_publisher.py
+        # The step's 5 minutes is not an error the script sees: it stops itself first. SIGINT is KeyboardInterrupt,
+        # which main() logs as "skipped" (exit 0); timeout then exits 124, a warning here (no row for this landing).
+        run: |
+          set +e
+          timeout --signal=INT --kill-after=20 240 python3 scripts/ci/app_pointer_publisher.py
+          code=$?
+          if [ "$code" -eq 124 ]; then
+            echo "::warning title=NIGHTLY pointer (shadow)::the pick passed its 240 s budget; this landing has no row"
+            exit 0
+          fi
+          exit "$code"
