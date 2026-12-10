@@ -62,5 +62,23 @@ import Testing
         #expect(rest.frame(tops: ["a": 400], topGap: 0, away: true, steady: false) == .notJudged)
         #expect(rest.frame(tops: ["a": 211.33], topGap: 0, away: true, steady: true) == .held(furthest: 0))
     }
+
+    /// The first frame after a fling's flags clear shows the scroll's last step (the run of
+    /// 2026-12-10: 1.0 pt after a dropped frame). It is the scroll's own motion; anything else
+    /// that moves a row in that frame is still judged.
+    @Test func aFlingsLastStepIsNotAStillReadersShift() {
+        typealias Recorder = ChiefBenchRecorder
+        #expect(Recorder.isScrollTail(afterTouched: true, touched: false, updated: false, low: 1, high: 1, offsetStep: -1))
+        #expect(Recorder.isScrollTail(afterTouched: true, touched: false, updated: false, low: -0.33, high: -0.33, offsetStep: 0.33))
+        // The reader was already still the frame before: nothing may move.
+        #expect(!Recorder.isScrollTail(afterTouched: false, touched: false, updated: false, low: 1, high: 1, offsetStep: -1))
+        // A transcript update ran in the frame: its movement is the update's to answer for.
+        #expect(!Recorder.isScrollTail(afterTouched: true, touched: false, updated: true, low: 1, high: 1, offsetStep: -1))
+        // The rows moved and the scroll's offset did not, or not by that distance.
+        #expect(!Recorder.isScrollTail(afterTouched: true, touched: false, updated: false, low: 1, high: 1, offsetStep: 0))
+        #expect(!Recorder.isScrollTail(afterTouched: true, touched: false, updated: false, low: 3, high: 3, offsetStep: -1))
+        // Rows moved against each other.
+        #expect(!Recorder.isScrollTail(afterTouched: true, touched: false, updated: false, low: 0.33, high: 1, offsetStep: -1))
+    }
 }
 #endif

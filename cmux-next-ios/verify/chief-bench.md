@@ -181,6 +181,11 @@ Per phase:
     in history with no finger down and no scroll in flight, or the phase is an open or a rest).
     `offscreenShiftMax` is the same while less than 5% of the screen is inside the window (the first
     frames of a push), which no reader sees.
+    `scrollTailMax` is a fling's last step: the scroll view takes it and clears its flags in one turn, so
+    the first frame with no finger and no coasting still shows it (one pixel as a rule, more after a
+    dropped frame). It counts there only when the frame before was under a finger or coasting, no
+    transcript update ran in the frame, and every row moved together by the distance the scroll's offset
+    did; anything else in that frame is a still shift.
   - `rigidShiftMax`: rows moving against each other in one frame.
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).

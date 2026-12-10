@@ -117,6 +117,9 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var stillShiftMax = 0.0
     public var stillShiftSum = 0.0
     public var stillShiftFrames = 0
+    /// The longest last step of a fling, which the frame after the scroll's flags clear shows
+    /// (`isScrollTail`): the scroll's own motion, kept apart from `stillShiftMax`.
+    public var scrollTailMax = 0.0
     /// Rows moving against each other in one frame while the reader is in history.
     public var rigidShiftMax = 0.0
     public var rigidShiftFrames = 0
@@ -192,6 +195,20 @@ final class ChiefBenchRecorder {
     /// The sections' time since the last frame, for a traced phase's lines (`sec`).
     private var frameSections: [String: Double] = [:]
 
+    /// A fling's last step. The scroll view takes its last step and clears its flags in one
+    /// turn, so the first frame with no finger and no coasting still shows the distance that
+    /// step covered: the frame before was under a finger or coasting, no transcript update ran
+    /// in this one, and every row moved together by the distance the scroll's offset did. That
+    /// is the scroll, not a still reader's rows moving. It is one pixel as a rule; after a
+    /// dropped frame the step covers more time (1.0 pt in the run of 2026-12-10, on a host
+    /// that dropped frames, where `testReading` failed with nothing out of place on screen).
+    /// A frame with a transcript update, or rows that moved apart or by another distance than
+    /// the offset, is judged as before.
+    nonisolated static func isScrollTail(afterTouched: Bool, touched: Bool, updated: Bool, low: CGFloat, high: CGFloat, offsetStep: CGFloat) -> Bool {
+        guard afterTouched, !touched, !updated, abs(offsetStep) > 0.01 else { return false }
+        return high - low <= 0.05 && abs(abs(low) - abs(offsetStep)) <= 0.05
+    }
+
     private struct Open {
         var phase: ChiefBenchPhase
         var traced: Bool
@@ -219,6 +236,8 @@ final class ChiefBenchRecorder {
         var previous: [String: CGFloat] = [:]
         var previousOffset: CGFloat = 0
         var previousVisible: CGFloat = 1
+        /// The last frame was under a finger or coasting.
+        var previousTouched = false
         var updateMs: [Double] = []
         var updatedThisFrame = false
         /// The last two frames' common movement while coasting (nil: not a clean coasting frame).
@@ -500,7 +519,11 @@ final class ChiefBenchRecorder {
         if !deltas.isEmpty {
             let largest = Double(max(abs(low), abs(high)))
             let reading = !frame.isPinnedToBottom && !touched && !scripted
-            if (open.phase.still || reading), min(frame.visibleFraction, open.previousVisible) < 0.05 {
+            let tail = Self.isScrollTail(afterTouched: open.previousTouched, touched: touched, updated: open.updatedThisFrame,
+                                         low: low, high: high, offsetStep: frame.offsetY - open.previousOffset)
+            if tail {
+                open.phase.scrollTailMax = max(open.phase.scrollTailMax, Self.round(largest))
+            } else if (open.phase.still || reading), min(frame.visibleFraction, open.previousVisible) < 0.05 {
                 // The screen is still outside the window (a push's first frames).
                 open.phase.offscreenShiftMax = max(open.phase.offscreenShiftMax, Self.round(largest))
             } else if open.phase.still || reading {
@@ -550,6 +573,7 @@ final class ChiefBenchRecorder {
         open.previousComposer = frame.composerTop
         open.previousOffset = frame.offsetY
         open.previousVisible = frame.visibleFraction
+        open.previousTouched = touched
 
         if open.traced {
             let first = frame.rows.first, last = frame.rows.last

@@ -60,7 +60,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
+    "behindAtEnd", "offscreenShiftMax", "scrollTailMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
 }
 
 
@@ -263,6 +263,7 @@ COLUMNS = [
     ("updateMaxMs", "update max ms", 1),
     ("stillShiftMax", "still shift pt", 2),
     ("offscreenShiftMax", "before on screen pt", 2),
+    ("scrollTailMax", "fling tail pt", 2),
     ("readerShiftMax", "reader shift pt", 2),
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
