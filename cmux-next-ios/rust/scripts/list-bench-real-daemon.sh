@@ -9,9 +9,9 @@
 set -uo pipefail
 root="$(pwd)"
 rows="${ROWS:-3000}"
-limit="${LIMIT:-150}"
+limit="${LIMIT:-240}"
 work="$(mktemp -d)"
-trap 'touch "$work/big.sock.stop" "$work/small.sock.stop"; sleep 1; rm -rf "$work"' EXIT
+trap 'touch "$work/big.sock.stop" "$work/small.sock.stop" "$work/heavy.sock.stop"; sleep 1; rm -rf "$work"' EXIT
 
 echo "LIST-BENCH building $(date -u +%T)"
 (cd cmux-tui && cargo test -p cmux-tui-core --lib --no-run 2>&1 | tail -3) || exit 1
@@ -29,6 +29,9 @@ serve() { # name rows
 }
 serve big "$rows" || exit 1
 serve small 300 || exit 1
+# A list as heavy on the wire as a Mac whose workspaces have tabs: the rig's rows are empty, so
+# four times the rows stand in for the bytes (about 36 pages of 64 KiB).
+serve heavy "${HEAVY_ROWS:-12000}" || exit 1
 
 cell() { # name sock policies... -- flags
   local name="$1" sock="$2"; shift 2
@@ -58,6 +61,20 @@ cell street-traffic-cell big "${all[@]}" -- --row turn --relay-rtt 60 --mbit 8 -
 cell street-traffic-relay big "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 170 --browser-kbs 700 --file-kbs 500
 cell street-signal15     big "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 170 --browser-kbs 700 --probe-s 15
 cell street-signal15-drop30 big "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 170 --browser-kbs 700 --probe-s 15 --drop-s 30
+# Measured on the street (2026-12-10): the usual round trip over the relay is 65 ms, a streaming
+# chat takes 120 to 160 KB/s of a link that carries about 1.25 Mbit, and the list got what was
+# left (8 pages of 64 KiB in 31 s).
+bad=(--row turn --relay-rtt 65 --mbit 1.25 --chat-kbs 140)
+cell measured-bad            big   "${all[@]}" -- "${bad[@]}"
+cell measured-bad-loss2      big   "${all[@]}" -- "${bad[@]}" --loss 0.02
+cell measured-bad-drop30     big   "${all[@]}" -- "${bad[@]}" --drop-s 30
+cell heavy-cellular          heavy "${all[@]}" -- --row turn --relay-rtt 60 --mbit 8
+cell heavy-measured-bad      heavy "${all[@]}" -- "${bad[@]}"
+cell heavy-measured-bad-loss2 heavy "${all[@]}" -- "${bad[@]}" --loss 0.02
+cell heavy-measured-bad-drop30 heavy "${all[@]}" -- "${bad[@]}" --drop-s 30
+cell heavy-measured-bad-video heavy "${all[@]}" -- "${bad[@]}" --browser-kbs 700 --file-kbs 500
+cell heavy-relay-drop30-chat heavy "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 1.5 --drop-s 30 --chat-kbs 1000
+cell heavy-storm             heavy "${all[@]}" -- --row turn-tls --relay-rtt 300 --mbit 0.4 --chat-kbs 1000 --browser-kbs 400
 cell small-cellular      small before after -- --row turn --relay-rtt 60 --mbit 8
 cell small-cellular-chat small before after -- --row turn --relay-rtt 60 --mbit 8 --chat-kbs 1000
 cell small-pathswitch    small before after -- --row dpi --relay-rtt 60 --mbit 8
