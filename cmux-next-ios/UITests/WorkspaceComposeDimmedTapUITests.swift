@@ -77,6 +77,15 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         let gone = NSPredicate(format: "exists == false")
         _ = XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: updating)], timeout: 15)
         pause(1)
+        // Away to Settings and back: the page comes back with its + where it was.
+        let settingsTab = app.tabBars.buttons["Settings"]
+        if settingsTab.waitForExistence(timeout: 5) {
+            settingsTab.tap()
+            pause(0.8)
+            app.tabBars.buttons["Workspaces"].tap()
+            XCTAssertTrue(plus.waitForExistence(timeout: 10), "\(look): the + after a tab round trip")
+            pause(0.8)
+        }
         attach(app, "compose-dimmed-3-linked-\(look)")
         // Linked, over a row too: on iOS 26.5 the list under the + took this tap and opened the row.
         let linkedRow = rowUnder(plus, in: app)
@@ -107,13 +116,17 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
             XCTAssertTrue(plus.waitForExistence(timeout: 30), "\(name): the compose button")
             XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "\(name): the rows")
             pause(1)
-            guard let row = rowUnder(plus, in: app) else {
+            guard rowUnder(plus, in: app) != nil else {
                 XCTFail("\(name): no workspace row under the + \(plus.frame)")
                 app.terminate()
                 continue
             }
             let target = spot(plus.frame)
-            XCTAssertTrue(row.frame.contains(target), "\(name): \(target) is on \(row.identifier) \(row.frame)")
+            guard let row = row(at: target, in: app) else {
+                XCTFail("\(name): no workspace row at \(target)")
+                app.terminate()
+                continue
+            }
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).tap()
             let wsID = row.identifier.replacingOccurrences(of: "workspace.row.", with: "")
             let opened = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch.waitForExistence(timeout: 5)
@@ -123,6 +136,17 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
                            "\(name): a tap beside the + opened the + instead")
             app.terminate()
         }
+    }
+
+    /// The workspace row whose frame holds `point`.
+    @MainActor
+    private func row(at point: CGPoint, in app: XCUIApplication) -> XCUIElement? {
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace.row.'"))
+        for i in 0..<rows.count {
+            let row = rows.element(boundBy: i)
+            if row.exists, row.frame.contains(point) { return row }
+        }
+        return nil
     }
 
     /// The workspace row whose frame holds the +'s middle; the list scrolls a little at a time until one does.
