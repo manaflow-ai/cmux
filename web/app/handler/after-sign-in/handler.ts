@@ -11,7 +11,11 @@ import {
   verifiedAppPricingNativeReturnTo,
 } from "../../lib/billing";
 import type { Locale } from "../../../i18n/routing";
-import { locales, routing } from "../../../i18n/routing";
+import { localeDirection } from "../../../i18n/routing";
+import { preferredLocale } from "../../lib/preferred-locale";
+import { resolveConnectedApp } from "../../connected/apps";
+import { escapeHtml, renderConnectedPage } from "../../connected/page-html";
+import { resolveConnectedPageVariant } from "../../connected/variants";
 import {
   clearNativeConfirmCookie,
   issueNativeConfirmCookie,
@@ -171,31 +175,6 @@ function requestedCodeChallenge(request: NextRequest): string | null | "invalid"
   return isValidCodeChallenge(challenge) && method === PKCE_METHOD_S256 ? challenge : "invalid";
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function preferredLocale(request: NextRequest): Locale {
-  const accepted = request.headers.get("accept-language") ?? "";
-  const requested = accepted
-    .split(",")
-    .map((part) => part.split(";")[0]?.trim())
-    .filter(Boolean);
-  for (const language of requested) {
-    const exact = locales.find((locale) => locale.toLowerCase() === language.toLowerCase());
-    if (exact) return exact;
-    const base = language.split("-")[0]?.toLowerCase();
-    const baseMatch = locales.find((locale) => locale.toLowerCase().split("-")[0] === base);
-    if (baseMatch) return baseMatch;
-  }
-  return routing.defaultLocale;
-}
-
 async function afterSignInMessages(request: NextRequest): Promise<LocalizedAfterSignInMessages> {
   const locale = preferredLocale(request);
   const messages = (await import(`../../../messages/${locale}.json`)).default as {
@@ -222,103 +201,37 @@ type HandoffIdentity = {
 };
 
 function nativeReturnResponse(
+  request: NextRequest,
   href: string,
   localized: LocalizedAfterSignInMessages,
   switchAccountHref: string | null,
   identity: HandoffIdentity,
 ): NextResponse {
   const { locale, messages } = localized;
-  const escapedHref = escapeHtml(href);
-  const switchAccountAction = switchAccountHref
-    ? `      <a class="secondary" href="${escapeHtml(switchAccountHref)}">${escapeHtml(messages.switchAccountButton)}</a>\n`
-    : "";
-  const escapedTitle = escapeHtml(messages.title);
-  const escapedBody = escapeHtml(messages.confirmBody);
-  const escapedButton = escapeHtml(messages.button);
-  // Names are data, not copy: the account's email and the app's own name.
-  const identityLine = identity.account
-    ? `<strong>${escapeHtml(identity.account)}</strong> &rarr; <strong>${escapeHtml(identity.app)}</strong>`
-    : `&rarr; <strong>${escapeHtml(identity.app)}</strong>`;
-  const response = new NextResponse(
-    `<!doctype html>
-<html lang="${escapeHtml(locale)}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>${escapedTitle}</title>
-  <style>
-    body {
-      align-items: center;
-      background: #fff;
-      color: #111;
-      display: flex;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      justify-content: center;
-      margin: 0;
-      min-height: 100vh;
-      padding: 24px;
-    }
-    main {
-      max-width: 440px;
-      text-align: center;
-    }
-    h1 {
-      font-size: 24px;
-      font-weight: 600;
-      margin: 0 0 12px;
-    }
-    p {
-      color: #555;
-      line-height: 1.5;
-      margin: 0 0 24px;
-    }
-    p.identity {
-      color: #111;
-      margin: 0 0 12px;
-      overflow-wrap: anywhere;
-    }
-    .actions {
-      align-items: center;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    a {
-      border-radius: 8px;
-      display: inline-block;
-      font-size: 14px;
-      font-weight: 500;
-      padding: 10px 18px;
-      text-decoration: none;
-    }
-    a.primary {
-      background: #111;
-      color: #fff;
-    }
-    a.secondary {
-      color: #555;
-    }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>${escapedTitle}</h1>
-    <p class="identity">${identityLine}</p>
-    <p>${escapedBody}</p>
-    <div class="actions">
-      <a class="primary" href="${escapedHref}">${escapedButton}</a>
-${switchAccountAction}    </div>
-  </main>
-</body>
-</html>`,
-    {
-      headers: {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-      },
-    }
-  );
-  return response;
+  // The one signed-in, back-to-cmux page uses the shared connected-page renderer.
+  // It never opens href by itself: the link waits for the person's click.
+  const html = renderConnectedPage({
+    locale,
+    dir: localeDirection(locale),
+    title: messages.title,
+    body: messages.confirmBody,
+    button: messages.button,
+    href,
+    identity,
+    secondary: switchAccountHref
+      ? { href: switchAccountHref, label: messages.switchAccountButton }
+      : undefined,
+    app: resolveConnectedApp("cmux"),
+    status: "ok",
+    variant: resolveConnectedPageVariant(request.nextUrl.searchParams.get("variant")),
+    autoOpen: false,
+  });
+  return new NextResponse(html, {
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
 }
 
 function nativeRedirectResponse(request: NextRequest, href: string): NextResponse {

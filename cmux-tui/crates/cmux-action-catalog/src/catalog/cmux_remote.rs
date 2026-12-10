@@ -76,17 +76,6 @@ pub static ACTIONS: &[Action] = &[
         ..Action::DEFAULT
     },
     Action {
-        id: "remote.stopScreenSession",
-        group: GROUP,
-        title: t("ActionCatalog", "action.remote.stopScreenSession", "cmux Remote: End Screen Sharing Session"),
-        keywords: &["cmux remote", "screen sharing", "mac screen", "stop", "end", "disconnect", "viewer", "session"],
-        category: "remote",
-        symbol: "stop.circle",
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("ownerVerb")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
-        cli_name: "remote stop-screen-session",
-        ..Action::DEFAULT
-    },
-    Action {
         id: "remote.setQuality",
         group: GROUP,
         title: t("ActionCatalog", "action.remote.setQuality", "Set Screen Sharing Quality…"),
@@ -105,7 +94,9 @@ pub static ACTIONS: &[Action] = &[
         title: t("ActionCatalog", "action.macScreen.shareThisMac", "Share This Mac"),
         keywords: &["mac", "screen", "sharing", "share", "screen share", "share screen", "remote desktop", "vnc", "host", "turn on", "enable", "allow", "device", "remote", "iphone"],
         category: "remote",
-        symbol: "display",
+        // Share, not View Screen's `display`: both rows sit in the machine header menu, and no two
+        // rows of one menu share an icon (ContextMenuStandardTests).
+        symbol: "shareplay",
         surfaces: PALETTE | CONTEXT_MENU,
         // This Mac's sidebar header menu, beside its hover-only screen button (Leo 2026-11-14: "in
         // screen sharing we also want the interaction pathways better"). The app shows the row only

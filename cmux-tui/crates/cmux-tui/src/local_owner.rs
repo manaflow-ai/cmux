@@ -60,12 +60,27 @@ pub(crate) const RESTORE_DEADLINE: Duration = Duration::from_secs(120);
 /// fixed timeout shorter than `RESTORE_DEADLINE`.
 pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_secs(5);
 
+/// How long a progress report waits for the restoring owner's `identify`
+/// (it answers at once; an older owner holds it unanswered).
+const RESTORE_PROBE_DEADLINE: Duration = Duration::from_secs(1);
+
 /// The owner is alive and still restoring its session.
 pub(crate) struct Restoring {
     /// The owner's pid when known (its socket identity or this call's spawn).
     pub pid: Option<u64>,
     /// Time since this ensure started waiting on the restore.
     pub waited: Duration,
+    /// What the owner said its restore does now (`identify`'s `restore`:
+    /// phase, done, total, elapsed_ms, last_advance_ms), when it said.
+    pub restore: Option<Value>,
+}
+
+thread_local! {
+    /// The `restore` of the last `lifecycle_ready: false` identity `attempt`
+    /// read on this thread: every wait reports its owner on the thread that
+    /// probed it, right after the probe.
+    static OWNER_RESTORE: std::cell::RefCell<Option<Value>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// Reports a restoring owner to the caller: the first sighting at once, then
@@ -99,7 +114,8 @@ impl<'a> RestoreProgress<'a> {
             return;
         }
         self.last.set(Some(now));
-        (self.report)(&Restoring { pid, waited: now.duration_since(first) });
+        let restore = OWNER_RESTORE.with_borrow(Clone::clone);
+        (self.report)(&Restoring { pid, waited: now.duration_since(first), restore });
     }
 }
 
@@ -128,6 +144,8 @@ mod carried_launch;
 pub(crate) use carried_launch::CarriedLaunch;
 mod exit_with;
 mod install_key;
+#[cfg(windows)]
+mod job_breakaway;
 mod owner_launcher;
 mod replace;
 pub(crate) use exit_with::{
@@ -143,7 +161,8 @@ mod restore_bound;
 use identify::{IdentifyError, identify};
 pub(crate) use install_key::{OWNER_INSTALL_KEY_FD_ARG, install_key_from_launcher};
 pub(crate) use replace::{
-    ReplaceError, is_wedged, replace_if_backend_changed, replace_if_unresponsive, replace_if_wedged,
+    ReplaceError, is_wedged, replace_if_backend_changed, replace_if_state_changed,
+    replace_if_unresponsive, replace_if_wedged,
 };
 use restore_bound::RestoreBound;
 pub(crate) use restore_bound::debug_slow_restore;
@@ -269,6 +288,10 @@ pub(crate) struct OwnerSpec {
     /// ([`CarriedLaunch`]), set on an owner this call spawns before the
     /// values this client passes itself.
     pub carried_env: Vec<(String, String)>,
+    /// `PID:GENERATION` of a live owner that the spawned owner takes the
+    /// session from warm (`--take-over-from`, `server restart`). The
+    /// running owner is not reported: this call always spawns.
+    pub take_over_from: Option<String>,
 }
 
 /// A validated, client-ready owner.
@@ -309,6 +332,12 @@ pub(crate) enum EnsureError {
     InvalidIdentity,
     /// The server speaks a protocol incompatible with this client.
     UnsupportedProtocol,
+}
+
+/// Whether this ensure is the NEXT app launcher's (`CMUX_NEXT_CLOUD_LAUNCHER`,
+/// which the owner strips from what it spawns, so terminals never carry it).
+fn is_app_launcher() -> bool {
+    std::env::var("CMUX_NEXT_CLOUD_LAUNCHER").as_deref() == Ok("1")
 }
 
 /// The backend requested by a NEXT app launch. Classic callers do not set the
@@ -386,10 +415,44 @@ pub(crate) fn ensure_owner(
     let bound = RestoreBound::new(deadline);
     let restore_deadline = &bound;
     let requested_backend = requested_cloud_backend();
+    let app_launcher = is_app_launcher();
+    let mut replaced_stale_state = false;
+    // An owner of a deleted or replaced state dir refuses the app's ensure
+    // (`server.different_state`) for as long as it lives. The app launcher
+    // stops it once, then starts its own owner; a second refusal is returned.
+    let replace_stale_state_owner = |app_launcher: bool, replaced: &mut bool| {
+        if !app_launcher || *replaced {
+            return Ok(false);
+        }
+        *replaced = true;
+        match replace_if_state_changed(spec) {
+            Ok(_) => Ok(true),
+            Err(error) => Err(EnsureError::Spawn(io::Error::other(format!(
+                "stale state owner restart refused: {}",
+                error.code()
+            )))),
+        }
+    };
     let owner = loop {
-        if let Some(ready) =
-            wait_while_starting(spec, expected_session, restore_deadline, progress)?
+        // A warm takeover starts beside the live owner, which hands it the
+        // listener: the live owner answering is not this call's answer.
+        if spec.take_over_from.is_some() {
+            let lock = cmux_tui_core::server::SocketStartLock::acquire(
+                &spec.socket,
+                Instant::now() + cmux_tui_core::server::START_LOCK_DEADLINE,
+            )
+            .map_err(EnsureError::Spawn)?;
+            let owner = spawn_detached_owner(spec).map_err(EnsureError::Spawn);
+            drop(lock);
+            break owner?;
+        }
+        let waited = wait_while_starting(spec, expected_session, restore_deadline, progress);
+        if let Err(EnsureError::DifferentState) = waited
+            && replace_stale_state_owner(app_launcher, &mut replaced_stale_state)?
         {
+            continue;
+        }
+        if let Some(ready) = waited? {
             if let Some(expected) = requested_backend.as_deref()
                 && ready.cloud_backend.as_deref() != Some(expected)
             {
@@ -426,7 +489,16 @@ pub(crate) fn ensure_owner(
         // One probe under the lock: a concurrent ensure may have spawned the
         // owner while this call waited for the lock. A restoring owner is
         // awaited outside the lock (next turn), never while holding it.
-        match attempt(spec, expected_session, attempt_deadline(restore_deadline.deadline()))? {
+        let attempted =
+            attempt(spec, expected_session, attempt_deadline(restore_deadline.deadline()));
+        if let Err(EnsureError::DifferentState) = attempted {
+            drop(lock);
+            if replace_stale_state_owner(app_launcher, &mut replaced_stale_state)? {
+                continue;
+            }
+            return Err(EnsureError::DifferentState);
+        }
+        match attempted? {
             Attempt::Ready(ready) => {
                 if let Some(expected) = requested_backend.as_deref()
                     && ready.cloud_backend.as_deref() != Some(expected)
@@ -478,11 +550,14 @@ pub(crate) fn ensure_owner(
         Some(pipe) => wait_for_spawned_owner(
             pipe,
             owner.pid,
+            owner.direct,
             spec,
             contact_deadline,
             restore_deadline,
             progress,
         ),
+        // No ready pipe (off Unix): the owner that answers is this call's
+        // when it is the process this call spawned.
         None => wait_until_ready(
             spec,
             Some(&spec.session),
@@ -490,10 +565,16 @@ pub(crate) fn ensure_owner(
             contact_deadline,
             restore_deadline,
             progress,
-        ),
+        )
+        .map(|ready| {
+            ready.map(|ready| {
+                let own = is_spawned_owner(&ready, owner.pid, owner.direct);
+                (ready, own)
+            })
+        }),
     };
     match ready {
-        Ok(Some(ready)) => {
+        Ok(Some((ready, own))) => {
             if let Some(expected) = requested_backend.as_deref()
                 && ready.cloud_backend.as_deref() != Some(expected)
             {
@@ -511,7 +592,9 @@ pub(crate) fn ensure_owner(
                     }
                 }
             }
-            Ok(Ensured::Started(ready))
+            // Not the owner this call spawned (it lost the bind, or a
+            // successor replaced it): that one runs, this call started none.
+            Ok(if own { Ensured::Started(ready) } else { Ensured::Running(ready) })
         }
         Ok(None) => {
             owner.terminate();
@@ -629,11 +712,12 @@ fn wait_until_ready(
 fn wait_for_spawned_owner(
     pipe: &std::fs::File,
     pid: u32,
+    direct: bool,
     spec: &OwnerSpec,
     contact_deadline: Instant,
     restore_deadline: &RestoreBound,
     progress: &RestoreProgress<'_>,
-) -> Result<Option<ReadyOwner>, EnsureError> {
+) -> Result<Option<(ReadyOwner, bool)>, EnsureError> {
     let expected = Some(spec.session.as_str());
     restore_deadline.note_owner(Some(u64::from(pid)));
     // The pipe stays open while the owner lives, and the owner writes its
@@ -653,20 +737,42 @@ fn wait_for_spawned_owner(
         }
         // Silent for the first slice: a quick owner start is not a restore.
         if started.elapsed() + Duration::from_millis(50) >= PROGRESS_INTERVAL {
+            // Ask the owner how far its restore is, for the report; the
+            // pipe alone decides when it is ready.
+            let _ = attempt(spec, expected, Instant::now() + RESTORE_PROBE_DEADLINE);
             progress.restoring(Some(u64::from(pid)));
         }
     }
     let mut byte = [0_u8; 1];
     let signaled = matches!((&*pipe).read(&mut byte), Ok(1));
+    // Without the byte (end of file) this owner exited: it lost the bind to a
+    // racing ensure's owner (which announces readiness only to its own
+    // parent), or crashed. Whoever serves the socket then is not the owner
+    // this call started, and a caller that stops only its own owner (the
+    // server uninstall's sweep) leaves it alone. With the byte, the owner that
+    // answers is this call's only while it is that process: not a successor
+    // that replaced it in the meantime.
+    let own = |ready: &ReadyOwner| signaled && is_spawned_owner(ready, pid, direct);
     if signaled
         && let Attempt::Ready(ready) =
             attempt(spec, expected, attempt_deadline(restore_deadline.deadline()))?
     {
-        return Ok(Some(ready));
+        let own = own(&ready);
+        return Ok(Some((ready, own)));
     }
-    // End of file: this owner exited. It lost the bind to a racing ensure's
-    // owner (which announces readiness only to its own parent), or crashed.
-    wait_until_ready(spec, expected, &|| true, contact_deadline, restore_deadline, progress)
+    Ok(wait_until_ready(spec, expected, &|| true, contact_deadline, restore_deadline, progress)?
+        .map(|ready| {
+            let own = own(&ready);
+            (ready, own)
+        }))
+}
+
+/// Whether the owner that answered is the process this call spawned as
+/// `pid`. An owner run under the DEV launcher (`direct` false) is the
+/// launcher's child, with a pid this call never saw: there the spawned
+/// owner's own announcement is all there is to go on.
+fn is_spawned_owner(ready: &ReadyOwner, pid: u32, direct: bool) -> bool {
+    !direct || ready.pid == u64::from(pid)
 }
 
 /// Whether `pipe` became readable (a byte or end of file) before `deadline`.
@@ -694,11 +800,12 @@ fn wait_readable(pipe: &std::fs::File, deadline: Instant) -> bool {
 fn wait_for_spawned_owner(
     pipe: &std::convert::Infallible,
     _pid: u32,
+    _direct: bool,
     _spec: &OwnerSpec,
     _contact_deadline: Instant,
     _restore_deadline: &RestoreBound,
     _progress: &RestoreProgress<'_>,
-) -> Result<Option<ReadyOwner>, EnsureError> {
+) -> Result<Option<(ReadyOwner, bool)>, EnsureError> {
     match *pipe {}
 }
 
@@ -707,6 +814,7 @@ fn attempt(
     expected_session: Option<&str>,
     deadline: Instant,
 ) -> Result<Attempt, EnsureError> {
+    OWNER_RESTORE.set(None);
     let stream =
         match cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived) {
             Ok(stream) => stream,
@@ -741,6 +849,8 @@ fn attempt(
     // missing or malformed field is a broken identity, never "ready".
     match identity.get("lifecycle_ready") {
         Some(Value::Bool(false)) => {
+            // An owner that restores says how far it is (restoring.rs).
+            OWNER_RESTORE.set(identity.get("restore").cloned());
             return Ok(Attempt::Starting(identity.get("pid").and_then(Value::as_u64)));
         }
         Some(Value::Bool(true)) => {}
@@ -801,6 +911,8 @@ struct SpawnedOwner {
     state: std::sync::Arc<OwnerProcessState>,
     /// The owner's process id.
     pid: u32,
+    /// Whether `pid` is the owner itself, not the DEV launcher it runs under.
+    direct: bool,
     /// Read end of the owner's readiness pipe (`OWNER_READY_FD_ARG`).
     #[cfg(unix)]
     ready: Option<std::fs::File>,
@@ -909,6 +1021,9 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
     };
     let launcher = std::env::var_os(OWNER_LAUNCHER_ENV);
     let mut command = owner_command(&program, launcher.as_deref());
+    let direct = command.get_program() == program.as_os_str();
+    // The daemon's freed pages go back as it frees them (macOS; malloc_space.rs).
+    command.envs(cmux_tui_platform::malloc_space::child_env());
     command.arg("--headless");
     command.arg("--session").arg(&spec.session);
     command.arg("--socket").arg(&spec.socket);
@@ -920,6 +1035,9 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
     }
     let grace = spec.terminal_reap_grace.unwrap_or(cmux_tui_core::DEFAULT_TERMINAL_REAP_GRACE);
     command.arg("--terminal-reap-grace-seconds").arg(grace.as_secs().to_string());
+    if let Some(from) = &spec.take_over_from {
+        command.arg("--take-over-from").arg(from);
+    }
     if let Some(exit_with) = spec.exit_with_pid {
         command.arg(EXIT_WITH_PID_ARG).arg(exit_with.arg());
     }
@@ -971,14 +1089,14 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
     // terminal teardown must never reach it, so it gets no stdio and (on
     // Unix) its own session, free of the controlling terminal. On Windows
     // its stdin is the install key pipe when there is a key.
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     if spec.install_key.is_some() {
-        command.arg(install_key::OWNER_INSTALL_KEY_STDIN_ARG).stdin(Stdio::piped());
+        command.arg(install_key::OWNER_INSTALL_KEY_STDIN_ARG);
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
+        set_owner_stdio(&mut command, spec);
         // SAFETY: setsid(2) is async-signal-safe and touches no Rust state
         // in the post-fork child. A freshly forked child is not a
         // process-group leader, so failure is a real launch error.
@@ -989,16 +1107,12 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
         }
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
-    #[cfg(windows)]
     install_key::keep_std_handles_from_children();
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut child = command.spawn()?;
+    let spawn = |command: &mut Command| command.spawn();
+    #[cfg(unix)]
+    let child = spawn(&mut command)?;
+    #[cfg(windows)]
+    let mut child = job_breakaway::spawn_owner_out_of_callers_job(&mut command, spec, spawn)?;
     // Only the owner holds the write end now, so end of file means it exited.
     #[cfg(unix)]
     drop(ready_writer);
@@ -1027,12 +1141,25 @@ fn spawn_detached_owner(spec: &OwnerSpec) -> io::Result<SpawnedOwner> {
         // returning. This preserves the no-zombie guarantee even under
         // thread exhaustion; the owner has already been detached from the
         // caller's terminal and cannot report through its stdio.
-        SpawnedOwner { state: std::sync::Arc::clone(&state), pid, ready: None }.terminate();
+        SpawnedOwner { state: std::sync::Arc::clone(&state), pid, direct, ready: None }.terminate();
         return Err(io::Error::other("local owner reaper unavailable"));
     }
     #[cfg(unix)]
     let ready = Some(ready);
-    Ok(SpawnedOwner { state, pid, ready })
+    Ok(SpawnedOwner { state, pid, direct, ready })
+}
+
+/// The owner's stdio: none, except on Windows the install key pipe as stdin
+/// when there is a key. A spawn uses the streams up, so a second spawn of
+/// the same command sets them again.
+fn set_owner_stdio(command: &mut Command, spec: &OwnerSpec) {
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    if spec.install_key.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    #[cfg(not(windows))]
+    let _ = spec;
 }
 
 /// Blocks until the owner exits, without reaping it (`WNOWAIT`), so a

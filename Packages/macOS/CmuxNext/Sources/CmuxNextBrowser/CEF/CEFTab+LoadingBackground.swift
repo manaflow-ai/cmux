@@ -48,11 +48,15 @@ extension CEFTab {
     }
 
     /// The page shows the pane's own ground where its document draws nothing:
-    /// a see-through cmux page, or a committed document that has not painted
-    /// on a fork with the see-through switch (an older fork keeps the page
-    /// opaque on ``loadingBaseARGB``, so its host and gaps take that color).
+    /// a see-through cmux page, or, on a fork with the see-through switch, any
+    /// tab whose document has not painted yet, from the browser's creation on
+    /// (``PageBackground/showsPaneGround(pageSeeThrough:pastFirstRealPage:documentSettled:seeThroughFork:)``).
+    /// An older fork keeps the page opaque on ``loadingBaseARGB``, so its host
+    /// and gaps take that color.
     var showsPaneGround: Bool {
-        pageSeeThrough || (loadingBaseARGB != nil && runtime.forkAPIVersion >= Self.seeThroughForkAPI)
+        PageBackground.showsPaneGround(pageSeeThrough: pageSeeThrough, pastFirstRealPage: pastFirstRealPage,
+                                       documentSettled: documentSettled,
+                                       seeThroughFork: runtime.forkAPIVersion >= Self.seeThroughForkAPI)
     }
 
     /// The fork API with the see-through switch (`cmux_shim_tab_set_transparent_background`).
@@ -83,12 +87,14 @@ extension CEFTab {
             self.documentDidSettle()
         }
         Task { [weak self] in
-            let value = try? await self?.evaluate(Self.pageBackdropScript, world: .page, gesture: .cmux)
+            let value = try? await self?.evaluate(Self.pageAppearanceScript, world: .page, gesture: .cmux)
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
             self.settleTimer.cancel()
             if let value {
-                let argb = Self.backdropARGB(from: value)
-                let canvasDark = PageBackground.canvasDark(from: value) ?? false
+                let parsed = PageBackground.parseAppearance(from: value, darkCanvasARGB: PageBackground.chromiumDarkCanvasARGB)
+                let argb = parsed.backdrop
+                let canvasDark = parsed.canvasDark ?? false
+                self.applySampledPageChrome(parsed.chrome, hasViewport: parsed.hasViewport)
                 if (argb != nil && argb != self.pageBackdropARGB) || canvasDark != self.pageCanvasDark {
                     if let argb { self.pageBackdropARGB = argb }
                     self.pageCanvasDark = canvasDark
@@ -113,6 +119,7 @@ extension CEFTab {
     func documentDidFinishLoad() {
         if documentSettled { samplePageBackdrop() }
         documentDidPaint()
+        PageChromeSamplingState.schedule(for: self)
     }
 
     /// The committed document painted content (`documentDidPaint`), or its
@@ -138,6 +145,7 @@ extension CEFTab {
         if settled { documentSettled = true }
         applyPageBackground()
         applyOcclusion()
+        if settled, !pageChromeSampling.sampledWhileVisible { samplePageBackdrop() }
     }
 
     /// The tab's view moved or its theme scope changed: a page still on
@@ -157,13 +165,17 @@ extension CEFTab {
     func applyPageBackground() {
         applyHostBackdrop()
         guard let browser = browserID, let shim = runtime.shim else { return }
-        // The color stays the page's color whenever it is not see-through (and on a fork without API 17).
-        if let pageThemeSurface {
-            _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
-        } else {
-            _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
-        }
         let clear = showsPaneGround
+        // The color counts only while the page is opaque: the fork lets see-through win over it. So a page
+        // already see-through gets no color on a theme or window background change. (The old color that
+        // showed under a clear document was not this one: `WebTheme.seeThroughPageScript`.)
+        if !clear || !seeThroughSent {
+            if let pageThemeSurface {
+                _ = shim.browserSetBackgroundColor(browser, PageBackground.themeARGB(in: container, surface: pageThemeSurface))
+            } else {
+                _ = shim.browserSetBackgroundColor(browser, pageBaseARGB)
+            }
+        }
         if clear || seeThroughSent { _ = shim.tabSetTransparentBackground(browser, clear ? 1 : 0) }
         seeThroughSent = clear
     }

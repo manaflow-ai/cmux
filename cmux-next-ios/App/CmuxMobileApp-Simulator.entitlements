@@ -4,9 +4,10 @@
 <dict>
 	<!-- Simulator builds (every configuration): the App Group entitlements
 	     (CmuxMobileApp-Group.entitlements) plus cmux's universal links:
-	     cmux.com/link/…, cmux.com/deeplink/agent and a cloud group's /g/ page
-	     (CmuxLink). Each host must serve /.well-known/apple-app-site-association
-	     naming this app (verify/deep-links.md). -->
+	     cmux.com/link/… and cmux.com/deeplink/agent (CmuxLink), the same hosts
+	     as the App Store builds (CmuxMobileApp-TestFlight-Links.entitlements).
+	     Each host must serve /.well-known/apple-app-site-association naming
+	     this app (verify/deep-links.md). -->
 	<key>com.apple.security.application-groups</key>
 	<array>
 		<string>group.$(CMUX_MOBILE_APP_BUNDLE_ID)</string>
@@ -20,8 +21,6 @@
 	<array>
 		<string>applinks:cmux.com</string>
 		<string>applinks:www.cmux.com</string>
-		<string>applinks:cloud-api.cmux.dev</string>
-		<string>applinks:cloud-api-staging.cmux.dev</string>
 	</array>
 </dict>
 </plist>

@@ -279,7 +279,7 @@ class AffectedTests(unittest.TestCase):
         # path; before the import edge a gh_expressions.py change selected 3 tests of 55.
         import focused_tests
         picked = {p["path"] for p in focused_tests.plan(ROOT, ["scripts/ci/gh_expressions.py"])["python"]}
-        direct = "tests/test_ci_fork_runner_routing.py"  # `import gh_expressions`
+        direct = "tests/test_ci_pr_runs_cancel_superseded.py"  # `import gh_expressions`
         self.assertNotIn("gh_expressions.py", (ROOT / direct).read_text())
         self.assertIn(direct, picked)
         # Transitively: test_cmux_next_route imports cmux_next_route, which imports gh_expressions.
@@ -287,9 +287,19 @@ class AffectedTests(unittest.TestCase):
         self.assertIn("tests/test_cmux_next_route.py", picked)
         # A tests/ helper module the same way: `import blacksmith_linux_sizes`.
         helper = {p["path"] for p in focused_tests.plan(ROOT, ["tests/blacksmith_linux_sizes.py"])["python"]}
-        importer = "tests/test_ci_tui_routes_avoid_nightly_label.py"
+        importer = "tests/test_cmux_tui_artifacts_linux_runner_set.py"
         self.assertNotIn("blacksmith_linux_sizes.py", (ROOT / importer).read_text())
         self.assertIn(importer, helper)
+
+    def test_a_tour_file_selects_the_test_that_loads_every_tour(self):
+        # test_cmux_next_tour.py globs the tours folder and names no tour file. Without a route a
+        # tour edit ran no load test: #47325 merged `"optional": true` (not a reason), and every
+        # nightly media tour then failed its --check and recorded no clip (run 45180082844).
+        import focused_tests
+        tour = "scripts/cmux-next/media/tours/extension-toolbar-button.json"
+        self.assertTrue((ROOT / tour).is_file())
+        picked = {p["path"] for p in focused_tests.plan(ROOT, [tour])["python"]}
+        self.assertIn("tests/test_cmux_next_tour.py", picked)
 
     def test_python_imports_reads_every_import_form(self):
         import focused_tests

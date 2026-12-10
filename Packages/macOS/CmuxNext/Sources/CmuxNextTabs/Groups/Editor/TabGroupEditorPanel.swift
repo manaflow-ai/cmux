@@ -39,7 +39,7 @@ final class TabGroupEditorController {
 }
 
 /// Liquid Glass bubble: name field, color swatches, and group actions.
-final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
+final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate, FullScreenFollowingChild {
     var onCommand: ((TabGroupCommand) -> Void)?
     var onMore: ((TabGroupID) -> Void)?
     var onClose: (() -> Void)?
@@ -48,6 +48,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
     private let field = NSView()
     /// The bubble's material: glass, or opaque under Reduce Transparency.
     private(set) var glass: OverlaySurfaceView?
+    private weak var popupHost: PopupHostView?
     private var swatches: [TabGroupSwatchView] = []
     /// After the palette dots: a custom color from the system color panel (cx-wqn5).
     private let customSwatch = GroupCustomSwatchView(label: Strings.editorCustomColor)
@@ -69,7 +70,10 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         let content = ThemeHookView()
         let glass = Glass.makeMenuPanel(content: content)
-        adoptPopupStyle(card: glass)
+        let host = adoptPopupStyle(card: glass)
+        let container = Metrics.buttonContainer(padding: Metrics.space5)
+        host.cornerRadius = container.outerRadius
+        popupHost = host
         self.glass = glass
         // Adopting a scope and every theme change of it repaint the content.
         content.onThemeChange = { [weak self] in self?.applyColors() }
@@ -90,7 +94,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         nameField.delegate = self
         nameField.lineBreakMode = .byTruncatingTail
         field.wantsLayer = true
-        field.layer?.cornerRadius = Metrics.itemCornerRadius
+        field.layer?.cornerRadius = Metrics.buttonContainer(padding: Metrics.space5).childRadius
         field.layer?.cornerCurve = .continuous
         nameField.translatesAutoresizingMaskIntoConstraints = false
         field.addSubview(nameField)
@@ -213,6 +217,9 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
             self.parent?.removeChildWindow(self)
             parent.addChildWindow(self, ordered: .above)
         }
+        let container = Metrics.buttonContainer(padding: Metrics.space5)
+        popupHost?.cornerRadius = container.outerRadius
+        field.layer?.cornerRadius = container.childRadius
         glass?.layoutSubtreeIfNeeded()
         let size = glass?.fittingSize ?? .zero
         // Under the chip, on its leading edge (the one popup placement, `PopupAnchor`).

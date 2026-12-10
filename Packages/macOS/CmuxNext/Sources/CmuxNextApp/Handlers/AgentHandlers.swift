@@ -28,10 +28,9 @@ import Observation
 /// Launch Claude/Codex Teams run `AgentTeamsLaunch`. Computer Use
 /// focus/stop are typed-unavailable.
 enum AgentHandlers {
-    /// Inspect Element (#24707): the web-content menus that place it (the agent chat page's)
-    /// leave it out while Debug Settings' UI pointer inspector
-    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off. Native menus never
-    /// place it (InspectElementScopeTests).
+    /// Point at Element (#24707, ask-5077a4ec48): the menus that place it (the agent chat page's, and the native
+    /// tab, pane, workspace row and sidebar item menus) leave it out while Debug Settings' UI pointer inspector
+    /// (`AgentPaneTunables.pointerInspector`, on by default) is turned off (InspectElementScopeTests).
     static func gatePointerInspectorMenuRows(in registry: ActionRegistry) {
         ActionTargetVisibility.hide("agentPane.togglePointerInspector", in: registry) { _ in
             !AgentPaneTunables.pointerInspector.value
@@ -43,6 +42,7 @@ enum AgentHandlers {
         registry.bind("agentPaneZoomIn", run: { invocation in try setAgentPaneZoom("agentPaneZoomIn", by: AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomOut", run: { invocation in try setAgentPaneZoom("agentPaneZoomOut", by: -AgentPaneZoomSetting.step, context: context, invocation: invocation) })
         registry.bind("agentPaneZoomReset", run: { invocation in try resetAgentPaneZoom(context, invocation: invocation) })
+        registry.bindEffect("agentPaneReload", effect: { focusedAgentView("agentPaneReload", context, $0)?.reloadForPerson(); return .done })
         // The Chief chat follows the same setting (HomeNativeTranscriptView.followZoom): no view to look up.
         registry.bindEffect("home.zoomIn", requires: nil, effect: { _ in
             try stepAgentPaneZoom(by: AgentPaneZoomSetting.step, context: context)
@@ -83,13 +83,14 @@ enum AgentHandlers {
                              }
                              return context.services.pages.storeKey(of: id) ?? id
                          }, open: { record, invocation, byPerson in
+                             if let parked = context.parkedPane(invocation) { return context.services.macScreenTabs.open(try record(), parkedIn: parked, byPerson: byPerson) }
                              let pane: PaneController?
                              if let target = context.explicitTarget(invocation, kinds: [.tab]), LocalPageTab.page(of: target.id) != nil {
                                  pane = context.paneController(invocation)
-                             } else { pane = try context.pane(invocation) }
+                             } else { let focused = try context.pane(invocation); pane = context.explicitTarget(invocation, kinds: [.pane]) != nil ? focused : context.services.windowController(showing: focused)?.content?.pageTabPane(from: focused) ?? focused }  // beside Home's dock, as the sidebar's open
                              guard let pane else { return }
                              context.services.macScreenTabs.open(try record(), in: pane, focus: ActionRunScope.viewChangeAllowed(), byPerson: byPerson)
-                         }, refusal: { registry.refuse(thrown: $0) }, worker: context.services.cmuxRemote.screenSessionWorker).bind(into: registry, paletteRows: { context.services.palette.sources.extraProviders.append($0) })
+                         }, refusal: { registry.refuse(thrown: $0) }, listedDevices: { [weak services = context.services] in (await services?.devices.readDevices()?.devices ?? []).compactMap { MacScreenListedDevice(name: $0.name, screenAction: $0.screen?.action, reason: $0.screen?.reason) } }, worker: context.services.cmuxRemote.screenSessionWorker).bind(into: registry, paletteRows: { context.services.palette.sources.extraProviders.append($0) })
         context.services.cmuxRemoteActions.bind(into: registry)
         AgentSessionWorkspace.bind(into: registry, context: context)
         AgentSessionTab.bind(into: registry, context: context)
@@ -110,14 +111,19 @@ enum AgentHandlers {
                 context.services.quickComposer.toggle()
             })
         }
+        // Capture Screenshot to Chat: its key, the palette, and the same key from any app while
+        // `app.captureScreenshotGlobalHotKey` is on, into the chat route from other apps.
+        context.services.externalOpen.captureToChat.bind(into: registry)
         // A chat tab's Move to Floating Chat (cx-b9qi): the same panel holds its session.
         context.services.agentTabs.moveToFloatingChat = { [weak services = context.services] in services?.quickComposer.moveToFloatingChat(session: $0) ?? false }
         // Computer Use Setup: one model (`ComputerUseSetup`) behind the palette, the CLI, the
-        // Settings card and the onboarding step. Setup opens the guided step; the two grant
-        // actions open their Privacy & Security list.
-        registry.bind("palette.computerUse.setup", run: { _ in
-            context.services.onboarding.computerUseSetup.recheck()
-            context.services.onboarding.show(step: .computerUse)
+        // Settings card and the onboarding step. Every entry opens the guided window; the two grant
+        // actions also start that grant's Allow there (System Settings with the drag panel) on the
+        // person's own run in this app (never a `focus` request, a page or the socket). An agent's run (`cmux action run palette.computerUse.setup` after a
+        // tool call found Computer Use off) only opens the window, without the keys.
+        registry.bindEffect("palette.computerUse.setup", effect: { invocation in
+            context.services.onboarding.showComputerUse(inFront: invocation.allowsViewChange, byPerson: invocation.isPersonsOwnRun)
+            return .done
         })
         registry.bindEffect("palette.computerUse.restart", effect: { _ in
             guard let restart = context.services.onboarding.computerUseSetup.prepareRestart() else { return .done }
@@ -132,21 +138,27 @@ enum AgentHandlers {
             registry.bindEffect(id, effect: { invocation in
                 guard let app = (invocation["appId"] ?? invocation["app_id"])?.stringValue, !app.isEmpty else { return .refused(ComputerUseSessionStrings.noApp) }
                 let decision = invocation["decision"]?.stringValue
-                if id == "computerUse.approval.set", decision != "always", decision != "never" {
-                    return .refused(ComputerUseSessionStrings.noDecision)
-                }
+                if id == "computerUse.approval.set", decision != "always", decision != "never" { return .refused(ComputerUseSessionStrings.noDecision) }
+                // SECURITY: Always and Forget widen, so from the page they need the person's own input (``ComputerUseSettings/isPersonOnly(_:)``).
+                if invocation.origin == .page, id != "computerUse.approval.set" || decision == "always", !context.services.personInput.backsNow { return .refused(RefusalStrings.personOnlyFromPage) }
                 let remote = context.services.cmuxRemote
                 // action-wait-allow: the saved approvals live in cmux Remote's Computer Use worker, another process.
                 return .waiting(.externalProcess) {
                     do { try await remote.editComputerUseApproval(appID: app, decision: id == "computerUse.approval.set" ? decision : nil) } catch {
-                        return ActionWorkFailure(String(describing: error))
+                        return ActionWorkFailure(log: String(describing: error), reason: PlainErrorText.words(error))
                     }
                     return nil
                 }
             })
         }
-        registry.bind("palette.computerUse.accessibility", run: { _ in context.services.onboarding.computerUseSetup.open(.accessibility) })
-        registry.bind("palette.computerUse.screenRecording", run: { _ in context.services.onboarding.computerUseSetup.open(.screenRecording) })
+        context.services.cmuxRemote.bindApprovalSuggestions(into: registry)
+        for (id, pane) in [("palette.computerUse.accessibility", .accessibility), ("palette.computerUse.screenRecording", .screenRecording)]
+            as [(ActionID, ComputerUsePermissionPane)] {
+            registry.bindEffect(id, effect: { invocation in
+                context.services.onboarding.showComputerUse(allowing: pane, inFront: invocation.allowsViewChange, byPerson: invocation.isPersonsOwnRun)
+                return .done
+            })
+        }
         registry.bindAgentPane(customizeRows: { context.services.settings?.snapshot.customizeFromTheApp == true }) { invocation in
             if openOnHost(invocation, context: context) { return }
             openLocalChat(invocation, context: context)
@@ -156,10 +168,10 @@ enum AgentHandlers {
             _ = registry.perform("palette.newAgentChat", invocation: invocation)
             return .done
         })
-        registry.bindEffect("palette.newCloudChat", effect: { invocation in  // New Agent Chat's tab; its seed picks Cloud, carrying a page's `handoff` token
-            let handoff = invocation["handoff"]?.stringValue; if invocation.target == nil, invocation.allowsViewChange, openChatWorkspace(invocation, context: context, seed: .picksCloud(after: context.scope(invocation).pane?.agentSeedFromSelectedTab(), handoff: handoff), cloud: true) { return .done } // a person's own: a workspace of its own (cmux#45947)
-            withAgentPane(invocation, context: context, seed: .picksCloud(handoff: handoff)) { $0.openAgentTab(seed: .picksCloud(after: $0.agentSeedFromSelectedTab(), handoff: handoff)) }
-            return .done })
+        registry.bindEffect("palette.newCloudChat", effect: { invocation in
+            openLocalChat(invocation, context: context)
+            return .done
+        })
         registry.bindAgentPaneSessionInfo { invocation in
             focusedAgentView(.toggleSessionInfo, context, invocation)?.toggleSessionInfo()
         }
@@ -184,15 +196,30 @@ enum AgentHandlers {
                 "Point at Element is off. Turn on UI pointer inspector in Debug Settings."
         }, run: { invocation in
             // Palette, keyboard and the CLI keep the existing toggle contract.
-            // A targeted context-menu invocation starts at the right-click point.
+            // A right-click menu's run starts on what was right-clicked: the chat page's element, or the native
+            // tab, pane, workspace row or sidebar item the menu belongs to.
             if invocation.target == nil {
                 context.services.uiInspector.toggle()
             } else {
-                context.services.uiInspector.inspectFromContextMenu()
+                context.services.uiInspector.inspectFromContextMenu(menu: invocation.menuContext, target: invocation.target)
             }
         })
         gatePointerInspectorMenuRows(in: registry)
         registry.bindEffect(.fileOpen, effect: { invocation in
+            // `--machine`: that machine's file in a page here, read there (`MachineFileOpener`).
+            if let machine = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue {
+                // The page refuses a relative path or a preview-only kind (`FilePageOpener`); a place but a tab is refused here.
+                let path = invocation["path"]?.stringValue ?? "", place = invocation["where"]?.stringValue ?? AgentPaneFileTarget.tab.rawValue
+                guard place == AgentPaneFileTarget.tab.rawValue else { return .refused(MiscHandlerStrings.invalidPlace(place)) }
+                let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true"), services = context.services
+                // action-wait-allow: the page needs that machine's session, which a joined Mac's dial opens over the network first.
+                return .waiting(.network) {
+                    switch await MachineRowActions.fileOpener(services).pane(machine: machine) {
+                    case .failure(let refusal): ActionWorkFailure(refusal.message ?? MiscHandlerStrings.noPane)
+                    case .success(let pane): services.viewers.openFile(URL(fileURLWithPath: path), on: pane.daemon, from: pane, userChose: false, asText: asText).map { ActionWorkFailure($0) }
+                    }
+                }
+            }
             do {
                 try openFile(invocation, context: context)
                 return .done
@@ -315,8 +342,7 @@ enum AgentHandlers {
     private static let agentPaneZoomPath = AgentPaneZoomSetting.configPath
 
     private static func focusedAgentView(_ id: ActionID, _ context: AppActionContext, _ invocation: ActionInvocation) -> AgentPaneView? {
-        guard let view = chatView(context, invocation) else { return context.registry.refuse(.noChat, id) }
-        return view
+        chatView(context, invocation) ?? context.registry.refuse(.noChat, id)
     }
 
     /// The agent chat of the invocation's tab, else its pane's selected tab; nil (no refusal) when it is none.
@@ -365,7 +391,7 @@ enum AgentHandlers {
     }
 
     static func openNewAgentChat(in pane: PaneController, invocation: ActionInvocation, context: AppActionContext) {
-        let placed = !(invocation.origin == .user && invocation.target?.kind == .pane && pane.plusChatIsTab) // the + menu, the pane's "…": a tab here
+        let placed = !(invocation.origin == .user && invocation.target?.kind == .pane && pane.plusChatIsTab) // the + menu: a tab here
         // Preserve Cmd-I exactly when no optional argument was supplied. Explicit CLI/MCP
         // arguments use the same seed consumed by the palette and the page handshake.
         guard !invocation.arguments.isEmpty else {
@@ -437,10 +463,10 @@ enum AgentHandlers {
         }
         let connection = try context.requireConnection()
         let handle = pane.pane.handle
-        let options = SpawnOptions(cwd: tab.cwd, workspace: context.services.workspaceKey(of: pane.pane))
-        let cwd = tab.cwd
-        // A new row is as tall as the agent's row (New Row's G3 rule).
         let rowHeight = pane.workspace?.layoutModel.newRowHeight(below: pane.layoutPaneID) ?? 1000
+        let targetSize = paneForkTerminalSize(pane, destination: TerminalForkPlacement(destination), rowHeight: rowHeight)
+        let options = SpawnOptions(cwd: tab.cwd, size: targetSize, workspace: context.services.workspaceKey(of: pane.pane))
+        let cwd = tab.cwd
         let logger = context.daemon.logger
         let refusals = context.services.refusalHUD, windows = context.services.windows
         let repair = context.services.emptyWorkspaces
@@ -461,21 +487,23 @@ enum AgentHandlers {
                 }
                 let surface: SurfaceID?
                 var workspace: WorkspaceKey?
+                let store = pane.daemon.store
                 switch TerminalForkPlacement(destination) {
                 case let .split(down, swap):
-                    surface = try await connection.split(handle, direction: down ? .down : .right, options: options).surface
+                    let target = try await store.daemonTarget(handle)
+                    surface = try await connection.split(target, direction: down ? .down : .right, options: options).surface
                     // A split always opens right/below; swap to put the fork first.
-                    if swap { try await connection.swapPane(handle, with: .direction(down ? .down : .right)) }
+                    if swap { try await connection.swapPane(target, with: .direction(down ? .down : .right)) }
                 case let .column(left):
-                    surface = try await connection.newColumn(beside: handle, left: left, options: options).surface
+                    surface = try await connection.newColumn(beside: try await store.daemonTarget(handle), left: left, options: options).surface
                 case .row:
-                    surface = try await RowCommands(connection).newRow(below: handle, height: rowHeight, options: options).surface
+                    surface = try await RowCommands(connection).newRow(below: try await store.daemonTarget(handle), height: rowHeight, options: options).surface
                 case .tab:
-                    surface = try await connection.newTab(in: handle, options: options).surface
+                    surface = try await connection.newTab(in: try await store.daemonTarget(handle), options: options).surface
                 case .workspace:
                     workspace = key
                     surface = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: repair) { created in
-                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, on: connection).surface
+                        try await WorkspaceCreation.firstTerminal(in: created, cwd: options.cwd, size: options.size, on: connection).surface
                     }
                 }
                 if let surface { try await connection.send(surface, text: line) }
@@ -521,6 +549,10 @@ enum AgentHandlers {
         }
         // Open as Text applies on the file's machine, including Cloud Markdown.
         let asText = invocation["asText"]?.boolValue ?? (invocation["asText"]?.stringValue == "true")
+        // `cmux open` run from an agent chat: a quote or annotation from the file's viewer goes back to that chat, also off screen.
+        if target == .tab, let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session), let url = AgentPaneFileOpen.resolve(path) {
+            context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
+        }
         // A pane no window shows (an agent's workspace off screen): a tab there, the view unchanged (user, 2026-11-18).
         if !paneless, target == .tab, let parked = context.parkedPane(invocation) {
             if let reason = context.services.viewers.openFile(URL(fileURLWithPath: path), parkedIn: parked, userChose: invocation.origin == .user,
@@ -548,10 +580,6 @@ enum AgentHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.pathNotAbsolute(path))
             }
             guard let url = AgentPaneFileOpen.resolve(path) else { throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path)) }
-            // `cmux open` run from an agent chat: a quote from the file's viewer goes back to that chat.
-            if let session = invocation.callerAgentSession, let chat = context.services.agentTabs.tab(showing: session) {
-                context.services.chatQuoteOpeners.noteOpened(url, byAgentTab: chat)
-            }
             if let reason = context.services.viewers.openFile(url, on: nil, from: pane, userChose: invocation.origin == .user, asText: asText) { throw ActionFailure(message: reason) }
             return
         }
@@ -567,8 +595,6 @@ enum AgentHandlers {
         } catch {
             throw ActionFailure(message: MiscHandlerStrings.fileNotFound(path))
         }
-        if let editor = opening.editor {
-            context.services.editorApps.open(opening.url, withApplicationAt: editor)
-        }
+        context.services.editorApps.open(opening, line: invocation.editorLine)
     }
 }

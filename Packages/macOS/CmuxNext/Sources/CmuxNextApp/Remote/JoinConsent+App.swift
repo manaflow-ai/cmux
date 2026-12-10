@@ -9,7 +9,6 @@ import CmuxNextServer
 import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
-import LocalAuthentication
 
 /// This Mac's join consent in the app (contract §5): the join status from the bundled cmux-tui's acpmux
 /// (`acp host join --status --json`), and the consent record over a person-proof acpmux line
@@ -20,8 +19,7 @@ extension JoinConsentServices {
     static let askShownKey = "cmux.join.consentAskShown"
 
     static func app(_ services: AppServices) -> JoinConsentServices {
-        let cli = (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment))
-            .map { HostCLI(binary: $0, environment: SSHService.environment) }
+        let cli = SSHService.bundledCLI?.onPlatform(of: services.environment.terminalEnvironment)
         #if DEBUG
         let fixtures = services.debugFixtures
         #endif
@@ -37,9 +35,7 @@ extension JoinConsentServices {
             confirmOwner: { surface in
                 // Touch ID or the login password, every grant (LocalDeviceOwnerAuthenticator, as the
                 // password store's reveal); a Mac that can't ask grants nothing.
-                var unavailable: NSError?
-                guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else { return .unavailable }
-                return await LocalDeviceOwnerAuthenticator().authenticate(reason: JoinConsentStrings.confirmReason(surface)) ? .confirmed : .cancelled
+                await .deviceOwner(reason: JoinConsentStrings.confirmReason(surface)) { await LocalDeviceOwnerAuthenticator().authenticate(reason: $0) }
             },
             askShown: { UserDefaults.standard.bool(forKey: askShownKey) },
             markAskShown: { UserDefaults.standard.set(true, forKey: askShownKey) },
@@ -112,58 +108,12 @@ extension JoinConsentModel {
             }
             panel?.setShown(shown)
         }
+        model.openSettings = { [weak services] in try? services?.settingsWindow.show(section: nil, setting: "devices.join.\($0.rawValue)") }
         model.redraw = { [weak model] in
             guard let model, model.ask != nil else { return }
             panel?.setShown(true)
         }
         return model
-    }
-
-    /// Follows the Labs switch (a change drops what was read at once and reads again; turning it on stops
-    /// a Mac Screen session until a read allows it) and, while it is on, acpmux's machine consent folder
-    /// (``MachineConsentChanges``), where a join, a consent change or a refusal lands: each burst of
-    /// changes there is one `machine_consent_get`, never a read of the files. Event-driven, never a poll.
-    /// A change is taken at once, never behind a read still running. Everything ends with the model
-    /// (``JoinConsentModel/following``), and the folder watch also when the switch turns off.
-    func follow(settings: SettingsController) {
-        Self.invalidateGrants(grantGate, onEveryLoadOf: settings)
-        // task-owner: the model's `following`, cancelled with it; one read per Labs change or folder burst
-        following = Task { [weak self, weak settings] in
-            var watch: Task<Void, Never>?
-            var reading: Task<Void, Never>?
-            defer {
-                watch?.cancel()
-                reading?.cancel()
-            }
-            var last: Bool?
-            guard let settings else { return }
-            for await on in ObservationStream({ settings.snapshot.machineJoin }) {
-                guard let self, !Task.isCancelled else { return }
-                watch?.cancel()
-                watch = nil
-                if let last, last != on {
-                    featureSwitched()
-                    reading?.cancel()
-                    reading = Task { [weak self] in await self?.refresh() }
-                }
-                last = on
-                guard on, let folder = MachineConsentChanges.folder else { continue }
-                watch = Task { [weak self] in
-                    for await _ in await MachineConsentChanges(folder: folder).events() {
-                        guard let self, !Task.isCancelled else { return }
-                        await refresh()
-                    }
-                }
-            }
-        }
-    }
-
-    /// SECURITY: every settings load (the Labs switch moves only through one) invalidates the grant gate as
-    /// it happens, in the load itself (``SettingsController/onEveryLoad(_:)``, on the main actor, before the
-    /// load changes anything), never behind a task: a grant the line checks on its own queue right after a
-    /// load is already stale. Every load, so a second load right after is caught too. Ends with the settings.
-    static func invalidateGrants(_ gate: JoinConsentGrantGate, onEveryLoadOf settings: SettingsController) {
-        settings.onEveryLoad { gate.invalidate() }
     }
 
     /// Mac Screen's gate (``MacScreenHubHost/consentGate``): a fresh read, then what it allows.
@@ -180,13 +130,5 @@ extension JoinConsentModel {
     func macScreenPermits(_ scope: SessionScope) -> Bool {
         guard enabled else { return true }
         return !fixtureActive() && permitsMacScreen(control: scope == .full)
-    }
-}
-
-extension MachineConsentChanges {
-    /// acpmux's consent folder, from the user's password entry (`getpwuid`), never `HOME` or `ACPMUX_HOME`.
-    static var folder: URL? {
-        guard let home = getpwuid(geteuid())?.pointee.pw_dir else { return nil }
-        return URL(fileURLWithPath: String(cString: home), isDirectory: true).appending(path: ".acpmux/machine-consent", directoryHint: .isDirectory)
     }
 }

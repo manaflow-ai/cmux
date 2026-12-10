@@ -184,9 +184,30 @@ describe("TeamHub signaling", () => {
     p.send({ type: "signal", to: mac, from: phone, sessionId, payload: announcement })
     await m.until((s) => s.frames.filter((f) => f.type === "signal").length === 2)
     expect(m.frames.filter((f) => f.type === "signal")[1]).toMatchObject({ from: phone, sessionId, payload: announcement })
-    p.send({ type: "signal", to: mac, from: phone, sessionId, payload: { kind: "wg-relay" } })
+    // `wg-relay` is a kind since 0.17.0 (test/link-relay.test.ts); this one is not.
+    p.send({ type: "signal", to: mac, from: phone, sessionId, payload: { kind: "wg-teleport" } })
     await p.until((s) => s.frames.some((f) => f.type === "error" && f.code === "bad_request"))
     expect(p.frames.find((f) => f.type === "error" && f.code === "bad_request")).toMatchObject({ sessionId })
+    for (const s of [p, m]) s.ws.close()
+  })
+
+  it("forwards a Tailscale-only dial's tailnet-init and tailnet-resp, stamped with the sender", async () => {
+    const alice = await token("alice")
+    const phone = await register(alice, "phone", "team-a")
+    const mac = await register(alice, "mac", "team-a")
+    const p = await connect(alice, "team-a", phone)
+    const m = await connect(alice, "team-a", mac)
+    for (const s of [p, m]) await s.until((x) => x.frames.some((f) => f.type === "hello"))
+    const sessionId = crypto.randomUUID()
+    const init = { kind: "tailnet-init", token: "ab".repeat(32), lanes: ["input"] }
+    p.send({ type: "signal", to: mac, from: phone, sessionId, payload: init })
+    await m.until((s) => s.frames.some((f) => f.type === "signal"))
+    expect(m.frames.find((f) => f.type === "signal")).toMatchObject({ from: phone, sessionId, payload: init })
+    const resp = { kind: "tailnet-resp", endpoints: ["100.101.102.103:49152"], lanes: ["input"] }
+    m.send({ type: "signal", to: phone, from: mac, sessionId, payload: resp })
+    await p.until((s) => s.frames.some((f) => f.type === "signal"))
+    expect(p.frames.find((f) => f.type === "signal")).toMatchObject({ from: mac, sessionId, payload: resp })
+    expect(p.frames.some((f) => f.type === "error")).toBe(false)
     for (const s of [p, m]) s.ws.close()
   })
 

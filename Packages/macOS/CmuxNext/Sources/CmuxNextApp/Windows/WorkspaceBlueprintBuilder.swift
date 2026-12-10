@@ -17,6 +17,8 @@ struct WorkspaceBlueprintBuilder: Sendable {
     let browsers: Bool
     /// Engine for a page whose engine was not recorded.
     let defaultEngine: BrowserEngine
+    /// Target terminal size derived from the destination window when known.
+    var targetSize: CellSize?
     /// The environment a terminal with a replay file starts with, plus that
     /// file; its own `env` replaces the daemon's default one.
     var replayEnvironment: [String: String] = [:]
@@ -29,7 +31,7 @@ struct WorkspaceBlueprintBuilder: Sendable {
               let firstPane = workspace.screens.first?.panes.first, let initial = firstPane.surfaces.first else { return }
         try await build(firstScreen, pane: firstPane.handle, initial: initial)
         for screen in blueprint.screens.dropFirst() {
-            let created = try await connection.newScreen(in: workspace.handle)
+            let created = try await connection.newScreen(in: workspace.handle, size: targetSize)
             try await build(screen, pane: try await pane(holding: created.surface), initial: created.surface)
         }
         try await applyRatios(blueprint)
@@ -79,11 +81,11 @@ struct WorkspaceBlueprintBuilder: Sendable {
     /// New terminal options for a pane whose tabs are `node`'s first leaf.
     private func options(for node: WorkspaceBlueprint.Node) -> SpawnOptions {
         if case .terminal(let cwd, let replay)? = node.tabs.first { return options(cwd: cwd, replay: replay) }
-        return SpawnOptions(workspace: key)
+        return SpawnOptions(size: targetSize, workspace: key)
     }
 
     private func options(cwd: String?, replay: String?) -> SpawnOptions {
-        var options = SpawnOptions(cwd: cwd, workspace: key)
+        var options = SpawnOptions(cwd: cwd, size: targetSize, workspace: key)
         if let replay { options.env = Self.replaying(replay, in: replayEnvironment) }
         return options
     }
@@ -96,10 +98,7 @@ struct WorkspaceBlueprintBuilder: Sendable {
     static let replayKey = "CMUX_RESTORE_SCROLLBACK_FILE"
 
     private func pane(holding surface: SurfaceID) async throws -> PaneID {
-        guard let pane = try await daemon.shape(of: key, after: connection)?.pane(holding: surface) else {
-            throw DaemonError.malformedResponse("pane for surface \(surface) not found")
-        }
-        return pane
+        try await daemon.pane(holding: surface, in: key, after: connection)
     }
 
     /// Splits are made at the daemon's default ratio; set each to the

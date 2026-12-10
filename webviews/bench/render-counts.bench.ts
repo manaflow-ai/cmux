@@ -4,6 +4,7 @@
 // for some reason." An event should render what it changed and nothing else:
 //   key      one composer keystroke (real key events, 80 ms apart): the composer only;
 //   token    one streamed reply delta (`loadRun`, no tool calls, no scrolling): the streaming row only;
+//   tool     one tool call added to a running turn, its call then its result (`loadTools`, no text): its row only;
 //   switch   selecting the other open chat (`selectSession`), until the page has been still for 1 s;
 //   show     the page hidden, then shown again (`visibilitychange`): nothing changed, so ideally 0;
 //   resize   one 20 px width step of the pane, 12 steps: the rows whose wrap changed;
@@ -14,7 +15,7 @@
 // The real pane (`?mock`: the real direct client against the in-page mock daemon), an unminified production build
 // (React Compiler on, as it ships), so component names are real. Two light chats of TURNS turns each.
 // Each row prints `RENDERS <scenario> ...` with the top components, then one summary table.
-//   bun bench/render-counts.bench.ts [turns=300] [--list 10789] [--keys 20] [--only key,token,...]
+//   bun bench/render-counts.bench.ts [turns=300] [--list 10789] [--keys 20] [--tools 20] [--only key,token,...]
 /// <reference types="bun" />
 import path from "node:path";
 import type { Page } from "playwright";
@@ -29,16 +30,24 @@ import {
   renderCountsTake,
   type RenderCounts,
 } from "./renderCounts";
-import { benchPositionals, requireProductionReact, installReactWatch } from "./support/benchPage";
+import { benchPositionals, devRequested, requireProductionReact, installReactWatch } from "./support/benchPage";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
   const at = argv.indexOf(name);
   return at >= 0 ? argv[at + 1] : undefined;
 };
-const TURNS = Number(benchPositionals(argv.filter((arg, i) => !argv[i - 1]?.startsWith("--")))[0] ?? 300);
+/// `--dev` (every bench takes it, benchPage.ts): serve the pane's dev server and say so. This bench counts renders,
+/// not milliseconds, so a dev bundle's counts are the ones a user's build makes; it used to ignore the flag and refuse
+/// any page it could not call production.
+const DEV = devRequested(argv);
+/// A flag's value is not a positional; `--dev` takes none, so the argument after it still is one.
+const TURNS = Number(
+  benchPositionals(argv.filter((arg, i) => !(argv[i - 1]?.startsWith("--") && argv[i - 1] !== "--dev")))[0] ?? 300,
+);
 const LIST = Number(flag("--list") ?? 10_789);
 const KEYS = Number(flag("--keys") ?? 20);
+const TOOLS = Number(flag("--tools") ?? 20);
 const ONLY = flag("--only")?.split(",");
 const want = (name: string) => !ONLY || ONLY.includes(name);
 const PROMPT = ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']";
@@ -49,11 +58,23 @@ const rows: Row[] = [];
 const record = (scenario: string, per: string, counts: RenderCounts, ms: number) => {
   rows.push({ scenario, per, counts, ms });
   console.log(formatRenderCounts(`${scenario} (per ${per})`, counts));
-  const why = Object.entries(counts.why)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 16)
-    .map(([cause, count]) => `${cause}=${count}`);
-  console.log(`WHY ${scenario}: ${why.join(" | ")}`);
+  // Every cause, packed into short lines: a CI log cuts a long line short and keeps only its last lines, and
+  // the long tail is where a missing memo hides.
+  const pack = (label: string, entries: [string, number][]) => {
+    let line = "";
+    for (const [name, count] of entries.sort((a, b) => b[1] - a[1])) {
+      const item = `${name}=${Math.round(count * 100) / 100}`;
+      if (line && line.length + item.length > 300) {
+        console.log(`${label} ${scenario}: ${line}`);
+        line = "";
+      }
+      line += (line ? " | " : "") + item;
+    }
+    if (line) console.log(`${label} ${scenario}: ${line}`);
+  };
+  pack("WHY", Object.entries(counts.why));
+  pack("MOUNT", Object.entries(counts.mountsByComponent));
+  pack("STARTS", Object.entries(counts.starts ?? {}));
 };
 
 /// Two frames and a task after them: whatever the event scheduled has committed.
@@ -79,14 +100,17 @@ const now = (page: Page) => page.evaluate(() => performance.now());
 
 async function openPane(page: Page, port: number, list: number) {
   await page.addInitScript((count) => {
-    (globalThis as { cmuxAcpmuxMockListSize?: number }).cmuxAcpmuxMockListSize = count;
+    const mock = globalThis as { cmuxAcpmuxMockListSize?: number; cmuxAcpmuxMockPaged?: boolean };
+    mock.cmuxAcpmuxMockListSize = count;
+    // The list in pages of the client's `limit`, as acpmux sends it (mock.ts `listPage`).
+    mock.cmuxAcpmuxMockPaged = true;
   }, list);
   await addRenderCountProbe(page);
   await installReactWatch(page);
   page.on("pageerror", (error) => console.error(`bench page error: ${error.message}`));
   await page.goto(`http://127.0.0.1:${port}/?mock`);
   await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
-  await requireProductionReact(page, { dev: false });
+  await requireProductionReact(page, { dev: DEV });
   if (!(await renderCountProbeAttached(page))) throw new Error("react-dom did not register with the render probe");
 }
 
@@ -102,10 +126,12 @@ async function seed(page: Page, turns: number): Promise<string> {
 
 const releases: (() => unknown)[] = [];
 try {
-  const port = await servePane(webviews, { unminified: true }, releases);
+  const port = await servePane(webviews, { unminified: true, dev: DEV }, releases);
   const browser = await chromium.launch({ headless: true });
   releases.push(() => browser.close());
-  console.log(`render-counts: ${TURNS} light turns per chat, ${LIST} listed sessions in the list arm`);
+  console.log(
+    `render-counts: ${TURNS} light turns per chat, ${LIST} listed sessions in the list arm, react=${DEV ? "dev" : "production"}`,
+  );
 
   {
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
@@ -141,6 +167,28 @@ try {
       const counts = await renderCountsTake(page);
       const deltas = Number(run.deltas ?? run.events ?? run.frames ?? 1);
       record("token", "delta", perEvent(counts, deltas), Number(run.work_ms?.p50 ?? 0));
+      await settle(page, 1000);
+    }
+
+    if (want("tool")) {
+      // The turn starts and its first calls land outside the window, so it counts only calls added to a running
+      // turn: each a new row (its call, then 60 ms later its result), as a coordinator's chat gets them.
+      const loadTools = (count: number, keepOpen: boolean) =>
+        page.evaluate(
+          ([n, open]) => (window as any).cmuxAcpmuxDebug.loadTools({ count: n, gap_ms: 60, keep_open: open }),
+          [count, keepOpen] as const,
+        ) as Promise<Record<string, any>>;
+      const warm = await loadTools(2, true);
+      if (warm.error) throw new Error(`loadTools: ${warm.error}`);
+      await settle(page, 500);
+      await renderCountsReset(page);
+      const t0 = await now(page);
+      const added = await loadTools(TOOLS, true);
+      await settle(page, 300);
+      const ms = ((await now(page)) - t0 - 300) / TOOLS;
+      record("tool", "tool call", perEvent(await renderCountsTake(page), TOOLS), ms);
+      await loadTools(0, false);
+      if (added.tools !== TOOLS) throw new Error(`loadTools added ${added.tools} of ${TOOLS}`);
       await settle(page, 1000);
     }
 

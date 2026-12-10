@@ -50,6 +50,10 @@ import Foundation
     /// time a workspace is keyed under a key it did not hold, or dropped from one. Kept by ``rebuild(_:)``.
     private(set) var workspaceKeyWaits = IDWaitCells<WorkspaceKey>()
     private(set) var tabGroupsByID: [TabGroupID: TabGroupModel] = [:]
+    /// The cells of the lookups of one tab (StoreIndex+TabWaits.swift). Kept by ``rebuild(_:)``.
+    var tabWaits = IDWaitCells<TabLookup>()
+    /// What each tab lookup a reader holds answered before the first change of it since the last publish.
+    var tabLookupsBefore: [TabLookup: TabPlace] = [:]
     /// Indexed tabs the intent overlay shows (``isOverlayTab(id:surface:)``).
     private(set) var provisionalTabCount = 0
     /// An order-free digest of which tab sits in which pane, and which panes there are (XOR of one
@@ -106,6 +110,16 @@ import Foundation
     /// audit 2026-11-18 finding 7: O(1,600 tabs) on main per turn end of any of ~30 machines).
     private var recordsByAgentSession: [String: [ObjectIdentifier]] = [:]
 
+    /// Every indexed tab record per terminal public id (``TabModel/terminalResourceID``): each view of a
+    /// terminal shown in several tabs, which an `agent-changed` of the terminal reaches in O(its tabs)
+    /// (cmux#49392). ``tabsByTerminalResource`` keeps one of them.
+    private var recordsByTerminalResource: [ResourceID: [ObjectIdentifier]] = [:]
+
+    /// The indexed tab records that show terminal `terminal` (its views), in O(its tabs).
+    func tabs(terminalResource terminal: ResourceID) -> [TabModel] {
+        (recordsByTerminalResource[terminal] ?? []).compactMap { entries[$0]?.record as? TabModel }
+    }
+
     /// The indexed tab records that show acpmux session `session` (normally zero or one), in O(its tabs).
     func tabs(agentSession session: String) -> [TabModel] {
         (recordsByAgentSession[session] ?? []).compactMap { entries[$0]?.record as? TabModel }
@@ -135,7 +149,11 @@ import Foundation
         let keyWaits = workspaceKeyWaits
         let keysBefore: [WorkspaceKey: WorkspaceModel] = workspacesByKey
         let takenPanes = takenPaneMembership
+        // Every tab lookup a reader holds: its answer before the rebuild, compared at the publish.
+        for lookup in tabWaits.ids { noteTabLookup(lookup) }
+        let (tabCells, tabsBefore) = (tabWaits, tabLookupsBefore)
         self = StoreIndex() // its own new cells, which no wait reads: the inserts below touch none of `waits`
+        (tabWaits, tabLookupsBefore) = (tabCells, tabsBefore)
         indexedRecords = counted
         takenPaneMembership = takenPanes // the same panes indexed again are no pane list change
         for workspace in workspaces { insert(workspace) }
@@ -229,6 +247,10 @@ import Foundation
     }
 
     private mutating func remove(id: ObjectIdentifier) {
+        // Before the entry goes: a tab lookup's answer names the pane that holds the tab, which the entry knows.
+        if case .tab(let surface, let tab, let terminal, let resource, let terminalResource, _)? = entries[id]?.keys {
+            noteTabLookups(surface: surface, id: tab, terminal: terminal, resource: resource, terminalResource: terminalResource)
+        }
         guard let entry = entries.removeValue(forKey: id) else { return }
         tabMembership ^= entry.membership
         paneMembership ^= entry.paneMembership
@@ -284,13 +306,17 @@ import Foundation
             for group in groups { tabGroupsByID[group.id] = group }
         case .tab(let surface, let id, let terminal, let resource, let terminalResource, let agentSession):
             guard let tab = record as? TabModel else { return }
+            noteTabLookups(surface: surface, id: id, terminal: terminal, resource: resource, terminalResource: terminalResource)
             if let agentSession { recordsByAgentSession[agentSession, default: []].append(ObjectIdentifier(tab)) }
             tabsBySurface[surface] = tab
             recordsBySurface[surface, default: []].append(ObjectIdentifier(tab))
             tabsByID[id] = tab
             if let terminal { tabsByTerminal[terminal] = tab }
             if let resource { tabsByResource[resource] = tab }
-            if let terminalResource { tabsByTerminalResource[terminalResource] = tab }
+            if let terminalResource {
+                tabsByTerminalResource[terminalResource] = tab
+                recordsByTerminalResource[terminalResource, default: []].append(ObjectIdentifier(tab))
+            }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount += 1 }
         }
     }
@@ -321,6 +347,7 @@ import Foundation
             }
             for group in groups { Self.drop(group.id, from: &tabGroupsByID, if: group) }
         case .tab(let surface, let id, let terminal, let resource, let terminalResource, let agentSession):
+            noteTabLookups(surface: surface, id: id, terminal: terminal, resource: resource, terminalResource: terminalResource)
             if let agentSession {
                 recordsByAgentSession[agentSession]?.removeAll { $0 == ObjectIdentifier(record) }
                 if recordsByAgentSession[agentSession]?.isEmpty == true { recordsByAgentSession[agentSession] = nil }
@@ -332,6 +359,7 @@ import Foundation
             if tabsBySurface[surface] == nil, let other = recordsBySurface[surface]?.first, let entry = entries[other],
                case .tab(_, let otherID, let terminal, let resource, let terminalResource, _) = entry.keys,
                let tab = entry.record as? TabModel {
+                noteTabLookups(surface: surface, id: otherID, terminal: terminal, resource: resource, terminalResource: terminalResource)
                 tabsBySurface[surface] = tab
                 if tabsByID[otherID] == nil { tabsByID[otherID] = tab }
                 if let terminal, tabsByTerminal[terminal] == nil { tabsByTerminal[terminal] = tab }
@@ -341,7 +369,11 @@ import Foundation
             Self.drop(id, from: &tabsByID, if: record)
             if let terminal { Self.drop(terminal, from: &tabsByTerminal, if: record) }
             if let resource { Self.drop(resource, from: &tabsByResource, if: record) }
-            if let terminalResource { Self.drop(terminalResource, from: &tabsByTerminalResource, if: record) }
+            if let terminalResource {
+                Self.drop(terminalResource, from: &tabsByTerminalResource, if: record)
+                recordsByTerminalResource[terminalResource]?.removeAll { $0 == ObjectIdentifier(record) }
+                if recordsByTerminalResource[terminalResource]?.isEmpty == true { recordsByTerminalResource[terminalResource] = nil }
+            }
             if Self.isOverlayTab(id: id, surface: surface) { provisionalTabCount -= 1 }
         }
     }

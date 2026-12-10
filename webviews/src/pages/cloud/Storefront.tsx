@@ -4,7 +4,10 @@
 // The page prices nothing and computes no limit; "See plans" links the public plans page. Get opens
 // the create sheet on that size, the host confirms the create natively (a money op), and the new
 // machine opens in a workspace once it runs (store `openWhenRunning`).
+import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import { useLoadingShown } from "../../ui/lasting";
+import { Button } from "../../ui/Button";
+import { SignInBackend } from "../../ui/SignInButton";
 import type { Strings } from "../shared/i18n";
 import { AccountPanel } from "./AccountPanel";
 import { formatMegabytes, memoryChoices } from "./model";
@@ -36,14 +39,37 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
   const full = !!plan && plan.limits.max_active > 0 && plan.usage.active >= plan.limits.max_active;
   const firstAllowed = choices.find((choice) => choice.allowed)?.mb;
   const planLoadingShown = useLoadingShown(signedIn && !plan && !state.planFailed);
+  // A failed plan read is read again on its own (a read: nothing to decide), with no button; only one
+  // that lasts says so, quietly, where the sizes go.
+  const planRetry = useAutoRetry(signedIn && !plan && !!state.planFailed, () => void store.retryPlan());
+  // "See plans": the checkout of the plan the backend offers (`CloudPlan.upgrade_plan`, the classic cmux.com checkout
+  // behind CLOUD_BILLING_CLASSIC_CHECKOUT); the public plans page when it names none or payments are not open.
+  const upgrade = plan?.upgrade_plan ?? undefined;
+  const seePlans = (className: string, label?: string) =>
+    upgrade && !state.paymentOff ? (
+      <Button bare className={className} aria-label={label} onClick={() => void store.checkoutPlan(upgrade)}>
+        {t(L.seePlans)}
+      </Button>
+    ) : (
+      <a className={className} href={PLANS_URL} aria-label={label}>
+        {t(L.seePlans)}
+      </a>
+    );
   const cta = () => {
     if (!signedIn)
       return state.unavailable.includes(AccountOps.signIn) ? (
         <p className="cloud-muted cloud-unavailable">{t(L.unavailable)}</p>
       ) : (
-        <button type="button" className="cloud-button primary cloud-signin-button" onClick={() => void store.signIn()}>
-          {t(L.signIn)}
-        </button>
+        <>
+          <button
+            type="button"
+            className="cloud-button primary cloud-signin-button"
+            onClick={() => void store.signIn()}
+          >
+            {t(L.signIn)}
+          </button>
+          {state.signInBackend && <SignInBackend line={state.signInBackend} />}
+        </>
       );
     // The plan is still loading, or its read failed: no offer until the backend answers one.
     if (!plan) return null;
@@ -57,11 +83,7 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
           {t(L.storeGetMachine)}
         </button>
       );
-    return (
-      <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
-        {t(L.seePlans)}
-      </a>
-    );
+    return seePlans("cloud-button primary cloud-see-plans");
   };
   return (
     <div className="cloud-store">
@@ -93,11 +115,8 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
             {plan && <Availability plan={plan} full={full} strings={strings} />}
           </header>
           {!plan && state.planFailed ? (
-            <p className="cloud-muted cloud-store-no-plan" role="alert">
-              {t(L.storePlanFailed)}{" "}
-              <button type="button" className="cloud-link-button" onClick={() => void store.retryPlan()}>
-                {t(L.retry)}
-              </button>
+            <p className="cloud-muted cloud-store-no-plan">
+              {planRetry.stillTrying ? t(L.storePlanStillTrying) : null}
             </p>
           ) : !plan ? (
             // The plan read says nothing while it is quick, as the page's first read (ui/lasting.ts).
@@ -123,13 +142,10 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
                         {t(L.storeGet)}
                       </button>
                     ) : (
-                      <a
-                        className="cloud-button cloud-see-plans"
-                        href={PLANS_URL}
-                        aria-label={`${formatMegabytes(mb, t, strings.language)}: ${t(L.seePlans)}`}
-                      >
-                        {t(L.seePlans)}
-                      </a>
+                      seePlans(
+                        "cloud-button cloud-see-plans",
+                        `${formatMegabytes(mb, t, strings.language)}: ${t(L.seePlans)}`,
+                      )
                     )}
                   </span>
                 </li>

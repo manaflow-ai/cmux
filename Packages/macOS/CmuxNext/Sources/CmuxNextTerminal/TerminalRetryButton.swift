@@ -54,7 +54,7 @@ final class TerminalRetryButton: ClickableButton {
     /// Whether `status` shows the button (the host builds it the first time one does).
     static func shows(_ status: TerminalConnectionStatus) -> Bool {
         switch status {
-        case .disconnected(.turnedOffByOrganization, _): false
+        case .disconnected(.turnedOffByOrganization, _), .disconnected(.terminalClosed, _): false
         case .disconnected(_, reconnecting: false): true
         case .connected, .restoring, .starting, .disconnected, .exited: false
         }

@@ -29,6 +29,9 @@ final class FieldTextView: NSTextView {
     /// cmux: a draft attachment's file, named like it: Copy of a selection holding attachments
     /// writes the files (ComposeSelectionCopy.swift). Nil: none here.
     var draftAttachmentFile: (ID) -> URL? = { _ in nil }
+    /// cmux: a click on a picture in the field opens it large (issue 51939): its id, its box in the field and its
+    /// thumbnail; true when it opened. With no host nothing opens.
+    var onOpenDraftPicture: (ID, CGRect, CGImage?) -> Bool = { _, _, _ in false }
     /// cmux: the field became (true) or stopped being (false) the target of a drag the host's
     /// intake takes: the pane's drop highlight follows it.
     var onDropTargetChange: (Bool) -> Void = { _ in }
@@ -44,7 +47,10 @@ final class FieldTextView: NSTextView {
         pickerAnchor = nil  // cmux
         onPress(event)
         super.mouseDown(with: event)
-        if let up = NSApp.currentEvent, up.type == .leftMouseUp { onRelease(up) }
+        if let up = NSApp.currentEvent, up.type == .leftMouseUp {
+            onRelease(up)
+            openPictureClicked(down: event, up: up)  // cmux: issue 51939 (FieldTextView+PictureClick.swift)
+        }
     }
 
     /// The inset above the first line (UITextView's 6.24 pt). `textContainerInset.height` is half of
@@ -660,7 +666,11 @@ final class ComposeTextView {
     var onEscape: () -> Void { get { view.onEscape } set { view.onEscape = newValue } }
     var text: String { view.string }
     private var scrolled: NSObjectProtocol?
-    init() {
+    /// cmux: tells assistive apps (VoiceOver's cursor) that the field moved or changed size: AppKit posts
+    /// no notice for a view's frame, so VoiceOver kept the field's first frame. Tests pass a recorder.
+    private let announce: (NSView, NSAccessibility.Notification) -> Void
+    init(announce: @escaping (NSView, NSAccessibility.Notification) -> Void = ComposeTextView.post) {
+        self.announce = announce
         // cmux: TextKit 1, not Catalyst's TextKit 2: TextKit 2 lays out and draws an edited paragraph
         // whole, so a key at the end of a long one cost the whole paragraph (NSTextView+TextKit1Lines.swift).
         view = FieldTextView(usingTextLayoutManager: false)
@@ -694,12 +704,22 @@ final class ComposeTextView {
     }
     deinit { scrolled.map(NotificationCenter.default.removeObserver) }
 
+    /// Posts `notification` for `view`. A layout change goes on the view's window and names the view: VoiceOver then
+    /// reads the frames again, its cursor's too, whichever element of the field it is on.
+    static func post(_ view: NSView, _ notification: NSAccessibility.Notification) {
+        guard notification == .layoutChanged else { return NSAccessibility.post(element: view, notification: notification) }
+        NSAccessibility.post(element: view.window ?? view, notification: notification, userInfo: [.uiElements: [view]])
+    }
+
     /// The field's frame whose width waits for the end of a live resize (nil: none waits).
     private(set) var widthWaiting: CGRect?
+    /// cmux: whether a live resize resizes the field now. Its host knows the window's and also a divider drag of the
+    /// pane it is in (HostView.isLiveResizing); without a host, the window's.
+    var liveResizing: () -> Bool = { false }
     /// Whether `place(frame)` may keep the field's width now (see `place`): it then moves the clip
     /// to the frame's origin and records the frame.
     private func deferWidth(to frame: CGRect) -> Bool {
-        guard !placingWaitingWidth, clip.window?.inLiveResize == true, clip.frame.height == frame.height, view.string.isEmpty, !view.hasMarkedText(),
+        guard !placingWaitingWidth, clip.window?.inLiveResize == true || liveResizing(), clip.frame.height == frame.height, view.string.isEmpty, !view.hasMarkedText(),
               view.userInterfaceLayoutDirection == .leftToRight else { return false }
         let style = view.typingAttributes[.paragraphStyle] as? NSParagraphStyle ?? view.defaultParagraphStyle
         if let style, style.baseWritingDirection == .rightToLeft || ![.left, .natural, .justified].contains(style.alignment) { return false }
@@ -720,12 +740,41 @@ final class ComposeTextView {
         placingWaitingWidth = false
     }
     private var placingWaitingWidth = false
+    /// cmux: how many times `place` sized and laid out the text (read by tests: a key on the same line places none).
+    private(set) var fullPlaces = 0
     func insertText(_ s: String) { view.insertText(s, replacementRange: view.selectedRange()) }
+
+    /// cmux: the width the field shows its text in: the clip's, or the scroll view's content when AppKit rounded that
+    /// narrower (a zoomed Chief chat). The text view is this wide and its lines wrap inside it.
+    var shownWidth: CGFloat { max(0, min(clip.bounds.width, scrollView.contentSize.width)) }
+    /// cmux: the text view and its container are as wide as the field shows (`shownWidth`), so no line runs past
+    /// the clip's edge, where it is cut off (issue 76203: the end of a long line hidden in the gap before the send
+    /// button). `place` puts this right whenever it is not, also when the clip's frame did not change.
+    var wrapsAtShownWidth: Bool {
+        let shown = shownWidth
+        let container = view.textContainer.map { $0.size.width + 2 * view.textContainerInset.width } ?? shown
+        // The container alone: it wraps the lines. AppKit rounds the view's own frame to a zoomed window's pixels (up to
+        // 1/zoom pt on a 1x display), which moves no glyph and would otherwise place the field again at every key.
+        return abs(container - shown) < 0.01
+    }
 
     /// The clip at FRAME (host coordinates): the document is at least the clip's height, as wide
     /// as it; a size change keeps the caret line in view (a live resize rewraps the lines).
     func place(_ frame: CGRect) {
-        guard clip.frame != frame else { return }
+        let old = clip.frame
+        if old == frame {
+            // cmux: the clip already has this frame, so no other width waits for the end of a live resize. A divider drag of
+            // an empty field that came back to where it began kept the width of its previous step waiting, and its end
+            // placed that one: the text then wrapped and showed in a field narrower than its glass (issue 76203).
+            widthWaiting = nil
+            if wrapsAtShownWidth { return }
+        }
+        // VoiceOver's cursor follows the field only when it hears of each move and size change.
+        defer {
+            if clip.frame.size != old.size { announce(view, .resized) }
+            if clip.frame.origin != old.origin { announce(view, .moved) }
+            if clip.frame != old { announce(view, .layoutChanged) }
+        }
         // A live resize that changes only the field's width while the draft is empty: no pixel of
         // the empty field depends on its width (the caret stands at the left inset of an empty
         // left-to-right line; the placeholder is the compose bar's own layer), so the clip keeps its
@@ -733,13 +782,17 @@ final class ComposeTextView {
         // width follows at the end of the resize, or at once when the draft or the field's
         // height changes. Text view resizes in a live resize were about a third of the app's
         // display-link misses above the empty-window floor (cx-3cb resize-drops, rig A/B).
-        if deferWidth(to: frame) { return }
+        if old != frame, deferWidth(to: frame) { return }
         widthWaiting = nil
-        let rewrap = clip.frame.width != frame.width
+        fullPlaces += 1
         if FieldTextView.caretLog { FieldTextView.log("place \(frame) from \(clip.frame) view \(view.frame.size) container \(view.textContainer?.size.width ?? -1)") }
         defer { if FieldTextView.caretLog { FieldTextView.log("placed view \(view.frame.size) content \(scrollView.contentSize) container \(view.textContainer?.size.width ?? -1) clip \(scrollView.contentView.bounds)") } }
         clip.frame = frame
-        let size = scrollView.contentSize
+        // cmux: the scroll view fills the clip, set here rather than left to AppKit's autoresizing: in a zoomed Chief
+        // chat (MessagesLabHomeView.zoom) autoresizing rounded it to the window's pixels up to a point wider than the
+        // clip, and the lines laid out at that width lost their last glyph under the clip's edge.
+        if scrollView.frame != clip.bounds { scrollView.frame = clip.bounds }
+        let size = NSSize(width: shownWidth, height: scrollView.contentSize.height)
         view.minSize = NSSize(width: 0, height: size.height)
         if view.frame.width != size.width { view.setFrameSize(NSSize(width: size.width, height: view.frame.height)) }
         // A new width rewraps the lines: TextKit lays them out again lazily, after this scroll.
@@ -751,7 +804,8 @@ final class ComposeTextView {
         // drag ended; lab run 05:19's narrow step showed the lines unwrapped at the narrow width
         // after the drag, its caret line under the field).
         let width = size.width - 2 * view.textContainerInset.width
-        if let c = view.textContainer, c.size.width != width { c.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude) }
+        let rewrap = view.textContainer.map { $0.size.width != width } ?? false
+        if let c = view.textContainer, rewrap { c.size = NSSize(width: width, height: CGFloat.greatestFiniteMagnitude) }
         if rewrap, let tlm = view.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) } else if rewrap { view.textKit1LayOutAll() }
         view.sizeToFit()
         view.keepCaretInView()
@@ -914,6 +968,10 @@ final class ComposeView: UIView {
             emptyLinesMemo = (w, n)
             return n
         }
+        // cmux: the field's own lines when it shows this draft at this width: TextKit 1 laid them
+        // out for the key already (with the field's kern, which the plain measure leaves out), so a
+        // key typesets nothing again here (cmux21 `sample`, 3,000 characters: 0.13 ms a key).
+        if let n = textView.view.textKit1LineCount(showing: text, width: w) { return n }
         // cmux: typing at the end of the draft (each key's case) lays out only from the start of the
         // memo's second-to-last line: a greedy break before it cannot move when text is appended. The
         // cost follows the change, not the draft (perf-lead.md issue 5, typing-frame-bench.py).
@@ -924,6 +982,7 @@ final class ComposeView: UIView {
             keep = m.starts.count - 2
             from = second
         }
+        heightTypesets += 1  // cmux: tests (a key in a field that shows the draft typesets none of it again)
         let tail = TextLayout.make(u.substring(from: from), runs: [], maxWidth: w, font: ComposeView.font).lines
         let starts = Array((linesMemo?.starts ?? []).prefix(keep)) + tail.map { $0.range.location + from }
         linesMemo = (text, w, starts.count, starts)
@@ -947,12 +1006,24 @@ final class ComposeView: UIView {
     /// cmux: the last draft's line count and where each of its lines starts (UTF-16), for the
     /// incremental layout of the next key.
     private var linesMemo: (text: String, width: CGFloat, count: Int, starts: [Int])?
+    /// cmux: how often the height typeset the draft's text (read by tests).
+    private(set) var heightTypesets = 0
     /// The empty draft's one line at any text width from this (a space is about 4 pt wide).
     static let emptyLineMinWidth: CGFloat = 20
     private var emptyLinesMemo: (CGFloat, Int)?
-    /// The placeholders, localized once (each `Strings` read is a bundle table lookup; every
-    /// commit asked for one).
-    private static let placeholders = (field: Strings.placeholder, reply: Strings.replyPlaceholder)
+    /// The placeholders, localized once per strings bundle (each `Strings` read is a bundle table lookup;
+    /// every commit asked for one). cmux: per bundle, not once: the host switches
+    /// `MessagesLabLocalization.bundle` with the app's language (MessagesLabHomeView.useStrings).
+    private var placeholdersMemo: (strings: ObjectIdentifier, field: String, reply: String)?
+    private var placeholders: (field: String, reply: String) {
+        let strings = ObjectIdentifier(MessagesLabLocalization.bundle)
+        if let m = placeholdersMemo, m.strings == strings { return (m.field, m.reply) }
+        let made = (field: Strings.placeholder, reply: Strings.replyPlaceholder)
+        placeholdersMemo = (strings, made.field, made.reply)
+        return made
+    }
+    /// cmux: the placeholder shown is the reply one (a thread is open).
+    private var placeholderIsReply = false
     private var dx: CGFloat { bounds.width - Fixture.windowWidth }
     private var dy: CGFloat { bounds.height - Fixture.windowSize.height }
     var anchorBase: CGFloat { ComposeMetrics.anchorBase + dy }
@@ -1207,6 +1278,15 @@ final class ComposeView: UIView {
     /// The light or dark appearance changed (WindowView.setLightAppearance): the placeholder and the waveform
     /// are drawn again in its ink.
     func appearanceChanged() { renderPlaceholder() }
+    /// cmux: the strings bundle changed (MessagesLabHomeView.useStrings, the app's language): the placeholder
+    /// and the field's label in the new language.
+    func stringsChanged() {
+        let p = placeholderIsReply ? placeholders.reply : placeholders.field
+        guard p != placeholder else { return }
+        placeholder = p
+        renderPlaceholder()
+        textView.view.setAccessibilityLabel(p)
+    }
 
     private func renderPlaceholder() {
         placeholderScale = renderScale
@@ -1331,7 +1411,8 @@ final class ComposeView: UIView {
                 if !DeferredSpellChecker.useAppKit { tv.spell.textDidChange() }
             }
         }
-        let newPlaceholder = state.ui.openThread != nil ? ComposeView.placeholders.reply : ComposeView.placeholders.field
+        placeholderIsReply = state.ui.openThread != nil
+        let newPlaceholder = placeholderIsReply ? placeholders.reply : placeholders.field
         if newPlaceholder != placeholder { placeholder = newPlaceholder; renderPlaceholder(); tv.setAccessibilityLabel(placeholder) }
         // Messages changes the field's height at once for an attachment (no in-between frame at
         // 120 Hz, compose-attach-image paste take) and while typing (field-focus-type-take1 and
@@ -1349,6 +1430,11 @@ final class ComposeView: UIView {
         fieldHeight = h
         if attachmentsChanged || placed.map({ $0.0 != h || $0.1 != text.isEmpty || $0.2 != strip.height || $0.3 != bounds.size }) ?? true {
             place(height: h)
+        } else if !text.isEmpty, textView.clip.frame != textFrame(height: h) || !textView.wrapsAtShownWidth {
+            // cmux: a draft change on the same field: the text's clip and wrap width are checked against the field
+            // (two comparisons a key), so a width left behind by any other path is right again at the next key
+            // instead of hiding the end of each line until the field's size changes (issue 76203).
+            textView.place(textFrame(height: h))
         }
         if h != old && !send {
             onFieldJump?()

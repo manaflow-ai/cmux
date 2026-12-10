@@ -26,7 +26,9 @@ owned=""
 case "${RUNNER_NAME:-}" in
   *-glaeda|*-glaeda-*) owned="runner ${RUNNER_NAME} is a glaeda runner" ;;
 esac
-if [ -z "$owned" ] && [ -d "$FLEET_DIR" ]; then
+# An owned Mac is a macOS host. A Linux runner can also have $FLEET_DIR (git mirror, recipes) and is
+# ephemeral for signing: run 47526535868's republish-nightly-deltas failed here on one (2026-12-05).
+if [ -z "$owned" ] && [ -d "$FLEET_DIR" ] && [ "${RUNNER_OS:-$(uname -s | sed 's/^Darwin$/macOS/')}" = macOS ]; then
   owned="$FLEET_DIR exists"
 fi
 
@@ -35,7 +37,8 @@ if [ -z "$owned" ]; then
   exit 0
 fi
 
-if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ]; then
+# "reserved" is nightly-next-one's class (glaeda#3258): its own capacity units, while the compile-only guest runs beside it.
+if [ "${GLAEDA_JOB_CLAIM:-}" != "exclusive" ] && [ "${GLAEDA_JOB_CLAIM:-}" != "reserved" ]; then
   echo "::error title=Signing runner::This owned Mac ($owned) did not give the job the whole mini (GLAEDA_JOB_CLAIM='${GLAEDA_JOB_CLAIM:-}'). A signing job never runs beside another job; this run's Blacksmith job signs instead."
   exit 1
 fi

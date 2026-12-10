@@ -18,17 +18,8 @@ public extension Metrics {
     ///   the near side.
     /// - Returns: The container's concentric geometry.
     static func buttonContainer(padding: CGFloat) -> ConcentricContainer {
-        ConcentricContainer(childRadius: buttonCornerRadius, padding: padding)
+        Metrics.memo.rules.answer(ButtonContainerRule(buttonCornerRadius: buttonCornerRadius, padding: padding)).container
     }
-
-    /// Points from the edge of a card that holds text and buttons (the sidebar's tip and notice cards) to its
-    /// content, the same on every side: ``space5`` (12 pt at the default density), so it follows the density and the
-    /// interface scale (Lawrence 2026-11-19, on the tip card: "need more padding here"; it was ``space3``, 6 pt, inside
-    /// the curve of its corner).
-    static var cardPadding: CGFloat { space5 }
-
-    /// The gap between such a card's text and its button row: ``space4`` (8 pt at the default density).
-    static var cardRowGap: CGFloat { space4 }
 
     /// A close x (or another control) in the corner of a card or a toast rounded by `outerRadius`, concentric
     /// with it (Lawrence 2026-11-15: the Updated card's x was not concentric with the card's corner): the same
@@ -43,6 +34,6 @@ public extension Metrics {
     /// - Parameter side: The control's side.
     /// - Returns: The control's concentric geometry in the corner.
     static func cornerControl(outerRadius: CGFloat, side: CGFloat) -> ConcentricContainer {
-        .cornerControl(outerRadius: outerRadius, side: side, minimumPadding: space1)
+        Metrics.memo.rules.answer(CornerControlRule(outerRadius: outerRadius, side: side, space1: space1)).container
     }
 }

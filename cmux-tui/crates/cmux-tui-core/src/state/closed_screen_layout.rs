@@ -13,13 +13,104 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use serde_json::Value;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Value, json};
 
 use crate::mux::*;
 use crate::{Actor, PaneId, SurfaceId};
 
-/// The split tree of a closed screen, with its tabs (indexes into the
-/// screen record's `tabs`).
+/// A closing screen record: its name and tab records (`tabs`, the flat list
+/// older readers take), its split tree (`layout`), its active viewport columns
+/// (`viewport`, with widths and dock flags when active), each pane's tabs and
+/// selected tab (`panes`), and its focused and zoomed pane.
+pub(super) fn screen_record(
+    connection: &Connection,
+    screen_id: &str,
+    tabs: Vec<Value>,
+    panes: serde_json::Map<String, Value>,
+) -> anyhow::Result<Value> {
+    let row = connection
+        .query_row(
+            "SELECT name, layout_json, active_pane_id, zoomed_pane_id, viewport_json
+             FROM resource_screens WHERE public_id = ?1",
+            [screen_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((name, layout, active_pane, zoomed_pane, viewport_raw)) = row else {
+        return Ok(json!({"name": null, "tabs": tabs}));
+    };
+    let layout = serde_json::from_str::<Value>(&layout).unwrap_or(Value::Null);
+    let mut record = json!({
+        "name": name,
+        "tabs": tabs,
+        "layout": layout,
+        "panes": panes,
+        "active_pane": active_pane,
+        "zoomed_pane": zoomed_pane,
+    });
+    if let Some(viewport) = screen_viewport(connection, screen_id, &viewport_raw)? {
+        record["viewport"] = viewport;
+    }
+    Ok(record)
+}
+
+/// The active viewport columns of closing screen `screen_id`, with any top or
+/// bottom band docks from `resource_column_docks` overlaid onto their columns.
+/// None when the screen is a plain split tree (no viewport columns).
+fn screen_viewport(
+    connection: &Connection,
+    screen_id: &str,
+    raw: &str,
+) -> anyhow::Result<Option<Value>> {
+    let Ok(mut viewport) = serde_json::from_str::<Value>(raw) else {
+        return Ok(None);
+    };
+    let Some(columns) = viewport.get_mut("columns").and_then(Value::as_array_mut) else {
+        return Ok(None);
+    };
+    if columns.is_empty() {
+        return Ok(None);
+    }
+    let mut statement = connection.prepare(
+        "SELECT column_id, edge, mode FROM resource_column_docks
+         WHERE screen_id = ?1 ORDER BY rowid",
+    )?;
+    let docks = statement
+        .query_map([screen_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (column_id, edge, mode) in docks {
+        if let Some(column) = columns.iter_mut().find(|candidate| {
+            candidate.get("id").and_then(Value::as_str) == Some(column_id.as_str())
+                && candidate.get("dock").is_none_or(Value::is_null)
+        }) {
+            column["dock"] = json!({"edge": edge, "mode": mode});
+        }
+    }
+    Ok(Some(viewport))
+}
+
+/// One viewport column of a closed screen (`viewport.columns[]`), with its
+/// viewport width, optional dock flag, and inner split/leaf shape.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ColumnShape {
+    pub(super) width: f32,
+    pub(super) dock: Option<crate::model::ColumnDock>,
+    pub(super) shape: Shape,
+}
+
+/// The split tree (or viewport columns) of a closed screen, with its tabs
+/// (indexes into the screen record's `tabs`).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Shape {
     Leaf {
@@ -36,25 +127,67 @@ pub(super) enum Shape {
         first: Box<Shape>,
         second: Box<Shape>,
     },
+    /// Viewport columns (`viewport.columns`): restored as viewport columns with
+    /// their recorded widths and dock flags instead of the compatibility split
+    /// tree projection.
+    Columns(Vec<ColumnShape>),
 }
 
 impl Shape {
     /// The shape of closed screen record `screen`; None when it has no
     /// layout (an older record) or no tab in it.
     pub(super) fn of(screen: &Value) -> Option<Self> {
-        let panes = screen["panes"].as_object()?;
-        let count = screen["tabs"].as_array()?.len();
-        let mut shape = Self::node(&screen["layout"], panes, count)?;
+        let panes = screen.get("panes").and_then(Value::as_object)?;
+        let count = screen.get("tabs").and_then(Value::as_array)?.len();
+        let mut shape = Self::columns(screen.get("viewport"), panes, count)
+            .or_else(|| Self::node(&screen["layout"], panes, count))?;
         // A tab of a pane the tree does not name joins the first pane.
         let mut placed = vec![false; count];
-        shape.each_tab(&mut |tab| placed[tab] = true);
-        let mut rest = (0..count).filter(|tab| !placed[*tab]).peekable();
+        shape.each_tab(&mut |tab| {
+            if let Some(slot) = placed.get_mut(tab) {
+                *slot = true;
+            }
+        });
+        let mut rest =
+            (0..count).filter(|tab| !placed.get(*tab).copied().unwrap_or(false)).peekable();
         if rest.peek().is_some()
             && let Self::Leaf { tabs, .. } = shape.first_leaf_mut()
         {
             tabs.extend(rest);
         }
         Some(shape)
+    }
+
+    fn columns(
+        viewport: Option<&Value>,
+        panes: &serde_json::Map<String, Value>,
+        count: usize,
+    ) -> Option<Self> {
+        let raw_columns = viewport?.get("columns")?.as_array()?;
+        let mut columns = Vec::with_capacity(raw_columns.len());
+        for column in raw_columns {
+            let Some(layout) = column.get("layout") else {
+                continue;
+            };
+            let Some(shape) = Self::node(layout, panes, count) else {
+                continue;
+            };
+            let raw_width = column.get("width").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+            let width = if raw_width.is_finite() {
+                raw_width.clamp(crate::MIN_VIEWPORT_PANE_WIDTH, crate::MAX_VIEWPORT_PANE_WIDTH)
+            } else {
+                1.0
+            };
+            let dock = column.get("dock").filter(|value| value.is_object()).and_then(|value| {
+                serde_json::from_value::<crate::model::ColumnDock>(value.clone()).ok()
+            });
+            columns.push(ColumnShape { width, dock, shape });
+        }
+        match columns.len() {
+            0 => None,
+            1 => columns.into_iter().next().map(|column| column.shape),
+            _ => Some(Self::Columns(columns)),
+        }
     }
 
     fn node(node: &Value, panes: &serde_json::Map<String, Value>, count: usize) -> Option<Self> {
@@ -134,21 +267,39 @@ impl Shape {
                 first.each_tab(visit);
                 second.each_tab(visit);
             }
+            Self::Columns(columns) => {
+                for column in columns {
+                    column.shape.each_tab(visit);
+                }
+            }
         }
     }
 
     fn first_leaf_mut(&mut self) -> &mut Self {
+        // Decide with a shared borrow whether `self` is its own first leaf, then take the one
+        // mutable path: returning `self` from a branch that holds a `columns` borrow (an else
+        // or a failed match guard) is E0499 under today's borrow checker (#72029).
+        let is_leaf = match self {
+            Self::Leaf { .. } => true,
+            Self::Columns(columns) => columns.is_empty(),
+            Self::Split { .. } => false,
+        };
+        if is_leaf {
+            return self;
+        }
         match self {
-            Self::Leaf { .. } => self,
             Self::Split { first, .. } => first.first_leaf_mut(),
+            Self::Columns(columns) => columns[0].shape.first_leaf_mut(),
+            Self::Leaf { .. } => self,
         }
     }
 
     /// The first tab of the first pane.
-    fn first_tab(&self) -> usize {
+    fn first_tab(&self) -> Option<usize> {
         match self {
-            Self::Leaf { tabs, .. } => tabs[0],
+            Self::Leaf { tabs, .. } => tabs.first().copied(),
             Self::Split { first, .. } => first.first_tab(),
+            Self::Columns(columns) => columns.first().and_then(|column| column.shape.first_tab()),
         }
     }
 }
@@ -290,16 +441,23 @@ impl Mux {
                 Ok(())
             }
             Shape::Split { edge, share, first, second } => {
-                let moved = second.first_tab();
+                let Some(moved) = second.first_tab() else {
+                    return self.build_shape(build, first, pane);
+                };
                 // A split moves a tab out, so the pane must keep another:
                 // when its only tab is the reused one that moves, the first
                 // side's first tab is made before.
                 let alone = self.with_state(|state| {
                     let tabs = &state.panes.get(&pane)?.tabs;
-                    Some(tabs.len() == 1 && Some(tabs[0]) == build.made[moved])
+                    Some(
+                        tabs.len() == 1
+                            && tabs.first().copied() == build.made.get(moved).copied().flatten(),
+                    )
                 });
-                if alone == Some(true) {
-                    self.make_tab(build, first.first_tab(), pane)?;
+                if alone == Some(true)
+                    && let Some(anchor) = first.first_tab()
+                {
+                    self.make_tab(build, anchor, pane)?;
                 }
                 let surface = self.make_tab(build, moved, pane)?;
                 match self.move_tab_to_split_as(
@@ -323,6 +481,77 @@ impl Mux {
                         self.build_shape(build, second, pane)
                     }
                 }
+            }
+            Shape::Columns(columns) => {
+                let Some((first_col, rest_cols)) = columns.split_first() else {
+                    return Ok(());
+                };
+                let mut col_panes: Vec<(PaneId, &ColumnShape)> = Vec::with_capacity(columns.len());
+                col_panes.push((pane, first_col));
+                for col in rest_cols {
+                    let Some(moved) = col.shape.first_tab() else {
+                        continue;
+                    };
+                    // Moving a tab into a new column leaves `pane` with at least one
+                    // tab: when its only tab is the reused tab about to move, make
+                    // the first column's first tab in `pane` before moving.
+                    let alone = self.with_state(|state| {
+                        let tabs = &state.panes.get(&pane)?.tabs;
+                        Some(
+                            tabs.len() == 1
+                                && tabs.first().copied()
+                                    == build.made.get(moved).copied().flatten(),
+                        )
+                    });
+                    if alone == Some(true)
+                        && let Some(anchor) = first_col.shape.first_tab()
+                    {
+                        self.make_tab(build, anchor, pane)?;
+                    }
+                    let surface = self.make_tab(build, moved, pane)?;
+                    match self.move_tab_to_column_as(
+                        build.actor,
+                        surface,
+                        pane,
+                        None,
+                        Some(col.width),
+                        None,
+                        false,
+                        None,
+                    ) {
+                        Ok(outcome) => {
+                            col_panes.push((outcome.pane, col));
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "cmux-tui: a reopened screen could not recreate a viewport column: {error:#}"
+                            );
+                            col_panes.push((pane, col));
+                        }
+                    }
+                }
+                // Restore the first column's width (it starts at 1.0 when the second
+                // column converts the screen into viewport columns).
+                if col_panes.iter().any(|(col_pane, _)| *col_pane != pane) {
+                    self.set_viewport_pane_width_as(build.actor, pane, first_col.width);
+                }
+                // Build each column's inner splits and tabs before applying dock flags
+                // so pinned/permanent dock rules never block populating panes.
+                for (col_pane, col) in &col_panes {
+                    self.build_shape(build, &col.shape, *col_pane)?;
+                }
+                // Restore each docked column (e.g. a left-docked `agent_chat` column).
+                for (col_pane, col) in &col_panes {
+                    if let Some(dock) = col.dock
+                        && let Err(error) =
+                            self.set_column_dock_as(build.actor, *col_pane, Some(dock), None)
+                    {
+                        eprintln!(
+                            "cmux-tui: a reopened screen could not restore a column dock: {error:#}"
+                        );
+                    }
+                }
+                Ok(())
             }
         }
     }

@@ -18,7 +18,7 @@ Superseded means, for a push event only:
   - a lane branch (any ref but main, feat-cmux-next, next-batch/* and
     cmux-tui-pin-*) whose head is no longer SHA;
   - a cmux-tui-pin-* ref at GitHub's merge commit for a pull request
-    ("Merge <head> into <base>", made by cmux-next-pr-merge-tree.yml) whose
+    ("Merge <head> into <base>", made by the retired PR merge-tree publisher) whose
     pull request is open with a different head now, and no pull request has
     that head any more;
   - such a pin whose pull request merged into feat-cmux-next at that head, and
@@ -37,7 +37,26 @@ Superseded means, for a push event only:
     checks read its own head's publication only while that head is open; fleet
     builds request a missing tree themselves (cmux-tui-tree-request.yml), so a
     head nobody opened a pull request for has no reader.
-main, feat-cmux-next and next-batch/* runs gate latest/ and nightly-next
+With --trunk-tip-only (tree-preflight only), a feat-cmux-next push's first
+attempt is superseded once feat-cmux-next has moved: the newer push's run
+builds and publishes the tip, so every intermediate trunk commit no longer
+builds three targets of its own (cmux-tui artifacts was the largest workflow,
+about 47,000 runner-minutes on 2026-11-19; ask-f0b851df7a). A re-run is
+never superseded: cmux-tui-tree-request.yml re-runs a commit's own run when a
+dev build, base-red bisect or anything else asks for that commit's tree. Nor
+is the one push of a coalescing window that builds (--coalesce-base, from
+base-coalesce.yml): every later push of its window is coalesced and builds
+nothing, so no newer run builds the tip. On 2026-11-23 05:48-07:50Z windows
+whose first push was superseded within minutes built no tree, and the nightly
+cut commits 40-87 minutes old. That window build is superseded only when a
+dispatch run on feat-cmux-next (request-nightly-next.sh's backfill, every 25+
+minutes) started within CMUX_TUI_WINDOW_DISPATCH_GAP_MIN minutes (unset or 0:
+off) and has not failed: that run builds the tip, the next tick dispatches the
+newer one, and cmux-tui-channel-heal.yml backstops a lagging channel. On
+2026-11-30 15:10-21:10Z 3 of 7 window builds started 3-27 minutes after such a
+dispatch and rebuilt the same hour's tree (about 135 runner-min each).
+nightly-next and release-next pushes keep their own rule below.
+Otherwise main, feat-cmux-next and next-batch/* runs gate latest/ and nightly-next
 promotion and are never superseded here, nor is a dispatch, a pull request run,
 or a pin of anything other than a pull request merge commit (pin-cmux-tui.sh,
 next_batch.py). With --key, a run that another run of the key deferred to
@@ -56,7 +75,7 @@ non-trunk branch the head is read first, so a moved branch is superseded
 without the pull request and dispatch lookups.
 
 Usage: cmux_tui_superseded_push.py --event E --ref REF --sha SHA [--key KEY --run-id ID]
-Environment: GH_TOKEN (contents, pull-requests and actions read),
+Environment: GH_TOKEN (contents, pull-requests and actions read), GH_TOKEN_SPARES (tried in order on 403 or 429),
 GITHUB_REPOSITORY, GITHUB_API_URL (default https://api.github.com).
 Prints the reason and writes stale=true|false to $GITHUB_OUTPUT. Exits 0.
 """
@@ -65,6 +84,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import re
@@ -96,22 +116,35 @@ class ApiError(Exception):
 
 
 def api(path: str) -> tuple[int, object]:
+    """GET PATH with GH_TOKEN, then each of GH_TOKEN_SPARES while the answer is 403 or 429.
+
+    A rate-limited github.token answered 403 to the cmux-next dispatch lookup on most branch pushes
+    (2026-11-24 23Z..11-25 01Z): "could not tell" kept the run, and an on-request head nobody asked
+    for built its three targets (about 100 runner-min) anyway. tree-preflight mints CI pool tokens
+    (scripts/ci/ci_pool_tokens.py) and lists github.token last among the spares."""
     base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     repo = os.environ["GITHUB_REPOSITORY"]
-    request = urllib.request.Request(
-        f"{base}/repos/{repo}/{path}",
-        headers={
-            "Authorization": f"Bearer {os.environ.get('GH_TOKEN', '')}",
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return response.status, json.loads(response.read().decode() or "null")
-    except urllib.error.HTTPError as error:
-        return error.code, None
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        raise ApiError(f"GET {path}: {error}") from error
+    tokens = list(dict.fromkeys(t for t in [os.environ.get("GH_TOKEN", ""),
+                                            *os.environ.get("GH_TOKEN_SPARES", "").split()] if t)) or [""]
+    status = 0
+    for token in tokens:
+        request = urllib.request.Request(
+            f"{base}/repos/{repo}/{path}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                return response.status, json.loads(response.read().decode() or "null")
+        except urllib.error.HTTPError as error:
+            status = error.code
+            if status not in (403, 429):
+                return status, None
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise ApiError(f"GET {path}: {error}") from error
+    return status, None
 
 
 def ls_remote(remote: str, *patterns: str) -> str:
@@ -157,11 +190,14 @@ def branch_head(branch: str) -> str | None:
     return data.get("object", {}).get("sha", "")
 
 
+GONE = "no longer exists; keeping the run"
+
+
 def lane_verdict(ref: str, sha: str) -> tuple[bool, str]:
     branch = ref.removeprefix("refs/heads/")
     head = branch_head(branch)
     if head is None:
-        return False, f"{branch} no longer exists; keeping the run"
+        return False, f"{branch} {GONE}"
     if head == sha:
         return False, f"{sha[:12]} is still the head of {branch}"
     return True, f"{branch} moved to {head[:12]}; its newest push publishes that tree"
@@ -182,10 +218,15 @@ def unreviewed_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
     """Superseded when no open pull request of this repository has SHA at its head; None asks lane_verdict."""
     if asks_for_daemon_tests(sha):
         return None
-    has_pull = has_pull_request_head(sha)
+    # Build on request (ci-min-per-pr-30): an open pull request's head used to be enough. It was 343 runs and
+    # 29.8k runner-min a day (11-22 21Z..11-23 21Z, 25.8 per merged PR), three ~28-min target builds per head,
+    # for trees only the hot verify rust look reads. That look now dispatches the build itself, so a head
+    # no dispatch asked for is not built. CMUX_TUI_BRANCH_ON_REQUEST=0 keeps the old open-PR-head rule.
+    on_request = os.environ.get("CMUX_TUI_BRANCH_ON_REQUEST", "1") != "0"
+    has_pull = None if on_request else has_pull_request_head(sha)
     if has_pull:
         return None
-    if has_pull is None:
+    if has_pull is None and not on_request:
         status, data = api(f"commits/{sha}/pulls?per_page=100")
         if status != 200 or not isinstance(data, list):
             raise ApiError(f"GET commits/{sha}/pulls: HTTP {status}")
@@ -196,15 +237,64 @@ def unreviewed_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
     # A cmux-next dispatch on the branch (#22303) probes this exact commit's tree with no base fallback,
     # so a head some dispatch already asked about keeps its publisher.
     status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    branch = ref.removeprefix("refs/heads/")
+    if on_request and status in (403, 429) and os.environ.get("CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN", "") != "1":
+        # A rate-limited lookup is not a request. Every token answered 403 or 429 (the REST budget is spent), and
+        # "could not tell" used to keep the run: the head nobody asked for built its three ~28-min targets anyway.
+        # 11-26 20Z..11-27 02Z every sampled branch build (4 of 4: runs 45890032616, 45890500677, 45893698901,
+        # 45904278325) was this fail-open, about 470 of 3,207 runner-min in those 6 h (~1.9k a day). A head that
+        # wants its tree still has the trailer, a dispatch of this workflow (never this check), or
+        # cmux-tui-tree-request.yml. Undo: vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN = '1'.
+        return True, (f"{sha[:12]} ({branch}) is built on request only, and the cmux-next dispatch lookup was "
+                      f"rate-limited (HTTP {status}), which is not a request. To publish this tree, add the trailer "
+                      "Cmux-Daemon-Tests: run or dispatch cmux-tui-artifacts.yml on the branch")
     if status != 200 or not isinstance(data, dict):
         raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
     if data.get("total_count") or data.get("workflow_runs"):
         return None
-    branch = ref.removeprefix("refs/heads/")
+    if on_request:
+        return True, (f"{sha[:12]} ({branch}) is built on request only: nobody asked for its tree. "
+                      "A pull request's same-tree checks use its merge tree or the base tree, and a hot verify "
+                      "rust look dispatches this workflow on the branch itself. To publish this tree anyway, add "
+                      "the trailer Cmux-Daemon-Tests: run, dispatch cmux-tui-artifacts.yml on the branch, "
+                      "or dispatch cmux-next.yml before pushing")
     return True, (f"no open pull request has {sha[:12]} ({branch}) at its head and no cmux-next dispatch "
                   "asked for it; a pull request's same-tree checks use its merge tree or the base tree. "
                   "To publish this tree anyway, add the trailer Cmux-Daemon-Tests: run, dispatch "
                   "cmux-tui-artifacts.yml on the branch, or dispatch cmux-next.yml before pushing")
+
+
+def integration_verdict(ref: str, sha: str) -> tuple[bool, str] | None:
+    """Superseded when a feat-cmux-next-* branch at SHA has no reader; None keeps the run.
+
+    TRUNK_PREFIXES keeps feat-cmux-next-* as "a base other heads build on", but most such branches are
+    neither a base nor a head: 2026-11-29 the repository had 1,957 of them, and in 05:00-06:26Z two of the four
+    cmux-tui artifacts runs that built a tree (about 180 runner-min each: two fat-LTO musl legs and darwin) were
+    pushes of feat-cmux-next-in-tree-pages-never-waits and feat-cmux-next-itp-cc64979u-ofe-holdred2-ce7d19f3,
+    with no pull request at either branch as head or base. The run is kept when its head commit asks for the
+    daemon tests, a pull request has SHA at its head (refs/pull/N/head over git: a closed one keeps it too), an
+    open pull request is based on the branch, or a cmux-next dispatch asked for SHA. A re-run (attempt > 1,
+    cmux-tui-tree-request.yml) is never superseded. Undo: vars.CMUX_TUI_INTEGRATION_ON_REQUEST = '0'."""
+    if os.environ.get("CMUX_TUI_INTEGRATION_ON_REQUEST", "1") == "0" or asks_for_daemon_tests(sha):
+        return None
+    if has_pull_request_head(sha):
+        return None
+    branch = ref.removeprefix("refs/heads/")
+    owner = os.environ["GITHUB_REPOSITORY"].partition("/")[0]
+    for query in (f"base={urllib.parse.quote(branch)}", f"head={urllib.parse.quote(f'{owner}:{branch}')}"):
+        status, data = api(f"pulls?state=open&{query}&per_page=1")
+        if status != 200 or not isinstance(data, list):
+            raise ApiError(f"GET pulls?{query}: HTTP {status}")
+        if data:
+            return None
+    status, data = api(f"actions/workflows/cmux-next.yml/runs?head_sha={sha}&event=workflow_dispatch&per_page=1")
+    if status != 200 or not isinstance(data, dict):
+        raise ApiError(f"GET cmux-next.yml dispatches of {sha}: HTTP {status}")
+    if data.get("total_count") or data.get("workflow_runs"):
+        return None
+    return True, (f"{sha[:12]} ({branch}) has no reader: no pull request has it at its head or is based on it, "
+                  "and no cmux-next dispatch asked for it. To publish this tree anyway, add the trailer "
+                  "Cmux-Daemon-Tests: run, dispatch cmux-tui-artifacts.yml on the branch, or open the pull request")
 
 
 def pin_verdict(sha: str) -> tuple[bool, str]:
@@ -251,9 +341,71 @@ def deferred_to(key: str, run_id: str) -> str:
     return ""
 
 
-def verdict(event: str, ref: str, sha: str, key: str, run_id: str) -> tuple[bool, str]:
+TRUNK_TIP_REF = "refs/heads/feat-cmux-next"
+WORKFLOW_FILE = "cmux-tui-artifacts.yml"
+
+
+def recent_trunk_dispatch(now: datetime.datetime | None = None) -> str:
+    """A workflow_dispatch run of this workflow on feat-cmux-next created within
+    CMUX_TUI_WINDOW_DISPATCH_GAP_MIN minutes that has not failed or been cancelled, described; else "".
+
+    request-nightly-next.sh's backfill dispatches the tip at most every 25 minutes, and a coalesce
+    window's push built the tip again 3-27 minutes after it (2026-11-30 15:10-21:10Z: 3 of 7 window
+    builds, about 135 runner-min each). One read; any API failure raises ApiError, which keeps the run."""
+    try:
+        gap = float(os.environ.get("CMUX_TUI_WINDOW_DISPATCH_GAP_MIN", "0") or "0")
+    except ValueError:
+        return ""
+    if gap <= 0:
+        return ""
+    branch = TRUNK_TIP_REF.removeprefix("refs/heads/")
+    status, data = api(f"actions/workflows/{WORKFLOW_FILE}/runs?branch={branch}&event=workflow_dispatch&per_page=1")
+    if status != 200 or not isinstance(data, dict):
+        raise ApiError(f"dispatch lookup answered {status}")
+    runs = data.get("workflow_runs") or []
+    if not runs:
+        return ""
+    run = runs[0]
+    if run.get("conclusion") in ("failure", "cancelled", "timed_out", "startup_failure"):
+        return ""
+    try:
+        created = datetime.datetime.fromisoformat(str(run.get("created_at", "")).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    age = (now - created).total_seconds() / 60
+    if age > gap:
+        return ""
+    return (f"dispatch run {run.get('id')} of {str(run.get('head_sha', ''))[:12]} started {age:.0f} min ago "
+            f"({run.get('status')}{'/' + run['conclusion'] if run.get('conclusion') else ''})")
+
+
+def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
+            trunk_tip_only: bool = False, attempt: int = 1,
+            coalesce_base: str = "") -> tuple[bool, str]:
     if event != "push":
         return False, f"a {event} run is never superseded here"
+    if trunk_tip_only and ref == TRUNK_TIP_REF:
+        if attempt > 1:
+            return False, f"attempt {attempt} of a {ref} push is a requested build of this commit; kept"
+        if coalesce_base:
+            recent = recent_trunk_dispatch()
+            if recent:
+                reason = (f"this {ref} push is its coalesce window's one build, but {recent}: that run builds "
+                          "the tip, and the next nightly-next tick dispatches the newer tip")
+                if key:
+                    waiting = deferred_to(key, run_id)
+                    if waiting:
+                        return False, f"{reason}, but run {waiting} deferred tree {key[:12]} to this run; keeping it"
+                return True, reason
+            return False, (f"this {ref} push is its coalesce window's one build (the window's later pushes "
+                           "build nothing, so no newer run builds the tip); kept")
+        stale, reason = lane_verdict(ref, sha)
+        if stale and key:
+            waiting = deferred_to(key, run_id)
+            if waiting:
+                return False, f"{reason}, but run {waiting} deferred tree {key[:12]} to this run; keeping it"
+        return stale, reason
     if ref in PROTECTED or ref.startswith("refs/heads/next-batch/"):
         return False, f"{ref} gates promotion; its runs are kept"
     if needs_open_pull_request(ref):
@@ -267,6 +419,12 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str) -> tuple[bool
                 stale, reason = unreviewed
     else:
         stale, reason = pin_verdict(sha) if ref.startswith(PIN_PREFIX) else lane_verdict(ref, sha)
+        # A deleted integration branch keeps its run with no API call: no pull request can be based on a branch
+        # that is gone, and its lookups would only spend the shared budget.
+        if not stale and ref.startswith(TRUNK_PREFIXES) and attempt == 1 and not reason.endswith(GONE):
+            unread = integration_verdict(ref, sha)
+            if unread is not None:
+                stale, reason = unread
     if stale and key:
         waiting = deferred_to(key, run_id)
         if waiting:
@@ -281,12 +439,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sha", required=True)
     parser.add_argument("--key", default="")
     parser.add_argument("--run-id", default="")
+    parser.add_argument("--trunk-tip-only", action="store_true",
+                        help="a feat-cmux-next push's first attempt is superseded once the branch moved")
+    parser.add_argument("--attempt", type=int, default=1, help="github.run_attempt")
+    parser.add_argument("--coalesce-base", default="",
+                        help="base-coalesce.yml's base output: set when this push is its window's one build")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha) or (args.key and not re.fullmatch(r"[0-9a-f]{40}", args.key)):
         print("error: --sha and --key must be 40-hex", file=sys.stderr)
         return 2
     try:
-        stale, reason = verdict(args.event, args.ref, args.sha, args.key, args.run_id)
+        stale, reason = verdict(args.event, args.ref, args.sha, args.key, args.run_id,
+                                args.trunk_tip_only, args.attempt, args.coalesce_base)
     except (ApiError, KeyError) as error:
         stale, reason = False, f"could not tell ({error}); keeping the run"
         print(f"::warning title=superseded check::{reason}")

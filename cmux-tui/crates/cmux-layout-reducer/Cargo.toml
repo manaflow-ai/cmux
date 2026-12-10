@@ -8,6 +8,10 @@ publish.workspace = true
 description = "Pure layout reducer and tab-conservation invariants for the cmux workspace store"
 
 [dependencies]
+# sidebar.nav validates its ids against the action catalog (sidebar_nav.rs).
+cmux-action-catalog = { path = "../cmux-action-catalog" }
+# The tab drag ghost steps its springs with the app's closed form (tab_drag_ghost.rs).
+cmux-motion = { path = "../cmux-motion", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 # float_roundtrip: a split ratio or column width crosses the app FFI and comes back bit for bit
 # (the app compares the columns it gets to the ones it holds). unbounded_depth: the optimistic
@@ -19,8 +23,6 @@ unicode-normalization = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [dev-dependencies]
-# The spring the scroll tests step to rest (src/scroll/tests.rs), as the app does.
-cmux-motion = { path = "../cmux-motion", default-features = false }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

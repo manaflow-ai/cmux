@@ -30,6 +30,8 @@ public final class MacScreenApprovalPrompt {
     @ObservationIgnored private var panel: MacScreenApprovalPanel?
     @ObservationIgnored private let expiry = DemandTimer(owner: "mac-screen.approval-expiry")
     @ObservationIgnored private var watch: Task<Void, Never>?
+    /// The armed tracking of the card's error and answer in flight: one at a time, cancelled when the prompt is released.
+    @ObservationIgnored private var renderTracking: CancellableTracking.Held?
     /// Shows and hides the panel; tests replace it.
     @ObservationIgnored var present: @MainActor (Bool) -> Void = { _ in }
     /// Where the card's answers go (``answer(_:)``); tests replace it.
@@ -103,6 +105,7 @@ public final class MacScreenApprovalPrompt {
             } catch {
                 guard let self else { return }
                 answering = false
+                // retry-prompt-ok: answering a screen-share request is the person's decision (it lets another device see or control this Mac)
                 self.error = L.t("macScreen.approval.failed", "The answer did not reach the device hub. Try again.")
             }
         }
@@ -142,7 +145,7 @@ public final class MacScreenApprovalPrompt {
 
     /// Draws `request` (with the last error) in the cmux dialog card, then follows the error and the answer in flight.
     private func render(_ request: SessionRequest, in panel: MacScreenApprovalPanel) {
-        let shown = withObservationTracking {
+        let (shown, registration) = CancellableTracking.track {
             (error: error, answering: answering)
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
@@ -150,6 +153,7 @@ public final class MacScreenApprovalPrompt {
                 self.render(current, in: panel)
             }
         }
+        renderTracking = registration.held // one at a time: a render of the next request ends the last one's
         let spec = Self.spec(request, error: shown.error)
         if panel.dialogView?.spec != spec {
             // A new request (not a redraw of the one shown): a click aimed at what was there before is not taken.
@@ -216,6 +220,12 @@ final class MacScreenApprovalPanel: CmuxFloatingDialogPanel {
     init(prompt: MacScreenApprovalPrompt) {
         self.prompt = prompt
         super.init(identifier: "macScreen.approval.panel")
+        // SECURITY: left out of every capture cmux makes and refused by Computer Use, as the join consent is: a shared
+        // screen or an agent's capture never shows the Allow it could aim a posted click at.
+        sharingType = .none
+        // It shows looking like a window, so it drags like one by its glass and words (Leo, on the screen share card:
+        // "it pops up looking like a window and you can't drag it around like one"). Its buttons keep their clicks.
+        isMovableByPerson = true
         personClick.isPersonEvent = prompt.isPersonEvent
         personClick.eventInHand = prompt.eventInHand
     }

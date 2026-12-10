@@ -1,5 +1,5 @@
 // A session reference's hover card (started/SessionHoverCard.tsx) over the transcript (Leo,
-// 2026-10-20, "the styling is a bit shit"; references: Claude desktop's and Codex's hover and link
+// 2026-10-20, "the styling is a bit stuff"; references: Claude desktop's and Codex's hover and link
 // previews):
 //   - its surface is the shared glass hover card (.ui-card.ui-glass, plans/cmux-next/glass-lens-DESIGN.md),
 //     never a grey that reads as the user bubble beside it; under plain glass it is the popup surface
@@ -98,10 +98,10 @@ await requireBrowserLane("session-hover-card-surface.test.ts", async () => {
     const card = document.querySelector(".acpmux-session-hover-card")!;
     const style = getComputedStyle(card);
     // What the glass tokens resolve to on the card itself (its own overrides included): the tint,
-    // and the glass rim with the hover card elevation.
+    // and the glass rim with the hover card elevation, then the floating glass's contrast edge (#59610).
     const probe = document.createElement("div");
     probe.style.background = "var(--glass-tint)";
-    probe.style.boxShadow = "var(--glass-rim-shadow), var(--elevation-2)";
+    probe.style.boxShadow = "var(--glass-rim-shadow), var(--elevation-2), var(--glass-contrast-edge)";
     card.append(probe);
     const tint = getComputedStyle(probe).backgroundColor;
     const glassShadow = getComputedStyle(probe).boxShadow;
