@@ -578,3 +578,22 @@ fn a_phones_name_holds_while_the_mac_app_reissues_it() {
         assert_eq!(lost, 0, "reads of the phone's name that found none");
     }
 }
+
+/// #77642 F6: acpmux follows the last 4096 credentials the Mac app issued one phone (over 34 hours
+/// of a reissue every 30 s), not 256: the 4096th newest replaced id still reads as the phone's
+/// record, its Full access with it, and only the 4097th is no one's.
+#[test]
+fn a_phone_reissued_4096_times_keeps_its_work_and_only_the_4097th_is_no_ones() {
+    let p = Pairing::default();
+    let mut ids = vec![p.issue_phone("phone-link-a").unwrap().0.id];
+    for _ in 0..4097 {
+        ids.push(p.issue_phone("phone-link-a").unwrap().0.id);
+    }
+    let newest = ids.last().unwrap().clone();
+    // Replaced, newest first: ids[4096] is the 1st, ids[1] the 4096th, ids[0] the 4097th.
+    let kept = &ids[1];
+    assert_eq!(p.current_phone(kept).as_deref(), Some(newest.as_str()), "the 4096th");
+    assert!(p.full_access(kept), "the 4096th lost the phone's Full access");
+    assert_eq!(p.current_phone(&ids[0]), None, "the 4097th");
+    assert!(!p.full_access(&ids[0]));
+}

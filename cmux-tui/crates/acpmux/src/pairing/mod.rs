@@ -263,8 +263,12 @@ pub struct Pairing {
 /// How many replaced credentials of one phone [`Pairing::current_phone`] still follows: a bound
 /// on memory only, past what a queued prompt or a running turn meets. The app reissues at each
 /// launch and each reconnect of its sync, and that reconnects at most every 30 s even while acpmux
-/// refuses it, so 256 is over two hours of such a loop.
-const REPLACED_KEPT: usize = 256;
+/// refuses it, so 4096 is over 34 hours of such a loop. Past it, work the phone sent under an
+/// older credential reads as no phone's and is refused as if its Full access had ended (#77642
+/// F6). Memory: an id is 15 bytes, about 40 with its `String`, so a phone at the cap keeps about
+/// 160 KB, in memory only; a replaced id is looked up by a scan of these lists, only after its
+/// credential is no live record.
+const REPLACED_KEPT: usize = 4096;
 
 /// How many narrowings [`Pairing::unvouch`] keeps before it drops those over
 /// [`NARROWED_KEPT_MS`] older than the newest.
