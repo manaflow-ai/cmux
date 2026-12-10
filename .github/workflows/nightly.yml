@@ -2655,6 +2655,7 @@ jobs:
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
           TRACK: ${{ needs.decide.outputs.track }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
@@ -5238,6 +5239,10 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clean-owned-workdir
+      # .publish-tooling must exist before Select the build to publish runs its script (rc run 48234434265 attempt 2).
+      - *github-token-for-git
+      - *checkout-publication-tooling-a
+      - *ci-infra-scripts
 
       - name: Select the build to publish
         id: source
@@ -5283,7 +5288,9 @@ jobs:
           SOURCE: ${{ steps.source.outputs.source }}
         run: '[ "$CHECKED" = "$SOURCE" ] || { echo "::error title=nightly-next macOS matrix::the matrix checked the ${CHECKED:-no} build, and this job would publish the $SOURCE one"; exit 1; }'
 
-      - *github-token-for-git
+      # actions/checkout empties a workspace with no .git, so the early .publish-tooling waits outside it.
+      - name: Hold .publish-tooling outside the workspace during the publish-ref checkout
+        run: rm -rf "$RUNNER_TEMP/publish-tooling" && mv "$GITHUB_WORKSPACE/.publish-tooling" "$RUNNER_TEMP/publish-tooling"
       - name: Checkout publish ref
         uses: *a-checkout
         with:
@@ -5295,9 +5302,9 @@ jobs:
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
+      - name: Put .publish-tooling back
+        run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
       # Why: docs/ci/nightly-workflow-notes.md#note-45
-      - *ci-infra-scripts
-      - *checkout-publication-tooling-a
       - *ci-infra-scripts
 
       - &claim-publication-mac
