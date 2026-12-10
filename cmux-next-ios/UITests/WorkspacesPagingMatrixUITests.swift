@@ -36,15 +36,15 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     /// read), brings four rows from far down (never read) into view, renames a row in view,
     /// closes one and opens a new one. Then the reader goes to the end of the rows read (the "Loading workspaces…" row)
     /// and stays there while the pages land.
-    @MainActor func testTourLeaveAndArrive() { tours("viewport-moves:after-page-1", name: "leave-and-arrive", hold: 4) }
+    @MainActor func testTourLeaveAndArrive() { tours("viewport-moves:after-page-1", name: "leave-and-arrive", hold: 3.5) }
     /// Before page 2 the Mac adds 40 rows at the top and closes 20 of them, moves 50 rows that
     /// have not come to the top and 50 rows shown to the end, and renames 50 rows that have not come.
-    @MainActor func testTourStormBeforePage2() { tours("seam-moves:after-page-1", name: "storm-before-page-2", hold: 4) }
+    @MainActor func testTourStormBeforePage2() { tours("seam-moves:after-page-1", name: "storm-before-page-2", hold: 3.5) }
     /// Midway the Mac closes, adds, moves and renames hundreds of rows at once. The reader sits a
     /// few screens down and stays there while the storm and the pages land.
-    @MainActor func testTourStormMidList() { tours("mixed:middle", name: "storm-mid-list", hold: 4, parks: true) }
+    @MainActor func testTourStormMidList() { tours("mixed:middle", name: "storm-mid-list", hold: 3.5, parks: true) }
     /// The first tour with the progressive read off: the list as it was read before.
-    @MainActor func testTourBefore() { tours("viewport-moves:after-page-1", name: "before", hold: 4, progressive: false) }
+    @MainActor func testTourBefore() { tours("viewport-moves:after-page-1", name: "before", hold: 3.5, progressive: false) }
 
     @MainActor
     private func tours(_ cell: String, name: String, hold: Double, parks: Bool = false, progressive: Bool = true) {
@@ -70,7 +70,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             let list = app.collectionViews["workspaces.list"]
             XCTAssertTrue(list.waitForExistence(timeout: 60), "the Workspaces list")
             // Seconds after the first page shows.
-            let first = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Task '")).firstMatch
+            let first = app.staticTexts["Task 1: Fix the relay drop"]
             XCTAssertTrue(first.waitForExistence(timeout: 60), "\(tag): the first page")
             let start = Date()
             func at(_ seconds: Double, _ shot: String) {
@@ -91,10 +91,10 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
                 // The Mac's change about 2 s in; the app scrolls to the end of the rows read 2 s
                 // later; the pages go on from about 6 s in, one every 1.2 s.
                 at(0, "1-first-page")
-                at(3.2, "2-after-change")
-                at(6.6, "3-end-of-rows-read")
-                at(9.5, "4-pages-landing-at-end")
-                at(13, "5-more-pages")
+                at(5, "2-after-change")
+                at(8.5, "3-end-of-rows-read")
+                at(11.5, "4-pages-landing-at-end")
+                at(15, "5-more-pages")
             }
             XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 300), .completed, "\(tag): the rig wrote no result")
             let status = app.descendants(matching: .any)["list.paging.matrix"].firstMatch

@@ -191,7 +191,7 @@ final class WorkspacesPagingMatrixRig {
                                   point: cell.point,
                                   pageDelay: environment["CMUX_MOBILE_PAGING_DELAY"].flatMap(Double.init) ?? 0.03,
                                   holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0,
-                                  batchDelay: tour ? 2 : 0, quiet: tour)
+                                  batchDelay: tour ? 3.5 : 0, quiet: tour)
         if tour {
             // The test's clock: the read starts at the second it named, and the list stays after it.
             tourRun = run
@@ -200,7 +200,7 @@ final class WorkspacesPagingMatrixRig {
                 if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             }
         }
-        await run.start()
+        // (Before the bind, which returns when the whole list is read: these act while it is read.)
         if tour, environment["CMUX_MOBILE_PAGING_TOUR_END"] == "1" {
             // Three seconds after the Mac's change the reader goes to the end of the rows read so
             // far, and stays at the end as pages land for a while.
@@ -232,6 +232,7 @@ final class WorkspacesPagingMatrixRig {
                 self.parked = true
             }
         }
+        await run.start()
         result.settled = await run.settle()
         result.mid = run.mid
         parking.cancel()
