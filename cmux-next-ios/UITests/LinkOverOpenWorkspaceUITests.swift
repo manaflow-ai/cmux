@@ -53,7 +53,8 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
         let onTab = XCTWaiter().wait(for: [expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: chip)],
                                      timeout: 10) == .completed
         let blankBack = app.navigationBars.buttons["BackButton"].exists
-        let newTask = app.buttons["workspaces.newTask"].exists
+        let compose = app.buttons["workspaces.new"].firstMatch
+        let newTask = compose.exists && compose.isHittable
         let probe = (app.staticTexts["shell.tabbar.probe"].firstMatch.value as? String) ?? "no probe"
         let ok = shown && stays && onTab && !blankBack && !newTask && probe.hasPrefix("gone")
         print("CMUX_LINK_OVER_PAGE \(step) \(workspace)/\(tab): \(ok ? "ok" : "BLANK") shown=\(shown) stays=\(stays) onTab=\(onTab) back=\(blankBack) newTask=\(newTask) [\(probe)]")
@@ -62,7 +63,7 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
         XCTAssertTrue(stays, "\(step): workspace.\(workspace) went away")
         XCTAssertTrue(onTab, "\(step): the page is not on \(tab), the tab the link names")
         XCTAssertFalse(blankBack, "\(step): a page with the system Back button (the blank page)")
-        XCTAssertFalse(newTask, "\(step): New Task shows, so the shell thinks the list is on screen")
+        XCTAssertFalse(newTask, "\(step): the New Workspace compose button shows, so the list is on screen over the page")
         XCTAssertTrue(probe.hasPrefix("gone"), "\(step): the tab bar is drawn over the page [\(probe)]")
     }
 

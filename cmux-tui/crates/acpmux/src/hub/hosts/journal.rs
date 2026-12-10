@@ -821,7 +821,7 @@ impl WorkFold {
                 let field =
                     |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 // A carried turn raised to Web before its start was logged keeps it.
-                let raised = work.carry_next.as_ref().is_some_and(|(_, next)| {
+                let raised = work.carry_next.as_ref().is_some_and(|(_, next, _)| {
                     next.get("turnId") == e.msg.get("turnId")
                         && next.get("control").and_then(Value::as_str) == Some("web")
                 });
@@ -867,7 +867,7 @@ impl WorkFold {
                     }
                 }
                 // A Web steer into a carried turn not started yet (`carried_turn.rs`).
-                if let Some((_, next)) = work.carry_next.as_mut()
+                if let Some((_, next, _)) = work.carry_next.as_mut()
                     && e.msg.get("turnId") == next.get("turnId")
                 {
                     next.set("control", json!(Control::Web.as_str()));
@@ -878,7 +878,7 @@ impl WorkFold {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
-                    (from.unwrap_or_default(), c.clone())
+                    (from.unwrap_or_default(), c.clone(), e.at)
                 });
                 work.turn = None;
                 work.turn_device = None;

@@ -41,7 +41,7 @@ public final class AgentPanePictures {
         if let image = await kept() { return image }
         // A released chat has no view, so the page is looked up by its tab alone (keys are unique tab ids).
         let appearance = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
-        guard let page = images?.lastPage(key, appearance: appearance) else { return nil }
+        guard let page = await images?.lastPageRead(key, appearance: appearance) else { return nil }
         let side = Self.side
         guard let scaled = await Task.detached(priority: .userInitiated, operation: { AgentPaneVideoInfo.scaled(page, toFit: side) }).value
         else { return nil }

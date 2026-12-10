@@ -1,8 +1,8 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextTerminal
 import Foundation
-import Observation
 
 /// Gives every daemon the app shows (``MachineRegistry/daemons``) the colors
 /// the app paints terminals with, so the daemon's answers to OSC 10/11/12
@@ -37,10 +37,11 @@ final class TerminalColorSync {
     }
 
     private func observeMachines() {
-        withObservationTracking { apply() } onChange: { [weak self] in
+        machinesTracking = CancellableTracking.track { apply() } onChange: { [weak self] in
             Task { @MainActor in self?.observeMachines() }
-        }
+        }.registration.held
     }
+    private var machinesTracking: CancellableTracking.Held? // the armed tracking above: one at a time, ends with the sync
 }
 
 extension TerminalDefaultColors {
