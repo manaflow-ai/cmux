@@ -22,12 +22,13 @@ def job(text: str, name: str) -> str:
 
 
 def step(text: str, name: str) -> str:
+    """The step's YAML, and the script its run: calls when nightly.yml moved the body into scripts/ci/nightly-steps
+    (#79079 moved 37 inline bodies there verbatim)."""
     start = text.index(f"- name: {name}\n")
     end = re.search(r"\n      (- name: |# )", text[start + 1:])
     body = text[start: start + 1 + end.start()] if end else text[start:]
-    # A step whose run: block moved to scripts/ci/nightly-steps/ reads as the step plus that script.
-    called = re.search(r"run: bash (scripts/ci/nightly-steps/\S+\.sh)", body)
-    return body + "\n" + (ROOT / called.group(1)).read_text() if called else body
+    moved = re.search(r"run: bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*$", body, re.M)
+    return body + "\n" + (ROOT / moved.group(1)).read_text() if moved else body
 
 
 class NightlyShelfWarmTarget(unittest.TestCase):
