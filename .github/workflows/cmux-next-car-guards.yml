@@ -158,6 +158,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .car-guard-tools/scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: .car-guard-tools/tests
       - name: Plan the guards
         id: plan
         env:
@@ -232,6 +238,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .car-guard-tools/scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: .car-guard-tools/tests
       # The workflow-guard tests' modules, pinned as ci-guards.yml installs them.
       - name: Prepare the focused python tests' modules
         run: |
@@ -396,6 +408,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .car-guard-tools/scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "steps.fast-cache-restore.outputs.cache-matched-key != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: .car-guard-tools/tests
       - name: Replay the seed's input times
         if: ${{ steps.fast-cache-restore.outputs.cache-matched-key != '' }}
         continue-on-error: true

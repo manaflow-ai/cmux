@@ -1632,9 +1632,16 @@ fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStre
 
 /// Adds the read barrier (`after: "sync"`, one daemon round trip) so the
 /// app sees earlier `cmux` daemon writes (plans/cmux-next/state-ownership.md 4).
-/// Skipped for [`NO_DAEMON_STATE`]; a caller's own `after` wins (app_focus.rs).
+/// Skipped for [`NO_DAEMON_STATE`] and a `system.identify` with no caller (it reads
+/// the daemon's state only to place a caller); a caller's own `after` wins (app_focus.rs).
 fn with_read_barrier(method: &str, mut params: Value) -> Value {
     if NO_DAEMON_STATE.contains(&method) {
+        return params;
+    }
+    // Without `caller` the app answers identify from its own identity alone: the
+    // barrier there only waited on the daemon's start (signed canary, 2026-12-10:
+    // `app identify` killed at 20 s while `app ping` answered).
+    if method == "system.identify" && params.get("caller").is_none_or(Value::is_null) {
         return params;
     }
     if let Some(object) = params.as_object_mut() {
