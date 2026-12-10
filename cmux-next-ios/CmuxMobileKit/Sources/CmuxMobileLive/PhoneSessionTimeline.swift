@@ -1,6 +1,7 @@
 public import CmuxConnectivityTelemetry
 public import CmuxTelemetryUplink
 import Foundation
+import OSLog
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -13,13 +14,31 @@ public enum PhoneSessionTimeline {
     private static var started = false
     private static var asking: Task<Void, Never>?
     private static var account: String?
+    #if DEBUG
+    /// A development run's stand-in for the service's answer, DEBUG builds only: `CMUX_TIMELINE_GRANT`
+    /// (screenshots of each state), or a simulator a rig signed in by itself (the pairing rig). Each event is
+    /// also written to the log, where the rig's evidence keeps it; the service still refuses the upload of an
+    /// account it does not grant.
+    private static let forcedGrant: SessionTimeline.Grant? = {
+        let environment = ProcessInfo.processInfo.environment
+        if let forced = environment["CMUX_TIMELINE_GRANT"].flatMap(SessionTimeline.Grant.init(rawValue:)) { return forced }
+        #if targetEnvironment(simulator)
+        if environment["CMUX_MOBILE_STACK_REFRESH_TOKEN"] != nil || environment["CMUX_MOBILE_STACK_EMAIL"] != nil { return .granted }
+        #endif
+        return nil
+    }()
+    #endif
 
     /// Call when the account resolves or changes. `userID` nil: signed out (or a mock): off, nothing kept.
     public static func follow(api: LiveAPI?, userID: String?) {
         let timeline = SessionTimeline.shared
         if !started {
             started = true
-            timeline.configure(file: SessionTimeline.defaultFile(), uplink: TelemetryUplink.shared)
+            var uplink: any TelemetrySubmitting = TelemetryUplink.shared
+            #if DEBUG
+            if forcedGrant != nil { uplink = RigEcho(next: uplink) }
+            #endif
+            timeline.configure(file: SessionTimeline.defaultFile(), uplink: uplink)
             timeline.setSwitch(on: SessionTimeline.storedSwitch())
             ConnectivityTelemetry.shared.addSink(ConnectivityTimeline.sink)
             NotificationCenter.default.addObserver(forName: SessionTimeline.didChange, object: nil, queue: nil) { _ in
@@ -44,19 +63,19 @@ public enum PhoneSessionTimeline {
         account = userID
         asking?.cancel()
         asking = nil
+        #if DEBUG
+        // A fleet run's stand-in for the service's answer (screenshots of each state, and a rig's ring file),
+        // recording only: the service still refuses the upload of an account it does not grant.
+        if let forced = forcedGrant {
+            timeline.setGrant(forced)
+            return
+        }
+        #endif
         guard let api, let userID else {
             timeline.setGrant(.unknown)
             SessionTimeline.keepGrant(.unknown, userID: nil)
             return
         }
-        #if DEBUG
-        // Screenshots of each state without an account of that kind: recording only. The service still
-        // refuses the upload of an account it does not grant.
-        if let forced = ProcessInfo.processInfo.environment["CMUX_TIMELINE_GRANT"].flatMap(SessionTimeline.Grant.init(rawValue:)) {
-            timeline.setGrant(forced)
-            return
-        }
-        #endif
         // The service's last answer for this account stands in until it answers again, so a launch is
         // recorded from its start.
         timeline.setGrant(SessionTimeline.keptGrant(userID: userID))
@@ -74,6 +93,30 @@ public enum PhoneSessionTimeline {
     }
 
 }
+
+#if DEBUG
+/// A development run's copy of each event that leaves, as one flat JSON line in the log (see `forcedGrant`).
+private struct RigEcho: TelemetrySubmitting {
+    let next: any TelemetrySubmitting
+    private static let log = Logger(subsystem: "dev.cmux.mobile", category: "timeline")
+
+    func submit(_ record: TelemetryRecord) {
+        var row: [String: Any] = ["at_ms": (record.at.timeIntervalSince1970 * 1000).rounded()]
+        for (key, field) in record.fields {
+            switch field {
+            case .code(let word): row[key] = word
+            case .number(let number): row[key] = number
+            case .flag(let flag): row[key] = flag
+            case .histogram: break
+            }
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) {
+            Self.log.info("timeline-event \(String(decoding: data, as: UTF8.self), privacy: .public)")
+        }
+        next.submit(record)
+    }
+}
+#endif
 
 /// The connectivity records the app already keeps (dials and their steps, probes, roams, hub binds and
 /// channel recoveries, incidents) as timeline events. Only fixed words and numbers are read: a `text` field

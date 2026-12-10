@@ -387,6 +387,20 @@ fn channel(state_dir: &std::path::Path) -> &'static str {
     }
 }
 
+/// One record as a flat JSON object (`{"code": word}` opened up), the shape a dataset row has.
+fn flat(record: &Value) -> Value {
+    let mut row = serde_json::Map::new();
+    if let Some(at) = record.get("at") {
+        row.insert("at".into(), at.clone());
+    }
+    if let Some(Value::Object(fields)) = record.get("fields") {
+        for (key, value) in fields {
+            row.insert(key.clone(), value.get("code").cloned().unwrap_or_else(|| value.clone()));
+        }
+    }
+    Value::Object(row)
+}
+
 /// Where the ring is written, beside the host's log.
 fn ring_file(state_dir: &std::path::Path) -> PathBuf {
     state_dir.join("timeline.jsonl")
@@ -411,6 +425,9 @@ pub async fn run(config: HostConfig, tokens: Arc<Tokens>) {
         "os": "macos",
     });
     let file = ring_file(&config.state_dir);
+    // A development rig (`CMUX_MOBILE_MACHINE_ID`: tests and the pairing rig, config.rs) records without
+    // asking and sends nothing: each event goes to the host's log instead, where the rig's evidence keeps it.
+    let forced = config.machine_id_override.is_some();
     let mut asked: Option<Instant> = None;
     let mut written = 0u64;
     let mut tick = tokio::time::interval(SEND_EVERY);
@@ -419,7 +436,13 @@ pub async fn run(config: HostConfig, tokens: Arc<Tokens>) {
         tick.tick().await;
         let Ok(token) = tokens.access_token().await else { continue };
         let api = ApiClient::new(&config.base_url, &token).with_build_space(config.build_space.clone());
-        if asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
+        if forced {
+            if !TIMELINE.is_on() {
+                TIMELINE.set_granted(true);
+                tracing::info!("session timeline on: forced by a development rig (recording only)");
+                Event::new("meta", "timeline_on").emit();
+            }
+        } else if asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
             match api.timeline_granted().await {
                 Ok(granted) => {
                     asked = Some(Instant::now());
@@ -446,6 +469,12 @@ pub async fn run(config: HostConfig, tokens: Arc<Tokens>) {
             let batch = TIMELINE.take_batch();
             if batch.is_empty() {
                 break;
+            }
+            if forced {
+                for record in &batch {
+                    tracing::info!("session timeline (rig: logged here, no upload): {}", flat(record));
+                }
+                continue;
             }
             let body = json!({ "version": 1, "client": client, "records": batch });
             match api.post_telemetry(&body).await {
