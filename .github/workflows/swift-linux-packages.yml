@@ -37,6 +37,7 @@ on:
       # Files outside the kit its listed test targets read (scripts/ci/swift_linux_reach.py EXTRA_INPUTS).
       - cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
       - cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+      - cmux-next-ios/contract/telemetry/connection_window.json
       - cmux-next-ios/verify/agent-cli-hybrid/**
       - schemas/deeplinks/agent-link.json
       - schemas/notice-timing/notice-timing.json
@@ -82,7 +83,7 @@ jobs:
     with:
       name: swift-linux-packages
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Which groups a pull request's change can fail (scripts/ci/swift_linux_reach.py): a group runs when the
   # diff touches one of its packages or a package one of them reaches through `.package(path:)`, and the

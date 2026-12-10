@@ -155,7 +155,7 @@ jobs:
     with:
       name: backend
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The API Worker suite on workerd, split over 12 jobs by file (vitest --shard). Whole it needs about 5 CPU hours
   # (backend job 137197421652: 15 workers, 1231 s); the pool packs up to 4 runners on one 16 vCPU VM, so one job may
@@ -650,6 +650,15 @@ jobs:
       - name: Wrangler dry-run build
         working-directory: backend/apps/api
         run: ./node_modules/.bin/wrangler deploy --env production --dry-run --outdir dist
+      - name: Front Worker dry-run build stays small
+        working-directory: backend/apps/api
+        run: |
+          set -o pipefail
+          bun scripts/front-config.ts --check
+          ./node_modules/.bin/wrangler deploy --config wrangler.front.jsonc --env production --dry-run --outdir dist-front
+          size=$(wc -c < dist-front/front.js)
+          echo "front bundle: $size bytes"
+          [ "$size" -lt 2500000 ] || { echo "the front Worker bundle grew past 2.5 MB; it must import only wire-entry.ts's closure" >&2; exit 1; }
       - name: Fail on the type check
         if: ${{ !cancelled() && steps.typecheck.outcome == 'failure' }}
         run: |

@@ -39,7 +39,7 @@ jobs:
     with:
       name: cmux-tui-channel-heal
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   heal:
     name: heal the feat-cmux-next acpmux channel
