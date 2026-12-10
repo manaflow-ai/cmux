@@ -953,19 +953,15 @@ final class CmuxSettingsFileStore {
                 logInvalid("automation.kiroNotificationLevel", sourcePath: sourcePath)
             }
         }
-        if let value = jsonInt(section["portBase"]) {
-            guard value > 0 else {
-                logInvalid("automation.portBase", sourcePath: sourcePath)
-                return
+        let ports = [("portBase", AutomationSettings.portBaseKey), ("portRange", AutomationSettings.portRangeKey)]
+        for (name, defaultsKey) in ports where section.keys.contains(name) {
+            // Report a value that is not a positive integer and keep reading:
+            // one bad port setting must not drop the other.
+            guard let value = jsonInt(section[name]), value > 0 else {
+                logInvalid("automation.\(name)", sourcePath: sourcePath)
+                continue
             }
-            snapshot.managedUserDefaults[AutomationSettings.portBaseKey] = .int(value)
-        }
-        if let value = jsonInt(section["portRange"]) {
-            guard value > 0 else {
-                logInvalid("automation.portRange", sourcePath: sourcePath)
-                return
-            }
-            snapshot.managedUserDefaults[AutomationSettings.portRangeKey] = .int(value)
+            snapshot.managedUserDefaults[defaultsKey] = .int(value)
         }
     }
 
@@ -1182,6 +1178,8 @@ final class CmuxSettingsFileStore {
             guard let value = UInt16(exactly: rawKeyCode) else { return nil }
             keyCode = value
         } else {
+            // A present key code `jsonInt` refused (a fraction, outside Int, not a number) is corrupt too.
+            guard dict["keyCode"] == nil || dict["keyCode"] is NSNull else { return nil }
             keyCode = nil
         }
         return ShortcutStroke(
@@ -1905,9 +1903,9 @@ final class CmuxSettingsFileStore {
     func jsonInt(_ rawValue: Any?) -> Int? {
         guard let number = rawValue as? NSNumber else { return nil }
         guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let doubleValue = number.doubleValue
-        guard doubleValue.rounded() == doubleValue else { return nil }
-        return number.intValue
+        // Not `intValue`: it truncates, so 1e19 reads as Int.max and 2^64 + 9000
+        // as 9000. A fraction or a number outside Int is not an integer setting.
+        return Int(exactly: number)
     }
 
     func jsonDouble(_ rawValue: Any?) -> Double? {
