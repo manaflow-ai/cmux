@@ -82,6 +82,11 @@ pub struct Profile {
     pub instructions: String,
     pub tools: Vec<String>,
     pub harnesses: Vec<String>,
+    /// The Chief's daemon-selected engine. These are optional because the
+    /// daemon's defaults are represented by an absent engine field.
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub self_edit: Vec<String>,
     pub is_default: bool,
     pub rev: u64,
@@ -106,6 +111,12 @@ impl Profile {
                 })
                 .unwrap_or_default()
         };
+        let engine_text = |k: &str| {
+            v.get("engine")
+                .and_then(|engine| engine.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         let id = text("id");
         (!id.is_empty()).then(|| Profile {
             id,
@@ -115,6 +126,9 @@ impl Profile {
             instructions: text("instructions"),
             tools: list("tools"),
             harnesses: list("harnesses"),
+            harness: engine_text("harness"),
+            model: engine_text("model"),
+            effort: engine_text("effort"),
             self_edit: list("self_edit"),
             is_default: v
                 .get("is_default")
@@ -478,7 +492,7 @@ impl ChiefTools {
                 let args = args.as_object().cloned().unwrap_or_default();
                 return channels.create(&args, &self.turn_key);
             }
-            "list" | "get" | "create" | "update" | "history" | "undo" => {}
+            "list" | "get" | "create" | "clone" | "update" | "history" | "undo" => {}
             other => return Err(no_action(other)),
         }
         let client = self
@@ -781,7 +795,7 @@ prompt when your brain next starts.",
 /// The refusal of an action `chiefs` does not have.
 fn no_action(action: &str) -> String {
     format!(
-        "chiefs: no action {action}; one of list, get, create, update, history, undo, create_channel"
+        "chiefs: no action {action}; one of list, get, create, clone, update, history, undo, create_channel"
     )
 }
 
@@ -893,17 +907,26 @@ impl ProfileClient {
                     .map_err(manage_denied)?;
                 Ok(pretty(&v.get("value").cloned().unwrap_or(v)))
             }
-            "create" | "update" => {
+            "create" | "clone" | "update" => {
                 let picture = match path {
                     Some(p) => Some(read_picture(p)?),
                     None => None,
                 };
-                let (id, mut record) = if action == "create" {
+                let (id, mut record) = if matches!(action, "create" | "clone") {
                     if !fields.contains_key("display_name") {
-                        return Err("chiefs: create needs display_name".to_owned());
+                        return Err(format!("chiefs: {action} needs display_name"));
                     }
                     let made = self
-                        .v2_raw("chief.profile.create", fields.clone(), true, None)
+                        .v2_raw(
+                            if action == "clone" {
+                                "chief.profile.clone"
+                            } else {
+                                "chief.profile.create"
+                            },
+                            fields.clone(),
+                            true,
+                            None,
+                        )
                         .map_err(manage_denied)?;
                     let record = made.get("value").cloned().unwrap_or(made);
                     let id = record
@@ -960,7 +983,7 @@ impl ProfileClient {
                         fields.insert("brain".into(), brain);
                     }
                 }
-                let note = if action == "create" {
+                let note = if matches!(action, "create" | "clone") {
                     brain_note(&record)
                 } else {
                     "A changed name or picture shows at once; changed text reaches that Chief's \
@@ -1041,6 +1064,39 @@ fn manage_denied(error: SdkError) -> String {
         }
     }
     format!("chiefs: {error}")
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn wire_profile_retains_daemon_engine_fields() {
+        let profile = Profile::from_wire(&json!({
+            "id": "agent_clone",
+            "display_name": "Clone",
+            "engine": {
+                "harness": "claude",
+                "model": "claude-opus-5-5",
+                "effort": "max"
+            }
+        }))
+        .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness.as_deref(), Some("claude"));
+        assert_eq!(profile.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(profile.effort.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn wire_profile_accepts_a_missing_engine_for_daemon_defaults() {
+        let profile = Profile::from_wire(&json!({"id": "agent_default"}))
+            .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness, None);
+        assert_eq!(profile.model, None);
+        assert_eq!(profile.effort, None);
+    }
 }
 
 const BAD_IMAGE: &str = "The picture must be a PNG, JPEG, GIF or WebP file of at most 1 MiB.";
@@ -1244,9 +1300,10 @@ mod channel_tests {
     }
 
     #[test]
-    fn an_unknown_action_names_create_channel() {
+    fn an_unknown_action_names_clone_and_create_channel() {
         let tools = tools(&["chiefs"], None);
         let e = tools.chiefs_call(&json!({"action": "nope"})).unwrap_err();
+        assert!(e.contains("clone"), "{e}");
         assert!(e.contains("create_channel"), "{e}");
     }
 }
