@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-videos", "chief-videos-tour", "chief-videos-spinner", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -231,6 +231,7 @@ struct DemoDriver {
             let status = await DemoVideoSeed.seed()
             mark("video seed \(status.rawValue)")
         case "chief-videos-tour": await chiefVideosTour()
+        case "chief-videos-spinner": await chiefVideosSpinner()
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
@@ -1192,6 +1193,32 @@ struct DemoDriver {
         await pause(4.0)
         hook.photoLab("close")
         mark("end")
+    }
+
+    /// VD harness (PR 79109): a sent video whose play disc shows its loading spinner, and a
+    /// composer card held preparing (indeterminate spinner), both on screen for one shot.
+    private func chiefVideosSpinner() async {
+        let hook = ChiefDemoHook.shared
+        shell.tab = .chief
+        let sample = DemoVideoSeed.samples[0]
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(sample.name)
+        try? FileManager.default.removeItem(at: url)
+        do {
+            try await Task.detached(priority: .userInitiated) { try await DemoVideoSeed.write(sample, to: url) }.value
+        } catch {
+            mark("video spinner: no sample (\(error))")
+            return
+        }
+        await pause(1.5)
+        mark("video attach \(hook.photoLab("video \(url.path)"))")
+        for _ in 0..<40 {
+            await pause(0.5)
+            if hook.photoLab("send") == "ok" { break }
+        }
+        mark("video sent")
+        await pause(6.0)
+        mark("video loading \(hook.photoLab("videoloading"))")
+        mark("video hold \(hook.photoLab("videohold"))")
     }
 
     /// A 1200 x 900 test photo (a gradient and a grid), rendered on device.
