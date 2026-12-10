@@ -168,6 +168,7 @@ pub(crate) fn stage_memory_clone(source_chief: &str, clone_chief: &str) -> anyho
 }
 
 fn stage_memory_clone_at(home: &Path, source_chief: &str, clone_chief: &str) -> anyhow::Result<()> {
+    const MEMORY_STORES: [&str; 2] = ["memory.sqlite3", "memory-files.sqlite3"];
     let source = memory_database(home, source_chief);
     if !source.is_file() {
         anyhow::bail!(
@@ -177,49 +178,77 @@ fn stage_memory_clone_at(home: &Path, source_chief: &str, clone_chief: &str) -> 
     }
 
     let target_dir = brain_home(home, clone_chief).join("optchat");
-    let target = target_dir.join("memory.sqlite3");
-    if target.exists() {
-        anyhow::bail!("Chief memory target already exists: {}", target.display());
+    let source_dir = source
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Chief memory source has no parent: {}", source.display()))?;
+    let stores: Vec<(PathBuf, PathBuf)> = MEMORY_STORES
+        .iter()
+        .filter_map(|name| {
+            let source = source_dir.join(name);
+            source.is_file().then(|| (source, target_dir.join(name)))
+        })
+        .collect();
+    for (_, target) in &stores {
+        if target.exists() {
+            anyhow::bail!("Chief memory target already exists: {}", target.display());
+        }
     }
     std::fs::create_dir_all(&target_dir)
         .map_err(|error| anyhow::anyhow!("creating {}: {error}", target_dir.display()))?;
     set_private_directory(&target_dir)?;
 
-    let temporary = reserve_memory_copy(&target_dir)?;
+    let mut temporaries = Vec::with_capacity(stores.len());
+    let mut installed = Vec::with_capacity(stores.len());
     let result = (|| {
-        let connection = Connection::open_with_flags(
-            &source,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(|error| anyhow::anyhow!("opening {}: {error}", source.display()))?;
-        connection
-            .busy_timeout(Duration::from_secs(30))
-            .map_err(|error| anyhow::anyhow!("setting busy timeout for {}: {error}", source.display()))?;
-        connection
-            .execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
-            .map_err(|error| anyhow::anyhow!("copying {}: {error}", source.display()))?;
-        drop(connection);
+        for (source, target) in &stores {
+            let name = target
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("memory.sqlite3");
+            let temporary = reserve_memory_copy(&target_dir, name)?;
+            let connection = Connection::open_with_flags(
+                source,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )
+            .map_err(|error| anyhow::anyhow!("opening {}: {error}", source.display()))?;
+            connection.busy_timeout(Duration::from_secs(30)).map_err(|error| {
+                anyhow::anyhow!("setting busy timeout for {}: {error}", source.display())
+            })?;
+            connection
+                .execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
+                .map_err(|error| anyhow::anyhow!("copying {}: {error}", source.display()))?;
+            drop(connection);
 
-        let copy = Connection::open(&temporary)
-            .map_err(|error| anyhow::anyhow!("opening {}: {error}", temporary.display()))?;
-        copy.query_row("PRAGMA journal_mode = DELETE", [], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(|error| anyhow::anyhow!("normalizing {}: {error}", temporary.display()))?;
-        drop(copy);
-        set_private_file(&temporary)?;
+            let copy = Connection::open(&temporary)
+                .map_err(|error| anyhow::anyhow!("opening {}: {error}", temporary.display()))?;
+            copy.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get::<_, String>(0))
+                .map_err(|error| anyhow::anyhow!("normalizing {}: {error}", temporary.display()))?;
+            drop(copy);
+            set_private_file(&temporary)?;
+            temporaries.push((temporary, target.clone()));
+        }
 
-        // `hard_link` is create-new semantics for the destination. A plain
+        // `hard_link` is create-new semantics for each destination. A plain
         // rename would replace a target that appeared after the first check.
-        std::fs::hard_link(&temporary, &target).map_err(|error| {
-            anyhow::anyhow!("installing cloned Chief memory {}: {error}", target.display())
-        })?;
-        std::fs::remove_file(&temporary)
-            .map_err(|error| anyhow::anyhow!("removing {}: {error}", temporary.display()))?;
+        for (temporary, target) in &temporaries {
+            std::fs::hard_link(temporary, target).map_err(|error| {
+                anyhow::anyhow!("installing cloned Chief memory {}: {error}", target.display())
+            })?;
+            installed.push(target.clone());
+        }
+        for (temporary, _) in &temporaries {
+            std::fs::remove_file(temporary)
+                .map_err(|error| anyhow::anyhow!("removing {}: {error}", temporary.display()))?;
+        }
         Ok(())
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
+        for (temporary, _) in &temporaries {
+            let _ = std::fs::remove_file(temporary);
+        }
+        for target in installed {
+            let _ = std::fs::remove_file(target);
+        }
     }
     result
 }
@@ -232,16 +261,11 @@ fn memory_database(home: &Path, chief: &str) -> PathBuf {
     }
 }
 
-fn reserve_memory_copy(directory: &Path) -> anyhow::Result<PathBuf> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
+fn reserve_memory_copy(directory: &Path, name: &str) -> anyhow::Result<PathBuf> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
     for attempt in 0..8 {
-        let path = directory.join(format!(
-            ".memory.sqlite3.clone-{}-{stamp}-{attempt}.tmp",
-            std::process::id()
-        ));
+        let path = directory
+            .join(format!(".{name}.clone-{}-{stamp}-{attempt}.tmp", std::process::id()));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(file) => {
                 drop(file);
@@ -252,10 +276,7 @@ fn reserve_memory_copy(directory: &Path) -> anyhow::Result<PathBuf> {
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
-                return Err(anyhow::anyhow!(
-                    "reserving memory copy {}: {error}",
-                    path.display()
-                ));
+                return Err(anyhow::anyhow!("reserving memory copy {}: {error}", path.display()));
             }
         }
     }
@@ -649,10 +670,9 @@ impl Slot {
         let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sender) = sender.as_ref() {
             let (reply, answer) = mpsc::channel();
-            if self.queue(
-                sender,
-                Signal::Created(Box::new(record.clone()), Some(reply), clone_source),
-            ) {
+            if self
+                .queue(sender, Signal::Created(Box::new(record.clone()), Some(reply), clone_source))
+            {
                 return Some(BrainPending::Wait(answer));
             }
             return Some(BrainPending::Ready(BrainStart::NotStarted("error")));
@@ -1523,6 +1543,109 @@ fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
 
 fn is_default(record: &ChiefRecord) -> bool {
     record.is_default || record.id == DEFAULT_CHIEF
+}
+
+#[cfg(test)]
+mod memory_clone_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "cmux-chief-memory-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_memory(path: &Path, value: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let connection = Connection::open(path).unwrap();
+        connection.execute_batch("CREATE TABLE memories (value TEXT NOT NULL);").unwrap();
+        connection.execute("INSERT INTO memories (value) VALUES (?1)", [value]).unwrap();
+    }
+
+    fn read_memory(path: &Path) -> String {
+        Connection::open(path)
+            .unwrap()
+            .query_row("SELECT value FROM memories", [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[test]
+    fn default_chief_memory_is_copied_to_a_clone() {
+        let scratch = Scratch::new();
+        let source = memory_database(&scratch.0, DEFAULT_CHIEF);
+        let clone = "clone-chief-12345678";
+        write_memory(&source, "from default");
+        write_memory(&source.with_file_name("memory-files.sqlite3"), "from memory files");
+
+        stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone).unwrap();
+
+        let target = memory_database(&scratch.0, clone);
+        assert_eq!(read_memory(&target), "from default");
+        assert_eq!(
+            read_memory(&target.with_file_name("memory-files.sqlite3")),
+            "from memory files"
+        );
+        assert!(!target.with_file_name("memory.sqlite3-wal").exists());
+        assert!(!target.with_file_name("memory.sqlite3-shm").exists());
+    }
+
+    #[test]
+    fn non_default_chief_memory_uses_its_brain_home() {
+        let scratch = Scratch::new();
+        let source_chief = "source-chief-12345678";
+        let clone_chief = "clone-chief-87654321";
+        write_memory(&memory_database(&scratch.0, source_chief), "from source");
+
+        stage_memory_clone_at(&scratch.0, source_chief, clone_chief).unwrap();
+
+        assert_eq!(read_memory(&memory_database(&scratch.0, clone_chief)), "from source");
+    }
+
+    #[test]
+    fn missing_source_is_reported_without_creating_a_target() {
+        let scratch = Scratch::new();
+        let clone_chief = "clone-chief-missing";
+        let error =
+            stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone_chief).unwrap_err().to_string();
+
+        assert!(error.contains("memory source"), "{error}");
+        assert!(!memory_database(&scratch.0, clone_chief).exists());
+    }
+
+    #[test]
+    fn an_existing_target_is_not_overwritten() {
+        let scratch = Scratch::new();
+        let source = memory_database(&scratch.0, DEFAULT_CHIEF);
+        let clone_chief = "clone-chief-existing";
+        let target = memory_database(&scratch.0, clone_chief);
+        write_memory(&source, "new value");
+        write_memory(&target, "keep value");
+
+        let error =
+            stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone_chief).unwrap_err().to_string();
+
+        assert!(error.contains("target already exists"), "{error}");
+        assert_eq!(read_memory(&target), "keep value");
+    }
 }
 
 /// The live Chiefs of `mux`'s registry (opened on first use).
