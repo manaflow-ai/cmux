@@ -447,8 +447,43 @@ impl TransportProvider for GatedSshProvider {
                 "{host} does not answer"
             ))));
         }
+        let route = sanitized_route(&request.endpoint);
         request.endpoint = unix_test_route(&self.unix_path);
-        self.unix.connect(request).await
+        let inner = self.unix.connect(request).await?;
+        Ok(Arc::new(SshNamedGroup { route, inner }))
+    }
+}
+
+/// The Unix daemon's group, named as the SSH route it stands for: the link's route is the
+/// group's description.
+struct SshNamedGroup {
+    route: String,
+    inner: Arc<dyn LinkGroup>,
+}
+
+#[async_trait]
+impl LinkGroup for SshNamedGroup {
+    fn description(&self) -> &str {
+        &self.route
+    }
+
+    fn capabilities(&self) -> cmux_remote::provider::ProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn evidence(&self) -> &cmux_remote::provider::CarrierEvidence {
+        self.inner.evidence()
+    }
+
+    async fn open(
+        &self,
+        request: cmux_remote::provider::LinkRequest,
+    ) -> Result<Box<dyn cmux_remote::link::FrameLink>, ProviderError> {
+        self.inner.open(request).await
+    }
+
+    async fn close(&self) -> Result<(), ProviderError> {
+        self.inner.close().await
     }
 }
 
@@ -500,7 +535,20 @@ async fn a_relink_on_another_route_rewrites_the_route_record() {
     let (server, clients) = fixture.serve().await;
     let runtime = start_link(&fixture).await;
     let record = tunnel_route_record(&fixture.local_socket());
-    assert!(fs::read_to_string(&record).unwrap().contains("host-a"));
+    let listing = || {
+        fs::read_dir(fixture.directory.path())
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    let named = fs::read_to_string(&record).unwrap_or_else(|error| {
+        panic!(
+            "no route record ({error}) for route {:?}, finished {}: {:?}",
+            runtime.current_session().route,
+            runtime.is_finished(),
+            listing()
+        )
+    });
+    assert!(named.contains("host-a"), "{named}");
     let mut sessions = runtime.subscribe_sessions();
 
     // host-a goes away and the daemon restarts: the relink lands on host-b.
