@@ -286,6 +286,10 @@ path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_commit_authors.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_compile_string_catalogs.py"
 lane = "linux-guard"
 
