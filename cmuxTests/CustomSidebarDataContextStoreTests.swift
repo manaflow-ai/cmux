@@ -48,7 +48,8 @@ struct CustomSidebarDataContextStoreTests {
 
         workspace.setCustomTitle("Intermediate one")
         workspace.setCustomTitle("Intermediate two")
-        workspace.setCustomTitle("Committed title")
+        workspace.applyProcessTitle("Committed title")
+        workspace.setCustomTitle(nil)
 
         #expect(store.dataContext == initial)
         #expect(invalidation.fired == false)
