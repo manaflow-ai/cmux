@@ -71,6 +71,7 @@ if (( source_plan )); then
   # The FFI input inventory is derived from this checkout, not arbitrary historical trees.
   [[ "$(git rev-parse --verify "$rev^{commit}")" == "$(git rev-parse HEAD)" ]] || { echo "app FFI tip pin: source plan requires the selected checkout" >&2; exit 1; }
   git cat-file -e "$rev:scripts/cmux-next/build-app-ffi.sh" || { echo "app FFI tip pin: selected commit has no FFI builder" >&2; exit 1; }
+  git cat-file -e "$rev:cmux-tui/crates/cmux-app-ffi/Cargo.toml" || { echo "app FFI tip pin: selected commit has no FFI crate" >&2; exit 1; }
 fi
 asset=CCmuxAppFFI.xcframework.zip
 pin_file=Packages/macOS/CmuxNext/app-ffi-pin.json
@@ -206,6 +207,9 @@ PY
 specs=()
 # Capture command status: process substitution can hide an input-discovery failure and leave a partial list.
 inputs="$(bash scripts/cmux-next/check-app-ffi-pin.sh --list-inputs)" || { echo "error: cannot discover FFI inputs" >&2; exit 1; }
+if (( source_plan )); then
+  grep -Fxq cmux-tui/crates/cmux-app-ffi <<<"$inputs" || { echo "error: FFI input inventory omits the root crate" >&2; exit 1; }
+fi
 while IFS= read -r path; do [[ -z "$path" ]] || specs+=("$path"); done <<<"$inputs"
 (( ${#specs[@]} > 0 )) || { echo "error: check-app-ffi-pin.sh --list-inputs named no FFI inputs" >&2; exit 1; }
 excluded="$(bash scripts/cmux-next/check-app-ffi-pin.sh --list-excluded)" || { echo "error: cannot discover excluded FFI inputs" >&2; exit 1; }
