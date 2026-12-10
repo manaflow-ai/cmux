@@ -161,8 +161,10 @@ Per phase:
 - **Late frames** (`lateFrames`): each frame that took more main-thread time than a 60 Hz frame has:
   when, how long, the interval it closed, whether it was the phase's response, the host's two figures
   for that frame, and the call stacks the main thread was sampled in during it (the first twelve late
-  frames of a phase; the four most sampled stacks, sixteen functions deep). `chief-bench.py --late`
-  prints them, and `--check` does when a target is missed.
+  frames of a phase; the four most sampled stacks, sixteen functions deep), with the functions that were
+  on the stack longest during it (`on`: each counted once a sample wherever it stood in the stack, the
+  run loop and other plumbing left out), so a frame made of many small pieces still names what it was
+  doing. `chief-bench.py --late` prints them, and `--check` does when a target is missed.
 - **Response** (`cpuLeadMs`, `cpuLeadLate60Ms`, `cpuLeadOver60Frames`): the phase's frames up to the
   first one that shows something moved (a row, the offset, the composer, an update; in a phase that
   opens the conversation, the first frame that shows it), at most the phase's first second. A traced
@@ -190,6 +192,9 @@ Per phase:
     wrote its own offset after each landing, the screen showed the top of the new page, and that asked
     for the next one, a page every other frame. Such a frame shares no row with the one before it, so
     frame-to-frame movement (`stillShiftMax`) reads 0 there; the lost frames are what catch it.
+    A page that arrives at once can land in the frame of the scroll's last step, so no frame shows the
+    top without it; then the rows are those of the last frame within a point of the top, each where
+    that step puts it (`ChiefBenchTopRest`).
   - `followJumps`: updates that moved a following reader's rows without an animation.
     `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
     message at rest and no motion by design (`ConversationArrivalMotion`).
