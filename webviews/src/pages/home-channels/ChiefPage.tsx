@@ -55,8 +55,6 @@ export interface ChiefPageProps {
   allowChiefsTool?: boolean;
   /** Embedded directly on Settings > Chief (no Edit Chief header/back button, Cancel resets edits). */
   embedded?: boolean;
-  /** When non-empty, limits Backend options to providers the user has set up. */
-  setupHarnesses?: ReadonlySet<string>;
   /** Trailing action in Backend dropdown to open Settings > Models. */
   onConnectModels?: () => void;
 }
@@ -87,7 +85,6 @@ export function ChiefPage({
   picture,
   allowChiefsTool = true,
   embedded = false,
-  setupHarnesses,
   onConnectModels,
 }: ChiefPageProps) {
   const { t, format } = strings;
@@ -505,7 +502,6 @@ export function ChiefPage({
               engine={engine}
               disabled={readOnly}
               check={check}
-              setupHarnesses={setupHarnesses}
               onConnectModels={onConnectModels}
               onChange={pickEngine}
               onRecheck={() => runCheck(engine.harness)}
