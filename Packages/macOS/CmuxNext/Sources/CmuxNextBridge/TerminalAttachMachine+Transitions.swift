@@ -1,7 +1,7 @@
 import Foundation
 public import CmuxNextDaemon
 
-extension TerminalAttachMachine {
+nonisolated extension TerminalAttachMachine {
     // MARK: Transitions
     internal mutating func start() -> [Effect] {
         guard phase == .detached else { return [] }
