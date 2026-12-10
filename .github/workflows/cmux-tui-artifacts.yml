@@ -183,6 +183,12 @@ env:
   # '1' or empty: steps read it as ${CMUX_TUI_DARWIN_X86_64:+...}. Job `with:`
   # and `if:` cannot read env, so they repeat the expression.
   CMUX_TUI_DARWIN_X86_64: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' && '1' || '' }}
+  # The aarch64 musl Linux target builds and publishes on trunk refs only (RFD 0200, tier 4). A lane run (a
+  # dispatch on a lane or other branch) needs x86_64 alone: its checks and the cmux-next overlay read nothing
+  # else, and the aarch64 leg was most of a tree's runner time. The tree key does not name the target set, so a
+  # trunk run that finds a lane's x86_64-only tree builds only aarch64 and adds it (tree-preflight arm64_only,
+  # complete-tree-arm64). '1' or empty, read as ${CMUX_TUI_LINUX_ARM64:+...}; job `with:` and `if:` repeat it.
+  CMUX_TUI_LINUX_ARM64: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/feat-cmux-next-') || startsWith(github.ref, 'refs/heads/next-batch/') || startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && '1' || '' }}
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
@@ -513,6 +519,9 @@ jobs:
       daemon_marker: ${{ steps.inspect.outputs.daemon_marker }}
       daemon_tests: ${{ steps.daemon-policy.outputs.daemon_tests }}
       run_macos: ${{ steps.inspect.outputs.run_macos }}
+      # true: a trunk run found the tree with macOS and x86_64 Linux but no aarch64 Linux (a lane published it,
+      # RFD 0200): build-linux builds only linux-aarch64 and complete-tree-arm64 adds it to the tree.
+      arm64_only: ${{ steps.inspect.outputs.arm64_only }}
       superseded: ${{ steps.inspect.outputs.superseded }}
       owner_run_id: ${{ steps.inspect.outputs.owner_run_id }}
       # true when tree-owner-wait would only say "this run owns the key" (no
@@ -566,6 +575,8 @@ jobs:
             scripts/ci/cmux-tui-darwin-builder
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
+            scripts/ci/cmux_tui_tree_linux.py
+            scripts/ci/publish-cmux-tui-tree.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
@@ -601,6 +612,8 @@ jobs:
             scripts/ci/cmux-tui-darwin-builder
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
+            scripts/ci/cmux_tui_tree_linux.py
+            scripts/ci/publish-cmux-tui-tree.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
@@ -646,6 +659,8 @@ jobs:
             scripts/ci/cmux-tui-darwin-builder
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/ci/cmux_tui_tree_key.py
+            scripts/ci/cmux_tui_tree_linux.py
+            scripts/ci/publish-cmux-tui-tree.py
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
@@ -935,6 +950,34 @@ jobs:
               complete=false
               echo "Tree $key is missing a complete completion manifest; publication repair is required (see cmuxterm-hq REPAIR.md)."
             fi
+            # RFD 0200, tier 4: the Linux half of the verdict. completion-linux.json records the targets the
+            # tree was published with (a lane publishes x86_64 only), completion-linux-aarch64.json the aarch64
+            # addition. Only x86_64 missing makes the tree unreusable; a trunk run that finds only aarch64
+            # missing keeps the tree and builds just that target (arm64_missing, complete-tree-arm64).
+            arm64_missing=false
+            if [[ "$complete" == true ]]; then
+              local linux_json="$RUNNER_TEMP/cmux-tui-completion-linux.json" arm_json="$RUNNER_TEMP/cmux-tui-completion-linux-aarch64.json" marker code verdict
+              rm -f "$linux_json" "$arm_json"
+              for marker in completion-linux:"$linux_json" completion-linux-aarch64:"$arm_json"; do
+                code="$(curl --silent --connect-timeout 5 --max-time 15 -w '%{http_code}' \
+                  "$base/${marker%%:*}.json?preflight=$RUN_ID" -o "${marker#*:}" 2>/dev/null)" || code=000
+                if [[ "$code" == 404 ]]; then
+                  rm -f "${marker#*:}"
+                elif [[ "$code" != 200 ]]; then
+                  rm -f "${marker#*:}"
+                  complete=false
+                  echo "Tree $key: ${marker%%:*}.json could not be read (HTTP $code); building rather than reusing it unread."
+                fi
+              done
+              if [[ "$complete" == true ]]; then
+                verdict="$(python3 -I scripts/ci/cmux_tui_tree_linux.py check --linux "$linux_json" --aarch64 "$arm_json" ${CMUX_TUI_LINUX_ARM64:+--want-arm64})" || verdict=error
+                case "$verdict" in
+                  ok) ;;
+                  arm64-missing) arm64_missing=true; echo "Tree $key holds the macOS and x86_64 Linux binaries; only aarch64 Linux is missing." ;;
+                  *) complete=false; echo "Tree $key's Linux completion is not usable ($verdict); publication repair is required (see cmuxterm-hq REPAIR.md)." ;;
+                esac
+              fi
+            fi
             [[ "$complete" == true ]]
           }
           # Seed the docs-independent key even when an old publication exists.
@@ -942,6 +985,7 @@ jobs:
           # docs-sensitive compatibility key. Consumers may read old keys, but
           # only the canonical key is enough to skip publication here.
           tree_ready=false
+          arm64_missing=false
           published_key=""
           if tree_complete "$key"; then
             tree_ready=true
@@ -1212,6 +1256,12 @@ jobs:
           fi
           echo "run_macos=$run_macos" >> "$GITHUB_OUTPUT"
           echo "superseded=$superseded" >> "$GITHUB_OUTPUT"
+          arm64_only=false
+          if [[ "$arm64_missing" == true && "$tree_ready" == true && "$run_macos" != true && "${STALE:-}" != true ]]; then
+            arm64_only=true
+            echo "::notice title=aarch64 Linux only::tree $key is published without aarch64 Linux; this run builds that target alone and adds it"
+          fi
+          echo "arm64_only=$arm64_only" >> "$GITHUB_OUTPUT"
 
           # tree-owner-wait's wait step has three branches: defer to an owner
           # run, test a published tree that has no daemon-tests marker, or
@@ -1942,8 +1992,8 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
           needs.tree-preflight.outputs.reuse_hit != 'true' && needs.tree-preflight.outputs.red_known != 'true' &&
-          needs.tree-preflight.outputs.run_macos == 'true' &&
-          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
+          (needs.tree-preflight.outputs.run_macos == 'true' || needs.tree-preflight.outputs.arm64_only == 'true') &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true' || needs.tree-preflight.outputs.arm64_only == 'true') }}
     needs: [tree-preflight, tree-owner-wait]
     # SPLIT_PAIR_STARVED: a feat-cmux-next push's Linux build keeps one group per run, as its darwin `build` now
     # does (RUN_TO_COMPLETION): in shared feat-push groups a newer window replaced each leg's pending slot on its own
@@ -1981,7 +2031,8 @@ jobs:
       include_windows: false
       # Both Linux musl targets, fat (#41963): the shipped bytes, which the Cloud machine channel
       # takes too (MUSL_BUILT_ONCE). scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
-      target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.linux_target_set }}
+      # RFD 0200: a trunk ref builds both; a lane run x86_64 only; a trunk run on a tree that holds x86_64 builds aarch64 only.
+      target_set: ${{ needs.tree-preflight.outputs.arm64_only == 'true' && 'linux-aarch64' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/feat-cmux-next-') || startsWith(github.ref, 'refs/heads/next-batch/') || startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.linux_target_set || 'linux-x86_64' }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
       # Every ref, main and rc/** included (release_profile_main), builds `nightly`
       # (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
@@ -2547,7 +2598,7 @@ jobs:
           # fallback still builds the macOS targets, and "Re-run failed jobs" rebuilds the Linux leg.
           # A jobs read that fails or finds no such leg refuses, as before.
           legs=""; legs_read=""
-          for linux in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+          for linux in x86_64-unknown-linux-musl ${CMUX_TUI_LINUX_ARM64:+aarch64-unknown-linux-musl}; do
             [[ -n "$unread" ]] && break
             have "$linux" && continue
             if [[ -z "$legs_read" ]]; then
@@ -3568,6 +3619,11 @@ jobs:
                   "cmux-tui-x86_64-unknown-linux-musl",
                   "cmux-tui-aarch64-unknown-linux-musl",
               ]
+              if not os.environ.get("CMUX_TUI_LINUX_ARM64"):
+                  required_dependency_files = [
+                      name for name in required_dependency_files
+                      if not name.endswith("-aarch64-unknown-linux-musl")
+                  ]
               if not os.environ.get("CMUX_TUI_DARWIN_X86_64"):
                   required_dependency_files = [
                       name for name in required_dependency_files
@@ -3649,6 +3705,8 @@ jobs:
           )
           if not os.environ.get("CMUX_TUI_DARWIN_X86_64"):
               targets = tuple(t for t in targets if t != "x86_64-apple-darwin")
+          if not os.environ.get("CMUX_TUI_LINUX_ARM64"):
+              targets = tuple(t for t in targets if t != "aarch64-unknown-linux-musl")
 
           def record(path: pathlib.Path, name: str, prefix: str) -> dict[str, Any]:
               if path.name != name or not path.is_file():
@@ -3687,7 +3745,7 @@ jobs:
             aarch64-apple-darwin
             ${CMUX_TUI_DARWIN_X86_64:+x86_64-apple-darwin}
             x86_64-unknown-linux-musl
-            aarch64-unknown-linux-musl
+            ${CMUX_TUI_LINUX_ARM64:+aarch64-unknown-linux-musl}
           )
           for target in "${machine_targets[@]}"; do
             cp "assets/cmux-tui/cmux-tui-${target}" "assets/chatmux-relay/cmux-tui-${target}"
@@ -3709,13 +3767,13 @@ jobs:
             --require-artifact cmux-tui-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-acpmux-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-acpmux-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -3723,13 +3781,13 @@ jobs:
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-holder-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -3751,7 +3809,7 @@ jobs:
             --require-artifact cmux-relay-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-relay-x86_64-apple-darwin} \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
-            --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-relay-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-relay
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -3761,7 +3819,7 @@ jobs:
             --machine-target aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             --machine-target x86_64-unknown-linux-musl \
-            --machine-target aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--machine-target aarch64-unknown-linux-musl} \
             --artifact-directory assets/chatmux-relay
 
       # The attestation is the only GitHub API write on the publish path, and it
@@ -4234,11 +4292,11 @@ jobs:
             --require-artifact cmux-tui-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -4246,13 +4304,13 @@ jobs:
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-holder-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4274,7 +4332,7 @@ jobs:
             --require-artifact cmux-relay-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-relay-x86_64-apple-darwin} \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
-            --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-relay-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA"
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -4284,7 +4342,7 @@ jobs:
             --machine-target aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             --machine-target x86_64-unknown-linux-musl \
-            --machine-target aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--machine-target aarch64-unknown-linux-musl} \
             --artifact-base-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA"
 
       # Not again in the Windows pass: latest has no Windows file, and a newer
@@ -4437,11 +4495,11 @@ jobs:
             --require-artifact cmux-tui-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -4449,15 +4507,15 @@ jobs:
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-holder-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4470,7 +4528,7 @@ jobs:
             --require-artifact cmux-relay-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-relay-x86_64-apple-darwin} \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
-            --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-relay-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-directory assets/cmux-relay
           python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -4480,7 +4538,7 @@ jobs:
             --machine-target aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             --machine-target x86_64-unknown-linux-musl \
-            --machine-target aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--machine-target aarch64-unknown-linux-musl} \
             --artifact-directory assets/chatmux-relay
 
       # The Cloud VM image roll (cloud-vm-image-roll.yml) for this build, as soon as the immutable,
@@ -4517,11 +4575,11 @@ jobs:
             --require-artifact cmux-tui-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -4529,15 +4587,15 @@ jobs:
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-holder-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4559,7 +4617,7 @@ jobs:
             --require-artifact cmux-relay-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-relay-x86_64-apple-darwin} \
             --require-artifact cmux-relay-x86_64-unknown-linux-musl \
-            --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-relay-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
             --artifact-base-url "https://files.cmux.com/cmux-relay/$GITHUB_SHA"
           verify python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -4569,7 +4627,7 @@ jobs:
             --machine-target aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             --machine-target x86_64-unknown-linux-musl \
-            --machine-target aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--machine-target aarch64-unknown-linux-musl} \
             --artifact-base-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA"
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then
             verify python3 cmux-tui/scripts/verify_published_manifest.py \
@@ -4579,11 +4637,11 @@ jobs:
               --require-artifact cmux-tui-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
               --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
               --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
               --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
               --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
               --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -4591,15 +4649,15 @@ jobs:
               --require-artifact cmux-tui-host-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
               --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
               --require-artifact cmux-tui-holder-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
               --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
               --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
               --require-artifact cmux-tui-acpmux-x86_64-unknown-linux-musl \
-              --require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-acpmux-aarch64-unknown-linux-musl} \
               --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
               --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
               --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -4612,7 +4670,7 @@ jobs:
               --require-artifact cmux-relay-aarch64-apple-darwin \
               ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-relay-x86_64-apple-darwin} \
               --require-artifact cmux-relay-x86_64-unknown-linux-musl \
-              --require-artifact cmux-relay-aarch64-unknown-linux-musl \
+              ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-relay-aarch64-unknown-linux-musl} \
               --forbid-artifact cmux-relay-x86_64-pc-windows-gnu.exe \
               --artifact-base-url "https://files.cmux.com/cmux-relay/latest"
             # No --machine-target here: latest/ is published on main only, and
@@ -4706,6 +4764,83 @@ jobs:
         run: |
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+  # RFD 0200, tier 4 (the cached verdict keyed by input tree): the tree a lane published holds x86_64 Linux only;
+  # this trunk run built the missing aarch64 target alone (build-linux, arm64_only) and adds it. completion.json and
+  # completion-linux.json are write-once and stay; completion-linux-aarch64.json attests the addition
+  # (publish-cmux-tui-tree.py --linux-targets aarch64). adopt-commit-manifest waits for this job and reads the
+  # marker. Two runs adding at once: the second's write-once upload conflicts, and it keeps the first's marker.
+  complete-tree-arm64:
+    environment:
+      name: artifacts
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+    name: add aarch64 Linux to the published tree
+    needs: [tree-preflight, build-linux]
+    if: ${{ !cancelled() && needs.tree-preflight.outputs.arm64_only == 'true' && needs.build-linux.result == 'success' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Download the Linux arm64 cmux-tui
+        id: dl-linux-arm64
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-aarch64-unknown-linux-musl
+          path: assets/tree
+      - name: Download the Linux arm64 cmux-tui (try 2)
+        if: steps.dl-linux-arm64.outcome == 'failure'
+        timeout-minutes: 8
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-aarch64-unknown-linux-musl
+          path: assets/tree
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore the Linux gnu-named copies for the tree
+        run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
+      - name: Add the aarch64 Linux binaries with the trusted helper
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          KEY: ${{ needs.tree-preflight.outputs.key }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(scripts/cmux-next/pin-cmux-tui.sh key --version v2)" == "$KEY" ]]
+          base="https://files.cmux.com/cmux-tui/tree/$KEY"
+          python3 -I scripts/ci/cmux_tui_tree_linux.py addon-manifest assets/tree "$GITHUB_SHA" addon-manifest.json
+          status=0
+          python3 scripts/ci/publish-cmux-tui-tree.py \
+            --linux-targets aarch64 \
+            --key "$KEY" \
+            --source-commit "$GITHUB_SHA" \
+            --assets-dir assets/tree \
+            --manifest-file addon-manifest.json \
+            --uploader scripts/ci/upload-r2-object.py \
+            --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries || status=$?
+          if [[ "$status" != 0 ]]; then
+            # Another run added the same target first: its write-once objects stand, and so does its marker.
+            if curl -fsS --connect-timeout 5 --max-time 30 "$base/completion-linux-aarch64.json?add=$GITHUB_RUN_ID" -o /dev/null; then
+              echo "::notice title=aarch64 already added::tree $KEY already has completion-linux-aarch64.json from another run; keeping it"
+            else
+              exit "$status"
+            fi
+          fi
+          curl -fsS --connect-timeout 5 --max-time 30 "$base/completion-linux-aarch64.json?verify=$GITHUB_RUN_ID" |
+            python3 -c 'import json,sys; b=json.load(sys.stdin)["binaries"]; assert "cmux-tui-aarch64-unknown-linux-musl" in b, b; print("Verified:", sorted(b))'
+
   adopt-commit-manifest:
     # R2 credentials. Only a base branch's publish (which moves the channels) records a
     # deployment; a lane branch's commit-addressed upload logs none on its PR.
@@ -4713,7 +4848,7 @@ jobs:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     name: write the commit manifest from the published tree
-    needs: [tree-preflight, tree-owner-wait]
+    needs: [tree-preflight, tree-owner-wait, complete-tree-arm64]
     # Every push verify-cdn-publication checks whose run builds nothing: the
     # macOS targets are off (a published tree), or another run owns the key.
     # main always builds; a superseded push publishes nothing on purpose.
@@ -4875,13 +5010,13 @@ jobs:
             --require-artifact cmux-tui-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-x86_64-apple-darwin} \
             --require-artifact cmux-tui-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-acpmux-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-acpmux-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-app-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-app-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-app-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-cloud-server-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-cloud-server-x86_64-apple-darwin} \
             --require-artifact cmux-tui-browser-host-aarch64-apple-darwin \
@@ -4889,13 +5024,13 @@ jobs:
             --require-artifact cmux-tui-host-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-host-x86_64-apple-darwin} \
             --require-artifact cmux-tui-host-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-host-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-host-aarch64-unknown-linux-musl} \
             --require-artifact cmux-tui-holder-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-holder-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-aarch64-apple-darwin \
             ${CMUX_TUI_DARWIN_X86_64:+--require-artifact cmux-tui-agent-screen-detection-x86_64-apple-darwin} \
             --require-artifact cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl \
-            --require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl \
+            ${CMUX_TUI_LINUX_ARM64:+--require-artifact cmux-tui-agent-screen-detection-aarch64-unknown-linux-musl} \
             --forbid-artifact cmux-tui-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-hook-x86_64-pc-windows-gnu.exe \
             --forbid-artifact cmux-tui-host-x86_64-pc-windows-gnu.exe \
@@ -5558,6 +5693,7 @@ jobs:
 
       - name: Download the Linux arm64 cmux-tui
         id: dl-linux-arm64
+        if: env.CMUX_TUI_LINUX_ARM64 != ''
         timeout-minutes: 5
         continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -5690,6 +5826,9 @@ jobs:
           # of that version (CMUX-TUI-TREE-KEY-V2: v2, then v2-legacy until B2).
           publish_tree() {
           local KEY="$1" version="$2" base source_args source_commit
+          # RFD 0200: a lane run publishes the x86_64 Linux targets; trunk both.
+          export LINUX_TARGETS=all
+          [[ -n "${CMUX_TUI_LINUX_ARM64:-}" ]] || LINUX_TARGETS=x86_64
           [[ "$(scripts/cmux-next/pin-cmux-tui.sh key --version "$version")" == "$KEY" ]] || {
             echo "tree key $KEY does not match this checkout's $version key; see cmuxterm-hq REPAIR.md#cmux-tui-tree-publication" >&2
             exit 1; }
@@ -5766,19 +5905,19 @@ jobs:
             [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "malformed tree source commit; see cmuxterm-hq REPAIR.md#cmux-tui-tree-publication" >&2; exit 1; }
             fetch "https://files.cmux.com/cmux-tui/$source_commit/manifest.json" manifest.json
             # shellcheck disable=SC2046 # one companion name per line, no spaces
-            fetch_each "https://files.cmux.com/cmux-tui/$source_commit" $(python3 scripts/ci/publish-cmux-tui-tree.py --list-companions)
+            fetch_each "https://files.cmux.com/cmux-tui/$source_commit" $(python3 scripts/ci/publish-cmux-tui-tree.py --list-companions --linux-targets "$LINUX_TARGETS")
           else
             source_commit="$GITHUB_SHA"
             # The commit's published binaries, not this run's: an earlier run
             # may have published this commit (the publish job keeps that
             # publication), and a rebuild's bytes differ from its manifest.
             # shellcheck disable=SC2046 # one companion name per line, no spaces
-            fetch_each "https://files.cmux.com/cmux-tui/$GITHUB_SHA" $(python3 scripts/ci/publish-cmux-tui-tree.py --list-companions)
+            fetch_each "https://files.cmux.com/cmux-tui/$GITHUB_SHA" $(python3 scripts/ci/publish-cmux-tui-tree.py --list-companions --linux-targets "$LINUX_TARGETS")
             python3 - "$KEY" "$GITHUB_SHA" manifest.json > tree/source.json <<'PY'
           import json, os, re, subprocess, sys
           key, commit, manifest_path = sys.argv[1:]
           manifest = json.load(open(manifest_path))
-          names = subprocess.check_output([sys.executable, "scripts/ci/publish-cmux-tui-tree.py", "--list-companions"], text=True).split()
+          names = subprocess.check_output([sys.executable, "scripts/ci/publish-cmux-tui-tree.py", "--list-companions", "--linux-targets", os.environ["LINUX_TARGETS"]], text=True).split()
           def rev(spec):
               return subprocess.check_output(["git", "rev-parse", spec], text=True).strip()
           built = re.search(r"/actions/runs/(\d+)", manifest.get("attestationUrl") or "")
@@ -5889,6 +6028,7 @@ jobs:
             ${source_args[@]+"${source_args[@]}"} \
             ${windows_args[@]+"${windows_args[@]}"} \
             ${completion_args[@]+"${completion_args[@]}"} \
+            --linux-targets "$LINUX_TARGETS" \
             --uploader scripts/ci/upload-r2-object.py \
             --endpoint-url "$R2_ENDPOINT" \
             --bucket cmux-binaries \
@@ -5963,7 +6103,7 @@ jobs:
           }
           verify_tree() {
           local base="https://files.cmux.com/cmux-tui/tree/$1" name published_sha
-          names="cmux-tui-aarch64-apple-darwin cmux-tui-x86_64-unknown-linux-musl cmux-tui-aarch64-unknown-linux-musl"
+          names="cmux-tui-aarch64-apple-darwin cmux-tui-x86_64-unknown-linux-musl${CMUX_TUI_LINUX_ARM64:+ cmux-tui-aarch64-unknown-linux-musl}"
           # The Windows daemon is optional: verified when the tree has it, with
           # each optional Windows companion (host, acpmux) its completion attests.
           # Only a 404 means no Windows daemon; a read that keeps failing fails.
