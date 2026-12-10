@@ -67,6 +67,8 @@ def persons_app(app: Path, info: dict) -> str:
         return f"its bundle id {info.get('CFBundleIdentifier')} is the shipped app's, not a side copy's"
     return ""
 PROMPT = "Reply with exactly: ok"
+PAUSED_REPLY = "paused-chat-resumed"
+PAUSED_PROMPT = f"Reply with exactly: {PAUSED_REPLY}"
 LONG_PROMPT = ("Run `sleep 45` in the shell, then reply with exactly: slept. Do nothing else.")
 SEND_S = 300
 # A lap's reply here: the stub answers in under a second, so a turn past this is stuck, not slow (run 48251194150).
@@ -379,7 +381,39 @@ class Scenario:
             self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
-        return {"ok": ok, "machine": first.get("machine_id"), "ms": ms, "text": text}
+        return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text}
+
+    def pause_cloud_thread(self, thread: str | None) -> str | None:
+        t0 = time.monotonic()
+        if not thread:
+            self.step("find the moved chat's machine", False, why="the move returned no Cloud thread id")
+            return None
+        code, ans, text = self.cli.bridge(["cloud", "status", thread, "--json"], 60, "cloud-status")
+        machine = ans.get("machine_id")
+        found = code == 0 and ans.get("thread_id") == thread and isinstance(machine, str) and bool(machine)
+        self.step("find the moved chat's machine", found, round((time.monotonic() - t0) * 1000),
+                  thread=thread, machine=machine, why="" if found else why(ans, text))
+        if not found:
+            return None
+
+        t0 = time.monotonic()
+        code, ans, text = self.cli.bridge(["cloud", "machines", "pause", machine, "--json"], 120, "cloud-pause")
+        paused = code == 0 and ans.get("machine_id") == machine and ans.get("state") == "paused"
+        self.step("pause the machine", paused, round((time.monotonic() - t0) * 1000),
+                  machine=machine, state=ans.get("state"), why="" if paused else why(ans, text))
+        return machine if paused else None
+
+    def send_on_paused_cloud_thread(self, thread: str, machine: str) -> None:
+        t0 = time.monotonic()
+        code, ans, text = self.cli.bridge(["cloud", "send", thread, PAUSED_PROMPT, "--wait", "--timeout",
+                                          str(SEND_S), "--json"], SEND_S + 60, "cloud-send-after-pause")
+        reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
+        ok = (code == 0 and ans.get("thread_id") == thread and ans.get("machine_id") == machine
+              and ans.get("sent") is True and ans.get("state") == "ended" and ans.get("timed_out") is False
+              and reply.strip() == PAUSED_REPLY)
+        self.step("first reply on cloud after pause", ok, round((time.monotonic() - t0) * 1000),
+                  thread=thread, machine=ans.get("machine_id"), state=ans.get("state"),
+                  reply=reply[:160], why="" if ok else why(ans, text))
 
     def probe_acpmux(self, machine: str) -> None:
         """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
@@ -392,12 +426,13 @@ class Scenario:
             probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
         self.row.setdefault("acpmux_probe", []).append(probe)
 
-    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S) -> dict:
+    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S,
+             expect_reply: str | None = None) -> dict:
         t0 = time.monotonic()
         code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{wait_s}s",
                                     "--json", prompt], wait_s + 60, f"send-{'cloud' if on != 'here' else 'here'}")
         ms = round((time.monotonic() - t0) * 1000)
-        if code != 0:
+        if code != 0 and expect_reply is None:
             err = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
             if (err or {}).get("code") == "chat.turn_failed" and isinstance(err.get("details"), dict):
                 ans = err["details"]  # the turn ran and failed: its words are the reply (a refused login, a limit)
@@ -405,9 +440,10 @@ class Scenario:
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
-        ok = code == 0 and isinstance(first, int)
+        ok = code == 0 and isinstance(first, int) and (expect_reply is None or reply.strip() == expect_reply)
+        problem = "no turn_ms.first_output" if not isinstance(first, int) else "unexpected reply"
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
-                  reply=reply[:160], **({} if ok else {"why": why(ans, text) or "no turn_ms.first_output"}))
+                  reply=reply[:160], **({} if ok else {"why": (why(ans, text) if code != 0 else "") or problem}))
         if not ok:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
@@ -626,23 +662,19 @@ def sc_paused_vm(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    t0 = time.monotonic()
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, round((time.monotonic() - t0) * 1000), why="" if code == 0 else text[-300:])
-    s.send(f"vm:{m}", label="first reply on a paused machine (it should resume)")
-    s.move("here", label="bring back from a resumed machine")
+    thread = went["thread"]
+    machine = s.pause_cloud_thread(thread)
+    if machine:
+        s.send_on_paused_cloud_thread(thread, machine)
+        s.move("here", label="bring back after sending on a paused machine")
 
 
 def sc_paused_then_back(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, why="" if code == 0 else text[-300:])
-    if s.move("here", label="bring back from a paused machine")["ok"]:
-        s.send("here")
+    if s.pause_cloud_thread(went["thread"]) and s.move("here", label="bring back from a paused machine")["ok"]:
+        s.send("here", PAUSED_PROMPT, expect_reply=PAUSED_REPLY)
 
 
 def sc_net_drop(s):
