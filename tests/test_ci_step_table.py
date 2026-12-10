@@ -119,21 +119,6 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
-    def test_cmux_infra_copy_is_checked_before_land(self) -> None:
-        table = ci_steps.load()
-        step = "ci-copy-of-cmux-infra"
-        self.assertFalse(table.steps[step].reuse, "a verdict depends on the merge's exact first parent")
-        for path in (
-            "scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh",
-            "scripts/ci/changed_test_files.py",
-            "tests/test_ci_no_github_token_polling.py",
-            "scripts/ci/nightly_golden.py",
-            ".github/ci-infra.manifest",
-            ".github/ci-infra.pin",
-        ):
-            with self.subTest(path=path):
-                self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
-
 
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.

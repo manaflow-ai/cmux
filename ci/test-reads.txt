@@ -32,8 +32,6 @@
 .github/actions/setup-cmux-tui-rust/action.yml
 .github/actions/tree-result/action.yml
 .github/checkout-lean.json
-.github/ci-infra.manifest
-.github/ci-infra.pin
 .github/classic-frozen.txt
 .github/cloud-backend-paths.json
 .github/cloud-machine-count-probe/request

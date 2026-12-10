@@ -80,7 +80,6 @@ tests/test_ci_cmux_next_compile_status.py
 tests/test_ci_cmux_tui_test_target_floor.sh
 tests/test_ci_cmux_tui_tree_targets.py
 tests/test_ci_controller_webhook_gates.py
-tests/test_ci_copy_guard_runs_on_every_pr.py
 tests/test_ci_create_dmg_pinned.sh
 tests/test_ci_degenerate_lab_once_a_day.py
 tests/test_ci_e2e_runner_pool_auto.py

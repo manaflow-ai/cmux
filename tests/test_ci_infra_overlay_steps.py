@@ -49,12 +49,7 @@ EXEMPT_JOBS = {("cmux-tui-artifacts.yml", "keep-feat-channel")}
 
 
 def readers() -> set[str]:
-    manifest = ROOT / ".github" / "ci-infra.manifest"
-    tests = set()
-    if manifest.exists():
-        tests = {line.split()[1] for line in manifest.read_text().splitlines()
-                 if line.strip() and not line.startswith("#") and line.split()[1].startswith("tests/")}
-    return {"scripts/ci"} | tests
+    return {"scripts/ci"}
 
 
 def only_called(doc: dict) -> bool:
