@@ -372,6 +372,35 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(host, "cmux15", why)
         self.assertFalse(any("/runs/5/" in p for p in api.paths), "reads at most RECENT_DONE finished runs")
 
+    def test_a_host_whose_workspace_was_corrupt_is_quarantined(self):
+        """2026-12-10: ten nightly-next-one runs on one signer Mac failed at scripts/ci on a workspace with only .git. A
+        failure at the corrupt-workspace step leaves the host out (not just last) for the quarantine window."""
+        corrupt_step = ((pick_mod.CORRUPT_WORKSPACE_STEP, "completed", "failure"),)
+        def corrupt(runner_name, minutes_ago=5):
+            done = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+            return dict(one("completed", runner_name, steps=corrupt_step), conclusion="failure", completed_at=done)
+        runs = [loop_run(7, status="completed"), loop_run(6, status="completed")]
+        # cmux15 goes first normally; quarantined, the pick takes ultra1 and never names cmux15.
+        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [corrupt("cmux15-glaeda")]}), now=NOW)
+        self.assertEqual(host, "ultra1", why)
+        # Even with ultra1 building, cmux15 is not picked: the pick waits on ultra1.
+        busy = fleet(ultra1_glaeda=runner("ultra1-glaeda", busy=True), ultra1_glaeda_1=runner("ultra1-glaeda-1", busy=True))
+        holder = one("in_progress", "ultra1-glaeda", started="2026-11-20T23:00:00Z")
+        host, _, why = pick_mod.evaluate(env(busy), Api([loop_run(8), *runs], {8: [holder], 7: [corrupt("cmux15-glaeda")]}),
+                                         now=NOW)
+        self.assertNotEqual(host, "cmux15", why)
+        # Past the window the host comes back (as a sick host, after the healthy ones).
+        old = corrupt("cmux15-glaeda", minutes_ago=pick_mod.CORRUPT_WORKSPACE_QUARANTINE_SECONDS // 60 + 5)
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([old], ["cmux15-glaeda"], NOW), {})
+        # A later green build on the host clears it.
+        green = dict(one("completed", "cmux15-glaeda"), conclusion="success")
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([green, corrupt("cmux15-glaeda")], ["cmux15-glaeda"], NOW), {})
+        # Every signer quarantined: the pick keeps them all rather than no signer.
+        both = {7: [corrupt("cmux15-glaeda"), corrupt("ultra1-glaeda")]}
+        host, pin, why = pick_mod.evaluate(env(), Api(runs, both), now=NOW)
+        self.assertNotEqual(pin, "", why)
+        self.assertNotIn("pick failed", why)
+
     def test_the_only_free_signer_is_picked_even_when_its_last_build_failed(self):
         runners = fleet(cmux15_glaeda=runner("cmux15-glaeda", status="offline"),
                         cmux15_glaeda_1=runner("cmux15-glaeda-1", status="offline"))
