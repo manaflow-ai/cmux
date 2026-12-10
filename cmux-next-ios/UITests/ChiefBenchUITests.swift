@@ -215,8 +215,13 @@ final class ChiefBenchUITests: ChiefBenchCase {
         pause(1.2)
         send("end")
         shot("keyboard-up")
-        send("begin", ["name": "keyboard-close", "trace": true])
+        // Before the phase: emptying the composer moves it (it shrinks to one line), and the
+        // phase's response is what answers the one action it begins with, the keyboard's
+        // dismissal. Inside the phase, the shrink read as that response's first movement and
+        // the turn that dismisses the keyboard as a late frame in something moving.
         send("clear")
+        pause(0.4)
+        send("begin", ["name": "keyboard-close", "trace": true])
         send("endEditing")
         pause(1.5)
         send("end")

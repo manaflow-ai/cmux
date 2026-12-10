@@ -6,7 +6,8 @@ import Testing
 /// The bench takes the UI test harness's own main-thread time out of a frame
 /// (`ChiefBenchStackSampler.takeHarnessShare()`). It knows the harness by the
 /// address range of its library's code in this process.
-@Suite struct ChiefBenchHarnessTimeTests {
+/// On the main actor: the sampler is made there (it samples the thread that makes it).
+@Suite @MainActor struct ChiefBenchHarnessTimeTests {
     @Test func aLoadedImagesCodeHasARange() throws {
         // The process's own executable is always loaded.
         let name = try #require(Bundle.main.executableURL?.lastPathComponent)
