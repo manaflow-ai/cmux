@@ -756,9 +756,9 @@ def click_probe(run, chat, target):
 
 
 # The header buttons whose second click closes the split the first opened (AgentChatSplitToggles.panels), timed for
-# --motion: Browser (a Chromium page). Changes' second click left the chat's pane without its chat on the fleet
-# (2026-11-06), so the rows after it measured nothing.
-TOGGLES = ("browser",)
+# --motion: Browser (a Chromium page) and Terminal (a terminal split). Changes' second click left the chat's pane
+# without its chat on the fleet (2026-11-06), so the rows after it measured nothing.
+TOGGLES = ("browser", "terminal")
 # A run of unchanged composited frames this long inside a transition splits it into two motions (about 33 ms at 120 Hz).
 PHASE_GAP_FRAMES = 4
 
@@ -912,8 +912,13 @@ def measure(run, chat, surface, label, round_index):
             record["error"] = "the click opened no pane" + ("" if record["opened_tabs"] else " (no tab either)")
     if opts.motion and surface in TOGGLES and record["opened_tabs"]:
         record["close_motion"] = measure_close(run, chat, target, label)
+        if record["close_motion"].get("error"):
+            close_error = f"close motion: {record['close_motion']['error']}"
+            record["error"] = f"{record['error']}; {close_error}" if record.get("error") else close_error
     record["close"] = chat.close_new(before)
     if record["close"]:
+        close_error = f"close layout: {json.dumps(record['close'], sort_keys=True)[:300]}"
+        record["error"] = f"{record['error']}; {close_error}" if record.get("error") else close_error
         say(f"right-pane-open: {label}: the close left the layout changed (the next open runs in it): {json.dumps(record['close'])[:800]}")
     return record
 
@@ -965,7 +970,8 @@ def missing_surface_samples(surfaces, condition, summaries):
     missing = []
     for surface in surfaces:
         summary = (summaries.get(surface) or {}).get(condition)
-        if summary and summary.get("missed", 0):
+        if not summary or not summary.get("n") or summary.get("missed", 0):
+            summary = summary or {}
             missing.append({"surface": surface, "n": summary.get("n", 0), "ok": summary.get("ok", 0),
                             "errors": summary.get("errors", [])})
     return missing
@@ -1140,6 +1146,12 @@ def main():
             load.stop()
             for surface in WANTED:
                 results["surfaces"].setdefault(surface, {})[condition] = summarize(results["raw"].get(surface, {}).get(condition, []))
+            missing = missing_surface_samples(WANTED, condition, results["surfaces"])
+            if missing:
+                info["missing_samples"] = missing
+                detail = missing_surface_error(missing)
+                info["error"] = f"{info['error']}; {detail}" if info.get("error") else detail
+                say(f"right-pane-open: {condition}: {detail}; diagnostics are in raw samples")
             time.sleep(3)  # test script: the machine settles between conditions
     finally:
         load.stop()
