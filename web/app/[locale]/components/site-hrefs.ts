@@ -1,3 +1,4 @@
+import { routing } from "@/i18n/routing";
 import {
   classicEditionHref,
   isClassicEditionPath,
@@ -56,4 +57,15 @@ export function siteHrefs(
     community: classic("/community"),
     pricing: classic("/pricing"),
   };
+}
+
+/**
+ * The localized URL of a page on the other copy of the site. Links between cmux v2 and classic
+ * cmux use it on a plain <a> (a full page load): the two are separate route trees, and a client
+ * navigation across them keeps the old page's tree mounted.
+ */
+export function crossEditionHref(locale: string, path: string): string {
+  // localePrefix "as-needed": the default locale has no prefix.
+  if (locale === routing.defaultLocale) return path;
+  return path === "/" ? `/${locale}` : `/${locale}${path}`;
 }

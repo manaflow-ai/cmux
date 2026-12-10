@@ -15,15 +15,15 @@ export const nextEditionLaunched = true;
 
 /**
  * The short edition name the site shows beside "cmux": "NEXT" before launch,
- * "1.0" after it (the header's section label, the landing page heading).
+ * "2.0" after it (the header's section label, the landing page heading).
  */
 export function nextEditionShortName(launched: boolean = nextEditionLaunched): string {
-  return launched ? "1.0" : "NEXT";
+  return launched ? "2.0" : "NEXT";
 }
 
 /**
  * `text` with the product name for the launch state: every "cmux NEXT"
- * becomes "cmux 1.0" once launched. "cmux NEXT NIGHTLY" stays, since it names
+ * becomes "cmux 2.0" once launched. "cmux NEXT NIGHTLY" stays, since it names
  * the nightly build, not the release. Every locale keeps "cmux NEXT" as is in
  * its messages, so this works on translated text too.
  */

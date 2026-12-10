@@ -87,22 +87,22 @@ describe("cmux NEXT entry points on cmux.com", () => {
     expect(html).toContain("cmux NEXT");
   });
 
-  test("the home page hero links cmux NEXT", () => {
+  test("the classic home page hero links cmux v2 at the site root", () => {
     const html = render(<NextCallout />);
-    expect(html).toContain('href="/next"');
-    expect(html).toContain(">cmux NEXT</a>");
+    expect(html).toContain('href="/"');
+    expect(html).toContain(">cmux v2</a>");
   });
 
   test("the hero line and menu entry are translated in every locale", () => {
     for (const locale of locales) {
-      const callout = messagesByLocale[locale].home.nextCallout;
+      const callout = messagesByLocale[locale].home.tryV2Callout;
       expect(callout).toBeString();
-      expect(callout).toContain("<link>cmux NEXT</link>");
+      expect(callout).toContain("<link>cmux v2</link>");
       if (locale !== "en") {
-        expect(callout).not.toBe(enMessages.home.nextCallout);
+        expect(callout).not.toBe(enMessages.home.tryV2Callout);
       }
       const html = render(<NextCallout />, locale);
-      expect(html).toContain('href="/next"');
+      expect(html).toContain(locale === "en" ? 'href="/"' : `href="/${locale}"`);
       const menu = render(<DownloadButton location="hero" />, locale);
       expect(menu).toContain(messagesByLocale[locale].next.title);
     }

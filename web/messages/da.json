@@ -239,7 +239,8 @@
     "community": "Fællesskab",
     "jobs": "Ledige stillinger",
     "github": "GitHub",
-    "classicDocs": "klassisk dokumentation"
+    "classicDocs": "klassisk dokumentation",
+    "tryV2": "Prøv cmux v2"
   },
   "footer": {
     "product": "Produkt",
@@ -383,6 +384,7 @@
     "typingMultitasking": "multitasking",
     "subtitle": "Gratis og open source nativ macOS-terminal bygget på Ghostty. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en <cliLink>CLI</cliLink> til programmerbarhed.",
     "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, en forhåndsvisning af den næste cmux.",
+    "tryV2Callout": "Prøv <link>cmux v2</link>",
     "features": "Funktioner",
     "faq": "FAQ",
     "communitySection": "Fællesskab",

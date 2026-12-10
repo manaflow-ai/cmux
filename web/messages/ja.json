@@ -1709,7 +1709,8 @@
     "jobs": "採用情報",
     "pricing": "料金",
     "github": "GitHub",
-    "classicDocs": "クラシック ドキュメント"
+    "classicDocs": "クラシック ドキュメント",
+    "tryV2": "cmux v2 を試す"
   },
   "footer": {
     "product": "プロダクト",
@@ -2208,6 +2209,7 @@
     "taglineStatic": "マルチタスク、整理、プログラマビリティのために作られたターミナル。",
     "subtitle": "無料・オープンソースのGhosttyベースのネイティブmacOSターミナル。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのための<cliLink>CLI</cliLink>を搭載。",
     "nextCallout": "新登場: 次期cmuxのプレビュー版、<link>cmux NEXT</link>をお試しください。",
+    "tryV2Callout": "<link>cmux v2</link> を試す",
     "features": "機能",
     "faq": "FAQ",
     "communitySection": "コミュニティ",

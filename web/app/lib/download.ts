@@ -20,8 +20,14 @@
  * client-side `Link` transitions, where the document navigation type still
  * reflects the original page load.
  */
-export const DOWNLOAD_URL =
-  "https://github.com/manaflow-ai/cmux/releases/latest/download/cmux-macos.dmg";
+/**
+ * The classic cmux release the classic site's Download buttons serve. Pinned, not `latest`, so a
+ * cmux v2 release on the same GitHub repo never reaches classic visitors; bump it when a new
+ * classic (0.x) release ships.
+ */
+export const CLASSIC_RELEASE_TAG = "v0.65.2.2";
+
+export const DOWNLOAD_URL = `https://github.com/manaflow-ai/cmux/releases/download/${CLASSIC_RELEASE_TAG}/cmux-macos.dmg`;
 
 export const DOWNLOAD_CONFIRMATION_PATH = "/download/confirmation";
 

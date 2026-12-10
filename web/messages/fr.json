@@ -239,7 +239,8 @@
     "community": "Communauté",
     "jobs": "Recrutement",
     "github": "GitHub",
-    "classicDocs": "doc classique"
+    "classicDocs": "doc classique",
+    "tryV2": "Essayez cmux v2"
   },
   "footer": {
     "product": "Produit",
@@ -383,6 +384,7 @@
     "typingMultitasking": "multitâche",
     "subtitle": "Terminal macOS natif open source et gratuit basé sur Ghostty. Onglets verticaux, anneaux de notification quand les agents ont besoin d'attention, panneaux divisés et une <cliLink>CLI</cliLink> pour la programmabilité.",
     "nextCallout": "Nouveau : essayez <link>cmux NEXT</link>, un aperçu du prochain cmux.",
+    "tryV2Callout": "Essayez <link>cmux v2</link>",
     "features": "Fonctionnalités",
     "faq": "FAQ",
     "communitySection": "Communauté",

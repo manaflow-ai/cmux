@@ -167,7 +167,7 @@ describe("the product name follows the launch flag", () => {
   });
 
   test("after launch no locale's landing copy says cmux NEXT, and the nightly keeps its name", () => {
-    expect(nextEditionShortName(true)).toBe("1.0");
+    expect(nextEditionShortName(true)).toBe("2.0");
     expect(nextMessages.length).toBeGreaterThan(1);
     for (const { locale, next } of nextMessages) {
       const shown = [

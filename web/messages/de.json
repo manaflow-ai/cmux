@@ -239,7 +239,8 @@
     "community": "Community",
     "jobs": "Jobs",
     "github": "GitHub",
-    "classicDocs": "klassische Doku"
+    "classicDocs": "klassische Doku",
+    "tryV2": "cmux v2 ausprobieren"
   },
   "footer": {
     "product": "Produkt",
@@ -383,6 +384,7 @@
     "typingMultitasking": "Multitasking",
     "subtitle": "Kostenloser, quelloffener nativer macOS-Terminal auf Basis von Ghostty. Vertikale Tabs, Benachrichtigungsringe wenn Agenten Aufmerksamkeit benötigen, geteilte Bereiche und eine <cliLink>CLI</cliLink> für Programmierbarkeit.",
     "nextCallout": "Neu: Probieren Sie <link>cmux NEXT</link> aus, eine Vorschau auf das nächste cmux.",
+    "tryV2Callout": "<link>cmux v2</link> ausprobieren",
     "features": "Funktionen",
     "faq": "FAQ",
     "communitySection": "Community",

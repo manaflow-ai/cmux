@@ -239,7 +239,8 @@
     "community": "Topluluk",
     "jobs": "Kariyer",
     "github": "GitHub",
-    "classicDocs": "klasik belgeler"
+    "classicDocs": "klasik belgeler",
+    "tryV2": "cmux v2'yi deneyin"
   },
   "footer": {
     "product": "Ürün",
@@ -383,6 +384,7 @@
     "typingMultitasking": "çoklu görev",
     "subtitle": "Ghostty üzerine kurulu ücretsiz ve açık kaynaklı yerel macOS terminali. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir <cliLink>CLI</cliLink>.",
     "nextCallout": "Yeni: Bir sonraki cmux'un önizlemesi olan <link>cmux NEXT</link>'i deneyin.",
+    "tryV2Callout": "<link>cmux v2</link>'yi deneyin",
     "features": "Özellikler",
     "faq": "SSS",
     "communitySection": "Topluluk",

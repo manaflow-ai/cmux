@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
-import { Link } from "@/i18n/navigation";
+import { getLocale } from "next-intl/server";
+import { crossEditionHref } from "@/app/[locale]/components/site-hrefs";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { SiteFooter } from "@/app/[locale]/components/site-footer";
 import { classicEditionHref, nextEditionLaunched } from "@/app/lib/next-edition";
@@ -17,6 +18,7 @@ const linkClass =
 export default async function NextPricingPage() {
   const t = await getTranslations("next.pricing");
   const nav = await getTranslations("nav");
+  const locale = await getLocale();
   return (
     <div className="min-h-screen">
       <SiteHeader section={nav("pricing")} edition="next" />
@@ -26,9 +28,10 @@ export default async function NextPricingPage() {
         <p className="text-[15px] text-muted">
           {t.rich("classicLink", {
             link: (chunks) => (
-              <Link href={classicEditionHref("/pricing")} className={linkClass}>
+              // A full page load onto the classic site (site-hrefs.ts says why).
+              <a href={crossEditionHref(locale, classicEditionHref("/pricing"))} className={linkClass}>
                 {chunks}
-              </Link>
+              </a>
             ),
           })}
         </p>

@@ -239,7 +239,8 @@
     "community": "ชุมชน",
     "jobs": "ตำแหน่งงาน",
     "github": "GitHub",
-    "classicDocs": "เอกสาร classic"
+    "classicDocs": "เอกสาร classic",
+    "tryV2": "ลองใช้ cmux v2"
   },
   "footer": {
     "product": "ผลิตภัณฑ์",
@@ -383,6 +384,7 @@
     "typingMultitasking": "มัลติทาสกิ้ง",
     "subtitle": "แอป macOS เนทีฟที่เป็นโอเพนซอร์สและใช้งานได้ฟรี สร้างบน Ghostty แท็บแนวตั้ง, วงแหวนแจ้งเตือนเมื่อ agent ต้องการความสนใจ, แยกหน้าจอ และ <cliLink>CLI</cliLink> สำหรับการเขียนโปรแกรม",
     "nextCallout": "ใหม่: ลองใช้ <link>cmux NEXT</link> เวอร์ชันพรีวิวของ cmux รุ่นถัดไป",
+    "tryV2Callout": "ลองใช้ <link>cmux v2</link>",
     "features": "ฟีเจอร์",
     "faq": "คำถามที่พบบ่อย",
     "communitySection": "ชุมชน",

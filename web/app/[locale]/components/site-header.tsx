@@ -15,6 +15,8 @@ import {
 import { BrandLogoLink } from "./brand-logo-link";
 import { ContentLocaleLink } from "./content-locale-link";
 import { siteHrefs, type SiteEdition } from "./site-hrefs";
+import { ClassicBanner } from "./classic-banner";
+import { nextEditionLaunched } from "@/app/lib/next-edition";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { ctaButtonStyle } from "./cta-styles";
 
@@ -48,6 +50,7 @@ export function SiteHeader({
 
   return (
     <>
+      {nextEditionLaunched && hrefs.edition === "classic" && <ClassicBanner />}
       <header
         className={`sticky top-0 z-30 w-full ${
           editorial

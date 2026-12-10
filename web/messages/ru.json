@@ -239,7 +239,8 @@
     "community": "Сообщество",
     "jobs": "Вакансии",
     "github": "GitHub",
-    "classicDocs": "классическая документация"
+    "classicDocs": "классическая документация",
+    "tryV2": "Попробуйте cmux v2"
   },
   "footer": {
     "product": "Продукт",
@@ -383,6 +384,7 @@
     "typingMultitasking": "многозадачности",
     "subtitle": "Бесплатный нативный терминал для macOS с открытым исходным кодом на базе Ghostty. Вертикальные вкладки, кольца уведомлений когда агентам нужно внимание, разделённые панели и <cliLink>CLI</cliLink> для программируемости.",
     "nextCallout": "Новое: попробуйте <link>cmux NEXT</link>, предварительную версию следующего cmux.",
+    "tryV2Callout": "Попробуйте <link>cmux v2</link>",
     "features": "Возможности",
     "faq": "FAQ",
     "communitySection": "Сообщество",

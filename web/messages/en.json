@@ -1709,7 +1709,8 @@
     "jobs": "Jobs",
     "pricing": "Pricing",
     "github": "GitHub",
-    "classicDocs": "classic docs"
+    "classicDocs": "classic docs",
+    "tryV2": "Try cmux v2"
   },
   "footer": {
     "product": "Product",
@@ -2208,6 +2209,7 @@
     "taglineStatic": "The terminal built for multitasking, organization, and programmability.",
     "subtitle": "Free and open source native macOS terminal built on Ghostty. Vertical tabs, notification rings when agents need attention, split panes, and a <cliLink>CLI</cliLink> for programmability.",
     "nextCallout": "New: try <link>cmux NEXT</link>, a preview of the next cmux.",
+    "tryV2Callout": "Try <link>cmux v2</link>",
     "features": "Features",
     "faq": "FAQ",
     "communitySection": "Community",

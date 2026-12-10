@@ -11,6 +11,7 @@ import {
 } from "@/app/lib/next-edition";
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
+import { crossEditionHref } from "@/app/[locale]/components/site-hrefs";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
@@ -310,9 +311,11 @@ export default function NextLandingPage() {
           {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
           {t.rich("landing.classicCallout", {
             link: (chunks) => (
-              <Link href={classicEditionHref("/")} className={linkClass}>
+              // A full page load: classic cmux is a different route tree, and a client
+              // navigation across the two keeps the NEXT page mounted.
+              <a href={crossEditionHref(locale, classicEditionHref("/"))} className={linkClass}>
                 {chunks}
-              </Link>
+              </a>
             ),
           })}
         </p>
