@@ -95,10 +95,11 @@ impl<'a> Ctx<'a> {
 const MAX_SHARE_SUM: f64 = 0.8;
 
 const FLAGS_AFTER_NAV: [&str; 2] = ["sidebar.showProjects", "sidebar.showSpaces"];
-const FLAGS_AFTER_SPACES: [&str; 15] = [
+const FLAGS_AFTER_SPACES: [&str; 16] = [
     "sidebar.showProfileControl",
     "sidebar.showSearchButton",
     "sidebar.showLiveToggle",
+    "sidebar.showUsage",
     "presence.live",
     "sidebar.showNewWorkspaceChooser",
     "sidebar.workspacesAsTabs",

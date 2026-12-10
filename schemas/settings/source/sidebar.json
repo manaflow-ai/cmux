@@ -577,6 +577,36 @@
           }
         },
         {
+          "key": "sidebar.showUsage",
+          "note": "On by default (Leo 2026-12-10: \"the bottom left i wanted the usage as an option, and usage data in settings\"). Off hides the footer's usage readout only; Settings > Usage keeps the same data. Reads _acpmux/accounts/usage when the window comes forward (at most once a minute) and on a hover, never on a timer.",
+          "title": {
+            "key": "settings.sidebar.showUsage",
+            "text": "Show Usage"
+          },
+          "help": {
+            "key": "settings.sidebar.showUsage.help",
+            "text": "Your Claude and Codex plan usage after the profile button. Click it for Settings > Usage."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "sidebar",
+            "usage",
+            "limits",
+            "rate limit",
+            "claude",
+            "codex",
+            "plan",
+            "footer",
+            "hide",
+            "show"
+          ],
+          "swift_owner": {
+            "type": "SidebarSectionsSetting",
+            "prefixed": true
+          }
+        },
+        {
           "key": "presence.live",
           "name": "presenceLive",
           "note": "Off by default (RFD 0141: Live is opt-in, nothing about a person leaves their machine until they turn it on). On: this Mac publishes its presence and the footer's Live button is accent-filled; off it is dimmed. The daemon reads the same key from cmux.json.",

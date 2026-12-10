@@ -108,7 +108,7 @@ public final class SidebarView: NSView {
     /// The Priority view, its titlebar bell and the bell's dot (SidebarView+Priority); nil `priority` hides all three.
     let priorityPanelView = SidebarPriorityPanelView(), priorityButton = SidebarIconButton(icon: .notification, label: Strings.priorityTitle)
     /// The quiet Update Available button (``showUpdateAvailable(_:)``).
-    let updateAvailableButton = SidebarIconButton(symbol: "arrow.down.circle", label: "")
+    let updateAvailableButton = SidebarIconButton(symbol: "arrow.down.circle", label: ""), usageFeed = SidebarUsageFeed() // usage: SidebarView+Usage
     /// Swift live mode's mark (LiveModeBadgeView), right of the profile avatar on the footer line
     /// (Leo 2026-11-06: "at the bottom just to the right of the profile circle in the sidebar").
     /// Nil while this app is not the live code build.

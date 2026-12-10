@@ -80,6 +80,10 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
     /// `{id}`: the account's plan usage limits at rest, `{id, usageLimits, skipped?}` (one short-lived
     /// `codex app-server` in its folder; never one whose login may be in the keychain).
     case accountUsage = "_acpmux/account/usage"
+    /// Every signed-in Claude and Codex account usage at once, labeled for display (the sidebar footer
+    /// readout and Settings > Usage): answers `{checkedAt, accounts: [{id, family, provider, name, state, note?,
+    /// windows: [{id, label, short, kind, usedPercent, resetsAt?}], peak?}]}`. An older daemon answers method-not-found.
+    case accountsUsage = "_acpmux/accounts/usage"
     /// Logins done right (acpmux `server/account_sign_in.rs`; the unix socket and the app only):
     /// `{account}` or `{family, name?}` starts a sign-in, answering `{loginId, account, url, userCode?,
     /// autoUrl?, callbackPort?, needsCode, expiresAtMs, added}`.
@@ -189,7 +193,7 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
         // acpmux waits for the CLI to exit or the 15 minute sign-in to expire.
         case .claudeLoginFinish: .seconds(15 * 60 + 5)
         // The daemon's own limit for one read is 15 s, after a wait for a free read.
-        case .accountUsage: .seconds(40)
+        case .accountUsage, .accountsUsage: .seconds(40)
         // A start waits for the CLI's link (acpmux `agent_login::URL_WAIT`, 20 s); a logout runs the CLI.
         case .accountSignIn, .accountRemove, .accountSignOut: .seconds(40)
         case .accountSignInCancel, .accountSwitch, .accountReadiness, .agentLoginAPIKey: .seconds(20)
