@@ -49,6 +49,7 @@ left divided by the seconds until that bucket resets, floor 60 s), github.token 
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import random
@@ -759,7 +760,15 @@ def main(argv: list[str] | None = None) -> int:
         PRODUCTS.parent.mkdir(parents=True, exist_ok=True)
         if PRODUCTS.exists():
             shutil.rmtree(PRODUCTS)  # a kept build tree leaves dSYMs and package products here: replace it whole, never merge
-        STAGING.rename(PRODUCTS)
+        try:
+            STAGING.rename(PRODUCTS)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            # Xcode may keep build-universal on a cache volume while the checkout is on the runner volume.
+            # The staged app is already complete and verified, so copy it across the volume boundary.
+            shutil.copytree(STAGING, PRODUCTS, symlinks=True)
+            shutil.rmtree(STAGING)
         return 0
     import nightly_release_product_reuse as reuse
 

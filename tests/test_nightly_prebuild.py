@@ -1,6 +1,7 @@
 """nightly_prebuild.py: the gate, the bounded take wait and its fallbacks (no network, no real clock)."""
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -417,6 +418,25 @@ class Install(unittest.TestCase):
                 self.assertEqual(pb.main(["install"]), 0)
                 self.assertEqual([p.name for p in (Path(tmp) / pb.PRODUCTS).iterdir()], ["cmux.app"])
                 self.assertFalse((Path(tmp) / pb.STAGING).exists())
+            finally:
+                os.chdir(cwd)
+
+    def test_install_copies_when_products_are_on_another_volume(self):
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                stage = Path(tmp) / pb.STAGING
+                stage.mkdir()
+                (stage / "cmux.app").write_text("new")
+
+                def cross_device(_target):
+                    raise OSError(errno.EXDEV, "cross-device link")
+
+                with patch.object(Path, "rename", side_effect=cross_device):
+                    self.assertEqual(pb.main(["install"]), 0)
+                self.assertEqual((Path(tmp) / pb.PRODUCTS / "cmux.app").read_text(), "new")
+                self.assertFalse(stage.exists())
             finally:
                 os.chdir(cwd)
 
