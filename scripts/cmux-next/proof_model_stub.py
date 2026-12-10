@@ -295,9 +295,30 @@ def keep_command(port: str, claude_key: str = "") -> str:
             f"{' ' + q(claude_key) if claude_key else ''}; fi")
 
 
+def codex_keep_command(port: str) -> str:
+    """keep_command for Codex: "@@stub-kept" when config.toml still names the stub's provider on PORT, the CI stub
+    marker holds and auth.json is still the made-up sign-in, else "@@stub-lost" with what changed, then the point
+    program and the marker again. Run 48545134288 (staging codex) had no such step: its turn ended "Your access token
+    could not be refreshed" with the stub logging no request, and nothing said which of the three had moved."""
+    q = shlex.quote
+    config = f"{GUEST_HOME}/.codex/config.toml"
+    auth = f"{GUEST_HOME}/.codex/auth.json"
+    marker = f"{CLAUDE_CHOICE_DIR}/{CI_MODEL_STUB_FILE}"
+    check = ("import sys; t=open(sys.argv[1]).read(); "
+             "sys.exit(0 if 'model_provider = \"journeystub\"' in t and "
+             "'base_url = \"http://127.0.0.1:' + sys.argv[2] + '/v1\"' in t else 1)")
+    return (f"lost=''; python3 -I -c {q(check)} {q(config)} {q(port)} 2>/dev/null || lost=\"$lost config.toml\"; "
+            f"grep -qx {q('http://127.0.0.1:' + port)} {q(marker)} 2>/dev/null || lost=\"$lost ci-model-stub\"; "
+            f"grep -q proofstub {q(auth)} 2>/dev/null || lost=\"$lost auth.json\"; "
+            f"if [ -z \"$lost\" ]; then echo @@stub-kept; else echo \"@@stub-lost$lost\"; "
+            f"python3 {q(GUEST_DIR + '/proof-model-stub-point.py')} {q(port)} {q(config)} && "
+            f"{ci_marker_command(q(port))} && echo 'config.toml base URL: '{q(port)}; fi")
+
+
 def kept(stdout: str) -> bool:
     """keep_command's output: the stub was still named, or was lost and pointed back."""
-    return "@@stub-kept" in stdout or ("@@stub-lost" in stdout and "settings.json base URL: " in stdout)
+    return "@@stub-kept" in stdout or ("@@stub-lost" in stdout and
+                                       ("settings.json base URL: " in stdout or "config.toml base URL: " in stdout))
 
 
 LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"

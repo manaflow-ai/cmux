@@ -1622,8 +1622,10 @@ if args.model_stub:
         v2_delete_titled(machine, args.tag)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
-    if claude_chat(args.agent) and stub_port:
-        k_code, k_said, k_err = v2_exec(machine, proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN), timeout=120)
+    if stub_port:
+        keep = (proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN) if claude_chat(args.agent)
+                else proof_model_stub.codex_keep_command(stub_port))
+        k_code, k_said, k_err = v2_exec(machine, keep, timeout=120)
         record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
                k_err if k_code else "")
 chat_started = time.monotonic()
