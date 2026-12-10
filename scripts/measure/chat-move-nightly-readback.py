@@ -24,6 +24,7 @@ import os
 import plistlib
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -204,7 +205,7 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harne
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with exactly: ready."]
     if harness:
         # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
         # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
@@ -303,23 +304,28 @@ BRIDGE_AGENT_KEYS = ("CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_C
 NEVER_MOVED = "has not been in Cloud"
 
 
-def acpmux_socket(home: Path, uid: int | None = None) -> str:
-    """The socket acpmux binds for ACPMUX_HOME=home (cmux-agent-pane-policy `default_socket_path`): `<home>/acpmux.sock`,
-    or `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock` when that is 96 bytes or more. A fleet step's home is ~150 bytes, past
-    macOS's 104-byte sun_path: connect() on the long path fails EINVAL (run 48087070755, L->C)."""
-    preferred = str(home / "acpmux.sock")
-    if len(preferred.encode()) < 96:
-        return preferred
-    h = 0xCBF29CE484222325
-    for byte in str(home).encode():
-        h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{h:016x}.sock"
+def app_acpmux(env: dict) -> dict:
+    """Ask the copy which daemon its chats use; a job's HOME is not the app's home."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(30)
+            conn.connect(env["CMUX_SOCKET_PATH"])
+            conn.sendall(b'{"id":1,"method":"agent.acpmux","params":{}}\n')
+            with conn.makefile("rb") as stream:
+                answer = json.loads(stream.readline(65536))
+        found = answer.get("result") if isinstance(answer, dict) and answer.get("ok") else None
+        if not isinstance(found, dict) or not all(isinstance(found.get(k), str) and found[k]
+                                                 for k in ("home", "socket_path")):
+            raise ValueError("the copy did not name its daemon home and socket")
+        return found
+    except (OSError, ValueError, KeyError) as error:
+        raise Rig(f"cannot locate the copy's agent daemon: {error}") from None
 
 
 def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     """The copy's `cmux-cloud-v2-bridge` and its env: Cloud v2 at `<api origin>/v1/cloud/v2` (the address the app gives
     its own bridge), the token from the copy's `cmux --json auth token`, and the copy's acpmux socket
-    (`~/.acpmux/builds/<bundle id>/acpmux.sock`, the daemon env the copy's app gives its acpmux)."""
+    (the home and socket reported by the copy's `agent.acpmux`)."""
     path = Path(cli).parent / "cmux-cloud-v2-bridge"
     if not path.is_file():
         raise Rig(f"no Cloud v2 command line at {path}")
@@ -328,12 +334,12 @@ def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     if code != 0 or not origin:  # never print `text`: it holds the access token
         raise Rig(f"no api_origin from the copy's `cmux --json auth token` (exit {code}, "
                   f"{error_of(answer, text).get('code') or 'no error code'})")
-    home = Path(env.get("HOME") or Path.home()) / ".acpmux" / "builds" / env.get("CMUX_BUNDLE_ID", "")
+    daemon = app_acpmux(env)
     benv = {k: v for k, v in env.items() if k not in BRIDGE_DROP}
     benv.update({"CMUX_CLOUD_V2_URL": origin.rstrip("/") + "/v1/cloud/v2",
                  "CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([cli, "--json", "auth", "token"]),
                  "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off",
-                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": acpmux_socket(home)})
+                 "ACPMUX_HOME": daemon["home"], "ACPMUX_SOCKET": daemon["socket_path"]})
     return str(path), benv
 
 
@@ -612,6 +618,17 @@ def main() -> int:
                       "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
                       "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
+        if not args.local_only:
+            # Starting the chat acknowledges its seed prompt before the turn ends. A manual move requires an idle chat.
+            t0 = time.monotonic()
+            code, answer, reply_log = call(cli, env, ["chat", "wait", sid, "--timeout", "120s", "--json"], timeout=130)
+            (out / "seed-turn.json").write_text(reply_log + "\n")
+            reply = payload(answer).get("reply")
+            ready = code == 0 and isinstance(reply, str) and reply.strip().lower() == "ready"
+            receipt["seed_turn"] = {"ok": ready, "exit": code, "ms": round((time.monotonic() - t0) * 1000)}
+            if not ready:
+                print(f"CMV FAIL seed: expected ready before moving, exit {code}: {reply_log[-600:]}")
+                return finish(receipt, out, 1)
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])
         print(f"CMV bridge {BRIDGE['env']['CMUX_CLOUD_V2_URL']}; the copy's acpmux socket "
