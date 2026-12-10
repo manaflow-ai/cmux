@@ -71,7 +71,15 @@ imported = mod.imported_inputs(root)
 for want in ("web/data/model-catalog/snapshot.json", "Resources/markdown-viewer/viewer-navigation.js"):
     if want not in imported:
         sys.exit(f"FAIL: web-bundle-key.py does not find the import of {want}")
-files = mod.git_files(root, imported)
+# The paths the build's generators declare they read (`// web-bundle-inputs:`, build_generators) are inputs too:
+# cmux#79065's gen-github-refs-wasm.mjs read cmux-tui crate cmux-github-refs and nothing routed it. INPUTS keeps its
+# own routing; a generator path it already lists is not checked again.
+generated = [p for p in mod.generator_inputs(root) if p not in mod.INPUTS]
+undeclared = mod.undeclared_generators(root)
+if undeclared:
+    sys.exit("FAIL: these generators the web bundle build runs read outside webviews/ and declare nothing: "
+             + ", ".join(undeclared) + "; add a `// web-bundle-inputs: PATHSPEC ...` line (`none` for none)")
+files = mod.git_files(root, imported + generated)
 if any("acpmux-preview" in p or "CmuxAgentQuestion" in p for p in imported):
     sys.exit("FAIL: the dev-only acpmux preview fixtures count as a bundle input")
 if not files:
@@ -142,7 +150,8 @@ def importers(target):
     """Where a webviews source imports target: `file:line` for each line naming its tail."""
     tail = "/".join(target.split("/")[-2:])
     sources = mod.git_files(root, ["webviews"])
-    hits = []
+    hits = [f"{rel} (its web-bundle-inputs line)" for rel, text in mod.build_generators(root).items()
+            if any(target == p or target.startswith(p.rstrip("/") + "/") for p in mod.declared_inputs(text) or [])]
     for rel in sources:
         if not rel.endswith(mod.SCANNED_SUFFIXES) or mod.UNSCANNED.search(rel):
             continue
