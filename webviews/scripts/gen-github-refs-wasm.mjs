@@ -21,6 +21,9 @@ const out = join(webviews, "src", "githubRefs.wasm.ts");
 const TARGET = "wasm32-unknown-unknown";
 const bestEffort = process.argv.includes("--best-effort");
 
+// Speed, not size: every reply links through it (opt-level s drew 2x slower).
+const PROFILE = { CARGO_PROFILE_RELEASE_STRIP: "true", CARGO_PROFILE_RELEASE_OPT_LEVEL: "3" };
+
 function sources() {
   const files = [join(crate, "Cargo.toml"), join(tui, "rust-toolchain.toml")];
   const walk = (dir) => {
@@ -31,13 +34,13 @@ function sources() {
     }
   };
   walk(join(crate, "src"));
-  const hash = createHash("sha256");
+  const hash = createHash("sha256").update(JSON.stringify(PROFILE));
   for (const file of files) hash.update(file.slice(tui.length)).update("\0").update(readFileSync(file)).update("\0");
   return hash.digest("hex").slice(0, 16);
 }
 
 function build(key) {
-  const env = { ...process.env, CARGO_PROFILE_RELEASE_STRIP: "true", CARGO_PROFILE_RELEASE_OPT_LEVEL: "s" };
+  const env = { ...process.env, ...PROFILE };
   const run = (cmd, args) =>
     execFileSync(cmd, args, { cwd: tui, env, stdio: ["ignore", "pipe", "inherit"] }).toString();
   try {

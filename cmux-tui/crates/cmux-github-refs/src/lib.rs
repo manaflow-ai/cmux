@@ -22,7 +22,41 @@
 //! Text is UTF-16 code units (a JavaScript string's), so spans are the webview's offsets. Every
 //! lookup is one hash probe; nothing here touches the network.
 
-use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// The store's maps: keys are short names and numbers the store made, not an attacker's choice
+/// of collisions, and SipHash was most of a chat's first read in wasm.
+type HashMap<K, V> = std::collections::HashMap<K, V, BuildHasherDefault<Fx>>;
+type HashSet<K> = std::collections::HashSet<K, BuildHasherDefault<Fx>>;
+
+/// rustc's FxHash: one multiply per word.
+#[derive(Default, Clone, Copy)]
+struct Fx(u64);
+
+impl Hasher for Fx {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+    fn write_u8(&mut self, n: u8) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
 
 pub mod ffi;
 
@@ -58,11 +92,12 @@ struct Chat {
     /// The smallest number it named in each repository: a bare number with fewer digits is no
     /// pull request of the folder's (Leo 2026-10-29 of "#1 / #2" in a chat of #27262).
     smallest: HashMap<RepoId, u64>,
+    /// Bumped when what it named changes, so a view redraws only then ([`Store::chat_version`]).
+    version: u32,
 }
 
-/// The most numbers kept app-wide; past it the store stops growing (a reference still links by
-/// its chat's evidence).
-const MAX_GLOBAL: usize = 200_000;
+/// A chat's handle ([`Store::chat_id`]): the page asks by it, with no string per call.
+pub type ChatId = u32;
 
 #[derive(Default, Debug)]
 pub struct Store {
@@ -76,12 +111,12 @@ pub struct Store {
     /// fork some reply wrote (`someone/cmux#1`) never takes `cmux` from the person's own.
     home_names: HashMap<String, Alias>,
     home_derived: HashMap<String, Alias>,
-    home: std::collections::HashSet<RepoId>,
-    /// App-wide: each number any chat named, with its repositories.
-    global: HashMap<u64, Vec<RepoId>>,
-    global_count: usize,
-    chats: HashMap<String, Chat>,
+    home: HashSet<RepoId>,
+    chat_ids: HashMap<String, ChatId>,
+    chats: Vec<Chat>,
     dirty: bool,
+    /// Scratch for [`Store::observe_in`]: what one text names, kept between texts.
+    named: Vec<(usize, RepoId, Option<u64>)>,
 }
 
 const HASH: u16 = b'#' as u16;
@@ -112,6 +147,16 @@ fn is_space(c: u16) -> bool {
 
 fn to_string(units: &[u16]) -> String {
     String::from_utf16_lossy(units)
+}
+
+/// A name's units (ASCII: [`is_name_or_slash`]) as a `&str` in `buf`, with no allocation; `None`
+/// past `buf`'s length, longer than any `owner/repo`.
+fn ascii_token<'a>(units: &[u16], buf: &'a mut [u8; 160]) -> Option<&'a str> {
+    let out = buf.get_mut(..units.len())?;
+    for (byte, &unit) in out.iter_mut().zip(units) {
+        *byte = ascii(unit)?;
+    }
+    std::str::from_utf8(out).ok()
 }
 
 /// Whether `owner/repo` is shaped like one: one slash, both parts start with a letter or digit.
@@ -146,6 +191,15 @@ fn breaks_sentence(between: &[u16]) -> bool {
 
 /// The number after the `#` at `hash`, and where it ends: 1 to 10 digits, no leading zero, not
 /// glued to a word after it.
+/// `map[key.to_ascii_lowercase()]`, allocating only for a key with an uppercase letter.
+fn lower_get<'a, V>(map: &'a HashMap<String, V>, key: &str) -> Option<&'a V> {
+    if key.bytes().any(|b| b.is_ascii_uppercase()) {
+        map.get(&key.to_ascii_lowercase())
+    } else {
+        map.get(key)
+    }
+}
+
 fn number_at(text: &[u16], hash: usize) -> Option<(u64, usize)> {
     let mut end = hash + 1;
     let first = ascii(*text.get(end)?)?;
@@ -182,7 +236,7 @@ impl Store {
 
     /// The repository of an id.
     pub fn repo(&self, id: RepoId) -> &str {
-        &self.repos[id as usize]
+        self.repos.get(id as usize).map_or("", String::as_str)
     }
 
     /// Whether the app-wide part changed since the last call (it is worth saving).
@@ -196,10 +250,10 @@ impl Store {
         if !repository_shape(repo) {
             return None;
         }
-        let lower = repo.to_ascii_lowercase();
-        if let Some(&id) = self.by_lower.get(&lower) {
+        if let Some(id) = self.known(repo) {
             return Some(id);
         }
+        let lower = repo.to_ascii_lowercase();
         let id = RepoId::try_from(self.repos.len()).ok()?;
         self.repos.push(repo.to_owned());
         self.by_lower.insert(lower, id);
@@ -238,66 +292,102 @@ impl Store {
 
     /// Whether `name` is a repository name two repositories share (it names neither).
     fn shared(&self, name: &str) -> bool {
-        let key = name.to_ascii_lowercase();
-        self.home_names.contains_key(&key) || self.names.contains_key(&key)
+        lower_get(&self.home_names, name).is_some() || lower_get(&self.names, name).is_some()
     }
 
     /// The one repository a short name names: a repository's own name first (`cmux`), then the
     /// last dash part of one (`hq`); shared or unknown is `None`.
     pub fn alias(&self, name: &str) -> Option<RepoId> {
-        let key = name.to_ascii_lowercase();
         [&self.home_names, &self.home_derived, &self.names, &self.derived]
             .into_iter()
-            .find_map(|map| map.get(&key))
+            .find_map(|map| lower_get(map, name))
             .copied()
             .flatten()
     }
 
+    /// The handle of the chat called `chat`, made the first time.
+    pub fn chat_id(&mut self, chat: &str) -> ChatId {
+        if let Some(&id) = self.chat_ids.get(chat) {
+            return id;
+        }
+        let id = ChatId::try_from(self.chats.len()).unwrap_or(ChatId::MAX);
+        self.chats.push(Chat::default());
+        self.chat_ids.insert(chat.to_owned(), id);
+        id
+    }
+
+    fn chat_by_name(&self, chat: &str) -> Option<ChatId> {
+        self.chat_ids.get(chat).copied()
+    }
+
+    fn state(&mut self, chat: ChatId) -> Option<&mut Chat> {
+        self.chats.get_mut(chat as usize)
+    }
+
+    /// How many times what `chat` named changed: equal numbers, the same links.
+    pub fn chat_version(&self, chat: ChatId) -> u32 {
+        self.chats.get(chat as usize).map_or(0, |state| state.version)
+    }
+
+    /// How many repositories the store knows: short names change only when it grows.
+    pub fn repo_count(&self) -> usize {
+        self.repos.len()
+    }
+
     /// Sets a chat's folder remote (`owner/repo`), or none.
     pub fn set_folder(&mut self, chat: &str, folder: Option<&str>) {
-        let id = folder.and_then(|repo| self.add_home_repo(repo));
-        self.chats.entry(chat.to_owned()).or_default().folder = id;
+        let id = self.chat_id(chat);
+        self.set_folder_id(id, folder);
+    }
+
+    /// [`Store::set_folder`] by handle.
+    pub fn set_folder_id(&mut self, chat: ChatId, folder: Option<&str>) {
+        let repo = folder.and_then(|repo| self.add_home_repo(repo));
+        if let Some(state) = self.state(chat)
+            && state.folder != repo
+        {
+            state.folder = repo;
+            state.version = state.version.wrapping_add(1);
+        }
     }
 
     /// Records that `chat` named `repo`.
-    fn note(&mut self, chat: Option<&str>, repo: RepoId) {
-        let Some(chat) = chat else { return };
-        let state = self.chats.entry(chat.to_owned()).or_default();
+    fn note(&mut self, chat: Option<ChatId>, repo: RepoId) {
+        let Some(state) = chat.and_then(|chat| self.state(chat)) else { return };
         let at = state.at;
         match state.named.iter_mut().find(|(named, _)| *named == repo) {
-            Some(first) => first.1 = first.1.min(at),
-            None => state.named.push((repo, at)),
+            Some(first) if first.1 <= at => {}
+            Some(first) => {
+                first.1 = at;
+                state.version = state.version.wrapping_add(1);
+            }
+            None => {
+                state.named.push((repo, at));
+                state.version = state.version.wrapping_add(1);
+            }
         }
     }
 
     /// Records that `chat` (and so the app) named `repo#number`.
     pub fn remember(&mut self, chat: Option<&str>, repo: RepoId, number: u64) {
+        let chat = chat.map(|chat| self.chat_id(chat));
+        self.remember_in(chat, repo, number);
+    }
+
+    fn remember_in(&mut self, chat: Option<ChatId>, repo: RepoId, number: u64) {
         self.note(chat, repo);
-        let push = |list: &mut Vec<RepoId>| {
-            if list.last() == Some(&repo) {
-                return false;
-            }
-            list.retain(|&kept| kept != repo);
-            list.push(repo);
-            true
-        };
-        if let Some(chat) = chat {
-            let state = self.chats.entry(chat.to_owned()).or_default();
+        if let Some(state) = chat.and_then(|chat| self.state(chat)) {
             let at = state.at;
             let least = state.smallest.entry(repo).or_insert(number);
-            *least = (*least).min(number);
+            if number < *least {
+                *least = number;
+                state.version = state.version.wrapping_add(1);
+            }
             let list = state.known.entry(number).or_default();
             if !list.contains(&(repo, at)) {
                 let place = list.partition_point(|&(_, kept)| kept <= at);
                 list.insert(place, (repo, at));
-            }
-        }
-        if self.global_count < MAX_GLOBAL || self.global.contains_key(&number) {
-            let list = self.global.entry(number).or_default();
-            let was = list.len();
-            if push(list) {
-                self.global_count += list.len() - was;
-                self.dirty = true;
+                state.version = state.version.wrapping_add(1);
             }
         }
     }
@@ -312,31 +402,50 @@ impl Store {
     /// [`Store::observe`] of the text at `at` in the chat (its row), so a bare number reads only
     /// what was named up to its own turn ([`Store::resolve_upto`]).
     pub fn observe_at(&mut self, chat: Option<&str>, text: &[u16], at: u32) {
-        if let Some(chat) = chat {
-            self.chats.entry(chat.to_owned()).or_default().at = at;
+        let chat = chat.map(|chat| self.chat_id(chat));
+        self.observe_in(chat, text, at);
+    }
+
+    /// [`Store::observe_at`] by handle.
+    pub fn observe_in(&mut self, chat: Option<ChatId>, text: &[u16], at: u32) {
+        if let Some(state) = chat.and_then(|chat| self.state(chat)) {
+            state.at = at;
         }
         // What the text names, in its own order, so its last word on a number is the one kept.
-        let mut named: Vec<(usize, RepoId, Option<u64>)> = Vec::new();
+        let mut named = std::mem::take(&mut self.named);
+        named.clear();
         self.observe_addresses(text, &mut named);
         self.observe_repo_flags(text, &mut named);
-        for (found, number, _) in self.scan(text) {
-            if let Found::Named { start, repo } = found {
+        let mut hash = 0;
+        while let Some(at) = text[hash..].iter().position(|&c| c == HASH).map(|at| at + hash) {
+            hash = at + 1;
+            let Some((number, end)) = number_at(text, at) else { continue };
+            if let Some(Found::Named { start, repo }) = self.prefix(text, at) {
                 named.push((start, repo, Some(number)));
             }
+            hash = end;
         }
-        named.sort_by_key(|&(start, ..)| start);
-        for (_, repo, number) in named {
+        if named.len() > 1 {
+            named.sort_by_key(|&(start, ..)| start);
+        }
+        for &(_, repo, number) in &named {
             match number {
-                Some(number) => self.remember(chat, repo, number),
+                Some(number) => self.remember_in(chat, repo, number),
                 None => self.note(chat, repo),
             }
         }
+        self.named = named;
     }
 
     fn observe_addresses(&mut self, text: &[u16], named: &mut Vec<(usize, RepoId, Option<u64>)>) {
         const HOST: &[u8] = b"github.com/";
         let mut at = 0;
         while at + HOST.len() <= text.len() {
+            // Most units are no `g`: one comparison each.
+            if text[at] | 0x20 != u16::from(b'g') {
+                at += 1;
+                continue;
+            }
             if !text[at..at + HOST.len()]
                 .iter()
                 .zip(HOST)
@@ -360,7 +469,7 @@ impl Store {
             let (owner, repo) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
             let owned = !owner.is_empty()
                 && !repo.is_empty()
-                && !NOT_OWNERS.contains(&owner.to_ascii_lowercase().as_str());
+                && !NOT_OWNERS.split(' ').any(|not| not.eq_ignore_ascii_case(owner));
             if let Some(id) = owned.then(|| self.add_repo(&format!("{owner}/{repo}"))).flatten() {
                 let kind = parts.next();
                 let number = parts.next().and_then(|n| n.parse::<u64>().ok()).filter(|&n| n > 0);
@@ -372,6 +481,13 @@ impl Store {
     }
 
     fn observe_repo_flags(&mut self, text: &[u16], named: &mut Vec<(usize, RepoId, Option<u64>)>) {
+        let dash = u16::from(b'-');
+        if !text
+            .windows(2)
+            .any(|pair| pair[0] == dash && (pair[1] == u16::from(b'R') || pair[1] == dash))
+        {
+            return;
+        }
         let text = to_string(text);
         // Byte offsets, not UTF-16: only their order against the text's other names matters, and
         // a flag's value is ASCII after whatever came before it, so order holds.
@@ -429,11 +545,12 @@ impl Store {
             if !bounded(start) || !is_alnum(text[start]) {
                 return None;
             }
-            let token = to_string(&text[start..hash]);
+            let mut buf = [0; 160];
+            let token = ascii_token(&text[start..hash], &mut buf)?;
             let repo = if token.contains('/') {
-                self.add_repo(&token)?
+                self.add_repo(token)?
             } else if token.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) {
-                self.alias(&token)?
+                self.alias(token)?
             } else {
                 return None;
             };
@@ -450,26 +567,27 @@ impl Store {
             if !bounded(start) || !is_alnum(text[start]) {
                 return bare;
             }
-            let token = to_string(&text[start..hash - 1]);
+            let mut buf = [0; 160];
+            let token = ascii_token(&text[start..hash - 1], &mut buf)?;
             return match token.matches('/').count() {
                 0 => match token
                     .bytes()
                     .next()
                     .filter(u8::is_ascii_alphabetic)
-                    .and_then(|_| self.alias(&token))
+                    .and_then(|_| self.alias(token))
                 {
                     Some(repo) => Some(Found::Named { start, repo }),
                     // Two seen repositories have the name: it names neither, and is no prose word.
-                    None if self.shared(&token) => None,
+                    None if self.shared(token) => None,
                     // An unknown repository's name (`dev-notes #12`) is text; a prose word ("PR #12") is not a name.
-                    None if name_shaped(&token) => None,
+                    None if name_shaped(token) => None,
                     None => bare,
                 },
                 // `owner/repo #12` names one; "and/or #12" is prose.
-                1 if repository_shape(&token)
-                    && (self.known(&token).is_some() || name_shaped(&token)) =>
+                1 if repository_shape(token)
+                    && (self.known(token).is_some() || name_shaped(token)) =>
                 {
-                    self.add_repo(&token).map(|repo| Found::Named { start, repo })
+                    self.add_repo(token).map(|repo| Found::Named { start, repo })
                 }
                 1 => bare,
                 _ => None,
@@ -479,7 +597,7 @@ impl Store {
     }
 
     fn known(&self, repo: &str) -> Option<RepoId> {
-        self.by_lower.get(&repo.to_ascii_lowercase()).copied()
+        lower_get(&self.by_lower, repo).copied()
     }
 
     /// The references in `text`, in order, without a chat's evidence: a named one with its
@@ -518,7 +636,12 @@ impl Store {
     /// [`Store::resolve`] from what the chat named at or before `upto` (the end of the number's
     /// turn: a later turn never changes an earlier one's link).
     pub fn resolve_upto(&self, chat: &str, number: u64, upto: u32) -> Option<RepoId> {
-        let state = self.chats.get(chat)?;
+        self.resolve_in(self.chat_by_name(chat)?, number, upto)
+    }
+
+    /// [`Store::resolve_upto`] by handle.
+    pub fn resolve_in(&self, chat: ChatId, number: u64, upto: u32) -> Option<RepoId> {
+        let state = self.chats.get(chat as usize)?;
         let known = state
             .known
             .get(&number)
@@ -537,10 +660,18 @@ impl Store {
 
     /// Forgets what `chat` named (its rows are read again), keeping its folder.
     pub fn forget_chat(&mut self, chat: &str) {
-        if let Some(state) = self.chats.get_mut(chat) {
+        if let Some(id) = self.chat_by_name(chat) {
+            self.forget_in(id);
+        }
+    }
+
+    /// [`Store::forget_chat`] by handle.
+    pub fn forget_in(&mut self, chat: ChatId) {
+        if let Some(state) = self.state(chat) {
             state.known.clear();
             state.named.clear();
             state.smallest.clear();
+            state.version = state.version.wrapping_add(1);
         }
     }
 
@@ -557,68 +688,20 @@ impl Store {
         out
     }
 
-    /// The app-wide part, compactly: one line per repository, `owner/repo` then its numbers.
+    /// The app-wide part, the repositories seen (their short names name across chats), one a line.
     pub fn export(&self) -> String {
-        let mut numbers: Vec<Vec<u64>> = vec![Vec::new(); self.repos.len()];
-        for (&number, repos) in &self.global {
-            for &repo in repos {
-                numbers[repo as usize].push(number);
-            }
-        }
-        let mut out = String::new();
-        for (repo, mut list) in self.repos.iter().zip(numbers) {
-            list.sort_unstable();
-            out.push_str(repo);
-            for number in list {
-                out.push(' ');
-                out.push_str(&number.to_string());
-            }
-            out.push('\n');
-        }
-        out
+        self.repos.join("\n")
     }
 
-    /// Adds what [`Store::export`] wrote; a line it cannot read is skipped.
+    /// Adds what [`Store::export`] wrote; a line that is no repository is skipped.
     pub fn import(&mut self, saved: &str) {
         for line in saved.lines() {
-            let mut words = line.split(' ');
-            let Some(repo) = words.next().and_then(|repo| self.add_repo(repo)) else { continue };
-            for number in words.filter_map(|word| word.parse::<u64>().ok()).filter(|&n| n > 0) {
-                self.remember(None, repo, number);
-            }
+            self.add_repo(line.split(' ').next().unwrap_or(""));
         }
     }
 }
 
 /// github.com's own pages, whose first segment is not an owner (`github.com/login/device`).
-const NOT_OWNERS: &[&str] = &[
-    "about",
-    "apps",
-    "codespaces",
-    "collections",
-    "contact",
-    "customer-stories",
-    "enterprise",
-    "enterprises",
-    "explore",
-    "features",
-    "issues",
-    "join",
-    "login",
-    "logout",
-    "marketplace",
-    "new",
-    "notifications",
-    "orgs",
-    "organizations",
-    "pricing",
-    "pulls",
-    "search",
-    "security",
-    "settings",
-    "site",
-    "sponsors",
-    "topics",
-    "trending",
-    "users",
-];
+const NOT_OWNERS: &str = "about apps codespaces collections contact customer-stories enterprise enterprises \
+    explore features issues join login logout marketplace new notifications orgs \
+    organizations pricing pulls search security settings site sponsors topics trending users";

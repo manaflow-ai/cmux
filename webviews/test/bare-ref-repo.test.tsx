@@ -15,17 +15,14 @@ const { resetLinkStore } = await importWithDom(() => import("../src/agent-sessio
 const { resetPullRequestStore } = await importWithDom(
   () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
 );
-const { resetReferenceExistence } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/referenceExistence"),
-);
-const { newReferenceScopeCache, referenceScopes } = await importWithDom(
+const { newReferenceScopeCache, referenceScopes, setReferenceChat } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/bareReferences"),
 );
 const { setMessageOpened } = await importWithDom(
   () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
 );
 const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
-const { resetGithubRefs } = await importWithDom(() => import("../src/githubRefsStore"));
+const { resetGithubRefs, resolveBare } = await importWithDom(() => import("../src/githubRefsStore"));
 let chats = 0;
 
 const dom = useDom();
@@ -69,7 +66,6 @@ async function render(
   resetLinkStore();
   resetGithubRefs();
   resetPullRequestStore();
-  resetReferenceExistence();
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   setChipHost(async (method, params) => {
     calls.push({ method, params });
@@ -236,25 +232,21 @@ test("an agent's message: its own address names the repository of its bare #N", 
 
 test("a streaming reply reads only its own row again; an older row that changed is read again", async () => {
   const cache = newReferenceScopeCache();
+  setReferenceChat(cache, "streaming", undefined);
   const prompt = user(`Watch ${CMUX}#7`);
   const tool = shell("gh pr list", "");
   referenceScopes([prompt, tool, assistant("…")], cache);
   const prefix = cache.prefix;
-  // The reply grew: the rows before it are the same objects, so their reading is kept as it is
-  // (no row before the reply is new, so nothing is read into it and it is not copied).
-  const scopeOf = referenceScopes([prompt, tool, assistant(`#7 and o/r#8`)], cache);
+  // The reply grew: the rows before it are the same objects, so their reading is kept as it is.
+  const scope = referenceScopes([prompt, tool, assistant(`#7 and o/r#8`)], cache)(prompt.id);
   expect(cache.prefix).toBe(prefix);
-  expect(cache.prefix!.mentions).toEqual(new Map([[7, [{ at: 0, repo: CMUX }]]]));
-  expect(scopeOf(prompt.id).turn).toEqual(
-    new Map([
-      [7, CMUX],
-      [8, "o/r"],
-    ]),
-  );
+  expect(resolveBare("streaming", 7, scope.end)).toBe(CMUX);
+  expect(resolveBare("streaming", 8, scope.end)).toBe("o/r");
   // An older row changed (a command finished): everything is read again.
   const done = shell("gh pr list", `${pr("x/y", 9)}`);
-  const again = referenceScopes([prompt, done, assistant("#9")], cache);
-  expect(again(prompt.id).evidence.mentions.get(9)).toEqual([{ at: 1, repo: "x/y" }]);
+  const again = referenceScopes([prompt, done, assistant("#9")], cache)(prompt.id);
+  expect(again.evidence.generation).toBe(scope.evidence.generation + 1);
+  expect(resolveBare("streaming", 9, again.end)).toBe("x/y");
 });
 
 // Leo 2026-11-18: "It's just text. It's literally just text." A reply that streams under a running
@@ -263,6 +255,7 @@ test("a streaming reply reads only its own row again; an older row that changed 
 // and handed every row a new scope: 3 ms of each chunk at 6,000 rows, while the person types.
 test("a reply streaming under a running command reads only those two rows, however long the chat", async () => {
   const cache = newReferenceScopeCache();
+  setReferenceChat(cache, "long", undefined);
   const history: Row[] = [];
   for (let turn = 0; turn < 500; turn++)
     history.push(user(`turn ${turn}: ${CMUX}#${turn + 1}`), assistant(`#${turn + 1}`));
@@ -285,11 +278,14 @@ test("a reply streaming under a running command reads only those two rows, howev
   // What the two rows name is still read: the same answer as a fresh reading of the same rows.
   const named = [...history, prompt, shell("gh pr view", pr("x/y", 9)), assistant("#9 and #3")];
   const kept = referenceScopes(named, cache)(prompt.id);
-  const fresh = referenceScopes(named, newReferenceScopeCache())(prompt.id);
+  const freshCache = newReferenceScopeCache();
+  setReferenceChat(freshCache, "fresh", undefined);
+  const fresh = referenceScopes(named, freshCache)(prompt.id);
   expect(cache.generation).toBe(generation);
-  expect(kept.turn).toEqual(fresh.turn);
-  expect(kept.evidence).toEqual(fresh.evidence);
-  expect(kept.turn.get(9)).toBe("x/y");
+  for (const number of [3, 9, 600])
+    expect(resolveBare("long", number, kept.end)).toBe(resolveBare("fresh", number, fresh.end));
+  expect(resolveBare("long", 9, kept.end)).toBe("x/y");
+  expect(resolveBare("long", 3, kept.end)).toBe(CMUX);
   // A row far above the end changed: everything is read again, as before.
   const edited = [user("other"), ...named.slice(1)];
   referenceScopes(edited, cache);

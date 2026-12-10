@@ -1,6 +1,7 @@
 //! The webview's calls (webviews/src/githubRefsStore.ts), as plain wasm exports: the page writes a
 //! string into memory from `gr_alloc`, calls, and reads the answer from `gr_out_ptr`/`gr_out_len`.
-//! Texts are UTF-16 (`len` in units); chat ids, repositories and saved stores are UTF-8.
+//! Texts are UTF-16 (`len` in units); chat names, repositories and saved stores are UTF-8. A chat
+//! is named once (`gr_chat_id`) and by its handle after, so a draw encodes no string per call.
 //!
 //! One store per page (wasm is single threaded), every chat's in it; the page saves `gr_export`.
 
@@ -10,6 +11,7 @@ use crate::Store;
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 static OUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+static OUT32: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 fn with<T>(run: impl FnOnce(&mut Store) -> T) -> T {
     let mut store = STORE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -66,20 +68,26 @@ pub extern "C" fn gr_out_ptr() -> *const u8 {
     OUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ptr()
 }
 
+/// The handle of the chat called `chat` (Store::chat_id); every later call names the chat by it.
+///
+/// # Safety
+/// A UTF-8 string the page wrote.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gr_chat_id(ptr: *const u8, len: usize) -> u32 {
+    // SAFETY: the page wrote it.
+    let chat = unsafe { utf8(ptr, len) };
+    with(|store| store.chat_id(chat))
+}
+
 /// A chat's folder remote (`owner/repo`, or empty for none).
 ///
 /// # Safety
-/// UTF-8 strings the page wrote.
+/// A UTF-8 string the page wrote.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gr_chat(
-    chat: *const u8,
-    chat_len: usize,
-    folder: *const u8,
-    folder_len: usize,
-) {
-    // SAFETY: the page wrote them.
-    let (chat, folder) = unsafe { (utf8(chat, chat_len), utf8(folder, folder_len)) };
-    with(|store| store.set_folder(chat, (!folder.is_empty()).then_some(folder)));
+pub unsafe extern "C" fn gr_chat(chat: u32, folder: *const u8, folder_len: usize) {
+    // SAFETY: the page wrote it.
+    let folder = unsafe { utf8(folder, folder_len) };
+    with(|store| store.set_folder_id(chat, (!folder.is_empty()).then_some(folder)));
 }
 
 /// A repository this machine has (a folder's remote).
@@ -93,37 +101,51 @@ pub unsafe extern "C" fn gr_repo(ptr: *const u8, len: usize) {
     with(|store| store.add_home_repo(repo));
 }
 
-/// Reads a row's text (a reply, a command, its output) into `chat`'s evidence (empty: app-wide
-/// only); `at` is its row.
+/// Reads rows' texts into `chat`'s evidence in one call (chat `u32::MAX`: app-wide only). The
+/// batch is UTF-16 units: for each text its row `at` (2 units, low first), its length (2 units)
+/// and its units. Returns the chat's version after ([`gr_chat_version`]).
 ///
 /// # Safety
-/// A UTF-8 chat id and UTF-16 text the page wrote.
+/// UTF-16 the page wrote, in that form.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gr_observe(
-    chat: *const u8,
-    chat_len: usize,
-    ptr: *const u16,
-    len: usize,
-    at: u32,
-) {
-    // SAFETY: the page wrote them.
-    let (chat, text) = unsafe { (utf8(chat, chat_len), utf16(ptr, len)) };
-    with(|store| store.observe_at((!chat.is_empty()).then_some(chat), text, at));
+pub unsafe extern "C" fn gr_observe(chat: u32, ptr: *const u16, len: usize) -> u32 {
+    // SAFETY: the page wrote it.
+    let batch = unsafe { utf16(ptr, len) };
+    let chat = (chat != u32::MAX).then_some(chat);
+    with(|store| {
+        let mut at = 0;
+        while at + 4 <= batch.len() {
+            let row = u32::from(batch[at]) | (u32::from(batch[at + 1]) << 16);
+            let size = (u32::from(batch[at + 2]) | (u32::from(batch[at + 3]) << 16)) as usize;
+            let text = &batch[at + 4..(at + 4 + size).min(batch.len())];
+            store.observe_in(chat, text, row);
+            at += 4 + size;
+        }
+        chat.map_or(0, |chat| store.chat_version(chat))
+    })
+}
+
+/// How many times what `chat` named changed.
+#[unsafe(no_mangle)]
+pub extern "C" fn gr_chat_version(chat: u32) -> u32 {
+    with(|store| store.chat_version(chat))
+}
+
+/// How many repositories the store knows (short names change only when it grows).
+#[unsafe(no_mangle)]
+pub extern "C" fn gr_repo_count() -> u32 {
+    with(|store| u32::try_from(store.repo_count()).unwrap_or(u32::MAX))
 }
 
 /// Forgets what `chat` named, before its rows are read again.
-///
-/// # Safety
-/// A UTF-8 chat id the page wrote.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gr_forget(chat: *const u8, chat_len: usize) {
-    // SAFETY: the page wrote it.
-    let chat = unsafe { utf8(chat, chat_len) };
-    with(|store| store.forget_chat(chat));
+pub extern "C" fn gr_forget(chat: u32) {
+    with(|store| store.forget_in(chat));
 }
 
-/// The references in `text` (Store::scan_text): one line each, `start end number bare repo`, the
-/// repository `-` for a bare `#N` the text did not name.
+/// The references in `text` (Store::scan_text), as six u32s each at `gr_out32_ptr`: start, end,
+/// the number's low and high halves, 1 when bare, and the repository's id + 1 (0: the text named
+/// none). Returns how many.
 ///
 /// # Safety
 /// UTF-16 text the page wrote.
@@ -131,46 +153,39 @@ pub unsafe extern "C" fn gr_forget(chat: *const u8, chat_len: usize) {
 pub unsafe extern "C" fn gr_scan(ptr: *const u16, len: usize) -> usize {
     // SAFETY: the page wrote it.
     let text = unsafe { utf16(ptr, len) };
-    let lines = with(|store| {
-        let mut out = String::new();
-        for link in store.scan_text(text) {
-            let repo = link.repo.map_or("-", |repo| store.repo(repo));
-            out.push_str(&format!(
-                "{} {} {} {} {repo}\n",
-                link.start,
-                link.end,
-                link.number,
-                u8::from(link.bare)
-            ));
-        }
-        out
-    });
-    answer(lines.into_bytes())
+    let links = with(|store| store.scan_text(text));
+    let mut out = OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    out.clear();
+    for link in &links {
+        let start = u32::try_from(link.start).unwrap_or(u32::MAX);
+        let end = u32::try_from(link.end).unwrap_or(u32::MAX);
+        // GitHub's numbers are under ten digits, so the high half is small.
+        let (low, high) = (link.number as u32, (link.number >> 32) as u32);
+        let repo = link.repo.map_or(0, |repo| repo + 1);
+        out.extend_from_slice(&[start, end, low, high, u32::from(link.bare), repo]);
+    }
+    links.len()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gr_out32_ptr() -> *const u32 {
+    OUT32.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ptr()
+}
+
+/// The name (`owner/repo`) of repository `id` (gr_scan, gr_resolve), UTF-8 at `gr_out_ptr`.
+#[unsafe(no_mangle)]
+pub extern "C" fn gr_repo_name(id: u32) -> usize {
+    let name = with(|store| store.repo(id).to_owned());
+    answer(name.into_bytes())
 }
 
 /// The repository a bare `#N` in the turn ending at row `upto` means in `chat`
-/// (Store::resolve_upto), or 0 bytes.
-///
-/// # Safety
-/// A UTF-8 chat id the page wrote.
+/// (Store::resolve_in): its id + 1, or 0 (text).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gr_resolve(
-    chat: *const u8,
-    chat_len: usize,
-    number: f64,
-    upto: u32,
-) -> usize {
-    // SAFETY: the page wrote it.
-    let chat = unsafe { utf8(chat, chat_len) };
-    let repo = with(|store| {
-        // A JavaScript number; GitHub's are whole and under ten digits.
-        let number = if (1.0..1e10).contains(&number) { number as u64 } else { 0 };
-        store
-            .resolve_upto(chat, number, upto)
-            .map(|repo| store.repo(repo).to_owned())
-            .unwrap_or_default()
-    });
-    answer(repo.into_bytes())
+pub extern "C" fn gr_resolve(chat: u32, number: f64, upto: u32) -> u32 {
+    // A JavaScript number; GitHub's are whole and under ten digits.
+    let number = if (1.0..1e10).contains(&number) { number as u64 } else { 0 };
+    with(|store| store.resolve_in(chat, number, upto).map_or(0, |repo| repo + 1))
 }
 
 /// The app-wide store to save, when it changed since the last call; else 0 bytes.

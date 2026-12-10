@@ -12,92 +12,32 @@
 // 3. Else the folder's repository, only while the chat named no other repository, and only for a
 //    number as long as the folder's numbers the chat named (Leo 2026-10-29, "#1 / #2").
 // 4. Else text: never another chat's numbers, and never "a repository that has a pull request N".
+//
+// Cost (Leo: "while making sure it's performance, of course"): a snapshot reads only rows it has
+// not read (a streaming turn's last rows again), all of them into the store in one call, and a row
+// that names nothing (`mayName`) never reaches it. A closed turn's scope never changes while the
+// reading is kept, so only the open turn's rows draw again when the chat names something new.
 import { createContext } from "react";
-import { githubReferences, isGithubOwner } from "../../../githubReferences";
-import { forgetChat, observeText, setChatFolder } from "../../../githubRefsStore";
+import { chatVersion, forgetChat, mayName, observeTexts, setChatFolder } from "../../../githubRefsStore";
 import type { AcpmuxRow } from "../model";
-import { RowMemo } from "../../shared/rowMemo";
 
-type Mention = { at: number; repo: string };
+/** What the whole transcript says, shared by every row: the chat whose known references
+ *  (githubRefsStore.ts) a bare `#N` resolves against, its reading (a new one when a row far above
+ *  the end changed) and how many times what it named changed. */
+export type ReferenceEvidence = { chat?: string; generation: number; version: number };
 
-/** What the whole transcript says, shared by every row. */
-export type ReferenceEvidence = {
-  /** Rule b: where the chat named each number, in transcript order. */
-  mentions: ReadonlyMap<number, readonly Mention[]>;
-  /** Rule c's candidates after the folder's: the repositories the chat linked, latest first. */
-  linked: readonly string[];
-  /** Rule 4: the smallest number the chat named in each repository, by its lowercase name. */
-  smallest: ReadonlyMap<string, number>;
-  /** The chat whose known references (githubRefsStore.ts) a bare `#N` resolves against. */
-  chat?: string;
-};
-
-/** A turn's evidence: the transcript's, its own (rule a), and where it starts and ends (its last row). */
-export type ReferenceScope = {
-  evidence: ReferenceEvidence;
-  turn: ReadonlyMap<number, string>;
-  at: number;
-  end: number;
-};
+/** A turn's evidence, and where it starts and ends (its last row; `OPEN` for the last turn). */
+export type ReferenceScope = { evidence: ReferenceEvidence; at: number; end: number };
 
 /** The row a chip draws in (App.tsx VirtualTranscript); null outside a transcript. */
 export const ReferenceScopeContext = createContext<ReferenceScope | null>(null);
 
-type Named = { number?: number; repo: string };
+/** The last turn's end: it grows with the chat. */
+export const OPEN = Number.MAX_SAFE_INTEGER;
 
-// A repository's address, with the pull request or issue it names; `.git` is not part of a name.
-const ADDRESS =
-  /(?<![\w.-])(?:https?:\/\/)?(?:www\.)?github\.com\/([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w-]*(?:\.(?!git\b)[\w-]+)*)(?:\.git)?(?:\/(?:pull|issues)\/([1-9][0-9]{0,9})(?![0-9]))?/g;
-// `-R owner/repo` or `--repo owner/repo` in a command.
-const REPO_FLAG = /(?:^|\s)(?:-R|--repo)[= ]([A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*)(?=\s|$)/g;
-
-/** Every repository `text` names, in order, with the number it names: addresses, `owner/repo#N`,
- *  `hq#N`, a repository's own address and a command's `-R owner/repo`. */
-export function namedReferences(text: string): Named[] {
-  if (!/#|github\.com|-R|--repo/.test(text)) return [];
-  const out: (Named & { start: number })[] = [];
-  for (const match of text.matchAll(ADDRESS))
-    if (isGithubOwner(match[1]!.split("/")[0]!))
-      out.push({ start: match.index!, repo: match[1]!, ...(match[2] ? { number: Number(match[2]) } : {}) });
-  for (const match of text.matchAll(REPO_FLAG)) out.push({ start: match.index!, repo: match[1]! });
-  for (const ref of githubReferences(text, undefined, "pull", true)) {
-    const address = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(ref.href);
-    if (address) out.push({ start: ref.start, repo: address[1]!, number: Number(address[2]) });
-  }
-  return out.sort((a, b) => a.start - b.start).map(({ repo, number }) => (number ? { repo, number } : { repo }));
-}
-
-/** Each row's named repositories, for the row object they were read from. */
-const rowCache = new RowMemo<object, readonly Named[]>();
-
-function rowNamed(row: Pick<AcpmuxRow, "kind" | "text" | "items">): readonly Named[] {
-  const kept = rowCache.get(row);
-  if (kept) return kept;
-  let named: Named[] = [];
-  if ((row.kind === "user" || row.kind === "assistant") && row.text) named = namedReferences(row.text);
-  else if (row.kind === "activity")
-    // A command that failed (`gh pr view 12 -R o/r` with no such pull request) is no evidence.
-    named = (row.items ?? []).flatMap(({ tool }) =>
-      tool && tool.status === "completed" && (tool.exitCode ?? 0) === 0
-        ? [...namedReferences(tool.command ?? ""), ...namedReferences(tool.output ?? "")]
-        : [],
-    );
-  rowCache.set(row, named);
-  return named;
-}
-
-/** What the transcript named up to a row: where it named each number, each repository by its
- *  lowercase name (its first spelling; the map's order is the order they were last named), each turn's own numbers
- *  and where it starts, by the id of the prompt that opened it ("" before the first), and the turn
- *  open at that row. A copy shares arrays and maps with its source, so they are replaced, never
- *  changed, except the open turn's, which `copy` copies. */
-type Reading = {
-  mentions: Map<number, readonly Mention[]>;
-  repos: Map<string, Mention>;
-  smallest: Map<string, number>;
-  turns: Map<string, { at: number; named: Map<number, string> }>;
-  turn: string;
-};
+/** Where each turn starts, by the id of the prompt that opened it ("" before the first), the
+ *  starts in order, and the turn open at the last row read. A copy shares nothing it changes. */
+type Reading = { turns: Map<string, number>; starts: number[]; turn: string };
 
 /** Kept between renders. A streaming turn changes only the transcript's last rows (a reply's text,
  *  and under it a running tool's output), so the reading of every row before them is kept
@@ -123,16 +63,13 @@ export type ReferenceScopeCache = {
   folder?: string;
 };
 
-/** The chat `cache` reads its rows into, and its folder's remote; another chat reads it again. */
+/** The chat `cache` reads its rows into, and its folder's remote; another chat or folder reads
+ *  it again (every turn's links may change). */
 export function setReferenceChat(cache: ReferenceScopeCache, chat: string | undefined, folder: string | undefined) {
-  if (chat !== undefined && (cache.chat !== chat || cache.folder !== folder)) setChatFolder(chat, folder);
-  if (cache.chat === chat) {
-    cache.folder = folder;
-    return;
-  }
+  if (cache.chat === chat && cache.folder === folder) return;
+  if (chat !== undefined) setChatFolder(chat, folder);
   cache.chat = chat;
   cache.folder = folder;
-  // Read again from the first row, into the new chat's evidence.
   cache.source = undefined;
   cache.prefix = undefined;
   cache.prefixLength = 0;
@@ -150,62 +87,41 @@ export const newReferenceScopeCache = (): ReferenceScopeCache => ({
   scopes: new Map(),
 });
 
-const empty = (): Reading => ({
-  mentions: new Map(),
-  repos: new Map(),
-  smallest: new Map(),
-  turns: new Map(),
-  turn: "",
+const empty = (): Reading => ({ turns: new Map(), starts: [], turn: "" });
+const copy = (reading: Reading): Reading => ({
+  turns: new Map(reading.turns),
+  starts: reading.starts.slice(),
+  turn: reading.turn,
 });
 
-const copy = (reading: Reading): Reading => {
-  const turns = new Map(reading.turns);
-  const open = turns.get(reading.turn);
-  if (open) turns.set(reading.turn, { at: open.at, named: new Map(open.named) });
-  return {
-    mentions: new Map(reading.mentions),
-    repos: new Map(reading.repos),
-    smallest: new Map(reading.smallest),
-    turns,
-    turn: reading.turn,
-  };
-};
+type Row = Pick<AcpmuxRow, "id" | "kind" | "text" | "items">;
 
-/** What a row shows becomes its chat's known references (githubRefsStore.ts): a prompt or reply's
- *  text, a command that succeeded and its output. */
-function observeRow(chat: string | undefined, row: Pick<AcpmuxRow, "kind" | "text" | "items">, at: number) {
-  if (chat === undefined) return;
-  if ((row.kind === "user" || row.kind === "assistant") && row.text) observeText(chat, row.text, at);
+/** What a row shows that the chat's known references read: a prompt or reply's text, a command
+ *  that succeeded and its output (a failed `gh pr view 12 -R o/r` is no evidence). */
+function rowTexts(row: Row, at: number, into: [number, string][]): void {
+  if ((row.kind === "user" || row.kind === "assistant") && row.text) into.push([at, row.text]);
   else if (row.kind === "activity")
     for (const { tool } of row.items ?? [])
       if (tool && tool.status === "completed" && (tool.exitCode ?? 0) === 0) {
-        if (tool.command) observeText(chat, tool.command, at);
-        if (tool.output) observeText(chat, tool.output, at);
+        if (tool.command) into.push([at, tool.command]);
+        if (tool.output) into.push([at, tool.output]);
       }
 }
 
-function read(
-  reading: Reading,
-  row: Pick<AcpmuxRow, "id" | "kind" | "text" | "items">,
-  at: number,
-  chat: string | undefined,
-) {
-  observeRow(chat, row, at);
+/** Whether reading `row` changes anything: a prompt opens a turn; a text may name a repository. */
+function readsAnything(row: Row): boolean {
+  if (row.kind === "user") return true;
+  const texts: [number, string][] = [];
+  rowTexts(row, 0, texts);
+  return texts.some(([, text]) => mayName(text));
+}
+
+function read(reading: Reading, row: Row, at: number, texts: [number, string][] | undefined) {
+  if (texts) rowTexts(row, at, texts);
   if (row.kind === "user") {
     reading.turn = row.id;
-    reading.turns.set(row.id, { at, named: new Map() });
-  }
-  for (const { number, repo } of rowNamed(row)) {
-    const key = repo.toLowerCase();
-    const spelled = reading.repos.get(key)?.repo ?? repo;
-    // Deleted first, so the map's order is the order the repositories were last named, in a row too.
-    reading.repos.delete(key);
-    reading.repos.set(key, { repo: spelled, at });
-    if (number === undefined) continue;
-    if (!(number >= (reading.smallest.get(key) ?? Infinity))) reading.smallest.set(key, number);
-    reading.mentions.set(number, [...(reading.mentions.get(number) ?? []), { at, repo: spelled }]);
-    if (!reading.turns.has(reading.turn)) reading.turns.set(reading.turn, { at: 0, named: new Map() });
-    reading.turns.get(reading.turn)!.named.set(number, spelled);
+    reading.turns.set(row.id, at);
+    reading.starts.push(at);
   }
 }
 
@@ -213,7 +129,7 @@ function read(
  *  which still hold the work a closed "Worked for" folds away and the prompts it hides
  *  (conversation/turns.ts). A turn starts at each prompt (an agent's message is one). */
 export function referenceScopes(
-  source: readonly Pick<AcpmuxRow, "id" | "kind" | "text" | "items">[],
+  source: readonly Row[],
   cache: ReferenceScopeCache = newReferenceScopeCache(),
 ): (opener: string) => ReferenceScope {
   // The kept reading stands when every row it read is still the same object at the same place.
@@ -226,12 +142,16 @@ export function referenceScopes(
     const fromEnd = source.length - index;
     if (fromEnd <= MAX_TAIL) cache.tail = Math.max(cache.tail, fromEnd);
   }
+  const chat = cache.chat;
   if (!kept) {
     cache.generation += 1;
     cache.rowTurn.clear();
+    cache.scopes.clear();
     // Its rows are read again from the first, so the chat's known references are too.
-    if (cache.chat !== undefined) forgetChat(cache.chat);
+    if (chat !== undefined) forgetChat(chat);
   }
+  // Every text read this snapshot, into the store in one call below.
+  const texts: [number, string][] | undefined = chat === undefined ? undefined : [];
   const last = source.length - 1;
   // Where the kept reading ends: above the rows a streaming turn changes.
   const end = Math.max(0, source.length - cache.tail);
@@ -239,7 +159,7 @@ export function referenceScopes(
   // loop below reads more into it (a copy is O(turns), once per snapshot).
   const reading = kept ? (cache.prefixLength < end ? copy(cache.prefix!) : cache.prefix!) : empty();
   for (let index = kept ? cache.prefixLength : 0; index < end; index++) {
-    read(reading, source[index]!, index, cache.chat);
+    read(reading, source[index]!, index, texts);
     cache.reads += 1;
     cache.rowTurn.set(source[index]!.id, reading.turn);
   }
@@ -249,46 +169,43 @@ export function referenceScopes(
   // The rows after it are read over a copy, unless reading them changes nothing (no prompt, nothing
   // named: a running call's output that names no pull request), so a snapshot copies no O(turns) reading.
   let changes = false;
-  for (let index = end; index <= last && !changes; index++)
-    changes = source[index]!.kind === "user" || rowNamed(source[index]!).length > 0;
+  for (let index = end; index <= last && !changes; index++) changes = readsAnything(source[index]!);
   const whole = changes ? copy(reading) : reading;
   for (let index = end; index <= last; index++) {
     if (changes) {
-      read(whole, source[index]!, index, cache.chat);
+      read(whole, source[index]!, index, texts);
       cache.reads += 1;
     }
     cache.rowTurn.set(source[index]!.id, whole.turn);
   }
-  // The prefix's reading changes only with a new generation or a longer prefix; the rows after it
-  // are the rest of what the evidence depends on.
-  let tail = "";
-  for (let index = end; index <= last; index++)
-    tail += `${source[index]!.kind}:${JSON.stringify(rowNamed(source[index]!))};`;
-  const evidenceKey = `${cache.chat ?? ""}:${cache.generation}:${cache.prefixLength}:${tail}`;
-  if (cache.evidence?.key !== evidenceKey) {
-    const linked = [...whole.repos.values()].map(({ repo }) => repo).reverse();
-    cache.evidence = {
-      key: evidenceKey,
-      value: { mentions: whole.mentions, linked, smallest: whole.smallest, chat: cache.chat },
-    };
-    cache.scopes.clear();
-  }
+  const version = chat === undefined ? 0 : texts!.length ? observeTexts(chat, texts!) : chatVersion(chat);
+  const evidenceKey = `${chat ?? ""}:${cache.generation}:${version}`;
+  if (cache.evidence?.key !== evidenceKey)
+    cache.evidence = { key: evidenceKey, value: { chat, generation: cache.generation, version } };
   const evidence = cache.evidence.value;
   if (cache.scopes.size > MAX_KEPT_TURNS) cache.scopes.clear();
-  // Where each turn starts, in order, for its end (asked once a row draws).
-  let starts: number[] | undefined;
+  const starts = whole.starts;
+  // A turn ends above the next one's start (found by halving: O(log turns) a row).
   const endOf = (at: number) => {
-    starts ??= [...whole.turns.values()].map((turn) => turn.at).sort((a, b) => a - b);
-    const next = starts.find((start) => start > at);
-    return next === undefined ? Number.MAX_SAFE_INTEGER : next - 1;
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (starts[middle]! > at) high = middle;
+      else low = middle + 1;
+    }
+    return low < starts.length ? starts[low]! - 1 : OPEN;
   };
   return (opener) => {
-    const turn = whole.turns.get(opener) ?? { at: 0, named: NONE };
-    const end = endOf(turn.at);
-    const key = `${turn.at}:${end}:${JSON.stringify([...turn.named])}`;
+    const at = whole.turns.get(opener) ?? 0;
+    const turnEnd = endOf(at);
+    // A closed turn's links change only with a new reading (the generation clears these); the open
+    // one's with anything the chat names.
+    const key =
+      turnEnd === OPEN ? `${cache.generation}:${at}:${OPEN}:${version}` : `${cache.generation}:${at}:${turnEnd}`;
     const scope = cache.scopes.get(opener);
     if (scope?.key === key) return scope.scope;
-    const next = { evidence, turn: turn.named, at: turn.at, end };
+    const next = { evidence, at, end: turnEnd };
     cache.scopes.set(opener, { key, scope: next });
     return next;
   };
@@ -305,6 +222,5 @@ export function turnOpener(cache: ReferenceScopeCache, rows: readonly Pick<Acpmu
   return "";
 }
 
-const NONE: ReadonlyMap<number, string> = new Map();
 /** Turns of chats this view drew before, kept no longer than this. */
 const MAX_KEPT_TURNS = 4_000;
