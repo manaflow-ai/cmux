@@ -136,7 +136,7 @@ class Fetch(unittest.TestCase):
 
 
 class ActionFailsFastWithNoRoute(unittest.TestCase):
-    """The action probes the controller (5 s, 2 tries) before the fetch. cmux18-glaeda-12 on mac-gateway has no route:
+    """The action probes the controller (5 s, 2 tries) before the fetch. A fleet mini's runner 12 on mac-gateway has no route:
     the fetch alone took ~105 s to say so (3 tries of a 30 s timeout plus sleeps) and the job ~3.5 min (job
     46559667654), so a no-route runner now exits 7 in seconds and the head is rerun elsewhere."""
 
