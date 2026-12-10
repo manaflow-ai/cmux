@@ -485,10 +485,10 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
 
         {activeTab.kind === "terminal" && (
           <TerminalPane
+            key={activeTab.id}
             embedded
             focused={isFocused}
             title={activeTab.title}
-            lines={activeTab.diffLines ?? []}
             promptMode={activeTab.promptMode}
             typedCommand={activeTab.typedCommand}
             onNewTab={() => cb.onAddNewTab(pane.id)}
