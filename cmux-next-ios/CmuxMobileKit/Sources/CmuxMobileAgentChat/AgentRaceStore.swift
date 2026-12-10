@@ -42,7 +42,9 @@ final class AgentRaceStore {
                 let heldByID = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
                 let listedIDs = Set(listed.map(\.id))
                 races = listed.map { next in
-                    if let held = heldByID[next.id], held.updatedAt >= next.updatedAt { return held }
+                    if let held = heldByID[next.id],
+                       held.updatedAt > next.updatedAt ||
+                       (held.updatedAt == next.updatedAt && heldAtStart[held.id] != held) { return held }
                     return next
                 } + races.filter { held in heldAtStart[held.id] != held && !listedIDs.contains(held.id) }
                 sort()
