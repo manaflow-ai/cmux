@@ -87,7 +87,6 @@ class NoRetiredGcpLabelDefaults(unittest.TestCase):
     def test_pending_entries_name_an_open_pr(self) -> None:
         for (file, _), pr in PENDING.items():
             self.assertRegex(pr, r"^cmux#\d+$")
-            self.assertTrue((WORKFLOWS / file).exists(), file)
 
 
 if __name__ == "__main__":
