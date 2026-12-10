@@ -35,6 +35,9 @@ import Testing
         var viaSocket = ActionInvocation(origin: .user)
         viaSocket.viaControlSocket = true
         #expect(!TabGroupWrites.opensEditorOnCreate(invocation: viaSocket, name: nil))
+        var fromAgent = ActionInvocation(origin: .user)
+        fromAgent.callerAgentSession = "agent-1"
+        #expect(!TabGroupWrites.opensEditorOnCreate(invocation: fromAgent, name: nil))
     }
 
     @Test func unnamedExpandedChipDrawsAsRoundedSquare() {
@@ -63,7 +66,7 @@ import Testing
         strip.layoutSubtreeIfNeeded()
         strip.syncFromModel()
         defer {
-            strip.groupEditor.hide()
+            strip.groupEditor.closePanel()
             window.closeAfterTest()
         }
 
@@ -90,7 +93,7 @@ import Testing
         window.orderFrontRegardless()
         list.layoutSubtreeIfNeeded()
         defer {
-            list.groupEditor.hide()
+            list.groupEditor.closePanel()
             window.closeAfterTest()
         }
 
@@ -103,5 +106,31 @@ import Testing
         list.modelChanged()
 
         #expect(list.groupEditor.shownGroupID == groupID)
+    }
+
+    @Test func hiddenStripDoesNotArmStaleEditorPopup() {
+        let tab = TabItem(id: TabID("t1"), title: "New Tab")
+        let model = TabStripModel(tabs: [tab], selectedID: tab.id)
+        let strip = TabStripView(model: model)
+        let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 500, height: 80),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        strip.frame = NSRect(x: 0, y: 0, width: 500, height: TabStripView.preferredHeight)
+        strip.isHidden = true
+        window.contentView = strip
+        window.orderFrontRegardless()
+        defer {
+            strip.groupEditor.closePanel()
+            window.closeAfterTest()
+        }
+
+        let groupID = TabGroupID("g1")
+        groupID.openEditorWhenReady(in: strip)
+        strip.isHidden = false
+        model.groups = [TabGroupItem(id: groupID, name: "", colorToken: .blue)]
+        model.tabs = [TabItem(id: tab.id, title: tab.title, groupID: groupID)]
+        strip.syncFromModel()
+
+        #expect(!strip.groupEditor.isVisible, "a request made while hidden must not pop up later when shown")
     }
 }

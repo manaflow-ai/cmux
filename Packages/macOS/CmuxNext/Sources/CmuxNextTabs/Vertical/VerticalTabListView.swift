@@ -113,6 +113,11 @@ public final class VerticalTabListView: NSView {
         relayout()
     }
 
+    public override func viewDidHide() {
+        super.viewDidHide()
+        groupEditor.hide()
+    }
+
     private func startObserving() {
         if observation == nil {
             let model = model
@@ -140,12 +145,12 @@ public final class VerticalTabListView: NSView {
     /// The model changed: lay the rows out again and keep the selected tab in view.
     func modelChanged() {
         relayout()
-        groupEditor.sync(in: self)
         if model.multiSelection.isMultiple { selectionEscape.install() } else { selectionEscape.remove() }
         if model.selectedID != lastSelectedID {
             lastSelectedID = model.selectedID
             if let id = model.selectedID { reveal(id) }
         }
+        groupEditor.sync(in: self)
     }
 
     public override func viewDidChangeEffectiveAppearance() {
@@ -223,8 +228,8 @@ public final class VerticalTabListView: NSView {
 
     func pointerExited() {
         hoverTimer.cancel()
-        // A menu or drag from the list keeps it open; their end checks the pointer again.
-        guard press == nil, drag == nil else { return }
+        // A menu, editor bubble, or drag from the list keeps it open; their end checks the pointer again.
+        guard press == nil, drag == nil, !groupEditor.isVisible else { return }
         endHoverExpansion()
     }
 

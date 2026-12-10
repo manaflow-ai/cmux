@@ -41,7 +41,7 @@ public struct TabGroupWrites: Sendable {
     /// Whether a `tabGroup.create` invocation should pop open the group editor bubble after creation.
     /// Interactive user runs without an explicit name open the editor; scripted/CLI/named runs stay quiet.
     public static func opensEditorOnCreate(invocation: ActionInvocation, name: String?) -> Bool {
-        invocation.origin == .user && !invocation.viaControlSocket && (name?.isEmpty ?? true)
+        invocation.isPersonsOwnRun && (name?.isEmpty ?? true)
     }
 
     /// Creates a tab group of `tabs` in `pane` through `daemon`, picking a non-grey default color when

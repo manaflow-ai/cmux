@@ -26,7 +26,8 @@ extension TabGroupID {
     /// Opens the group editor bubble in whichever tab bar (`verticalList` when visible, else `strip`) currently shows this group.
     @MainActor
     public func openEditorWhenReady(in strip: TabStripView, verticalList: VerticalTabListView?) {
-        if let verticalList, !verticalList.isHidden {
+        if let verticalList, !verticalList.isHiddenOrHasHiddenAncestor {
+            verticalList.relayout()
             verticalList.groupEditor.requestOpen(self, in: verticalList)
         } else {
             strip.syncFromModel()
