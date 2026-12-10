@@ -427,6 +427,43 @@ def without_fork_branch(runs_on):
     return runs_on.replace(ONE_LABEL_FORK_BRANCH, "") if isinstance(runs_on, str) else runs_on
 
 
+# The Linux overflow switch's read (#75392, #76204): a credential-free own-branch job reads vars.CI_OVERFLOW_LINUX
+# just before the one label, so the switch moves it to a vendor Linux runner while the owned pool is saturated; unset,
+# it takes cmux-linux. Secret-bearing jobs keep the plain label (their line says `# owned-only`).
+OVERFLOW_LINUX_READ = "vars.CI_OVERFLOW_LINUX || "
+_ONE_LABEL_TAIL = f"'{ONE_LINUX_LABEL}' }}}}"
+
+
+def one_linux_label_forms(canonical: str | None = None) -> tuple[str, str]:
+    """The one Linux label expression (scripts/ci/one_linux_label.py CANONICAL, or `canonical`) as written, and the
+    same expression reading the overflow switch first. Both are the one label: no size, no pool variable."""
+    if canonical is None:
+        import one_linux_label  # scripts/ci, on sys.path above
+        canonical = one_linux_label.CANONICAL
+    assert canonical.endswith(_ONE_LABEL_TAIL), canonical
+    return canonical, canonical[: -len(_ONE_LABEL_TAIL)] + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL
+
+
+# An owner-only job (its `if` already requires manaflow-ai/cmux) names the label alone, or behind the switch.
+OWNED_ONE_LINUX_LABEL_FORMS = (ONE_LINUX_LABEL, "${{ " + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL)
+
+
+def runs_on_value(runs_on: str) -> str:
+    """A runs-on value from a parsed job or a raw `runs-on:` line: the key and a trailing `# comment` dropped."""
+    value = str(runs_on).strip().removeprefix("runs-on:").strip()
+    if value.startswith("${{"):
+        end = value.find("}}")
+        return value[: end + 2] if end >= 0 else value
+    return value.split(" #", 1)[0].strip()
+
+
+def is_one_linux_label(runs_on, canonical: str | None = None, owner_only: bool = False) -> bool:
+    """True when `runs_on` (a value or a raw `runs-on:` line) is the one Linux label, with or without the overflow
+    switch read: what every test that pins "the one Linux label" means, whatever the switch sweep wrote."""
+    value = runs_on_value(runs_on)
+    return value in one_linux_label_forms(canonical) or (owner_only and value in OWNED_ONE_LINUX_LABEL_FORMS)
+
+
 def disallowed_labels(runs_on, variables: Mapping[str, Iterable[str]] | None = None,
                       root: Path = ROOT) -> dict[str, str]:
     """label -> why it may not run this job; empty when every label is Blacksmith or declared fleet Linux.

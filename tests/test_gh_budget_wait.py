@@ -652,6 +652,10 @@ def mode_off_timeout(value: object) -> str:
     if one_mini:
         return one_mini.group(1)
     whole = gh_expressions.STRIPPED.fullmatch(str(value))
+    # #75070 folded the never-set routing variables out: `${{ vars.CI_NIGHTLY_MINI != '' && 220 || 75 }}` is now
+    # `${{ 75 }}`, a constant in an expression; its value is the number.
+    if whole and whole.group(1).strip().isdigit():
+        return whole.group(1).strip()
     then = ONE_MINI_THEN.fullmatch(whole.group(1)) if whole else None
     return f"${{{{ {then.group(1)} }}}}" if then else str(value)
 

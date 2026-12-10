@@ -21,6 +21,8 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SCRIPT = ROOT / "scripts/ci/webviews_test_history.py"
 WORKFLOW = ROOT / ".github/workflows/ci-web.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -102,7 +104,7 @@ class ShardSize(unittest.TestCase):
             runs_on = self.jobs[name]["runs-on"]
             self.assertNotIn("linux_16", runs_on, name)
             # The React shards take the one label; a Freestyle react runner is the scheduler relabeling, not a variable.
-            self.assertEqual(runs_on, one_linux_label.CANONICAL, name)
+            self.assertTrue(runs_on_labels.is_one_linux_label(runs_on, one_linux_label.CANONICAL), (name, runs_on))
             self.assertEqual(evaluate(runs_on, EVENTS["push"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["same-repository pull request"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["fork pull request"]), "ubuntu-24.04", name)
