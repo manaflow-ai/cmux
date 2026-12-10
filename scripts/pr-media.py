@@ -691,6 +691,13 @@ class MediaBranch:
         if (self.dir / "HEAD").is_file():
             self.git("config", "remote.origin.url", self.url)
             return
+        # A clone dir with no HEAD is never usable. The caller holds the lock, so remove the
+        # half-made cache and clone again before renaming the staging clone into place.
+        if self.dir.exists() or self.dir.is_symlink():
+            if self.dir.is_dir() and not self.dir.is_symlink():
+                shutil.rmtree(self.dir, ignore_errors=True)
+            else:
+                self.dir.unlink(missing_ok=True)
         staging = self.dir.with_name(f"{self.dir.name}.new-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         self.git("init", "-q", "--bare", str(staging), cwd=self.dir.parent)

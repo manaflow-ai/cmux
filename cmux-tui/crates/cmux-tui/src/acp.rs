@@ -152,7 +152,12 @@ pub(crate) fn install_daemon_acpmux(mux: &cmux_tui_core::Mux, socket: &Path) {
             cmux_tui_hooks::resume_offer_agent(program).map(|agent| (agent.id, agent.name))
         },
         needed: cmux_tui_hooks::resume_offer_needed,
+        refresh: cmux_tui_hooks::refresh_legacy_hooks,
     });
+    // Hooks an older installer wrote with the bare helper are rewritten now, in
+    // the background, ahead of the agent's next launch: the refresh at a CLI's
+    // own start can land after the CLI read its config.
+    cmux_tui_hooks::refresh_all_legacy_hooks();
     if let Some(sender) = daemon_feed_reply_sender() {
         mux.set_feed_reply_sender(sender);
     }
@@ -292,17 +297,27 @@ fn run_acp_daemon(exe: &Path, home: &Path, socket: &Path, args: &[&str]) -> Resu
         command.env_remove(name);
     }
     let what = format!("acpmux daemon {}", args.join(" "));
-    let status = command
+    let output = command
         .env("ACPMUX_HOME", home)
         .env(acpmux::launch_credential::SESSION_SOCKET_ENV, socket)
         .args(["acp", "daemon"])
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::piped())
+        .output()
         .map_err(|error| format!("{what}: {error}"))?;
-    if status.success() { Ok(()) } else { Err(format!("{what} exited with {status}")) }
+    if output.status.success() {
+        return Ok(());
+    }
+    // Its last stderr line is the reason: a bare "exited with exit status: 1" gave a move that failed in CI
+    // (cloud-move-matrix, every Codex row) nothing to fix.
+    let said = String::from_utf8_lossy(&output.stderr);
+    let reason = said.lines().rev().find(|line| !line.trim().is_empty()).map(str::trim);
+    Err(match reason {
+        Some(line) => format!("{what} exited with {}: {}", output.status, line.chars().take(300).collect::<String>()),
+        None => format!("{what} exited with {}", output.status),
+    })
 }
 
 /// The cmux terminal a process runs in; a detached acpmux has none (the

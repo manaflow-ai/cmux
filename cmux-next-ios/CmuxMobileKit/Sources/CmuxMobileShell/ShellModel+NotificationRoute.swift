@@ -195,7 +195,7 @@ extension NotificationTarget {
         guard route.kind != "chief", route.sessionID != nil || route.workspaceID != nil || route.tabID != nil else { return nil }
         let mac = macName ?? String(localized: "your Mac")
         let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.") : String(localized: "Couldn't open that on \(mac).")
-        return CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        return CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
     }
 }
 #endif

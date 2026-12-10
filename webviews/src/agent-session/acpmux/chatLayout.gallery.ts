@@ -1,8 +1,9 @@
 // l10n-allow-file: gallery fixtures (sample prompts, commands and replies), not shipped UI.
 // The chat's structure a look reshapes (chatLayout.ts; the agentPane.display.layout.* settings), each
-// arm on one finished coding turn, and the three whole-look combinations: a dense code-first agent
-// app (flat rows, square box), a warm chat assistant app (cards, quiet header) and a minimal chat
-// assistant app (bubbles, pill box, quiet header). Test: test/chat-layout.test.tsx.
+// arm on one finished coding turn, and the whole-look combinations: a dense code-first agent app
+// (square box), a warm chat assistant app (quiet header) and a minimal chat assistant app (pill box,
+// quiet header). Your messages are always bubbles (Message Layout is removed, Leo, 2026-12-08).
+// Test: test/chat-layout.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../gallery/fixtures/acpmux";
 import type { AcpmuxRow } from "./model";
@@ -35,8 +36,7 @@ const rows = (): AcpmuxRow[] => [
   assistant("Yes: the dot now stays on the Settled row until you open the chat.", 4),
 ];
 
-const layout = (messages: string, composer: string, header: string) => ({
-  "agentPane.display.layout.messages": messages,
+const layout = (composer: string, header: string) => ({
   "agentPane.display.layout.composer": composer,
   "agentPane.display.layout.header": header,
 });
@@ -56,16 +56,11 @@ export default agentPaneEntry({
   covers: ["agent-session/acpmux/chatLayout.ts#configureChatLayout"],
   variants: {
     default: variant("Nothing set: bubbles, rounded box, full header (today)", {}),
-    flat: variant("Message Layout: Flat Rows", layout("flat", "rounded", "full")),
-    card: variant("Message Layout: Cards", layout("card", "rounded", "full")),
-    pill: variant("Message Box Shape: Pill", layout("bubbles", "pill", "full")),
-    square: variant("Message Box Shape: Square", layout("bubbles", "square", "full")),
-    quiet: variant("Chat Header: Quiet", layout("bubbles", "rounded", "quiet")),
-    "dense-code": variant("A dense code-first agent app: flat rows, square box", layout("flat", "square", "full")),
-    "warm-chat": variant("A warm chat assistant app: cards, quiet header", layout("card", "rounded", "quiet")),
-    "minimal-chat": variant(
-      "A minimal chat assistant app: bubbles, pill box, quiet header",
-      layout("bubbles", "pill", "quiet"),
-    ),
+    pill: variant("Message Box Shape: Pill", layout("pill", "full")),
+    square: variant("Message Box Shape: Square", layout("square", "full")),
+    quiet: variant("Chat Header: Quiet", layout("rounded", "quiet")),
+    "dense-code": variant("A dense code-first agent app: square box", layout("square", "full")),
+    "warm-chat": variant("A warm chat assistant app: quiet header", layout("rounded", "quiet")),
+    "minimal-chat": variant("A minimal chat assistant app: pill box, quiet header", layout("pill", "quiet")),
   },
 });

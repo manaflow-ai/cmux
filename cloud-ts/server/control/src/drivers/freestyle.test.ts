@@ -102,18 +102,23 @@ test("pause parks the agent first; a repeated pause does not touch (and so wake)
   expect(count("POST", "/exec-await")).toBe(execs + 1);
 });
 
-test("resume rewrites the boot file only when it changed, or right after a pause too short to notice", async () => {
+test("resume rewrites the boot file after every pause, and otherwise only when it changed", async () => {
   const b = boot("m_ff01");
   const { providerId } = await driver.create({ size: "sm", boot: b });
   await driver.pause(providerId);
   const writes = count("PUT", "/fs/write");
-  await driver.resume(providerId, b); // at once after the pause: the rewrite says "dial now"
+  await driver.resume(providerId, b); // after a pause: the rewrite says "dial now"
   expect(fake.state(providerId)).toBe("running");
   expect(count("PUT", "/fs/write")).toBe(writes + 1);
   await driver.resume(providerId, b); // already running, nothing changed
   expect(count("PUT", "/fs/write")).toBe(writes + 1);
-  await driver.resume(providerId, { ...b, controlUrl: "ws://127.0.0.1:9/v2/machine" }); // the control plane moved
+  // A pause long before the resume too: the agent may see no gap in its clocks after a resume.
+  await driver.pause(providerId);
+  await Bun.sleep(2100);
+  await driver.resume(providerId, b);
   expect(count("PUT", "/fs/write")).toBe(writes + 2);
+  await driver.resume(providerId, { ...b, controlUrl: "ws://127.0.0.1:9/v2/machine" }); // the control plane moved
+  expect(count("PUT", "/fs/write")).toBe(writes + 3);
   expect(bootFile(providerId).controlUrl).toBe("ws://127.0.0.1:9/v2/machine");
 });
 

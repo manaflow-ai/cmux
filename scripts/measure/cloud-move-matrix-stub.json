@@ -7,6 +7,14 @@
   ],
   "turns": [
     {
+      "match": "Reply with the single word OK\\.",
+      "steps": [
+        {
+          "text": "OK"
+        }
+      ]
+    },
+    {
       "match": "Run `sleep 45` in the shell",
       "steps": [
         {
@@ -36,6 +44,17 @@
         },
         {
           "text": "done"
+        }
+      ]
+    },
+    {
+      "match": "Run this exact shell command once and reply with only its output, nothing else:\\n[^\\n]+/cmux-cloud-v2-bridge'? move --session [a-z0-9-]+ --on (?:auto|local) --json",
+      "steps": [
+        {
+          "shell": "{{prompt~nothing else:\\n(env [^\\n]+/cmux-cloud-v2-bridge'? move --session [a-z0-9-]+ --on (?:auto|local) --json)}}"
+        },
+        {
+          "text": "{{result.0}}"
         }
       ]
     },

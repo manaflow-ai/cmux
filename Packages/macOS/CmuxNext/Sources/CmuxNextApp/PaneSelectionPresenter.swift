@@ -10,7 +10,9 @@ import CmuxNextCompat
 extension PaneController {
     func presentSelection() {
         guard !isSuspended else { return } // its workspace draws nothing: `resume` shows the selection
-        guard !selectedContentIsAlive else { services.presentation.showNow(self); return }
+        // Show New Tab pages synchronously even when cold so the native omnibar swaps atomically with the strip pill.
+        let isNewTab = stripModel.selectedID.map { services.agentTabs.isNewTabPage($0.rawValue) } == true
+        if selectedContentIsAlive || isNewTab, services.presentation.showNow(self) { return }
         DebugTabSwitch.kind(self, "cold")
         if currentTabKey != nil { view.contentHost.handKeyboardToWindow() } // keys go to the new tab; the old stays drawn
         if view.stripView.window != nil { CATransaction.begin(); CATransaction.setDisableActions(true); view.stripView.syncFromModel(); CATransaction.commit() }

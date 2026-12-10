@@ -143,6 +143,7 @@ class Launch:
         (2026-12-03: one such copy was still running on cmux34 after its probe ended)."""
         binary = str(self.app / "Contents/MacOS/cmux")
         found = subprocess.run(["pgrep", "-f", "-x", binary], capture_output=True, text=True, timeout=10)
+        DIAGNOSIS.update(diagnose(self, found.stdout.split()))  # Launch.__init__ raises, so no instance is kept
         for pid in found.stdout.split():
             try:
                 os.kill(int(pid), signal.SIGTERM)
@@ -177,6 +178,45 @@ class Launch:
             return True
         except subprocess.TimeoutExpired:
             return False
+
+
+DIAGNOSIS: dict = {}
+
+
+def tail_of(path: Path, lines: int = 25) -> list[str]:
+    try:
+        return path.read_text(errors="replace").splitlines()[-lines:]
+    except OSError:
+        return []
+
+
+def diagnose(launch: "Launch", pids: list[str]) -> dict:
+    """What a launch that never answered looked like, so the next red names its cause: the app process or none,
+    the launcher's state, the socket file, the console user (an `open` from a job outside the GUI session starts
+    nothing), and the tails of the app's own logs written since the launch."""
+    work = launch.app.parent
+    socket = Path(launch.values["CMUX_NEXT_SOCKET_PATH"])
+
+    def sh(*argv: str) -> str:
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, timeout=20).stdout.strip()[-600:]
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    started = launch.started.timestamp()
+    logs = {p.name: tail_of(p) for p in sorted(LOGS.glob("*")) if p.is_file() and p.stat().st_mtime >= started}
+    return {
+        "app_pids": pids,
+        "launcher_returncode": launch.launcher.poll(),
+        "socket_exists": socket.exists(),
+        "work_listing": sorted(p.name for p in work.iterdir())[:40],
+        "state_listing": sorted(p.name for p in (work / "state").glob("*"))[:40],
+        "console_user": sh("stat", "-f", "%Su", "/dev/console"),
+        "whoami": sh("id", "-un"),
+        "gui_domain": sh("launchctl", "print", f"gui/{os.getuid()}")[:200],
+        "ps": sh("ps", "-o", "pid,stat,etime,command", "-p", ",".join(pids)) if pids else "",
+        "log_tails": dict(list(logs.items())[:4]),
+    }
 
 
 def new_reports(after: float) -> list[dict]:
@@ -307,6 +347,8 @@ def main() -> int:
         subprocess.run(["screencapture", "-x", str(out / "after-restart.png")], capture_output=True, timeout=30)
     except Exception as error:  # noqa: BLE001 — every failure is the probe's answer, as JSON
         result["dialog_files"] = None
+        if DIAGNOSIS:
+            result["diagnosis"] = DIAGNOSIS
         result["error"] = str(error) if type(error) is RuntimeError else f"{type(error).__name__}: {error}"[:300]
     finally:
         for launch in (second, first):

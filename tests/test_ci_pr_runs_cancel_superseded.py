@@ -91,10 +91,6 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",

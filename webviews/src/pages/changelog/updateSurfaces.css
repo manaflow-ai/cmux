@@ -733,19 +733,20 @@
 /* The Updated card's changes beside the sidebar (UpdatedNotes.tsx, `#/surface/updated-notes`, the
    shipped look; Lawrence 2026-11-07, on the list that grew up over the sidebar: "i dont like how it
    expands upwards, also it looks very bad"). In the app's hover card window, whose glass the host
-   draws: a calm header (what the app updated to and What's New on one line, the full version under
-   it), a hairline, then each change, its title whole on as many lines as it needs and a quiet
-   detail under it. The section scrolls inside the popover (surface.css). */
+   draws: the header and footer frame a scrolling list of changes (surface.css). */
 .wn-notes {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: var(--ds-space-3) var(--ds-space-1) var(--ds-space-1);
-  overflow-y: auto;
   color: var(--page-text);
   font-size: var(--text-body);
   line-height: var(--text-body--line-height);
   letter-spacing: var(--text-body--letter-spacing);
 }
 .wn-notes-head {
+  flex: none;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: var(--ds-space-3);
@@ -759,6 +760,9 @@
   overflow-wrap: anywhere;
 }
 .wn-notes-whatsnew {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
   border: 0;
   padding: 0;
   background: transparent;
@@ -771,6 +775,7 @@
   cursor: default;
 }
 .wn-notes-whatsnew:hover { color: var(--page-text); }
+.wn-notes-whatsnew svg { width: 1em; height: 1em; }
 .wn-notes-version {
   grid-column: 1 / -1;
   color: var(--page-text-3);
@@ -779,6 +784,10 @@
   letter-spacing: var(--text-detail--letter-spacing);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.wn-notes-scroll {
+  min-height: 0;
+  overflow-y: auto;
 }
 .wn-notes-list {
   list-style: none;
@@ -879,16 +888,7 @@
 /* What no person sees, folded into one header-shaped line under the areas; a click opens What's New. */
 .wn-notes-maintenance { cursor: default; border-radius: var(--radius-md); }
 .wn-notes-maintenance:hover { background: var(--page-hover); }
-/* `release` (ships; Leo's Claude Code reference, 2026-11-14): small-capital kind labels, one bullet
-   sentence per change, the version a quiet mono chip, then "Maintenance and fixes" with its count. */
-.wn-notes[data-look="release"] .wn-notes-version .wn-copy-version {
-  padding: calc(var(--grid-base, 4px) / 2) var(--ds-space-2);
-  border-radius: var(--radius-md);
-  background: var(--page-hover);
-  font-family: var(--font-mono, ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace);
-  font-size: var(--text-caption);
-  line-height: var(--text-caption--line-height);
-}
+/* The release look groups changes by kind and folds maintenance into one line. */
 .wn-notes-list[data-look="release"] { display: flex; flex-direction: column; gap: var(--ds-space-3); margin-top: var(--ds-space-2); }
 .wn-notes-kind-label {
   margin: 0;
@@ -907,7 +907,10 @@
   padding-inline-start: calc(var(--ds-space-2) + var(--wn-notes-symbol));
   color: var(--page-text-2);
 }
-.wn-notes-list[data-look="release"] .wn-notes-row:hover { color: var(--page-text); }
+.wn-notes-list[data-look="release"] .wn-notes-row-title {
+  color: var(--page-text);
+  font-weight: var(--weight-emphasis);
+}
 /* The bullet: centered in the symbol column, on the first line's middle. */
 .wn-notes-list[data-look="release"] .wn-notes-row::before {
   content: "";
@@ -1096,24 +1099,18 @@
 /* The `version` look: the full version is the card's second line at rest. */
 .wn-card[data-mode="version"] .wn-card-version { margin: 0; }
 /* No faded last row (Lawrence 2026-11-07: a dimmed row read as disabled): the scrollbar marks more. */
-.wn-notes[data-cmux-card-scroll] { -webkit-mask: none !important; mask: none !important; }
+.wn-notes-scroll[data-cmux-card-scroll] { -webkit-mask: none !important; mask: none !important; }
 
-/* Going back to an earlier build (GoBack.tsx), at the foot of the Updated card's changes. The
-   footer stays in view while the list scrolls (sticky), on the popover's own surface, so the way
-   back is always one click away; the "N more" pill stands just above it. */
+/* Keep rollback and build history on the host's glass, below the notes viewport. */
 .wn-goback {
-  position: sticky;
-  bottom: 0;
-  z-index: var(--layer-raised);
+  flex: none;
   margin-top: var(--ds-space-2);
-  padding: var(--ds-space-2) var(--ds-space-2) 0;
+  padding: var(--ds-space-1) var(--ds-space-2);
   border-top: 1px solid var(--page-separator);
-  background: var(--page-elevated);
   font-size: var(--text-detail);
   line-height: var(--text-detail--line-height);
   letter-spacing: var(--text-detail--letter-spacing);
 }
-.wn-notes:has(.wn-goback) .wn-notes-more { bottom: calc(var(--ds-space-2) * 4 + var(--ds-space-1)); }
 .wn-goback-row {
   display: flex;
   flex-wrap: wrap;
@@ -1130,14 +1127,15 @@
   flex: 0 1 auto;
   border: 0;
   border-radius: var(--ds-radius-control);
-  padding: var(--ds-space-1) var(--ds-space-2);
-  background: var(--page-hover);
+  margin-inline-start: calc(-1 * var(--ds-space-1));
+  padding: var(--ds-space-1);
+  background: transparent;
   color: var(--page-text);
   font: inherit;
   text-align: start;
   cursor: default;
 }
-.wn-goback-entry:hover:not(:disabled) { background: var(--page-selection); }
+.wn-goback-entry:hover:not(:disabled) { background: var(--page-hover); }
 .wn-goback-entry:disabled { color: var(--page-text-2); }
 .wn-goback-glyph { flex: none; color: var(--page-text-2); }
 .wn-goback-label { min-width: 0; overflow-wrap: anywhere; }
@@ -1162,7 +1160,7 @@
   list-style: none;
   margin: var(--ds-space-1) 0 0;
   padding: 0;
-  max-height: calc(var(--ds-space-2) * 24);
+  max-height: min(calc(var(--ds-space-2) * 24), 40vh);
   overflow-y: auto;
 }
 .wn-goback-build {
@@ -1205,8 +1203,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* `list`: the builds stand open, the previous one marked; no separate entry above them. */
-.wn-goback[data-look="list"] .wn-goback-builds { max-height: none; }
 .wn-notes-links { display: inline-flex; align-items: baseline; gap: var(--ds-space-2); }
 :is(.wn-goback-entry, .wn-goback-more, .wn-goback-build-go):focus-visible {
   outline: 2px solid var(--cmux-accent, currentColor);

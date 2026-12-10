@@ -177,6 +177,62 @@ fn a_launchers_relayed_harness_and_its_helpers_let_it_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// gemini-cli relaunches itself with interpreter options (`node --max-old-space-size=N
+/// .../bin/gemini --experimental-acp`), and that child is the agent. It was refused as other
+/// work, so an orphaned Gemini host never ended: 58 ran for days on one Mac and held 504 of its
+/// 511 pseudo-terminals (https://github.com/manaflow-ai/cmux/issues/76980).
+#[test]
+fn a_launcher_relaunched_with_interpreter_options_lets_it_end() {
+    let (root, node) = node_on_path();
+    let script = root.join("lib/node_modules/@google/gemini-cli/bundle/gemini.js");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "").unwrap();
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&script, root.join("bin/gemini")).unwrap();
+    let gemini = root.join("bin/gemini").to_string_lossy().into_owned();
+    let leader = format!("node {gemini} --experimental-acp");
+    let relaunch = format!("{node} --max-old-space-size=18432 {gemini} --experimental-acp");
+    let run = |found: &[Under], other_node: Option<&str>| {
+        let split = |pid: u32| {
+            let line = if pid == 10 {
+                leader.as_str()
+            } else {
+                found.iter().find(|p| p.pid == pid)?.args.as_str()
+            };
+            let mut who = identity(line.split(' ').map(str::to_owned).collect());
+            if pid == 10 {
+                who.exe = node.clone().into();
+            } else if let Some(other) = other_node {
+                who.exe = other.into();
+            }
+            Some(who)
+        };
+        classify(found, 10, &[], Some(&root.to_string_lossy()), split)
+    };
+    // The relaunch alone: idle, it ends.
+    let idle = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&idle, None), Census::Clear));
+    // What runs under the relaunched agent is still judged on its own.
+    let busy = [under(11, 10, &relaunch), under(12, 11, "/usr/bin/python3 -m http.server 8000")];
+    assert!(matches!(run(&busy, None), Census::Busy { pid: 12, .. }));
+    // Not a relaunch: other args, another script, no interpreter options, an option whose value
+    // stands apart (`-r FILE`), another interpreter file, or a grandchild.
+    for other in [
+        format!("{node} --max-old-space-size=18432 {gemini} --other"),
+        format!("{node} --max-old-space-size=18432 /tmp/gemini --experimental-acp"),
+        format!("{node} {gemini} --experimental-acp"),
+        format!("{node} -r /tmp/hook.js {gemini} --experimental-acp"),
+    ] {
+        let found = [under(11, 10, &other)];
+        assert!(matches!(run(&found, None), Census::Busy { pid: 11, .. }), "{other}");
+    }
+    let found = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&found, Some("/tmp/elsewhere/node")), Census::Busy { pid: 11, .. }));
+    let nested = [under(11, 10, "/bin/sleep 1000"), under(12, 11, &relaunch)];
+    assert!(matches!(run(&nested, None), Census::Busy { pid: 11, .. }));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A Codex session whose leader is the native program itself (npm's launcher gone), with its MCP
 /// servers and its `codex-code-mode-host` beside it: idle, it ends. 29 of 42 idle sessions on one
 /// lane VM stayed up for hours, each refused for its own `codex-code-mode-host`.
@@ -217,6 +273,48 @@ fn a_native_leaders_own_helper_lets_it_end() {
     std::fs::write(&helper, "").unwrap();
     let found = [under(11, 10, &helper)];
     assert!(matches!(census_of(&found, &shared, &servers), Census::Busy { pid: 11, .. }));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex session started through the link Codex's own installer leaves on PATH
+/// (`~/.local/bin/codex` -> `.../packages/standalone/releases/<version>/bin/codex`): its
+/// `codex-code-mode-host` runs from the release folder, not the link's, and is still the
+/// harness's own helper, so the idle chat ends with its MCP servers. Another program beside the
+/// link, or a helper in a folder that is not a release, still keeps it up.
+#[test]
+fn a_standalone_installs_helper_lets_a_linked_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let release = root.join("packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    let shared = root.join("local-bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    for name in ["codex", "codex-code-mode-host"] {
+        std::fs::write(release.join(name), "").unwrap();
+    }
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(release.join("codex"), &link).unwrap();
+    let release = std::fs::canonicalize(&release).unwrap();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", release.display());
+    let leader = format!("{} -c agents.max_depth=16 app-server", link.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    assert!(matches!(census_of(&idle, &leader, &servers), Census::Clear));
+
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    for extra in [under(13, 12, "/usr/bin/node /tmp/sandbox.js"), under(13, 10, &beside_link)] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(census_of(&found, &leader, &servers), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+    assert!(standalone_install(&release.join("codex")));
+    assert!(!standalone_install(&shared.join("codex")));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -379,6 +477,68 @@ fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     ] {
         let census = census_of(&idle, &leader, &servers);
         assert!(matches!(census, Census::Busy { pid: 11, .. }), "{leader}");
+    }
+}
+
+/// `sr2 claude2 --autocompact N --app ARGS` consumes its own flags: its `claude` carries ARGS but
+/// not that run, and a tree of only that `claude` and its MCP server stayed up for good.
+#[test]
+fn a_wrappers_own_flags_need_not_reach_its_agent() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
+    let sr2 = &format!("/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app {args}");
+    let claude = format!("/home/u/.local/bin/claude --settings /tmp/s.json {args}");
+    let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    // Another session's claude shares only the wrapper's own flags: still other work.
+    let other = "/home/u/.local/bin/claude --autocompact 157125 --app -p --session-id OTHER";
+    let found = vec![under(11, 10, other), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 11, .. }));
+    // A wrapper whose args are only its own flags has nothing to tell its agent by.
+    let bare = "/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app";
+    let agent = vec![under(11, 10, "/home/u/.local/bin/claude --settings /tmp/s.json")];
+    assert!(matches!(census_of(&agent, bare, &servers), Census::Busy { pid: 11, .. }));
+}
+
+/// A `<defunct>` child runs nothing: it never keeps a harness up (`proc_table.rs` skips it).
+#[test]
+fn a_zombie_child_never_keeps_a_harness_up() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let table = "10 1 10 S claude -p\n11 10 10 S /home/u/cmux mcp serve\n\
+                 12 10 10 Z (zsh) <defunct>\n13 12 10 Z (ugrep) <defunct>\n";
+    let found = crate::agent_host::tree::under_in(table, 10, 1).unwrap();
+    assert!(found.iter().all(|p| p.pid == 11));
+    assert!(matches!(census(&found, &servers), Census::Clear));
+}
+
+/// Bash-tool shells left by a finished turn (and what runs under them) do not keep a harness up;
+/// any other program under the harness still does.
+#[test]
+fn leftover_bash_tool_shells_let_a_harness_end() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let idle = vec![
+        under(11, 10, "/home/u/cmux mcp serve"),
+        under(
+            12,
+            10,
+            "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null",
+        ),
+        under(13, 12, "ugrep -r x ."),
+        under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
+        under(15, 14, "tail -f /tmp/out"),
+    ];
+    assert!(matches!(census(&idle, &servers), Census::Clear));
+    for extra in [
+        under(16, 10, "/usr/bin/python3 -m http.server 8000"),
+        under(16, 10, "/bin/zsh -c echo hi"),
+        under(16, 10, "/bin/zsh -c source /tmp/not-a-snapshot.sh"),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(matches!(census(&found, &servers), Census::Busy { pid: 16, .. }));
     }
 }
 
@@ -1069,5 +1229,37 @@ fn a_sandbox_the_leader_runs_its_agent_in_lets_it_end() {
         found.push(under(17, parent, "work"));
         assert!(matches!(census(&found, &bwrap), Census::Busy { pid: 17, .. }), "{argv:?}");
     }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A server a wrapper adds to the leader's argv (`--mcp-config FILE` after acpmux read the launch)
+/// counts once the census reads the leader's argv; a process the file does not name still does not.
+#[test]
+fn servers_a_wrapper_adds_to_the_leaders_argv_count() {
+    let (root, node) = node_on_path();
+    let config = root.join("hands.json");
+    let server = json!({"mcpServers": {"hands": {"command": node.clone(), "args": ["-I", "/opt/hands.py"]}}});
+    std::fs::write(&config, server.to_string()).unwrap();
+    let leader_line = format!("/usr/local/bin/claude -p --mcp-config {}", config.display());
+    let leader = identity(leader_line.split(' ').map(str::to_owned).collect());
+    let added = with_leader_configs(Vec::new(), &leader, None);
+    assert_eq!(added.len(), 1, "the wrapper's server is read from the leader's argv");
+    assert_eq!(with_leader_configs(added.clone(), &leader, None), added, "no repeats");
+    let found = [under(11, 10, &format!("{node} -I /opt/hands.py"))];
+    let by = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { found[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&found, 10, &[], None, by), Census::Busy { pid: 11, .. }));
+    assert!(matches!(classify(&found, 10, &added, None, by), Census::Clear));
+    let other = [under(11, 10, &format!("{node} -I /opt/other.py"))];
+    let by_other = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { other[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&other, 10, &added, None, by_other), Census::Busy { pid: 11, .. }));
+    // A relative file with no known folder is not read.
+    let relative = identity(vec!["claude".into(), "--mcp-config".into(), "hands.json".into()]);
+    assert!(with_leader_configs(Vec::new(), &relative, None).is_empty());
     let _ = std::fs::remove_dir_all(root);
 }

@@ -17,6 +17,11 @@
 //! resurrected by restoring Web control, re-importing the chat, or a second daemon restart.
 use super::*;
 
+/// The oldest failed turn with no retry record that a restart still continues: the window
+/// between a `turn_result` and its schedule is milliseconds, and a daemon is back within
+/// minutes of an update or a crash.
+const SYNTHESIS_MAX_AGE_MS: u64 = 3_600_000;
+
 impl Hub {
     /// After this session's log and queue have been restored, before held messages retry.
     /// Startup/import can resume queues repeatedly; claim this session instance only once.
@@ -82,7 +87,10 @@ impl Hub {
         let (mut retry, mut from) = (None::<RetrySummary>, None::<String>);
         let mut not_before = None::<u64>;
         let mut slash = None::<String>;
-        let mut manual = None::<Value>;
+        let mut manual = None::<(Value, u64)>;
+        // Who sent the cut turn's prompt: its `turn_started` `device` (a Local one's phone by its
+        // record name), and the schedule's own record of it (`phone_sender.rs`), with their times.
+        let (mut sender, mut scheduled_phone) = ((None::<String>, 0), None::<(Value, u64)>);
         let mut manual_recorded = false;
         let mut has_retry_marker = false;
         let mut turn_stopped = false;
@@ -128,6 +136,8 @@ impl Hub {
                             e.msg.get("trustGate").and_then(Value::as_bool).unwrap_or(true);
                         cloud_mobile =
                             e.msg.get("cloudMobile").and_then(Value::as_bool).unwrap_or(false);
+                        sender =
+                            (e.msg.get("device").and_then(Value::as_str).map(Into::into), e.at);
                         ended = false;
                         floor_cancelled = false;
                     }
@@ -137,7 +147,9 @@ impl Hub {
                             from = p.and_then(|p| p["from"].as_str()).map(str::to_owned);
                         }
                     }
-                    "auto_resume_manual" if is_cut && !manual_recorded => manual = Some(e.msg),
+                    "auto_resume_manual" if is_cut && !manual_recorded => {
+                        manual = Some((e.msg, e.at));
+                    }
                     "turn_control"
                         if is_cut
                             && e.msg.get("control").and_then(Value::as_str) == Some("web") =>
@@ -156,6 +168,7 @@ impl Hub {
                         has_retry_marker = true;
                         not_before = e.msg.get("notBefore").and_then(Value::as_u64);
                         slash = e.msg.get("slash").and_then(Value::as_str).map(str::to_owned);
+                        scheduled_phone = e.msg.get("phoneAsApp").map(|v| (v.clone(), e.at));
                         retry = serde_json::from_value(e.msg).ok();
                     }
                     // Old stop records had no id; the turn boundary reset scopes those. New
@@ -189,6 +202,12 @@ impl Hub {
         if scanned.is_err() {
             return;
         }
+        // The schedule's record of its sender; one from before it kept one, or a synthesized
+        // wait, the cut turn's as logged (a Local turn logged before it named one is the app's).
+        let device = match &scheduled_phone {
+            Some((phone, at)) => self.restored_phone(&json!({"phoneAsApp": phone}), control, *at),
+            None => self.logged_phone(control, sender.0.as_deref(), sender.1),
+        };
         session.floor.cloud_mobile_turn.store(cloud_mobile, std::sync::atomic::Ordering::SeqCst);
         if manual_recorded {
             manual = None;
@@ -244,14 +263,22 @@ impl Hub {
                 return;
             }
         };
-        if let Some(saved) = manual {
+        if let Some((saved, saved_at)) = manual {
             let text = |key: &str| saved.get(key).and_then(Value::as_str);
             let Some(_manual_prompt) = text("manualPromptId") else { return };
             let Some(control) = text("control").map(str::to_owned) else { return };
             let Some(trust_gate) = saved.get("trustGate").and_then(Value::as_bool) else { return };
             let Some(_error) = text("error") else { return };
             let from = text("from").map(str::to_owned);
-            let full_access_device = text("fullAccessDevice").map(str::to_owned);
+            // A Local one's sender by its phone's record name (`phone_sender.rs`). One from before
+            // records named it runs for the credential it recorded, as it did then: the phone's
+            // Retry only while that one's Full access holds; one that names none is the Mac's.
+            let named = saved.get(crate::hub::remote_floor::phone_sender::KEY).is_some();
+            let full_access_device = match Control::from_recorded(Some(&control)) {
+                Control::Local if named => self.restored_phone(&saved, Control::Local, saved_at),
+                Control::Local => self.recorded_retry_device(text("fullAccessDevice")),
+                _ => text("fullAccessDevice").map(str::to_owned),
+            };
             // Recorded since the rate-limit gate (`retry_turn.rs` `retry_rate_gate`); an older
             // record says nothing, and counts as no person's.
             let person = saved.get("person").and_then(Value::as_bool).unwrap_or(false);
@@ -282,6 +309,22 @@ impl Hub {
                 "mux",
                 "auto_resume_settled",
                 json!({"turnId": turn_id, "promptId": last.msg.get("promptId"), "why": "off"}),
+            );
+            return;
+        }
+        // A failure with no retry record that is older than the window below was not cut off
+        // by this restart: it is one the daemon of its day did not class as transient (a cause
+        // a later build learned to read, as "codex app-server stopped: it exited" was), and
+        // the person has left it since. It is settled, not sent a turn nobody asked for.
+        if retry.is_none()
+            && !has_retry_marker
+            && crate::hub::now_ms().saturating_sub(last.at) > SYNTHESIS_MAX_AGE_MS
+        {
+            self.append(
+                session,
+                "mux",
+                "auto_resume_settled",
+                json!({"turnId": turn_id, "promptId": last.msg.get("promptId"), "why": "stale"}),
             );
             return;
         }
@@ -388,6 +431,7 @@ impl Hub {
             return;
         }
         let wake = Arc::new(Notify::new());
+        self.phone_wait(session, control, device.as_deref(), &wake);
         pending.replace(Mark::Waiting {
             turn: turn_id.clone(),
             retry: Some(retry.clone()),
@@ -416,6 +460,7 @@ impl Hub {
                 prompt_id: &retry.prompt_id,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref(),
                 trust_gate: trust_gate || control == Control::Web,
                 error: &error,
                 not_before,

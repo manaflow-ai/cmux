@@ -10,15 +10,26 @@ public import Foundation
 /// cohort is its release ring (`updates.channel`). Only `pr-<N>` entries are kill switches; the
 /// other names are cmux-tui's invite-wave features.
 nonisolated public struct KillSwitchDocument: Equatable, Sendable {
+    public let seq: Int?
     private let defaultKeys: [String]?
     private let cohortKeys: [String: [String]]
 
-    /// Nil unless `data` is a version 1 document.
-    public init?(data: Data) {
+    /// Nil unless `data` is an unexpired version 1 document.
+    public init?(data: Data, now: Date = Date()) {
         // JSONSerialization reads `true` as an NSNumber that `as? Int` takes for 1; a Decodable Int
         // takes only an integer.
-        guard (try? JSONDecoder().decode(KillSwitchDocumentVersion.self, from: data))?.version == 1,
+        guard let meta = try? JSONDecoder().decode(KillSwitchDocumentMeta.self, from: data),
+              meta.version == 1,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let seq = meta.seq, seq < 0 { return nil }
+        if let issuedAt = meta.issuedAt, issuedAt < 0 { return nil }
+        if let expiresAt = meta.expiresAt {
+            if expiresAt <= 0 { return nil }
+            if let issuedAt = meta.issuedAt, expiresAt < issuedAt { return nil }
+            let nowSeconds = Int(now.timeIntervalSince1970)
+            if nowSeconds > 0 && nowSeconds >= expiresAt { return nil }
+        }
+        seq = meta.seq
         func disabled(_ object: Any?) -> [String]? {
             ((object as? [String: Any])?["DisabledFeatures"] as? [Any])?.compactMap { $0 as? String }
         }
@@ -40,7 +51,16 @@ nonisolated public struct KillSwitchDocument: Equatable, Sendable {
     }
 }
 
-/// The document's `version`, decoded strictly: `true` and `1.5` are not 1.
-nonisolated private struct KillSwitchDocumentVersion: Decodable {
+/// The document's metadata decoded strictly: `true`, strings, and floats are not valid integers.
+nonisolated private struct KillSwitchDocumentMeta: Decodable {
     let version: Int
+    let seq: Int?
+    let issuedAt: Int?
+    let expiresAt: Int?
+
+    nonisolated enum CodingKeys: String, CodingKey {
+        case version, seq
+        case issuedAt = "issued_at"
+        case expiresAt = "expires_at"
+    }
 }

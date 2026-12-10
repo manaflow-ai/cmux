@@ -129,6 +129,7 @@ final class WindowOverlayLayer {
         catchers.teardown()
         observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
         for plane in planes { (plane.home as? LayoutRootView)?.returnPlaneHome() }; planes.removeAll()
+        (window.contentView as? WindowRootView)?.cornerFlush.returnRimOverlayHome()
         WindowOverlayHost.existingHost(for: window)?.setPlanesWantPanel(false)
     }
 
@@ -182,6 +183,7 @@ final class WindowOverlayLayer {
     private func resyncPanelPlanes() {
         guard placement == .overlayWindow, !isTornDown else { return }
         for plane in planes where !plane.isHome { (plane.home as? LayoutRootView)?.resyncOverlay() }
+        placeCornerFlushRim()
     }
 
     /// Pane corners or padding changed: pages re-read their clip shape.
@@ -216,6 +218,12 @@ final class WindowOverlayLayer {
             if plane.superview !== container { container.addSubview(plane) }
             plane.syncFrame()
         }
+    }
+
+    /// Places `CornerFlushChrome`'s hairline rim overlay above Chromium child windows while pages show.
+    private func placeCornerFlushRim() {
+        guard let cf = (window.contentView as? WindowRootView)?.cornerFlush else { return }
+        if placement == .overlayWindow, !isTornDown { cf.placeRimOverlay(in: host.panel.planeContainer) } else { cf.returnRimOverlayHome() }
     }
 
     private func updateInteractiveRects(shapesChanged: Bool = false) {
@@ -277,9 +285,10 @@ final class WindowOverlayLayer {
             case .inWindow: hidePanel()
             }
             planes.forEach(place)
+            placeCornerFlushRim()
             syncCatchers()
         }
-        if placement == .overlayWindow { enforceOrder() }
+        if placement == .overlayWindow { placeCornerFlushRim(); enforceOrder() }
         if catchers.pagesMoved, !planes.contains(where: { ($0.home as? LayoutRootView)?.isInLayoutMotion == true }) { syncCatchers() }
     }
 
@@ -311,6 +320,7 @@ final class WindowOverlayLayer {
             panel.setFrame(window.frame, display: false)
         }
         for plane in planes { plane.syncFrame() }
+        (window.contentView as? WindowRootView)?.cornerFlush.syncRimOverlayFrame()
         updateInteractiveRects(); syncCatchers(); requestPageUpdate()
         if !isTornDown { queuedPageUpdate.merge(.normal) }
     }
