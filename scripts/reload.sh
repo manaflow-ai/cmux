@@ -936,6 +936,13 @@ reload_skips_app_module_emission() {
     1) return 1 ;;
     0) return 0 ;;
   esac
+  # A live code build patches app edits instead of rebuilding them, and its patches replay a module's
+  # frontend compile from the build log (scripts/live-code/patch.py). The standalone driver this shortcut
+  # picks logs none, so every CmuxNextApp patch stopped at "no frontend compile of CmuxNextApp" and fell
+  # back to a full rebuild (2026-12-10: a one-file Swift push to a live warm slot took 443 s, patch 0.5 s).
+  if [[ "${CMUX_LIVE_CODE_BUILD:-0}" == 1 ]]; then
+    return 1
+  fi
   case "$xcode_version" in
     26.2|26.2.*|26.3|26.3.*) return 1 ;;
   esac
