@@ -9,7 +9,7 @@ use cmux_action_catalog::find;
 use serde_json::Value;
 use std::path::PathBuf;
 
-// affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/Localizable.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/chatMenu.copyLink.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/sessionInfo.changes.copyLink.xcstrings Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Resources/CloudTeam.xcstrings Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Resources/CmuxHome.xcstrings
+// affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextActions/Localizable.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/chatMenu.copyLink.xcstrings webviews/src/agent-session/acpmux/Localizable.xcstrings.d/sessionInfo.changes.copyLink.xcstrings Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Resources/CmuxHome.xcstrings
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
@@ -111,8 +111,6 @@ fn the_labels_are_the_ones_leo_named() {
         ("agentTab", "Copy Chat Link"),
         ("agentChatHeader", "Copy Chat Link"),
         ("sessionInfoPullRequest", "Copy PR Link"),
-        ("cloudTeamRow", "Copy Chat Link"),
-        ("cloudTeamRow", "Copy Workspace Link"),
         ("homeMessage", "Copy Message Link"),
     ]
     .into_iter()

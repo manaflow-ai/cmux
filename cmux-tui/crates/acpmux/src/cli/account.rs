@@ -18,7 +18,7 @@ use anyhow::{Result, bail};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]

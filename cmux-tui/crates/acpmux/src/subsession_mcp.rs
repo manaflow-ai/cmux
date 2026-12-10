@@ -70,7 +70,7 @@ pub(crate) fn tools() -> Value {
         // tool offers local and cloud; the daemon refuses auto while the flag is off.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac) and Cloud (runs in cmux Cloud and stays there). The move runs at once, as the person's would. Say why in reason (logged).",
+            "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -316,13 +316,7 @@ fn moved_text(r: &Value) -> String {
     let to = r["to"].as_str().unwrap_or("?");
     match r["status"].as_str() {
         Some("moved") => format!("Moved this chat to {to}."),
-        Some("moving") => format!("This chat is on its way to {to}."),
-        Some("already") => format!("This chat already runs {to}."),
-        _ => format!(
-            "Not moved: {}. Ask the person to run: {}",
-            r["why"].as_str().unwrap_or("the person decides this move"),
-            r["command"].as_str().unwrap_or_default()
-        ),
+        _ => format!("Not moved: {}.", r["error"].as_str().unwrap_or("the move failed")),
     }
 }
 
@@ -379,11 +373,14 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
             Err(e) => refusal(e),
         },
         "move_chat" => {
-            let mut p = args;
-            p["sessionId"] = json!(session);
-            match request(method::MUX_CHAT_MOVE, p).await {
-                Ok(r) => ok(moved_text(&r), r),
-                Err(e) => refusal(e),
+            let Some(to) = args["on"].as_str().and_then(crate::chat_place::Place::parse) else {
+                return error_result("on takes local or cloud".to_owned());
+            };
+            let r = crate::chat_place::move_now(session, to).await;
+            if r["status"] == "moved" {
+                ok(moved_text(&r), r)
+            } else {
+                error_result(moved_text(&r))
             }
         }
         "wait_for_sessions" => wait(daemon, &args).await,

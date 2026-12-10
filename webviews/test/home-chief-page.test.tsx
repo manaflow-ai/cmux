@@ -252,6 +252,7 @@ test("New Chief draws as a page on Home's right side, never a dialog", async () 
     ready: true,
     capabilities: { start: true, invite: true, chiefs: true },
     chiefGrants: true,
+    canCreateChief: true,
     chiefs: new Map([[CHIEF.id, CHIEF]]),
     pictures: new Map(),
   };

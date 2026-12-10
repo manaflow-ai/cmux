@@ -174,9 +174,11 @@ final class PaneCommitMotion {
         }
     }
 
-    private func beginRiding(_ host: PaneHostView) {
+    /// `host`'s content hears its move begin, once a motion; `zooms`: the move is a zoom, which it hears first.
+    private func beginRiding(_ host: PaneHostView, zooms: Bool) {
         guard let rider = host.content.paneCommitMotionRider, riding[ObjectIdentifier(rider)] == nil else { return }
         riding[ObjectIdentifier(rider)] = rider
+        if zooms { rider.paneCommitMotionWillZoom() }
         rider.paneCommitMotionDidBegin()
     }
 
@@ -281,7 +283,7 @@ final class PaneCommitMotion {
         }
         cut(cutTargets, by: changes, act.spring)
         for change in changes {
-            beginRiding(change.host)
+            beginRiding(change.host, zooms: act == .zoom)
             guard let layer = change.host.layer else { continue }
             move(layer, act.spring, origin: change.origin, size: change.size)
             moveRing(of: change, act.spring)
