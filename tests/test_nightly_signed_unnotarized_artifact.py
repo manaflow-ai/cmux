@@ -7,8 +7,7 @@ build-sign-notarize-nightly uploads the Developer ID-signed app as a run
 artifact. Since 2026-10-20 the zip is made during Apple's wait, on the copy of
 the app taken right after signing (signed-app-checks.sh), and uploaded after
 the notarization step, once the checks passed, even when that step failed or
-handed the submission to a later run: the wait no longer holds about 2.5 min of checks.
-A run Apple notarized in time skips it (406 MB, about 1 min): the feed has the build. Diagnostic
+handed the submission to a later run: the wait no longer holds about 2.5 min of checks. Diagnostic
 notary builds and builds held by NIGHTLY_NEXT_NOTARY_PAUSED (the browser-data import)
 never upload an app: the repository is public. A failed upload never blocks
 notarization.
@@ -73,11 +72,6 @@ class SignedUnnotarizedArtifactTests(unittest.TestCase):
             # A submissions pause (Apple's queue stuck) is exactly when teammates need it.
             self.assertNotIn("notary_paused", condition)
         self.assertTrue(steps()[index(self.UPLOAD)].get("continue-on-error"))
-
-    def test_skipped_when_apple_notarized_in_time(self):
-        condition = steps()[index(self.UPLOAD)]["if"]
-        self.assertIn("steps.notarize-nightly.outcome != 'success'", condition)
-        self.assertIn("steps.notarize-nightly.outputs.submission_pending == 'true'", condition)
 
     def test_fast_dogfood_upload_does_not_depend_on_notarization(self):
         condition = steps()[index("Upload fast arm64 dogfood artifact")]["if"]
