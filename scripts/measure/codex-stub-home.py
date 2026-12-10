@@ -18,6 +18,7 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
   codex-stub-home.py cloud-login APP     the same made-up sign-in, imported as a Cloud-serving `chatgpt-plan` connection
                                          into the acpmux home in ACPMUX_HOME (routes beside CMUX_NEXT_CONFIG_FILE), before
                                          the app starts; prints "cloud-login ok {...}" or "cloud-login refused CODE: WHY"
+  codex-stub-home.py bridge-login        emit the synthetic Codex credential for the standalone Cloud bridge command
 """
 import base64
 import json
@@ -219,6 +220,13 @@ def main(argv: list) -> int:
         return local(Path(argv[1]), Path(argv[2]))
     if len(argv) == 2 and argv[0] == "cloud-login":
         return cloud_login(Path(argv[1]))
+    if argv == ["bridge-login"]:
+        if os.environ.get("CMUX_CLOUD_V2_AGENT") != "codex":
+            return 1
+        tokens = json.loads(auth_json())["tokens"]
+        print(json.dumps({"env": {"CMUX_CHATGPT_ACCESS_TOKEN": tokens["access_token"],
+                                  "CMUX_CHATGPT_ACCOUNT_ID": tokens["account_id"]}}))
+        return 0
     if argv == ["remote"]:
         sys.stdout.write(remote())
         return 0
