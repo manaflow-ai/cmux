@@ -71,6 +71,10 @@ public struct ChiefConversationScreen: View {
         self.compose = compose
         self.focusesComposer = focusesComposer
         var options = options
+        // The system navigation bar carries Back (or Teams) and the "…" menu: a push or pop morphs
+        // them from the screen before into this one's and back, as Mail's and Conductor's bars do
+        // (Aziz, 2026-12-06). The header keeps the avatar and the name.
+        options.header.systemBar = true
         if root != nil {
             // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
             options.header.leading = ChiefRootChrome.teamsButton
@@ -116,8 +120,9 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            .navigationBarOwned(.hidden)
-            .navigationBarBackButtonHidden()
+            .navigationBarOwned(.visible)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { barItems }
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.
                 ChiefSettingsView(session: session) { [link] in
@@ -125,6 +130,78 @@ public struct ChiefConversationScreen: View {
                     showsInfo = false
                 }
             }
+    }
+}
+
+extension ChiefConversationScreen {
+    /// The navigation bar's items (``ConversationHeaderPresentation/systemBar``): Teams on the root
+    /// (a pushed conversation has the system Back), the avatar's tap target in the middle (the bar
+    /// takes the touches in its row, over the header's avatar), and the conversation's own "…".
+    @ToolbarContentBuilder var barItems: some ToolbarContent {
+        if let root {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: root.openTeams) {
+                    Label(String(localized: "mobile.chief.tab.teams", defaultValue: "Teams", bundle: .module),
+                          systemImage: ChiefRootChrome.teamsButton.symbol)
+                }
+                .accessibilityIdentifier("chief.teams")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            // In the title's place, so the tab's title ("Chief") never shows over the avatar.
+            Color.clear
+                .frame(width: 80, height: 44)
+                .contentShape(.rect)
+                .onTapGesture { link.container?.presentSettings() }
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            ChiefBarTrailing(link: link)
+                .frame(width: 44, height: 44)
+        }
+    }
+}
+
+/// The conversation's own trailing control (``ConversationViewController/headerTrailingControl``)
+/// as the bar's item: its menu, and the X of reply, edit and select, as in the header before. The
+/// screen's container may come after the bar asks for the item, so the host takes the control
+/// in as soon as both are in a window.
+struct ChiefBarTrailing: UIViewRepresentable {
+    let link: ChiefScreenLink
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.link = link
+        return host
+    }
+
+    func updateUIView(_ host: Host, context: Context) {
+        host.link = link
+        host.adopt()
+    }
+
+    final class Host: UIView {
+        weak var link: ChiefScreenLink?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            adopt()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            adopt()
+            subviews.first?.frame = bounds
+        }
+
+        func adopt() {
+            guard let control = link?.container?.conversation.headerTrailingControl, control.superview !== self else { return }
+            control.removeFromSuperview()
+            control.frame = bounds
+            control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(control)
+        }
     }
 }
 
@@ -780,11 +857,24 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     public override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         clearTabBar()
+        liftOverBar()
+    }
+
+    /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
+    /// its height comes off the conversation's top safe area, so the header and the transcript lay
+    /// out from the status bar as they did with the bar hidden. The conversation's own
+    /// (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area of the view it hosts.
+    private func liftOverBar() {
+        guard conversation.isViewLoaded, let window = view.window else { return }
+        let base = view.safeAreaInsets.top
+        let lift = -max(0, base - window.safeAreaInsets.top)
+        if abs(conversation.additionalSafeAreaInsets.top - lift) > 0.5 { conversation.additionalSafeAreaInsets.top = lift }
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         clearTabBar()
+        liftOverBar()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
@@ -1004,6 +1094,19 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         false
+    }
+}
+
+/// The Chief tab's root shares the rightward swipe with the team drawer (``TeamDrawerSwipe``): the
+/// transcript's own drags (the reply swipe on a message, an audio message's scrub) go first away
+/// from the left edge, and a swipe from the edge or from empty space opens Teams. The transcript's
+/// scroll pan, which also reveals the send times on a leftward drag, never holds the drawer back.
+/// A pushed conversation shares nothing: its rightward swipe from the edge is the back swipe.
+extension ChiefConversationContainer: TeamDrawerSwipeSharing {
+    public func takesRightwardDrags(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard root != nil, recognizer is UIPanGestureRecognizer, let view = recognizer.view,
+              view.isDescendant(of: conversation.view) else { return false }
+        return (view as? UIScrollView)?.panGestureRecognizer !== recognizer
     }
 }
 

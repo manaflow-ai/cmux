@@ -50,6 +50,7 @@ struct AppEnvironment: Sendable {
     var relaunchBehind: UpdateRelaunchFocus?; var relaunchToFront = false // foreground update relaunch (`UpdateRelaunchFront`)
     /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` beside a running copy (`SingleInstanceGuard`'s `.launchBeside`): no Chromium, an attached acpmux.
     var secondCopy = false
+    var output = OutputLines() // this app's lines for standard error (launch, notification notes, workspace changes, dialog confirmations): one writer off the main thread (`OutputLines`), the same in every copy of this value
     /// What every local terminal of this app gets on top of its filtered
     /// login environment: the launch identity (`LaunchIdentity`) and the
     /// terminal identity Ghostty gives its shells (`TerminalEnvironment.instance.ghostty`),

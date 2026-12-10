@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import type { PageClient } from "../src/pages/shared/pageClient";
 import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
@@ -64,15 +65,17 @@ async function renderPick(config: unknown) {
   const { createDiffViewerLabelResolver } = await import("../src/labels");
   expect(diffConfigNeedsPick(config)).toBe(true);
   const calls: string[] = [];
-  const client = {
-    call: async (op: string) => {
+  const client: PageClient = {
+    call: async <R,>(op: string): Promise<R> => {
       calls.push(op);
-      return op === "cmux.diff.recents"
-        ? {
-            home: "/Users/demo",
-            items: [{ path: "/Users/demo/manaflow/cmuxterm-hq", name: "cmuxterm-hq", openedAt: 1, branch: "main" }],
-          }
-        : null;
+      return (
+        op === "cmux.diff.recents"
+          ? {
+              home: "/Users/demo",
+              items: [{ path: "/Users/demo/manaflow/cmuxterm-hq", name: "cmuxterm-hq", openedAt: 1, branch: "main" }],
+            }
+          : null
+      ) as R;
     },
     subscribe: async () => () => {},
     handle: () => () => {},
@@ -113,7 +116,10 @@ test("a restored tab whose worktree was removed says the repository is gone, the
 });
 
 test("a restored remote chat's tab names the machine it can no longer reach", async () => {
-  const shown = await renderPick({ pick: true, lost: { kind: "machine", path: "/home/cmux/project", machine: "studio" } });
+  const shown = await renderPick({
+    pick: true,
+    lost: { kind: "machine", path: "/home/cmux/project", machine: "studio" },
+  });
   expect(shown.title).toBe("Machine not available");
   expect(shown.detail).toContain("“studio”");
   expect(shown.detail).toContain("project");

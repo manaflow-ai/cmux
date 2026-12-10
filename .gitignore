@@ -69,8 +69,10 @@ tmp-*/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 
-# Local dogfood scratch (screenshots, recordings) — never commit
-artifacts/
+# Local dogfood scratch (screenshots, recordings) — never commit. Keep this
+# anchored because macOS case-folding otherwise ignores tracked Artifacts/
+# source directories in nested packages.
+/artifacts/
 # ...except the Artifacts page's source.
 !/webviews/src/pages/artifacts/
 

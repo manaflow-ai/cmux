@@ -139,6 +139,9 @@ on:
       CF_R2_ACCESS_KEY_ID: { required: false }
       CF_R2_SECRET_ACCESS_KEY: { required: false }
       CF_R2_ACCOUNT_ID: { required: false }
+      # The relock-pr job's App token (the lock pull request); the roll passes them, a direct dispatch has none.
+      CMUX_PR_AUTOFIX_APP_ID: { required: false }
+      CMUX_PR_AUTOFIX_APP_KEY: { required: false }
     outputs:
       candidate:
         description: The kept image's record (channel-dev.json, one line of JSON); empty unless every gate passed
@@ -203,6 +206,10 @@ jobs:
       candidate: ${{ steps.roll_candidate.outputs.candidate }}
       revision: ${{ steps.roll_candidate.outputs.revision }}
       live_failing: ${{ steps.live_failing.outputs.lines }}
+      relock: ${{ steps.relock.outputs.relock }}
+      relock_kernel: ${{ steps.relock.outputs.relock_kernel }}
+      relock_sha: ${{ steps.relock.outputs.relock_sha }}
+      relock_count: ${{ steps.relock.outputs.relock_count }}
     defaults:
       run:
         working-directory: web
@@ -321,6 +328,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           git diff --stat HEAD~1 HEAD
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -396,6 +409,23 @@ jobs:
         env:
           FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
         run: bun ../images/cmux-vm/gc-stale-vms.ts --older-hours 6 || echo "::warning title=Stale VM GC::some leftover image VMs were not deleted"
+
+      # The base image's package list drifts (cmux#77636 was a hand PR for one). The roll re-measures it on one boot;
+      # a drift is confirmed on a second, and only a list both boots read is written into this checkout's lock (as
+      # bake.ts --update-lock writes it) so this bake goes on. The relock-pr job below records it in the one lock PR.
+      - name: Re-measure the base image's package list
+        if: inputs.mode == 'bake' && inputs.roll && inputs.canary_pr == ''
+        id: relock
+        env:
+          FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          bun ../images/cmux-vm/relock.ts measure --out-dir "$OUT_DIR"
+          # Committed locally, as the canary commits its payload, so the layer keys see the lock this bake uses.
+          if ! git diff --quiet -- ../images/cmux-vm/inputs.lock.json; then
+            git -c user.name=cmux-image-relock -c user.email=image-relock@invalid commit -q -m "image relock: the base's measured fingerprint" -- ../images/cmux-vm/inputs.lock.json
+          fi
 
       - name: Bake
         if: inputs.mode == 'bake'
@@ -809,6 +839,67 @@ jobs:
           retention-days: ${{ fromJSON(((inputs.mode == 'prod-copy' && steps.prod_candidate.outcome == 'success') || (inputs.mode == 'bake' && steps.candidate.outcome == 'success')) && '7' || '3') }}
 
 
+  # The one lock PR for a drift the bake measured (images/cmux-vm/relock-pr.sh): a fixed branch, so a newer
+  # measurement updates it and never opens a second; skipped when another open PR already proposes the same list.
+  # cmux-vm-production holds the App key (feat-cmux-next only); the PR still needs its review and checks to merge.
+  relock-pr:
+    needs: bake
+    if: ${{ !cancelled() && inputs.roll && needs.bake.outputs.relock == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
+    environment: cmux-vm-production
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: cloud-vm-image-relock-pr
+      cancel-in-progress: false
+    steps:
+      - name: Mint the lock PR token
+        id: token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+
+      - name: Install dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      - name: Open or update the lock pull request
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          RELOCK_KERNEL: ${{ needs.bake.outputs.relock_kernel }}
+          RELOCK_SHA: ${{ needs.bake.outputs.relock_sha }}
+          RELOCK_COUNT: ${{ needs.bake.outputs.relock_count }}
+          RELOCK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash images/cmux-vm/relock-pr.sh
+
   # Time to first build on new machines of the dev channel's image, which has no dev tree:
   # clone, toolchains and a cold build of this run's commit (first-build.ts --mode before), while the bake runs.
   first-build-before:
@@ -855,6 +946,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -935,6 +1032,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

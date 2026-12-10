@@ -186,15 +186,26 @@ def attempt_line(receipt: dict) -> str:
 
 # The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
 PERSON_ONLY = "so only the person starts a session in it"
+# Harnesses whose chat is not one on this Mac: Cloud v2's own bridge harness (acpmux config/discover.rs CLOUD_V2_PROFILE).
+# Run 48209129703 (NIGHTLY 4820401909701, a runner user with no Claude Code or Codex) started its `--on here` chat on
+# cloud-v2, the daemon's only usable default (default_harness.rs), so every move to Cloud answered "this chat is already
+# a Cloud chat" (cmux-bridge acpmux.ts) and read as a product red. A Cloud v2 move needs a chat of an agent the bridge
+# runs (claude, codex, gemini, opencode, pi, cursor: acpmux.ts FAMILY_AGENT); a start on Cloud's own harness is the
+# rig's (exit 3), named so.
+CLOUD_HARNESSES = frozenset({"cloud-v2"})
 
 
-def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harness: str = "") -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
     # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
              "--prompt", "Reply with only the word ready."]
+    if harness:
+        # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
+        # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
+        words += ["--harness", harness]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -213,6 +224,8 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         # 46231548372 started a chat on all 53 tries and read none of them, looking only for session_id/id.
         sid = body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
+            if body.get("harness"):
+                receipt["start_harness"] = str(body["harness"])
             return str(sid)
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
@@ -229,9 +242,10 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 return sid
         if "no harnesses configured" in text and "--harness" not in words:
             # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
-            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
-            words += ["--harness", "chief"]
-            print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+            # one), and the .sh could not install codex for the copy. A Chief chat cannot move to Cloud v2
+            # (cmux-bridge acpmux.ts: "Cloud v2 does not run chief"), so this is the rig's, named so.
+            raise Rig("the copy has no agent harness (codex install or profile refused, see harness-install-codex.log"
+                      " and codex-profile.log); a Chief chat cannot move to Cloud v2")
         if "or start without --mode" in text and "--mode" in words:
             # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
             # 96 tries refused): start in the person's own start mode instead.
@@ -286,6 +300,19 @@ BRIDGE_AGENT_KEYS = ("CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_C
 NEVER_MOVED = "has not been in Cloud"
 
 
+def acpmux_socket(home: Path, uid: int | None = None) -> str:
+    """The socket acpmux binds for ACPMUX_HOME=home (cmux-agent-pane-policy `default_socket_path`): `<home>/acpmux.sock`,
+    or `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock` when that is 96 bytes or more. A fleet step's home is ~150 bytes, past
+    macOS's 104-byte sun_path: connect() on the long path fails EINVAL (run 48087070755, L->C)."""
+    preferred = str(home / "acpmux.sock")
+    if len(preferred.encode()) < 96:
+        return preferred
+    h = 0xCBF29CE484222325
+    for byte in str(home).encode():
+        h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{h:016x}.sock"
+
+
 def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     """The copy's `cmux-cloud-v2-bridge` and its env: Cloud v2 at `<api origin>/v1/cloud/v2` (the address the app gives
     its own bridge), the token from the copy's `cmux --json auth token`, and the copy's acpmux socket
@@ -303,7 +330,7 @@ def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
     benv.update({"CMUX_CLOUD_V2_URL": origin.rstrip("/") + "/v1/cloud/v2",
                  "CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([cli, "--json", "auth", "token"]),
                  "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off",
-                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": str(home / "acpmux.sock")})
+                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": acpmux_socket(home)})
     return str(path), benv
 
 
@@ -523,6 +550,7 @@ def main() -> int:
     parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
     parser.add_argument("--local-only", action="store_true",
                         help="stop once the chat started and reads local (the rig's own check, signed out)")
+    parser.add_argument("--harness", default="", help="the agent to start the chat on (the .sh installs codex)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -547,7 +575,7 @@ def main() -> int:
         print(f"CMV sign-in: {note} after {receipt['signed_in']['ms']} ms")
         t0 = time.monotonic()
         try:
-            sid = start_chat(cli, env, args.folder, out, receipt)
+            sid = start_chat(cli, env, args.folder, out, receipt, args.harness)
         except NoChat as none:
             answered, health = app_health(cli, env, out)
             receipt["app_health"] = health
@@ -558,6 +586,10 @@ def main() -> int:
             return finish(receipt, out, 1)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
+        if receipt.get("start_harness") in CLOUD_HARNESSES:
+            raise Rig(f"the copy started chat {sid} on {receipt['start_harness']} (Cloud's own harness), not an agent on "
+                      "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
+                      "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])

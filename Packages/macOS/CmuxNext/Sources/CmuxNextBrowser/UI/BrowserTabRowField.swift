@@ -148,6 +148,10 @@ public final class BrowserTabRowField: PaneTabRowFieldHosting {
         let fades = group.layer?.animationKeys()?.contains { $0.hasPrefix("navigation.slide.") } ?? false
         if navigationShows || !fades { group.isHidden = !navigationShows }
         applyFill()
+        chrome.syncToolbarChromeTheme(animated: false)
+        chrome.updateColors()
+        OmnibarStyle.refreshToolbarButtonCorners(in: chrome)
+        chrome.addressBar.pill.refresh(animated: false)
         chrome.density.reapply()
         chrome.needsLayout = true
         // A New Tab page places its row at the row's height, which follows where the field sits.

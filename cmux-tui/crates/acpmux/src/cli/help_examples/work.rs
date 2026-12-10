@@ -289,6 +289,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "worktree add",
+        &[
+            (
+                "Make a worktree on its own branch, dependencies shared",
+                "acpmux worktree add fix-27310",
+            ),
+            ("Start the branch at another ref", "acpmux worktree add fix-27310 --base origin/main"),
+            (
+                "Make a bare checkout that shares nothing",
+                "acpmux worktree add fix-27310 --no-share",
+            ),
+        ],
+    ),
+    (
         "worktree list",
         &[
             ("List worktrees a cleanup would touch", "acpmux worktree list"),

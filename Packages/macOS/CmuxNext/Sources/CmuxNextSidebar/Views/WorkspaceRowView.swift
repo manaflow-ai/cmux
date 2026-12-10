@@ -75,6 +75,8 @@ final class WorkspaceRowView: SidebarRowView {
     /// when the same workspace's work finishes (`configureBadges`), never on a first configure or a
     /// row the pool hands to another workspace (cleared in `prepareForReuse`).
     var shownBadges: (workspace: WorkspaceID, states: [StatusIndicatorState])?
+    /// Its list's kept badge rules (`SidebarRowViewPool.badgeRules`).
+    var badgeRules: WorkspaceRowBadgeRules?
     /// `experiments.agentBadges` (WorkspaceRowView+AgentPill): the setting this row drew with, the pill it shows (nil:
     /// none) and for which workspace (a pill cross-fades only when the same workspace's state changes). The views are
     /// made the first time the experiment is on; off, the row has neither.

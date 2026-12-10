@@ -148,11 +148,29 @@ class StubShape(unittest.TestCase):
         steps = turn["steps"]
         self.assertEqual(steps[0], {"shell": "cat cmux-folder-proof.txt"})
         self.assertIn("agent-browser open", steps[1]["shell"])
+        self.assertIn("chromium-browser --headless=new", steps[1]["shell"])  # the Cloud machine has no agent-browser
         self.assertTrue(steps[2]["text"].startswith("MARK title="))
         self.assertIn("folder={{result.0", steps[2]["text"])
         no_folder = proof_model_stub.script("https://example.com/", "MARK", None)["steps"]
         self.assertEqual(len(no_folder), 2)
         self.assertNotIn("folder=", no_folder[1]["text"])
+
+    def test_browser_step_reads_the_title_without_agent_browser(self):
+        # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
+        import subprocess, tempfile
+        url = "https://example.com/?cmux_browser_proof=ab"
+        with tempfile.TemporaryDirectory() as bin_dir:
+            fake = Path(bin_dir, "chromium-browser")
+            fake.write_text("#!/bin/sh\nprintf '<html><head><title>Example Domain</title></head>\\n<body></body></html>\\n'\n")
+            fake.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": bin_dir}
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
+            fake.write_text("#!/bin/sh\nexit 1\n")
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(done.returncode, 0)
 
     def test_install_command_points_the_agent_and_says_ready(self):
         for claude in (True, False):

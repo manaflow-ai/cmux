@@ -468,6 +468,7 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
@@ -11301,6 +11302,12 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
+            // Who or what stopped it (hub/stop_cause.rs); a stall is acpmux's own stop.
+            ...(typeof msg.stopCause === "string" && msg.stopCause
+              ? { stopCause: msg.stopCause }
+              : stalledEnd
+                ? { stopCause: "stalled" }
+                : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
@@ -16119,6 +16126,16 @@ export class AcpmuxDirectClient {
       release: true,
     }).catch(() => undefined);
   }
+  /// acpmux's picker rule (`_acpmux/pick/next`, pick_rule.rs): the next pick for one change over
+  /// `offers`. Undefined when acpmux predates it or could not be asked.
+  nextPick(current: RulePick, change: RuleChange, offers: readonly RouteOffer[]): Promise<RuleOutcome | undefined> {
+    return askNextPick(
+      (method, params) => this.request(method, params as Record<string, unknown>),
+      current,
+      change,
+      offers,
+    );
+  }
   /// The permission mode acpmux would start a new chat on `harness` in `cwd` with (cx-wx93i);
   /// undefined when it sets none, does not know, or predates the method.
   /// Rejects when it could not be asked: that is no answer.
@@ -16551,7 +16568,9 @@ export class AcpmuxDirectClient {
   /// While the other app still runs it, acpmux refuses (`adopt.live`) and the pane offers Open Anyway
   /// and, for Claude Code, Fork It, which call this with `ifLive`.
   /// Resolves true once the chat runs it, false if it still only views.
-  async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
+  /// `waitWhileLive`: a reply's take over, which acpmux holds while another app runs the conversation
+  /// (`hub/take_over_wait.rs`) instead of refusing it as live, so the person is never asked to choose.
+  async takeOver(ifLive?: "fork" | "open", opts?: { waitWhileLive?: boolean }): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
     // A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, and only
@@ -16592,7 +16611,11 @@ export class AcpmuxDirectClient {
       return true;
     }
     try {
-      await this.request("_acpmux/watch_take_over", { sessionId, ...(ifLive ? { ifLive } : {}) });
+      await this.request("_acpmux/watch_take_over", {
+        sessionId,
+        ...(ifLive ? { ifLive } : {}),
+        ...(!ifLive && opts?.waitWhileLive ? { waitWhileLive: true } : {}),
+      });
       return true;
     } catch (error) {
       if (error instanceof AcpmuxRpcError && error.reason === "adopt.live" && !ifLive) {

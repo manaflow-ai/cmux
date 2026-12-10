@@ -38,7 +38,8 @@ test("the web page draws every row on the page the schema layout homes it on", (
     for (const section of layout.sections) {
       for (const row of section.rows) {
         const home = homes.get(row.key);
-        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key)) drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
+        if (home && home.category !== page && !KNOWN_DRIFT.has(row.key))
+          drift.push(`${row.key}: drawn on ${page}, homed on ${home.category}`);
       }
     }
   }
@@ -52,6 +53,14 @@ test("Borders is the last row of Panes and Splits on Tabs and Panes", () => {
   expect(panes?.rows.at(-1)?.key).toBe("appearance.borders");
   const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
   expect(appearance).not.toContain("appearance.borders");
+});
+
+test("Window style is above New panes in Panes and Splits on Tabs and Panes", () => {
+  expect(homes.get("appearance.chromeStyle")?.category).toBe("tabs");
+  const panes = PHASE1_LAYOUT.pages.tabs?.sections.find((section) => section.id === "panes-splits");
+  expect(panes?.rows.slice(0, 2).map((row) => row.key)).toEqual(["appearance.chromeStyle", "layout.newPanePlacement"]);
+  const appearance = PHASE1_LAYOUT.pages.appearance?.sections.flatMap((section) => section.rows.map((row) => row.key));
+  expect(appearance).not.toContain("appearance.chromeStyle");
 });
 
 // In sidebar-section order (user 2026-10-30, "sections"): General, Customize (every customization
