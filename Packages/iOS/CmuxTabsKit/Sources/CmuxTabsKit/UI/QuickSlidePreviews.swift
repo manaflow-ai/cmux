@@ -123,7 +123,7 @@ import SwiftUI
             // long as it streamed in a tab beside the one on screen, its title changing with each
             // turn: 13% of a core and 25 stalls over 250 ms in 79 s (Time Profiler, 2026-12-08).
             // A tab that is left is still drawn at once (`refresh`).
-            if known, let drawn = drawnAt[tab.id] {
+            if TabsKitDevSwitch.pausesHiddenPages, known, let drawn = drawnAt[tab.id] {
                 intervals[tab.id] = Self.interval(after: CACurrentMediaTime() - drawn, current: intervals[tab.id] ?? Self.minInterval)
             } else {
                 intervals[tab.id] = nil

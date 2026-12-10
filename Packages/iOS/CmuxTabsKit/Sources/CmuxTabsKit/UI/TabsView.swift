@@ -668,7 +668,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // over stills, so its pages wake once it has opened (`dockPagesAwake`), not in the
             // frames that open it; any other quick slide wakes them at once.
             let quickSliding = quickSlide.phase != .idle && (quickSlide.phase != .docking || dockPagesAwake)
-            context.isOffScreen = !chrome.swiping && !quickSliding && stripTapTarget == nil
+            context.isOffScreen = TabsKitDevSwitch.pausesHiddenPages && !chrome.swiping && !quickSliding && stripTapTarget == nil
         }
         return context
     }

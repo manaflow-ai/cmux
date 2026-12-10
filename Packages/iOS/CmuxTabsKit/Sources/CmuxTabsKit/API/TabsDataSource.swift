@@ -297,7 +297,8 @@ public struct TabsKitContentContext {
     /// A live page beside the active one while nothing slides it in: it is mounted and laid out,
     /// and no part of it is on screen. False for the active page, and for every page while a swipe
     /// or a strip tap moves the row. A page that streams (a chat) need not follow its content
-    /// change by change while this is true; it catches up when it goes false.
+    /// change by change while this is true; it catches up when it goes false. Always false while
+    /// the developer switch `tabs.hiddenPause` is off, its default.
     public var isOffScreen: Bool = false
     /// A quick slide is over the page (the dock, the drawer, a scrub or fling of the strip, a
     /// landing), not only a finger on the edge rail: the person is looking at the slide.
