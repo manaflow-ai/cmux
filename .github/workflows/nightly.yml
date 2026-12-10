@@ -3341,6 +3341,9 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
       - *hold-the-whole-mac
 
+      - name: Claim the whole Mac for signing
+        run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
+
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
         run: *clear-workspace-git-locks
@@ -3378,9 +3381,6 @@ jobs:
             scripts
             .github/workflows
       - *ci-infra-scripts
-
-      - name: Claim the whole Mac for signing
-        run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
 
       - name: Install the current signing keychain controls
         if: inputs.nightly_next_unsigned_run != ''
@@ -4214,7 +4214,8 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-      - *ci-infra-scripts
+      - <<: *ci-infra-scripts
+        if: github.ref == 'refs/heads/nightly-next'
 
       - *ensure-gh
 
@@ -4288,13 +4289,14 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-recover-nightly-next-notarization-2.md
       - *hold-the-whole-mac
 
+      - name: Claim the whole Mac for signing
+        run: ./scripts/ci/signing-runner-claim.sh
+
       - *github-token-for-git
       - *checkout-default
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-recover-nightly-next-notarization-comments.md
       - *ci-infra-scripts
-      - name: Claim the whole Mac for signing
-        run: ./scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-recover-nightly-next-notarization-1.md
       - &gh-app-token-read
@@ -5258,6 +5260,7 @@ jobs:
 
       - &claim-publication-mac
         name: Claim the whole Mac for signing
+        id: claim-publication-mac
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -6652,7 +6655,8 @@ jobs:
           sparse-checkout: scripts/ci
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-next-signer-1.md
-      - *ci-infra-scripts
+      - <<: *ci-infra-scripts
+        if: github.ref == 'refs/heads/nightly-next'
       - name: Take a CI pool token over the routing App (pick-spare-token)
         id: pick-spare-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
@@ -6716,13 +6720,13 @@ jobs:
       CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
     steps:
       - *hold-the-whole-mac
+      - *claim-publication-mac
       - *forget-kept-sparse-mode
       - *github-token-for-git
       - *legacy-route-shared-3
       - *ci-infra-scripts
       - *checkout-the-gh-token-wrapper
       - *ci-infra-scripts
-      - *claim-publication-mac
       - *gh-app-token-read
       - *gh-app-install-tooling
       - *wait-through-github-api-rate-l
@@ -6772,7 +6776,7 @@ jobs:
       group: ${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && startsWith(needs.pick-nightly-next-signer.outputs.pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && startsWith(needs.pick-nightly-next-signer.outputs.pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
     timeout-minutes: 360
     permissions:
@@ -6847,6 +6851,7 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *hold-the-whole-mac
+      - *claim-publication-mac
       - *clear-stale-git-locks-self-hos-2
       # GitHub-hosted only: this job runs for the nightly-next track, where an owned Mac takes the warm checkout below.
       - name: Checkout build ref
@@ -6873,7 +6878,6 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
-      - *claim-publication-mac
       # The adoption holds the R2 publication keys, so a stray-process check comes first, as before every other set
       # of secrets. Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
       - name: Refuse stray processes before the source adoption
@@ -7464,7 +7468,7 @@ jobs:
           echo "::error title=Nothing published::build $NIGHTLY_BUILD ($BUILD_SHA) was not published: $REASON"
           exit 1
       - name: Release the Nightly build source reservation
-        if: always() && steps.adopt-source.outcome == 'success'
+        if: success() && steps.adopt-source.outcome == 'success' && steps.claim-publication-mac.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -8107,11 +8111,11 @@ jobs:
       COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
     steps:
       - *hold-the-whole-mac
+      - name: Claim the whole Mac for signing
+        run: ./scripts/ci/signing-runner-claim.sh
       - *github-token-for-git
       - *checkout-default
       - *ci-infra-scripts
-      - name: Claim the whole Mac for signing
-        run: ./scripts/ci/signing-runner-claim.sh
       - *legacy-route-shared-5
       - *select-xcode
       - *select-xcode-sdk
