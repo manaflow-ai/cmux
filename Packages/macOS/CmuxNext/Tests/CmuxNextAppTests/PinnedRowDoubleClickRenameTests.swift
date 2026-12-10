@@ -307,7 +307,10 @@ struct PinnedRowDoubleClickRenameTests {
 
         let pinItem = Self.pins[1]
         var pinRow = try harness.pin(pinItem.id)
-        #expect(pinRow.activity.showsGlyph && pinRow.activity.alphaValue > 0, "the busy pinned row draws no spinner")
+        // Working with news, the row's trailing mark is the blue dot, drawn in the spinner's place
+        // (`SidebarBusyUnreadMark.blueDot`, the default since #78012); no spinner draws beside it.
+        #expect(pinRow.drawnIconBox(pinRow.rowBadge) != nil && !pinRow.activity.showsGlyph,
+                "the busy pinned row draws no blue dot, or a spinner beside it")
         var title = pinRow.convert(pinRow.titleFrame, to: nil)
         var point = NSPoint(x: title.minX + 6, y: title.midY)
         harness.hover(point)
@@ -322,12 +325,15 @@ struct PinnedRowDoubleClickRenameTests {
         try harness.escape()
         harness.hover(.zero) // the pointer leaves: a hovered row's controls replace its marks
         pinRow = try harness.pin(pinItem.id)
-        #expect(pinRow.activity.alphaValue == 1, "the pinned row's spinner did not come back after renaming")
+        #expect(pinRow.rowBadge.alphaValue == 1 && pinRow.drawnIconBox(pinRow.rowBadge) != nil,
+                "the pinned row's dot did not come back after renaming")
 
         let id = Self.loose[1]
         var row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
-        let marks: [NSView] = [row.activity, row.badge].filter { row.drawnIconBox($0) != nil }
+        // A list row draws its state in the row badge (`SidebarRowBadgeStyle`, `.corner` by default), which leaves the
+        // activity and the count clear: the row badge is the mark to watch, the other two only in the `trailing` style.
+        let marks: [NSView] = [row.activity, row.badge, row.rowBadge].filter { row.drawnIconBox($0) != nil }
         #expect(!marks.isEmpty, "the busy list row draws no trailing mark")
         title = row.convert(row.title.frame, to: nil)
         point = NSPoint(x: title.minX + 6, y: title.midY)
