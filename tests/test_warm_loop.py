@@ -355,6 +355,32 @@ class ProfileBudget(unittest.TestCase):
         self.assertTrue(dep.exists())
         self.assertTrue(own.exists())
 
+    def test_alternating_trees_keep_each_others_units(self):
+        # keep-warm builds the tip, a push builds a PR on an older base, keep-warm builds the tip again: with one
+        # mark the push's budget dropped the tip's units and the next tip build recompiled 202 crates.
+        stale = self.put("deps/libstale-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        tip = self.put("deps/libaws_lc_sys-bbbbbbbbbbbbbbbb.rlib", 4, 20)
+        pr = self.put("deps/libaws_lc_sys-cccccccccccccccc.rlib", 4, 10)
+        old = loop.time.time() - 600
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % tip)
+        os.utime(tip, (old, old))  # the tip build ten minutes ago
+        (self.prof / loop.LIVE_STAMP).write_text(f"{old}\n")
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % pr)  # then the push
+        self.assertEqual(loop.live_marks(self.prof)[0], old)
+        loop.budget_profile(self.p, [], cap_gb=4 / 1024)  # 4 MiB budget, 12 MiB present
+        self.assertFalse(stale.exists())
+        self.assertTrue(tip.exists())
+        self.assertTrue(pr.exists())
+
+    def test_marks_keep_the_last_builds_only(self):
+        self.prof.mkdir(parents=True)
+        f = self.put("deps/libx-dddddddddddddddd.rlib", 1, 0)
+        for _ in range(loop.LIVE_BUILDS + 2):
+            loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % f)
+        self.assertEqual(len(loop.live_marks(self.prof)), loop.LIVE_BUILDS)
+        (self.prof / loop.LIVE_STAMP).write_text("1796940000.5\n")  # a stamp from before LIVE_BUILDS
+        self.assertEqual(loop.live_since(self.prof), 1796940000.5)
+
 
 class CasCounts(unittest.TestCase):
     def test_xcode_27_2_remarks_count(self):
