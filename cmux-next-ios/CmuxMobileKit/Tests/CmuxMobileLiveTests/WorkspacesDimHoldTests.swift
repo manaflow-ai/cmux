@@ -111,6 +111,9 @@ extension WorkspacesChannelLostTests {
     /// setup. Its kept rows are not dimmed while that one answer is on its way, and are dimmed
     /// when the Mac does not answer within the hold's bound.
     @Test func keptRowsAreNotDimmedWhileTheMacAnswersWhatChangedSince() async throws {
+        // The rig's Mac did not page in other tests, and a Mac that does not page is not asked
+        // `since`: this one pages.
+        UserDefaults.standard.removeObject(forKey: WorkspaceSync.unpagedMacsKey)
         KeptList(macID: "m1", epoch: "0123456789abcdef", seq: 1, tree: Data("{\"workspaces\":[]}".utf8), digests: [:]).save()
         defer { KeptList.forget("m1") }
         try #require(KeptList.cursor("m1") != nil, "the kept list was saved")
@@ -118,10 +121,6 @@ extension WorkspacesChannelLostTests {
         // The Mac's daemon answers nothing: the check stays on its way.
         let rig = try await rig(untilLive: false, cached: [row]) { $0.mutesDaemon = true }
         defer { rig.stop() }
-        try await Task.sleep(for: .milliseconds(1500)) // test: diagnostic, the bind's first turn
-        let rows = rig.store.workspaces.filter { $0.macID == "m1" }.count
-        let state = "rows=\(rows) all=\(rig.store.workspaces.count) held=\(rig.store.macRowsHeld) phase=\(rig.phase) source=\(String(describing: rig.store.macData["m1"]?.source)) spent=\(rig.live.rowsHoldSpent) cursor=\(KeptList.cursor("m1") != nil) pages=\(WorkspaceSync.listsFirstPage("m1")) rebind=\(rig.session.workspacesRebind != nil) loads=\(rig.session.workspacesLoadsInFlight)"
-        #expect(rig.store.macRowsHeld == ["m1"], "\(state)")
         try await eventually("the kept rows to be held as live") { rig.store.macRowsHeld == ["m1"] }
         #expect(rig.phase.isStale, "last-known underneath until the Mac answers")
         #expect(!Self.dims(rig), "kept rows of a linked Mac dimmed during the check")
