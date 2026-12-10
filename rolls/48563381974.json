@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48563381974",
+  "recorded_at": "2026-12-10T14:16:37Z",
+  "reason": "cmux-tui 602c45bd85f2 changes the image's cmux-tui (pinned 32753fde8ca3)",
+  "dry_run": false,
+  "cmux_tui": "602c45bd85f20ccb03e50a6ede3e434204814786",
+  "fixes": [
+    {
+      "sha": "602c45bd85f20ccb03e50a6ede3e434204814786",
+      "mergedAt": "2026-12-10T13:17:21Z",
+      "subject": "acpmux: the artifacts client never proxies a loopback URL (Codex Cloud) (#79332)"
+    },
+    {
+      "sha": "73354f9df5e9f606a0ead329ce4050c75e3c4b73",
+      "mergedAt": "2026-12-10T13:07:04Z",
+      "subject": "Move to Cloud: preserve stage timings when a move fails (#74028)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T14:16:37Z",
+    "snapshot_id": "sh-da12c06dd7284daebb652dc64056cbd1",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48563381974): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f8bdce6e9b6240fd133d06d817d61067ba116b56",
+    "image": "cloud-native-auto-602c45bd-48563381974-1",
+    "revision": "ci-48563381974-1",
+    "at": "2026-12-10T14:16:37Z"
+  },
+  "rolled_back": false
+}
