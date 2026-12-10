@@ -43,13 +43,13 @@ class TokenRequestTest(unittest.TestCase):
 
     def test_revoke_without_an_id_is_a_no_op(self) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith("CLOUDFLARE_")}
-        r = subprocess.run(["python3", str(SCRIPT), "revoke", "--id", ""], capture_output=True, text=True, env=env)
+        r = subprocess.run(["python3", str(SCRIPT), "revoke", "--id", ""], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_mint_refuses_outside_actions_env_without_printing_a_token(self) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CLOUDFLARE_", "GITHUB_"))}
         r = subprocess.run(["python3", str(SCRIPT), "mint", "--bucket", "b-ok", "--name", "n"],
-                           capture_output=True, text=True, env=env)
+                           capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 1)
         self.assertIn("::error", r.stdout)
 
@@ -62,7 +62,7 @@ class PublishPresignedTest(unittest.TestCase):
         start = src.index("presign() {")
         end = src.index("\n}\n", start) + 3
         script = src[start:end] + f'prefix=p R2_PRESIGNED_URLS={urls!r}\npresign {args}\n'
-        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_lookup(self) -> None:
         r = self.run_presign('{"rootfs.tar.zst GET":"https://x/y"}', "rootfs.tar.zst GET")
@@ -116,7 +116,7 @@ class PresignSessionTokenTest(unittest.TestCase):
             env["AWS_SESSION_TOKEN"] = session
         return subprocess.run(["python3", str(ROOT / "scripts/ci/r2-presign.py"), "--endpoint-url",
                                "https://acct.r2.cloudflarestorage.com", "--bucket", "b-ok", "--key", "k"],
-                              env=env, check=True, capture_output=True, text=True).stdout.strip()
+                              env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
 
     def test_session_token_is_signed_into_the_url_only_when_set(self) -> None:
         self.assertNotIn("X-Amz-Security-Token", self.run_presign(None))
