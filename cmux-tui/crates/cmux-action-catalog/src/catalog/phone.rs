@@ -33,6 +33,8 @@ pub static ACTIONS: &[Action] = &[
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
         arguments: &[args::DEVICE_2.optional()],
         cli_name: "phone boot",
+        // The run waits for `simctl bootstatus` (tens of seconds), not the 2 s control-plane deadline.
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {
