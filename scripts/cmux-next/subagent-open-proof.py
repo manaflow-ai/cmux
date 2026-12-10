@@ -239,7 +239,10 @@ def shows_subagent(view):
 
 def click_subagent(run, chat, k):
     chat.show_chat()
-    for target in ({"text": f"Auditor {k}"}, {"text": f"Audit area {k}: crashes, edge cases, slow paths"}):
+    # A crowd of subagents draws each as a face button named "Open <task>" (SubagentStartedLine.tsx), with no text
+    # to click by: the face whose name is subagent k's task, then the text the chips and tray lines carry.
+    for target in ({"selector": f'button.cv-subagent-started__face[aria-label*="Audit area {k}:"]'},
+                   {"text": f"Auditor {k}"}, {"text": f"Audit area {k}: crashes, edge cases, slow paths"}):
         reply = run.rpc("debug.agent_pane", {"action": "click", **target, "pane": chat.pane}) or {}
         if "no visible element matches" not in str(reply.get("error") or ""):
             return reply
