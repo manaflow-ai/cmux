@@ -110,7 +110,7 @@ jobs:
     # environment's deployment branch policy: main, tags v*).
     environment: release
     needs: build-ghostty-cli-helper
-    # Build the app on macOS 26 so SDK-gated SwiftUI Liquid Glass code compiles
+    # Build the app on macOS 26 (SDK 26 or newer) so SDK-gated SwiftUI Liquid Glass code compiles
     # into stable releases. The real universal Ghostty CLI helper is built on
     # macOS 15 above because Zig 0.15.2 cannot link it on macOS 26.
     # Import the Apple Developer ID intermediate chain into the build keychain
@@ -440,7 +440,13 @@ jobs:
           [[ "$TUNNEL_ARCHS" == *arm64* && "$TUNNEL_ARCHS" == *x86_64* ]]
           ./scripts/verify-tunnel-extension-engine.sh "$TUNNEL_BINARY"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
+          # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
+          # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
+          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
+          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
+          echo "Selected Xcode SDK major: $SELECTED_SDK_MAJOR"
+          (( SELECTED_SDK_MAJOR >= 26 ))
+          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
 
       - name: Run CLI version memory guard regression
         if: steps.guard_release_assets.outputs.skip_all != 'true'
