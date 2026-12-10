@@ -358,7 +358,6 @@
     ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
-    "cmux-tui/crates/cmux-github-refs/**",
     "schemas/**",
     "release-notes/next/**",
     "Resources/markdown-viewer/**",
