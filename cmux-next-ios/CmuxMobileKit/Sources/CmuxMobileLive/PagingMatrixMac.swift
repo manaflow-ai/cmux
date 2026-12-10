@@ -27,6 +27,10 @@ public enum PagingMatrix {
         case groupMoves = "group-moves"
         /// Every one of the above, in turn.
         case mixed
+        /// Across the place the pages read so far end: 50 rows the phone holds go far down, 50 it
+        /// has not read come to the top, 40 new rows are made of which 20 close again at once, and
+        /// 50 rows not read yet are renamed.
+        case seamMoves = "seam-moves"
     }
 
     /// When the batch lands.
@@ -97,8 +101,16 @@ actor PagingMatrixMac: LinkChannel {
     private var closed = false
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "frames")
 
+    /// How long the pages after the batch wait, so the phone has read the batch's events before the
+    /// next page comes: the worst moment for a list that is live while it is read.
+    private let holdAfterBatch: Double
+    private var holdUntil: Date?
+    /// When the batch went.
+    private(set) var firedAt: Date?
+
     init(count: Int, snapshots: Bool, change: PagingMatrix.Change, point: PagingMatrix.Point,
-         perPage: Int = 100, pageDelay: Double = 0.03) {
+         perPage: Int = 100, pageDelay: Double = 0.03, holdAfterBatch: Double = 0) {
+        self.holdAfterBatch = holdAfterBatch
         self.snapshots = snapshots
         self.change = change
         self.point = point
@@ -127,6 +139,11 @@ actor PagingMatrixMac: LinkChannel {
     /// The Mac's list now, in its order.
     func rows() -> [PagingMatrix.Row] {
         order.map { PagingMatrix.Row(key: Self.key($0), name: names[$0] ?? "", needsYou: blocked.contains($0)) }
+    }
+
+    /// The Mac's list now, the keys of the rows the pages so far held, and whether the read is over.
+    func truth() -> (rows: [PagingMatrix.Row], delivered: Set<String>, over: Bool) {
+        (rows(), Set(delivered.map(Self.key)), readOver)
     }
 
     /// The pages a whole read of the list starts with.
@@ -197,6 +214,21 @@ actor PagingMatrixMac: LinkChannel {
             }
             groups.reverse()
             note(.groups)
+        case .seamMoves:
+            let held = order.filter(delivered.contains)
+            let coming = order.filter { !delivered.contains($0) }
+            for id in held.suffix(50) { move(id, to: order.count - 1) }
+            for id in coming.prefix(50) { move(id, to: 0) }
+            for index in 0..<40 {
+                add("Seam task \(index)")
+                if index % 2 == 0 { close(nextID - 1) }
+            }
+            for (index, id) in coming.suffix(50).enumerated() {
+                names[id] = "Renamed before its page \(index)"
+                note(.changed(id))
+                workspaceRevision += 1
+                push(["event": "workspace-renamed", "workspace": id, "workspace_revision": workspaceRevision, "entity": row(id)])
+            }
         case .mixed:
             for part: PagingMatrix.Change in [.resizingRenames, .closeDelivered, .farReorder, .bulkCreate, .closeUndelivered,
                                               .needsYou, .groupMoves] {
@@ -269,6 +301,8 @@ actor PagingMatrixMac: LinkChannel {
                 fired = true
                 log.notice("PAGING-MATRIX batch \(self.change.rawValue, privacy: .public) before page \(self.pagesThisRead + 1, privacy: .public)")
                 applyBatch(change)
+                firedAt = Date()
+                if holdAfterBatch > 0 { holdUntil = Date().addingTimeInterval(holdAfterBatch) }
             }
         }
         if request["snapshot"] as? Bool == true, snapshots {
@@ -355,7 +389,9 @@ actor PagingMatrixMac: LinkChannel {
                 if batchPage < 0 { batchPage = point.page(of: pageCount()) }
                 let (data, last) = listWorkspaces(request)
                 reply["data"] = data
-                if request["limit"] != nil, request["since"] == nil { delay = pageDelay }
+                if request["limit"] != nil, request["since"] == nil {
+                    delay = max(pageDelay, holdUntil?.timeIntervalSinceNow ?? 0)
+                }
                 if last { readOver = true }
             case "list-agents":
                 let now = Int(Date().timeIntervalSince1970 * 1000)
@@ -428,11 +464,33 @@ public final class PagingMatrixRun {
     /// Rows a write held twice.
     public private(set) var duplicateWrites = 0
 
+    /// The list as the store held it between the batch and the next page (a progressive read's worst
+    /// moment), against the Mac's list then.
+    public struct Mid: Sendable, Codable {
+        /// The sync said the rows were live.
+        public var live = false
+        public var shown = 0
+        /// Rows shown that the Mac had closed.
+        public var closed = 0
+        /// Rows shown with a title the Mac no longer had.
+        public var stale = 0
+        public var duplicates = 0
+        /// Rows of the pages read that the Mac still had and the list did not show.
+        public var missing = 0
+        /// Rows off the longest run in the Mac's order.
+        public var orderErrors = 0
+        public var clean: Bool { closed + stale + duplicates + missing + orderErrors == 0 }
+    }
+    /// Nil when the read ended before it could be looked at.
+    public private(set) var mid: Mid?
+    private var midWatch: Task<Void, Never>?
+
     public init(store: AppStore, macID: String, count: Int, snapshots: Bool, change: PagingMatrix.Change,
-                point: PagingMatrix.Point) {
+                point: PagingMatrix.Point, pageDelay: Double = 0.03, holdAfterBatch: Double = 0) {
         self.store = store
         self.macID = macID
-        mac = PagingMatrixMac(count: count, snapshots: snapshots, change: change, point: point)
+        mac = PagingMatrixMac(count: count, snapshots: snapshots, change: change, point: point,
+                              pageDelay: pageDelay, holdAfterBatch: holdAfterBatch)
         sync = WorkspaceSync(deviceID: "paging-matrix", deviceName: "iPhone")
         sync.onTree = { [weak self] tree in
             guard let self else { return }
@@ -464,6 +522,19 @@ public final class PagingMatrixRun {
     /// Binds the fake Mac: the setup asks for the first page, and the read goes on from there.
     public func start() async {
         WorkspaceSync.notePages(true, macID: macID)
+        midWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard let self, self.mid == nil else { return }
+                // Once the phone has had the batch's events for a while and has none waiting.
+                guard let fired = await self.mac.firedAt, Date().timeIntervalSince(fired) > 0.7, self.sync.backlog == 0 else { continue }
+                await self.sync.waitForUpdates()
+                let truth = await self.mac.truth()
+                guard !truth.over else { return }
+                self.mid = self.look(truth.rows, delivered: truth.delivered)
+                return
+            }
+        }
         await sync.bind(mac, macID: macID, owner: MockMacLink())
     }
 
@@ -486,12 +557,44 @@ public final class PagingMatrixRun {
         return false
     }
 
+    private func look(_ rows: [PagingMatrix.Row], delivered: Set<String>) -> Mid {
+        var mid = Mid(live: sync.progressiveLive)
+        let shown = store.workspaces.filter { $0.macID == macID }
+        mid.shown = shown.count
+        let byKey = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen: Set<String> = []
+        for workspace in shown {
+            if !seen.insert(workspace.id).inserted { mid.duplicates += 1 }
+            guard let row = byKey[workspace.id] else {
+                mid.closed += 1
+                continue
+            }
+            if workspace.title != row.name { mid.stale += 1 }
+        }
+        mid.missing = delivered.filter { byKey[$0] != nil && !seen.contains($0) }.count
+        // The Mac-order rows, as the list sorts them: by their place.
+        let rank = Dictionary(rows.enumerated().map { ($1.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = shown.sorted { ($0.sidebarIndex ?? Int.max) < ($1.sidebarIndex ?? Int.max) }.compactMap { rank[$0.id] }
+        var tails: [Int] = []
+        for value in ordered {
+            var low = 0, high = tails.count
+            while low < high {
+                let middle = (low + high) / 2
+                if tails[middle] < value { low = middle + 1 } else { high = middle }
+            }
+            if low == tails.count { tails.append(value) } else { tails[low] = value }
+        }
+        mid.orderErrors = ordered.count - tails.count
+        return mid
+    }
+
     /// The Mac's list now.
     public func macRows() async -> [PagingMatrix.Row] { await mac.rows() }
 
     public func requests() async -> [String] { await mac.requests }
 
     public func stop() async {
+        midWatch?.cancel()
         await mac.close(code: "eof", reason: "paging matrix cell done")
         await sync.unbind()
     }

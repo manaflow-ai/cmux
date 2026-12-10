@@ -55,7 +55,12 @@ final class WorkspacesPagingMatrixRig {
         var drawn = 0
         var seconds = 0.0
         var detail = ""
-        var clean: Bool { gaps + duplicates + orderErrors + stale + mismatch + viewportJumps + flashes == 0 && settled }
+        /// The list between the batch and the next page (`PagingMatrixRun.Mid`); nil when the read
+        /// ended before it was looked at, or the rig did not hold the pages (`CMUX_MOBILE_PAGING_HOLD`).
+        var mid: PagingMatrixRun.Mid?
+        var clean: Bool {
+            gaps + duplicates + orderErrors + stale + mismatch + viewportJumps + flashes == 0 && settled && mid?.clean != false
+        }
     }
 
     private let shell: ShellModel
@@ -117,6 +122,9 @@ final class WorkspacesPagingMatrixRig {
             let result = await measure(cell)
             results.append(result)
             log.notice("PAGING-MATRIX | \(result.change, privacy: .public) | \(result.point, privacy: .public) | \(result.path, privacy: .public) | \(result.gaps, privacy: .public) | \(result.duplicates, privacy: .public) | \(result.orderErrors, privacy: .public) | \(result.stale, privacy: .public) | \(result.mismatch, privacy: .public) | \(result.viewportJumps, privacy: .public) | \(result.flashes, privacy: .public) | \(result.rows, privacy: .public) | \(String(format: "%.1f", result.seconds), privacy: .public) | \(result.detail, privacy: .public)")
+            if let mid = result.mid {
+                log.notice("PAGING-MID | \(result.change, privacy: .public) | \(result.point, privacy: .public) | \(result.path, privacy: .public) | live \(mid.live, privacy: .public) | shown \(mid.shown, privacy: .public) | closed \(mid.closed, privacy: .public) | stale \(mid.stale, privacy: .public) | duplicates \(mid.duplicates, privacy: .public) | missing \(mid.missing, privacy: .public) | order \(mid.orderErrors, privacy: .public) |")
+            }
         }
         let snapshotClean = results.filter { $0.path == "snapshot" }.allSatisfy(\.clean)
         let summary: [String: Any] = ["count": count, "cells": results.count, "snapshotClean": snapshotClean,
@@ -175,8 +183,11 @@ final class WorkspacesPagingMatrixRig {
         let watch = ListReaderWatchProbe(name: "workspaces") { [weak self] in self?.list }
         watch.showsLabel = false
         watch.start()
+        let environment = ProcessInfo.processInfo.environment
         let run = PagingMatrixRun(store: store, macID: macID, count: count, snapshots: cell.snapshots, change: cell.change,
-                                  point: cell.point)
+                                  point: cell.point,
+                                  pageDelay: environment["CMUX_MOBILE_PAGING_DELAY"].flatMap(Double.init) ?? 0.03,
+                                  holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0)
         await run.start()
         // Park the reader mid-list once the first pages show: rows change above it while the rest come.
         let parking = Task { @MainActor [weak self] in
@@ -194,6 +205,7 @@ final class WorkspacesPagingMatrixRig {
             }
         }
         result.settled = await run.settle()
+        result.mid = run.mid
         parking.cancel()
         // A few frames for the last apply to draw and the watch to see it.
         try? await Task.sleep(for: .milliseconds(400))
