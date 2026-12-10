@@ -21,6 +21,13 @@ on:
           (tests/test_supplychain_security.py), and the public copy needs none.
         type: boolean
         default: false
+      runner:
+        description: >-
+          The public fetch's runner label. A sweeper that drains the cmux-linux queue passes its own job's label, so
+          its overlay does not wait in the queue it drains (2026-12-10: ci-shed-superseded-runs' overlay sat on
+          cmux-linux past each 10 min tick, and 4 sweeps in a row were cancelled by the next one). Empty: the default.
+        type: string
+        default: ""
     secrets:
       CI_INFRA_READ_TOKEN:
         required: false
@@ -40,7 +47,7 @@ jobs:
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     if: ${{ inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }} # no secret: the public copy
     timeout-minutes: 6
     permissions: {}
     steps:
