@@ -1,0 +1,296 @@
+{
+  "settings": {
+    "appearance": {
+      "statusIndicator": {
+        "animation": "animated"
+      }
+    },
+    "ui": {
+      "animationSpeed": "normal",
+      "animations": {
+        "newWorkspace": true
+      }
+    }
+  },
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Create and focus a terminal workspace using the script action",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "workspace.newAtBottom",
+          "origin": "script",
+          "args": {},
+          "focus": true
+        }
+      },
+      "record": "file",
+      "wait": 3.0,
+      "shot": false
+    },
+    {
+      "title": "Start the working-status program in the terminal",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "terminal.sendText",
+          "origin": "script",
+          "focus": true,
+          "args": {
+            "text": "printf '\\033]7501;state=working\\033\\\\'; sleep 120\r"
+          }
+        }
+      },
+      "record": "file",
+      "wait": 1.8,
+      "shot": false
+    },
+    {
+      "title": "Create another terminal workspace while the first still works",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "workspace.newAtBottom",
+          "origin": "script",
+          "args": {},
+          "focus": true
+        }
+      },
+      "record": "file",
+      "wait": 3.0,
+      "shot": false
+    },
+    {
+      "title": "Set Normal animation speed through Settings",
+      "rpc": {
+        "method": "settings.set",
+        "params": {
+          "path": "ui.animationSpeed",
+          "value": "normal"
+        }
+      },
+      "record": "file",
+      "wait": 0.9,
+      "shot": false
+    },
+    {
+      "title": "Read back the persisted animation speed setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "ui.animationSpeed"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated: apply the status setting",
+      "rpc": {
+        "method": "settings.set",
+        "params": {
+          "path": "appearance.statusIndicator.animation",
+          "value": "animated"
+        }
+      },
+      "record": "file",
+      "wait": 0.9,
+      "shot": false
+    },
+    {
+      "title": "Animated: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated: read back Normal speed and Reduce Motion",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Static: apply the status setting",
+      "rpc": {
+        "method": "settings.set",
+        "params": {
+          "path": "appearance.statusIndicator.animation",
+          "value": "static"
+        }
+      },
+      "record": "file",
+      "wait": 0.9,
+      "shot": false
+    },
+    {
+      "title": "Static: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Static: read back Normal speed and Reduce Motion",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Animated again: apply the status setting",
+      "rpc": {
+        "method": "settings.set",
+        "params": {
+          "path": "appearance.statusIndicator.animation",
+          "value": "animated"
+        }
+      },
+      "record": "file",
+      "wait": 0.9,
+      "shot": false
+    },
+    {
+      "title": "Animated again: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated again: read back Normal speed and Reduce Motion",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Confirm Normal speed and Reduce Motion off after all three arms",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    }
+  ],
+  "agent": false
+}
