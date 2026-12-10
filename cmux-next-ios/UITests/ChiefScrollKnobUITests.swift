@@ -304,19 +304,23 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         XCTAssertGreaterThan(own[4], 0.9, "the bar shows (state \(start))")
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let grab = origin.withOffset(CGVector(dx: own[0] + own[2] / 2, dy: own[1] + own[3] / 2))
-        // To 40% of the track: 1,300 messages above the newest, outside the rows held.
-        let wanted = track[0] + 3 + (track[1] - 6 - own[3]) * 0.4
+        // To 15% of the track: 1,950 of the 2,300 messages known above it, more than a window
+        // holds, so pages land on the way and the newest side leaves memory.
+        let wanted = track[0] + 3 + (track[1] - 6 - own[3]) * 0.15
         let drop = origin.withOffset(CGVector(dx: own[0] + own[2] / 2, dy: wanted + own[3] / 2))
         send("begin", ["name": "finger-drag"])
-        grab.press(forDuration: 0.5, thenDragTo: drop, withVelocity: XCUIGestureVelocity(rawValue: 220), thenHoldForDuration: 1.5)
-        send("wait", ["ms": 300])
+        grab.press(forDuration: 0.5, thenDragTo: drop, withVelocity: XCUIGestureVelocity(rawValue: 220), thenHoldForDuration: 2.5)
+        // The runner writes its state when it answers a command: one more, so the state read
+        // next is the state after the finger left.
+        send("wait", ["ms": 600])
         send("end")
         shot("finger-dragged")
         let there = try XCTUnwrap(state(), "the runner's state")
         let bar = try XCTUnwrap(Self.knobNow(there)["anchored"], "the app's bar (state \(there))")
         XCTAssertEqual(track[0] + bar[0], wanted, accuracy: 12, "the bar is where the finger left it (state \(there))")
-        XCTAssertEqual(there["atNewest"] as? Bool, false, "the window left the newest message (state \(there))")
-        XCTAssertLessThan(there["oldest"] as? Int ?? .max, 5_200, "pages landed on the way: the rows reach the place (state \(there))")
+        XCTAssertEqual(there["atNewest"] as? Bool, false, "1,950 messages up, the window left the newest message (state \(there))")
+        XCTAssertLessThan(there["oldest"] as? Int ?? .max, 4_300, "pages landed on the way: the rows reach the place (state \(there))")
+        XCTAssertLessThanOrEqual(there["messages"] as? Int ?? .max, 1_600, "the window is bounded after the drag (state \(there))")
         // A swipe that starts on the bar scrolls the transcript, as anywhere else: only a finger
         // that rests on it takes it.
         send("wait", ["ms": 1600])
@@ -328,10 +332,12 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         let onBar = origin.withOffset(CGVector(dx: again[0] + again[2] / 2, dy: again[1] + again[3] / 2))
         onBar.press(forDuration: 0.01, thenDragTo: origin.withOffset(CGVector(dx: again[0] + again[2] / 2, dy: again[1] + again[3] / 2 + 250)),
                     withVelocity: XCUIGestureVelocity(rawValue: 1500), thenHoldForDuration: 0)
-        pause(2.5)
+        pause(2)
+        send("wait", ["ms": 300])
         let swiped = try XCTUnwrap(state(), "the runner's state")
         let after = try XCTUnwrap(Self.knobNow(swiped)["anchored"], "the app's bar (state \(swiped))")
-        XCTAssertLessThan(after[0], before[0] - 0.2, "a swipe that starts on the bar scrolled toward older messages (bar top \(before[0]) to \(after[0]))")
+        // 250 pt of 480,000: a tenth of a point of the bar's travel is 100 pt of scroll.
+        XCTAssertLessThan(after[0], before[0] - 0.1, "a swipe that starts on the bar scrolled toward older messages (bar top \(before[0]) to \(after[0]))")
         let result = try finish("knob-finger")
         let finger = Self.knob(result, kind: "anchored", phases: ["finger-drag"])
         XCTAssertNil(finger.events["page-older-new"], "every page on the way was known (\(finger.events))")
