@@ -23,7 +23,10 @@ def job(text: str, name: str) -> str:
 def step(text: str, name: str) -> str:
     start = text.index(f"- name: {name}\n")
     end = re.search(r"\n      (- name: |# )", text[start + 1:])
-    return text[start: start + 1 + end.start()] if end else text[start:]
+    body = text[start: start + 1 + end.start()] if end else text[start:]
+    # A step whose run: block moved to scripts/ci/nightly-steps/ reads as the step plus that script.
+    called = re.search(r"run: bash (scripts/ci/nightly-steps/\S+\.sh)", body)
+    return body + "\n" + (ROOT / called.group(1)).read_text() if called else body
 
 
 class NightlyShelfWarmTarget(unittest.TestCase):

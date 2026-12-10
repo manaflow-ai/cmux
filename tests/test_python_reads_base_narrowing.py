@@ -180,11 +180,13 @@ class BaseComparisonNarrowingTests(unittest.TestCase):
         self.assertIn("tests/test_red_a.py", called_cmd)
         self.assertNotIn("tests/test_ok.py", called_cmd)
 
-    def test_worker_jobs_scales_up_to_sixteen_without_exceeding_cpus(self) -> None:
+    def test_worker_jobs_scales_up_to_the_cap_without_exceeding_cpus(self) -> None:
+        # Four shards share one runner, so each lane's fanout stops at MAX_JOBS (8), not the host's CPUs.
+        self.assertEqual(step.MAX_JOBS, 8)
         self.assertEqual(step.worker_jobs(None), 1)
         self.assertEqual(step.worker_jobs(4), 4)
-        self.assertEqual(step.worker_jobs(16), 16)
-        self.assertEqual(step.worker_jobs(64), 16)
+        self.assertEqual(step.worker_jobs(8), 8)
+        self.assertEqual(step.worker_jobs(64), 8)
 
 
 class LongestFirstSubmitOrderTests(unittest.TestCase):

@@ -73,7 +73,8 @@ class RunnerSetTests(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
         # cmux#78407 moves it to the owned pool's light slice, a literal label (no variable: it holds a secret).
         self.assertTrue(runs_on.rstrip().endswith(OWNED_LIGHT_TAILS), runs_on)
-        self.assertNotIn("needs", job)
+        # Its one need is the ci-stable scripts/ci overlay (RFD 0284), never a placement job.
+        self.assertIn(job.get("needs", "ci-infra-overlay"), ("ci-infra-overlay", ["ci-infra-overlay"]))
         self.assertNotIn("portable-placement", jobs)
 
     def test_light_report_jobs_run_on_blacksmith_every_attempt(self) -> None:
