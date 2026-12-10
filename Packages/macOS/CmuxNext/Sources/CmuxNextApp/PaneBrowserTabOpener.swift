@@ -198,7 +198,7 @@ struct PaneBrowserTabOpener {
 // MARK: Split
 
 extension PaneBrowserTabOpener {
-    /// Whether a person's foreground browser tab of this pane can open straight in a new split of it
+    /// Whether a browser tab of this pane can open straight in a new split of it
     /// (``BrowserTabSplitCommand``), so LinkOpener never makes it here and moves it: the pane's daemon
     /// makes its browser tabs and serves the split, and the pane is not Home's pinned dock.
     var opensInSplit: Bool { splits && !controller.isOpenPinnedDockPane }
@@ -208,7 +208,7 @@ extension PaneBrowserTabOpener {
         let daemon = controller.daemon, tabs = controller.services.cache.browserTabs, pane = controller.pane
         let route = BrowserTabRoute(isLocal: daemon.isLocal, connected: daemon.connection != nil, servesTabs: tabs.isAvailable(in: pane))
         // Not incognito: its record holds about:blank until the reply registers the URL, so a pane arriving first mounts a blank page.
-        return route == .daemon && BrowserTabSplitCommand.isServed(by: daemon) && ActionRunScope.viewChangeAllowed() && !tabs.isIncognitoPane(pane)
+        return route == .daemon && BrowserTabSplitCommand.isServed(by: daemon) && !tabs.isIncognitoPane(pane)
     }
 
     /// The split and the tab's stand-in show now, with the chain's even sizing (as PaneHandlers.split),
@@ -217,18 +217,18 @@ extension PaneBrowserTabOpener {
     private func openInSplit(_ split: BrowserTabSplitRequest, choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, // perf-hot: 10ms new-tab (the split shows in the click's turn)
                              profile: String?, notice: String?) {
         let controller = controller, cache = controller.services.cache, browserTabs = cache.browserTabs, model = controller.pane, machine = controller.daemon.machineID
-        let intent = split.keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion, engine: controller.daemon.isLocal ? choice.engine.rawValue : nil, profile: browserTabs.resolveProfile(model, profile)) // with an engine its stand-in's page starts now, as openStandIn's
+        let keepsFocus = split.keepsFocus || !ActionRunScope.viewChangeAllowed(), intent = keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion, engine: controller.daemon.isLocal ? choice.engine.rawValue : nil, profile: browserTabs.resolveProfile(model, profile)) // with an engine its stand-in's page starts now, as openStandIn's
         let layout = controller.isPinnedDockPane ? nil : controller.workspace?.layoutModel // beside Home's dock it is a column: no even sizing
         let send = BenchSpans.measure("split.intend") { // an agent's split marks its new pane's pages agent-driven until the reply names its tab
             command.intendNow(on: controller.daemon, layout: layout, shown: controller.layoutPaneID, handOver: { standIn, made in if !(made.flatMap { controller.daemon.store.tab(surface: $0) }.map { cache.moveBrowser(standIn, to: $0) || cache.existingBrowser($0.id) != nil } ?? false) { cache.release(standIn) } }, minted: split.agentDriven ? { @MainActor in cache.markAgentDriven(pane: $0, machine: machine) } : nil,
-                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil, shownStandIn: split.keepsFocus ? nil : { @MainActor in controller.workspace?.expectFocus(on: $0, target: focusesAddressBar ? .addressBar : .content, generation: intent) }) // focus in the click's turn, as openStandIn's
+                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil, shownStandIn: keepsFocus ? nil : { @MainActor in controller.workspace?.expectFocus(on: $0, target: focusesAddressBar ? .addressBar : .content, generation: intent) }) // focus in the click's turn, as openStandIn's
         }
         BenchSpans.measure("split.layout") { controller.workspace?.applyCurrent() } // the split draws in the click's frame
         let content = controller.workspace, previous = content?.pendingCreate
         let work: ActionWork = Task { _ = await previous?.value
             do {
                 let made = try await send { try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, split: $0) }
-                if let made, !split.keepsFocus { controller.workspace?.expectFocus(on: made, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
+                if let made, !keepsFocus { controller.workspace?.expectFocus(on: made, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
                 split.finished(made)
                 return nil
             } catch {
