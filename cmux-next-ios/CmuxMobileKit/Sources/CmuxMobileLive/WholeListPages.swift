@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// The whole `list-workspaces` tree read as pages (`list-workspaces-page-v1`), never as one reply.
 ///
@@ -30,6 +31,11 @@ extension WorkspaceSync {
         var last: Data
         var count: Int
         var revision: String?
+        /// The snapshot the pages were cut from (`list-workspaces-snapshot-v1`); nil for pages read
+        /// from the Mac's live list. The Mac holds a snapshot by its id for a while after its last
+        /// page, whichever channel asks: the read goes on from `last`'s `next` with no first page
+        /// asked again, and starts over only when the Mac says the snapshot is gone.
+        var snapshot: String?
         /// When it was kept: one older than ``WorkspaceSync/listResumeAge`` is not gone on from.
         var savedAt = Date()
 
@@ -81,8 +87,8 @@ extension WorkspaceSync {
     /// next read to go on from.
     ///
     /// With `snapshots` (a daemon that lists ``WorkspaceSync/snapshotCapability``) the pages are read
-    /// from one copy of the Mac's tree instead (``snapshotList(params:first:saved:firstRows:request:)``),
-    /// and `resume` is not used.
+    /// from one copy of the Mac's tree instead (``snapshotList(params:first:resume:macID:saved:firstRows:request:)``),
+    /// and `resume` is gone on from only when it is a snapshot's.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "",
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
@@ -93,12 +99,15 @@ extension WorkspaceSync {
             // (`cap_whole_list_reply`, only to a phone that declared the capability): read it as pages.
             let reply = try await request(params)
             guard snapshots, isTooLarge(reply) else { return reply }
-            return try await snapshotList(params: params, first: nil, saved: saved, firstRows: firstRows, request: request)
+            return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, saved: saved,
+                                          firstRows: firstRows, request: request)
         }
         if snapshots {
-            return try await snapshotList(params: params, first: held, saved: saved, firstRows: firstRows, request: request)
+            return try await snapshotList(params: params, first: held, resume: resume, macID: macID, saved: saved,
+                                          firstRows: firstRows, request: request)
         }
-        var resume = resume?.macID == macID ? resume : nil
+        // Pages of a snapshot are not pages of the live list: such a read starts over here.
+        var resume = resume?.macID == macID && resume?.snapshot == nil ? resume : nil
         var shown = 0
         var fields = (try? JSONSerialization.jsonObject(with: params)) as? [String: Any] ?? [:]
         fields["limit"] = wholeListPageLimit
@@ -194,19 +203,34 @@ extension WorkspaceSync {
     /// The changes made while the pages were read come after them, as one catch-up from the cursor
     /// the first page gave (`since: {epoch, seq}`), merged into the joined tree (``mergeCatchUp(joined:catchUp:snapshotRevision:)``).
     ///
-    /// A daemon keeps one snapshot per connection, for a short while: a page it no longer holds
+    /// A daemon keeps a snapshot for a short while after its last page: a page it no longer holds
     /// (`snapshot_expired`) starts the read again from a new snapshot, at most `wholeListAttempts`
-    /// times in all. A snapshot belongs to the connection that made it, so a read is never gone on
-    /// from on a new channel: a kept `WholeListResume` is dropped (`saved(nil)`) and none is kept.
+    /// times in all.
+    ///
+    /// The daemon names a snapshot by its id, whichever connection asks. So the pages can be read on
+    /// a channel of their own (`WorkspaceListLane`), and a read the link cut (a stalled relay, a lost
+    /// channel, a network change) goes on from its next page on the next channel: `saved` gets where
+    /// the read is after each page, and `resume` (an earlier read of the same Mac that stopped in a
+    /// snapshot) is gone on from without asking the first page again, its rows shown at once
+    /// (`firstRows`). Before, a snapshot belonged to its connection and every new channel started at
+    /// the first page: over a link that dropped every 30 s, a list of 45 pages never finished.
+    /// A resumed snapshot the Mac no longer holds starts the read over, once, like any expired one.
     ///
     /// `first` is used only when it is a snapshot's first page, a whole tree, `unchanged` or an error:
     /// a page with `next` read without a snapshot (a setup sends its first page before the Mac says
     /// what it serves) is not one this read can go on from, and the first page is asked again.
     nonisolated static func snapshotList(params: Data, first held: Data?,
+                                         resume: WholeListResume? = nil, macID: String = "",
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
                                          request: @Sendable (Data) async throws -> Data) async throws -> Data {
-        await saved?(nil)
+        // Where an earlier read of this Mac stopped in a snapshot, with pages still to read.
+        var resume: WholeListResume? = resume
+        if let kept = resume {
+            let goesOn: Bool = kept.macID == macID && kept.snapshot != nil && kept.next != nil && Page(kept.start) != nil
+            if !goesOn { resume = nil }
+        }
+        if resume == nil { await saved?(nil) }
         var usable: Data? = held
         if let held, let heldPage = Page(held), heldPage.next != nil, heldPage.snapshot == nil { usable = nil }
         if let held, isTooLarge(held) { usable = nil }
@@ -218,20 +242,41 @@ extension WorkspaceSync {
         var attempt = 0
         while true {
             attempt += 1
-            let reply: Data
-            if attempt == 1, let usable { reply = usable } else { reply = try await request(first) }
-            guard let start = Page(reply), start.next != nil else { return reply }
-            guard let snapshot = start.snapshot else {
-                // A daemon that listed snapshots but made none: its pages are read as before, from this one.
-                var plain = fields
-                plain.removeValue(forKey: "snapshot")
-                let plainParams: Data = try JSONSerialization.data(withJSONObject: plain)
-                return try await wholeList(params: plainParams, pages: true, first: reply, firstRows: firstRows, request: request)
-            }
-            var rows = start.workspaces
-            var last = start
-            var position = 0
+            let start: Page
+            let snapshot: String
+            var rows: [[String: Any]]
+            var last: Page
             var count = 1
+            let kept: WholeListResume? = resume
+            resume = nil
+            if let kept, let keptStart = Page(kept.start), let keptLast = Page(kept.last), let id = kept.snapshot {
+                // Goes on from the page the earlier read stopped at: no first page is asked again.
+                start = keptStart
+                snapshot = id
+                rows = kept.rows
+                last = keptLast
+                count = kept.count
+                WorkspaceSync.listLog.notice("workspaces list: goes on from snapshot page \(kept.count, privacy: .public) rows=\(kept.rows.count, privacy: .public)")
+            } else {
+                let reply: Data
+                if attempt == 1, let usable { reply = usable } else { reply = try await request(first) }
+                guard let asked = Page(reply), asked.next != nil else {
+                    await saved?(nil)
+                    return reply
+                }
+                guard let id = asked.snapshot else {
+                    // A daemon that listed snapshots but made none: its pages are read as before, from this one.
+                    var plain = fields
+                    plain.removeValue(forKey: "snapshot")
+                    let plainParams: Data = try JSONSerialization.data(withJSONObject: plain)
+                    return try await wholeList(params: plainParams, pages: true, first: reply, firstRows: firstRows, request: request)
+                }
+                start = asked
+                snapshot = id
+                rows = asked.workspaces
+                last = asked
+            }
+            var position = 0
             var showAt = 1
             var expired = false
             if let firstRows, rows.count > shown {
@@ -259,6 +304,10 @@ extension WorkspaceSync {
                 rows += page.workspaces
                 last = page
                 count += 1
+                if let saved, page.next != nil {
+                    await saved(WholeListResume(macID: macID, start: start.raw, rows: rows, last: page.raw,
+                                                count: count, revision: nil, snapshot: snapshot))
+                }
                 if let firstRows, page.next != nil, count >= showAt, rows.count > shown {
                     shown = rows.count
                     showAt = count * 2
@@ -266,11 +315,14 @@ extension WorkspaceSync {
                 }
             }
             if expired {
+                await saved?(nil)
+                WorkspaceSync.listLog.notice("workspaces list: the Mac no longer holds the snapshot at page \(count, privacy: .public); reading again from the first page (resumed=\(kept != nil, privacy: .public))")
                 guard attempt < wholeListAttempts else {
                     throw DaemonReplyError(message: "list-workspaces snapshot expired", code: nil)
                 }
                 continue
             }
+            await saved?(nil)
             // The tree as it was when the snapshot was made: it holds no revision until the
             // catch-up says nothing changed since.
             let joined: Data = start.joined(rows)

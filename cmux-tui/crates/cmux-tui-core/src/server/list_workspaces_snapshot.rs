@@ -11,11 +11,19 @@
 //! `since` catch-up after the last page starts from (list_workspaces_delta.rs), for what changed
 //! after the snapshot.
 //!
-//! One snapshot per connection, held on its writer: a new one replaces it, and it goes when its
-//! last page is served, when the connection closes, or [`SNAPSHOT_IDLE`] after its last use. A
-//! page that names a snapshot the connection does not hold answers `snapshot_expired`, and the
-//! client starts again from the first page. A remote device that must not see some workspaces
-//! (incognito_remote.rs) is answered as before, with no snapshot.
+//! The daemon holds the last [`HELD_SNAPSHOTS`] snapshots, each until its last page is served or
+//! [`SNAPSHOT_IDLE`] after its last use; a connection that takes a new one drops the one it took
+//! before. A page that names a snapshot the daemon does not hold answers `snapshot_expired`, and
+//! the client starts again from the first page. A remote device that must not see some
+//! workspaces (incognito_remote.rs) is answered as before, with no snapshot.
+//!
+//! A snapshot is named by its id (64 random bits, told only to the connection that asked for
+//! it), not by its connection: a page on any connection that names it is cut from it. So a
+//! phone reads the pages on a channel of their own (the link's input lane, where they do not
+//! wait behind a chat's or a terminal's output), and a phone whose channel a slow relay stalled
+//! or whose link changed networks goes on from the page it stopped at on its next connection,
+//! instead of from the first: a list of 45 pages over a link that dropped every 30 s never
+//! finished from the first (cmux-next-ios link_list_bench.rs).
 
 use super::*;
 use crate::TreeDecorations;
@@ -46,6 +54,9 @@ impl SnapshotParam {
     }
 }
 
+/// How many snapshots the daemon holds at once: the oldest goes for a new one.
+pub(crate) const HELD_SNAPSHOTS: usize = 4;
+
 /// The state one read's pages are cut from.
 struct ListSnapshot {
     id: String,
@@ -60,91 +71,123 @@ struct ListSnapshot {
     /// taken moves the daemon past it.
     tree_revision: String,
     cursor: DeltaCursor,
-    used_at: Instant,
+    used_at: Mutex<Instant>,
 }
 
-/// A connection's snapshot (at most one), on its writer (message_writer.rs).
+impl ListSnapshot {
+    fn idle(&self, now: Instant) -> bool {
+        now.duration_since(*self.used_at.lock().recover_poison()) >= SNAPSHOT_IDLE
+    }
+}
+
+/// The snapshots held, oldest first, and whether the expiry sweep runs.
 #[derive(Default)]
-pub(crate) struct ListSnapshots {
-    held: Mutex<Option<ListSnapshot>>,
-    /// In the expiry sweep's list.
-    swept: AtomicBool,
+struct Held {
+    snapshots: Vec<Arc<ListSnapshot>>,
+    sweeping: bool,
 }
 
-impl ListSnapshots {
-    /// Drops the snapshot (the connection closed).
-    pub(crate) fn clear(&self) {
-        drop(self.held.lock().recover_poison().take());
-    }
+static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
 
-    /// Whether a snapshot is held.
-    #[cfg(test)]
-    pub(crate) fn holds(&self) -> bool {
-        self.held.lock().recover_poison().is_some()
-    }
-
-    /// Drops the snapshot when it is past [`SNAPSHOT_IDLE`] at `now`. True when none is left.
-    fn expire(&self, now: Instant) -> bool {
-        let mut held = self.held.lock().recover_poison();
-        if held
-            .as_ref()
-            .is_some_and(|snapshot| now.duration_since(snapshot.used_at) >= SNAPSHOT_IDLE)
-        {
-            drop(held.take());
-        }
-        held.is_none()
-    }
+/// Takes the snapshot named `id` out of the held ones. The copy is freed by the caller,
+/// outside the lock.
+fn release(id: &str) -> Option<Arc<ListSnapshot>> {
+    let mut held = HELD.lock().recover_poison();
+    let at = held.snapshots.iter().position(|snapshot| snapshot.id == id)?;
+    Some(held.snapshots.remove(at))
 }
 
-/// The snapshots that may expire while their connection is idle: a thread wakes every quarter
-/// of [`SNAPSHOT_IDLE`] while any is held, drops those past it, and ends when none is left.
-struct Sweep {
-    held: Mutex<Vec<Weak<ListSnapshots>>>,
-    running: AtomicBool,
+/// The held snapshot named `id`, used now; `None` when there is none, or it is past
+/// [`SNAPSHOT_IDLE`] (it is dropped then).
+fn held(id: &str, now: Instant) -> Option<Arc<ListSnapshot>> {
+    let found = {
+        let held = HELD.lock().recover_poison();
+        held.snapshots.iter().find(|snapshot| snapshot.id == id).cloned()
+    }?;
+    if found.idle(now) {
+        drop(release(id));
+        return None;
+    }
+    *found.used_at.lock().recover_poison() = now;
+    Some(found)
 }
 
-static SWEEP: LazyLock<Sweep> =
-    LazyLock::new(|| Sweep { held: Mutex::new(Vec::new()), running: AtomicBool::new(false) });
-
-fn sweep_later(snapshots: &Arc<ListSnapshots>) {
-    let mut held = SWEEP.held.lock().recover_poison();
-    if !snapshots.swept.swap(true, Ordering::AcqRel) {
-        held.push(Arc::downgrade(snapshots));
-    }
-    if SWEEP.running.swap(true, Ordering::AcqRel) {
+/// Holds `snapshot`; the oldest go when more than [`HELD_SNAPSHOTS`] are held. Starts the
+/// expiry sweep when it is not running: a thread that wakes every quarter of [`SNAPSHOT_IDLE`]
+/// while any snapshot is held, drops those past it, and ends when none is left.
+fn hold(snapshot: Arc<ListSnapshot>) {
+    let (dropped, start) = {
+        let mut held = HELD.lock().recover_poison();
+        held.snapshots.push(snapshot);
+        let over = held.snapshots.len().saturating_sub(HELD_SNAPSHOTS);
+        let dropped = held.snapshots.drain(..over).collect::<Vec<_>>();
+        (dropped, !std::mem::replace(&mut held.sweeping, true))
+    };
+    drop(dropped);
+    if !start {
         return;
     }
-    drop(held);
     let started =
         std::thread::Builder::new().name("cmux-list-snapshot-expiry".into()).spawn(|| {
             loop {
                 std::thread::park_timeout(SNAPSHOT_IDLE / 4);
                 let now = Instant::now();
-                let mut held = SWEEP.held.lock().recover_poison();
-                held.retain(|weak| {
-                    let Some(snapshots) = weak.upgrade() else { return false };
-                    let empty = snapshots.expire(now);
-                    if empty {
-                        snapshots.swept.store(false, Ordering::Release);
+                let (gone, done) = {
+                    let mut held = HELD.lock().recover_poison();
+                    let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut held.snapshots)
+                        .into_iter()
+                        .partition(|snapshot| !snapshot.idle(now));
+                    held.snapshots = kept;
+                    let done = held.snapshots.is_empty();
+                    if done {
+                        held.sweeping = false;
                     }
-                    !empty
-                });
-                if held.is_empty() {
-                    SWEEP.running.store(false, Ordering::Release);
+                    (gone, done)
+                };
+                drop(gone);
+                if done {
                     return;
                 }
             }
         });
     if started.is_err() {
-        // No sweep: the snapshot still goes after its last page, with its connection, or at
-        // the connection's next page request past its age.
-        SWEEP.running.store(false, Ordering::Release);
+        // No sweep: a snapshot still goes after its last page, for a newer one, or at the
+        // next page request past its age.
+        HELD.lock().recover_poison().sweeping = false;
     }
 }
 
-/// `{"snapshot_expired": true}`: the connection holds no snapshot by that id (it expired, the
-/// connection is a new one, or a newer read replaced it). The client reads again from the first
-/// page.
+/// The snapshot a connection took last (its id), on its writer (message_writer.rs): the
+/// connection's next one replaces it.
+#[derive(Default)]
+pub(crate) struct ListSnapshots {
+    taken: Mutex<Option<String>>,
+}
+
+impl ListSnapshots {
+    /// Whether the snapshot this connection took last is still held.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        let taken = self.taken.lock().recover_poison().clone();
+        let held = HELD.lock().recover_poison();
+        taken.is_some_and(|id| held.snapshots.iter().any(|snapshot| snapshot.id == id))
+    }
+
+    /// Makes this connection's snapshot `age` old, as if its last page was asked then.
+    #[cfg(test)]
+    pub(crate) fn age(&self, age: Duration) {
+        let taken = self.taken.lock().recover_poison().clone();
+        let held = HELD.lock().recover_poison();
+        for snapshot in
+            held.snapshots.iter().filter(|snapshot| Some(&snapshot.id) == taken.as_ref())
+        {
+            *snapshot.used_at.lock().recover_poison() = Instant::now().checked_sub(age).unwrap();
+        }
+    }
+}
+
+/// `{"snapshot_expired": true}`: the daemon holds no snapshot by that id (it expired, its last
+/// page was served, or newer reads replaced it). The client reads again from the first page.
 fn expired_reply() -> Value {
     json!({"snapshot_expired": true, "workspaces": [], "total": 0})
 }
@@ -173,7 +216,7 @@ impl ListSnapshot {
             terminal_revision: mux.terminal_registry_revision()?,
             tree_revision,
             cursor,
-            used_at: now,
+            used_at: Mutex::new(now),
         })
     }
 
@@ -216,9 +259,10 @@ impl ListSnapshot {
 }
 
 /// A `list-workspaces` page with `snapshot` for a client that sees every workspace: with
-/// `true`, a new snapshot (replacing the connection's) and its page from `after`; with an id,
-/// the page of the connection's snapshot by that id, or `snapshot_expired`. The snapshot goes
-/// once a page reaches its end. True with the reply when it holds every workspace.
+/// `true`, a new snapshot (replacing the one this connection took before) and its page from
+/// `after`; with an id, the page of the held snapshot by that id, whichever connection took it,
+/// or `snapshot_expired`. The snapshot goes once a page reaches its end. True with the reply
+/// when it holds every workspace.
 pub(in crate::server) fn list_workspaces_snapshot_page(
     mux: &Mux,
     snapshots: &Arc<ListSnapshots>,
@@ -228,33 +272,25 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     shape: tree_json::RowShape,
 ) -> anyhow::Result<(Value, bool)> {
     let now = Instant::now();
-    let mut held = snapshots.held.lock().recover_poison();
-    let first = match snapshot {
+    let (current, first) = match snapshot {
         SnapshotParam::Start(_) => {
-            // The old copy goes before the new one is taken: one per connection at a time.
-            drop(held.take());
-            *held = Some(ListSnapshot::take(mux, now)?);
-            true
+            // The connection's old copy goes before the new one is taken. The copy is taken
+            // with no lock held: other connections' pages are not kept waiting for it.
+            let before = snapshots.taken.lock().recover_poison().take();
+            drop(before.and_then(|id| release(&id)));
+            let taken = Arc::new(ListSnapshot::take(mux, now)?);
+            *snapshots.taken.lock().recover_poison() = Some(taken.id.clone());
+            hold(Arc::clone(&taken));
+            (taken, true)
         }
         SnapshotParam::Id(id) => {
-            let Some(current) = held.as_ref().filter(|current| current.id == *id) else {
-                return Ok((expired_reply(), false));
-            };
-            if now.duration_since(current.used_at) >= SNAPSHOT_IDLE {
-                drop(held.take());
-                return Ok((expired_reply(), false));
-            }
-            false
+            let Some(current) = held(id, now) else { return Ok((expired_reply(), false)) };
+            (current, false)
         }
     };
-    let Some(current) = held.as_mut() else { return Ok((expired_reply(), false)) };
-    current.used_at = now;
     let (reply, whole) = current.page(limit, after, shape, first);
     if reply.get("next").is_none() {
-        drop(held.take());
-    } else {
-        drop(held);
-        sweep_later(snapshots);
+        drop(release(&current.id));
     }
     Ok((reply, whole))
 }
