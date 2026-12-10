@@ -163,7 +163,10 @@ pub(crate) fn park_refusal(facts: &ParkFacts, rules: ParkRules) -> Option<ParkRe
 /// report the roster stamped at `agent_reported_at_ms`. An agent reports only from inside the
 /// command it runs in, so all its reports come after that command started; a command that started
 /// after the agent's newest report is a later one (`claude`, the agent exits and its `SessionEnd`
-/// is lost, then `vim`). Both are Unix ms of this machine.
+/// is lost, then `vim`). Both are Unix ms of this machine. Only hook rows carry a session to
+/// resume, and each hook is its own journal row, so a resumed agent counts again at its first hook.
+/// When the clocks disagree (a late PTY read stamps `C` after the hook), the answer is false and
+/// the terminal keeps running: the error is on the safe side.
 pub(crate) fn command_is_agent(command_since_ms: u64, agent_reported_at_ms: u64) -> bool {
     agent_reported_at_ms >= command_since_ms
 }

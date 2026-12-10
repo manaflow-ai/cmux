@@ -5,7 +5,8 @@
 use super::*;
 use crate::shell_history::ShellMark;
 
-/// A Claude Code hook of `session`, stamped as observed at `at_ms`.
+/// A Claude Code hook of `session`. The roster stamps a hook row with its commit time (now), not
+/// `at_ms`; the test puts its `C` marks a minute before and after now.
 fn hook(mux: &Mux, terminal_id: &TerminalPublicId, session: &str, event: &str, at_ms: u64) {
     let mut ingress = crate::agent_hooks::agent_hook_journal_ingress(
         "claude",
