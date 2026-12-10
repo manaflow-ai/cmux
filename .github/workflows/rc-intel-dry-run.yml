@@ -31,7 +31,8 @@ on:
 
 permissions: {}
 
-# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and the verdict.
+# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and the verdict. Jobs name no
+# group of their own: a job group equal to this one deadlocks (run 48569700962's dispatch failed before a runner).
 concurrency:
   group: ${{ github.event_name == 'workflow_run' && 'rc-intel-dry-run-verdict' || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
   cancel-in-progress: false
@@ -52,9 +53,6 @@ jobs:
   # Holds only the cmux-bot App key to dispatch nightly.yml on rc/dry/intel-check.
   dispatch:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name != 'workflow_run'
-    concurrency:
-      group: ${{ inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
-      cancel-in-progress: false
     permissions:
       actions: write # dispatch nightly.yml
       contents: write # move rc/dry/intel-check
@@ -156,9 +154,6 @@ jobs:
 
   verdict:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run'
-    concurrency:
-      group: rc-intel-dry-run-verdict
-      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
