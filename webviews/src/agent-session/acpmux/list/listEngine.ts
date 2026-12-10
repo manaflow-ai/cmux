@@ -2469,6 +2469,7 @@ export class ListEngine {
   /// A wheel tick or a key that scrolls up, heard before its scroll: the view stops following now, so
   /// a row that arrives in the same frame does not pull the reader back to the end.
   private heard(event: Event | undefined) {
+    console.log("DEBUG_HEARD", event?.type, (event as KeyboardEvent | undefined)?.key, this.scroller?.className);
     if (event) this.movedAt = this.clock.now();
     // The scroll this input makes is read in the frame that paints it.
     if (event) this.guardFrames();
