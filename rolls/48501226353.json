@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48501226353",
+  "recorded_at": "2026-12-10T08:19:34Z",
+  "reason": "cmux-tui 5998f7ad4b86 changes the image's cmux-tui (pinned 928c09221117)",
+  "dry_run": false,
+  "cmux_tui": "5998f7ad4b86acd60064f93371237ba5806fedc7",
+  "fixes": [
+    {
+      "sha": "5998f7ad4b86acd60064f93371237ba5806fedc7",
+      "mergedAt": "2026-12-10T06:47:33Z",
+      "subject": "Agent chat: a GitHub reference links only to the repository the chat named (#79065)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T08:19:34Z",
+    "snapshot_id": "sh-2c6c63010140452495f49004afc34f19",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48501226353): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9b6f28920f59d08b94d2abb7650f13fd2525ca79",
+    "image": "cloud-native-auto-5998f7ad-48501226353-1",
+    "revision": "ci-48501226353-1",
+    "at": "2026-12-10T08:19:34Z"
+  },
+  "rolled_back": false
+}
