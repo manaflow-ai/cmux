@@ -482,6 +482,39 @@ class Verdicts(unittest.TestCase):
                     with self.assertRaisesRegex(train.TrainError, "source report does not match"):
                         train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555")
 
+    FEED_XML = ("<rss><channel><item><sparkle:version>{build}</sparkle:version>"
+                "<cmux:sourceCommit xmlns:cmux=\"https://cmux.com/xml-namespaces/cmux\">{commit}</cmux:sourceCommit>"
+                "</item><item><sparkle:version>1</sparkle:version></item></channel></rss>")
+
+    def test_a_fail_takes_its_source_from_the_feed_when_the_source_run_is_absent(self) -> None:
+        # Builds 4848082834801 to 4848082837201 (2026-12-10) were published with no nightly-next run here, so
+        # every fail verdict's write ended "has no nightly-next run ..., so no commit" (run 48614569355).
+        feed = self.FEED_XML.format(build=self.BUILD, commit=self.COMMIT).encode()
+        asked = []
+
+        def fetch(url):
+            asked.append(url)
+            return feed
+
+        run_url = f"https://github.com/{REPO}/actions/runs/555"
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            doc = train.checked_verdict(self.no_source_run(), REPO, self.BUILD, "fail", "555", now=lambda: "T", fetch=fetch)
+        download.assert_not_called()
+        self.assertEqual(asked, [train.FEED])
+        self.assertEqual(doc, {"schema": 1, "build": self.BUILD, "verdict": "fail", "commit": self.COMMIT,
+                               "canaryRun": run_url, "checkedAt": "T"})
+
+        for body in (None, b"<rss></rss>", self.FEED_XML.format(build="1" + self.BUILD, commit=self.COMMIT).encode(),
+                     self.FEED_XML.format(build=self.BUILD, commit="a" * 7).encode()):
+            with self.subTest(body=body), self.assertRaisesRegex(train.TrainError, "has no nightly-next run"):
+                train.checked_verdict(self.no_source_run(), REPO, self.BUILD, "fail", "555", fetch=lambda url, b=body: b)
+
+    def test_a_pass_never_takes_its_source_from_the_feed(self) -> None:
+        feed = self.FEED_XML.format(build=self.BUILD, commit=self.COMMIT).encode()
+        jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1}]
+        with self.assertRaisesRegex(train.TrainError, "recorded no pass"):
+            train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555", fetch=lambda url: feed)
+
     def test_a_missing_source_run_requires_an_authenticated_pass_and_attempt(self) -> None:
         producer = {"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1}
         passing = {"name": f"verdict pass {self.BUILD}", "status": "in_progress"}
@@ -493,7 +526,8 @@ class Verdicts(unittest.TestCase):
                 ({"jobs": [producer, passing], "status": 403}, "pass", "HTTP 403"),
             ):
                 with self.subTest(message=message), self.assertRaisesRegex(train.TrainError, message):
-                    train.checked_verdict(self.no_source_run(**kwargs), REPO, self.BUILD, verdict, "555")
+                    train.checked_verdict(self.no_source_run(**kwargs), REPO, self.BUILD, verdict, "555",
+                                          fetch=lambda url: None)
             download.assert_not_called()
 
     def test_a_pass_needs_the_canary_job_green(self) -> None:
