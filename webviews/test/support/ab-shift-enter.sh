@@ -16,7 +16,9 @@ H=$((N / 2))
 W=$(mktemp -d)
 for side in "before $BEFORE" "after $AFTER"; do
   set -- $side
-  git cat-file -e "$2^{commit}" 2>/dev/null || git fetch -q origin "$2" || exit 3
+  # A fleet worker's checkout has the source commit only and no `origin`: fetch the other by SHA.
+  git cat-file -e "$2^{commit}" 2>/dev/null || git fetch -q origin "$2" 2>/dev/null ||
+    git fetch -q --depth=1 https://github.com/manaflow-ai/cmux.git "$2" || exit 3
   mkdir -p "$W/$1"
   git archive "$2" | tar -x -C "$W/$1"
 done
