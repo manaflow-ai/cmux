@@ -372,6 +372,7 @@
     "config/vite-plus/**",
     "web/data/**",
     "web/services/upstreamError.ts",
+    "cmux-tui/crates/cmux-github-refs",
     "cmux-tui/crates/cmux-github-refs/**",
     "cmux-tui/rust-toolchain.toml"
    ],
