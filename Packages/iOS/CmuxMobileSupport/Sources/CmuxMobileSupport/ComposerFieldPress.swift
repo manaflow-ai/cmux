@@ -1,23 +1,26 @@
 #if os(iOS)
-import Observation
-import UIKit
+public import Observation
+public import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The finger on the terminal composer field, for the drawn surface's touch light
-/// (`ComposerFieldSurface`), where the interactive glass would light under it. Observable on its
-/// own, so a moving finger redraws only the surface, not the composer.
+/// The finger on a composer field, for the drawn surface's touch light (``ComposerTouchLight``), where
+/// the interactive glass would light under it: the terminal's field (`ComposerFieldSurface`) and Chief's
+/// and New Message's (``ComposerFieldSurfaceView``). Observable on its own, so a moving finger redraws
+/// only the light, not the composer.
 @MainActor
 @Observable
-final class ComposerFieldPress {
+public final class ComposerFieldPress {
     /// The last touch, in the field's own space.
-    private(set) var point: CGPoint = .zero
+    public private(set) var point: CGPoint = .zero
     /// A finger is on the field.
-    private(set) var isDown = false
+    public private(set) var isDown = false
     /// Counts the touches that landed: each one flares the light again.
-    private(set) var touches = 0
+    public private(set) var touches = 0
+
+    public init() {}
 
     /// A touch at `point` (field space), or nil when it lifted.
-    func update(_ point: CGPoint?) {
+    public func update(_ point: CGPoint?) {
         guard let point else {
             isDown = false
             return
@@ -27,6 +30,12 @@ final class ComposerFieldPress {
             isDown = true
             touches += 1
         }
+    }
+
+    /// A watcher for a field's touches (`ComposerPressObserver`) that reports each one, at a point in
+    /// the view's visible bounds, or nil when it lifted or was cancelled. It takes no touch from the view.
+    public static func touchWatcher(onChange: @escaping @MainActor (CGPoint?) -> Void) -> UIGestureRecognizer {
+        ComposerPressObserver(onChange: onChange)
     }
 }
 
