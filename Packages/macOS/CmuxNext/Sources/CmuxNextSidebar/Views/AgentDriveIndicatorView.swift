@@ -198,7 +198,7 @@ final class AgentDriveIndicatorView: ClickableButton {
 
     @objc private func pressed() {
         guard let shown else { return }
-        menu(for: shown).popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + Metrics.space1), in: self)
+        menu(for: shown).popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.maxY + PopupPlacement.defaultGap), in: self)
     }
 
     /// Go to the agent's tab, then Stop when the row can stop what it drives; one pair per driver.

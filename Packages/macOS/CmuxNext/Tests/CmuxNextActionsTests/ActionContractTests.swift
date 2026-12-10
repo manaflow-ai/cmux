@@ -58,12 +58,14 @@ import Testing
             #expect(reason != nil, "\(descriptor.id) is hidden from the palette without a reason")
             #expect((reason == .paletteInternal) == descriptor.requires.contains(.paletteOpen), "\(descriptor.id)")
         }
-        #expect(catalog.filter { !$0.isPaletteVisible }.map(\.id.rawValue).sorted()
+        // The pinned app FFI still carries Message the Chief from Any App until its re-pin
+        // (cmux-action-catalog tests/awaiting-repin/removal/home.messageChiefFromAnyApp).
+        #expect(catalog.filter { !$0.isPaletteVisible && $0.id != "home.messageChiefFromAnyApp" }.map(\.id.rawValue).sorted()
             == (["agent.share.kick", "agent.share.list", "agent.share.revoke", "agent.share.uninvite", "app.menu.run", "browser.findPrevious", "browser.image.copy", "browser.image.copyAddress", "browser.image.saveAs", "browser.link.copy",
                 "browser.link.copyText", "browser.link.saveAs", "browser.selection.copy", "browser.selection.lookUp",
                 "chief.openSubagent", "cloud.group.memberRemove", "cloud.group.memberSet", "cloud.group.members",
                 "cloud.team.members", "cloud.team.session", "cloud.team.sessions", "commandPaletteNext", "commandPalettePrevious",
-                "feed.githubAction", "feed.openItem", "history.goTo", "home.messageAbout", "home.messageChiefFromAnyApp", "home.openConversation", "home.sendSelectionTo", "home.showHideChiefFromAnyApp",
+                "feed.githubAction", "feed.openItem", "history.goTo", "home.messageAbout", "home.openConversation", "home.sendSelectionTo", "home.showHideChiefFromAnyApp",
                 "list.next", "list.previous", "machine.viewScreen",
                 "import.card", "import.list", "import.suggest",
                 "omnibar.openInBackgroundTab", "omnibar.openInForegroundTab", "openBrowser.chromium", "palette.startAgentFromAnyApp",

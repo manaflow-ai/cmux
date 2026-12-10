@@ -11,10 +11,6 @@
       "decider": "classic_api",
       "why": "fails into main and warns into feat-cmux-next only when a guarded classic auto-deploy path changes"
     },
-    ".github/workflows/classic-frozen-guard.yml": {
-      "decider": "classic_frozen",
-      "why": "holds a pull request into main only when it changes a classic-frozen path"
-    },
     ".github/workflows/rust-workspaces.yml": {
       "decider": "rust_workspaces",
       "why": "checks Cargo manifests and locks, then builds the run workspaces a change reaches; the feat-cmux-next push still runs it whole"

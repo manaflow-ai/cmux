@@ -119,7 +119,8 @@ fn the_plan_may_come_wrapped() {
 #[test]
 fn render_names_each_meter_and_what_is_missing() {
     let text = render(&summarize(&plan_answer(), None, Some(&awake())));
-    assert!(text.starts_with("Plan: Pro\n"));
+    // The plan names Austin's cmux NEXT plans use (#72049).
+    assert!(text.starts_with("Plan: cmux NEXT Pro\n"), "{text}");
     assert!(text.contains("Machines running  3 of 5 (2 left)"));
     assert!(text.contains("Memory in use     48 GiB (no limit)"));
     assert!(text.contains("(usage: not read, so its meters are left out)"));
@@ -257,4 +258,23 @@ fn a_failed_included_read_is_named_missing() {
     let summary = with_included(summarize(&plan_answer(), None, None), None);
     assert!(summary.meters.iter().all(|meter| meter.id != "ai_models"));
     assert!(summary.missing.contains(&"models"));
+}
+
+/// Seeded secrets on the wire (cmux_egress::capture): the person's sign-in rides only in
+/// `Authorization` of the included-models read. tests/egress_seeded.json names this test for
+/// `cmux_tui::cli::billing_usage`.
+#[test]
+fn seeded_sign_in_rides_only_in_authorization() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    cmux_egress::capture::install().unwrap();
+    let sign_in = "SEEDbillingUsageBearer-6d1e";
+    let source =
+        crate::cli::inference_gateway::TokenSource::Command(format!("printf %s {sign_in}"));
+    // The capture server answers `200 {}`: an object, read as the included models' answer.
+    let _ = read_included_with(&source, &|_| None);
+    let sent = cmux_egress::capture::requests_to("cmux-platform-production.debussy.workers.dev");
+    assert!(sent.iter().any(|r| r.method == "GET" && r.target == INCLUDED_PATH), "{sent:?}");
+    let places = cmux_egress::capture::leaks(sign_in);
+    assert!(!places.is_empty(), "{sent:?}");
+    assert!(places.iter().all(|p| p.ends_with(": header authorization")), "{places:?}");
 }

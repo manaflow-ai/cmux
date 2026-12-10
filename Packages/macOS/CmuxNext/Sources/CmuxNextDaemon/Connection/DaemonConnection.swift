@@ -50,7 +50,7 @@ public actor DaemonConnection {
     let configuration: Configuration
     private let endpointProvider: EndpointProvider
     let clock: any Clock<Duration>
-    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon")
+    let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon")
     private var phase: Phase = .idle
     private(set) var serial: UInt64 = 0
     /// The open `session.events` stream id (`DaemonConnection+SessionEvents`).
@@ -59,6 +59,7 @@ public actor DaemonConnection {
     /// The initial endpoint/handshake attempt, retained so teardown can join it too.
     private var connectTask: Task<DaemonIdentity, any Error>?
     private var pacer: RetryPacer
+    var resubscribePacer: ResubscribePacer
     private let wake: RetryWake
     private let healthy: DemandTimer
     /// Internal for the sync barrier (``syncBarrierSequence()``), which ends at its not-answering verdict.
@@ -81,8 +82,8 @@ public actor DaemonConnection {
     var handoffHoldTimer: DemandTimer?, handoffHoldOpen = false
     /// Shows a request refused because it names a pane still opening (``PaneNotReady``); see ``observePaneNotReady(_:)``.
     private var paneNotReadyObserver: (@Sendable (PaneNotReady) -> Void)?
-    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``).
-    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?
+    /// The launch's first snapshot, fetched right after the handshake (``prefetchSnapshot()``); and the first tree's kept tabs (``KeptTabsOfFirstTree``).
+    var prefetchedSnapshot: (serial: UInt64, fetch: Task<(tree: DaemonTree, barrier: UInt64), any Error>)?, keptTabs = KeptTabsOfFirstTree()
 
     public init(
         configuration: Configuration = Configuration(),
@@ -93,6 +94,7 @@ public actor DaemonConnection {
         self.clock = clock
         self.endpointProvider = endpointProvider
         pacer = RetryPacer(configuration.retry)
+        resubscribePacer = ResubscribePacer(configuration.resubscribe)
         wake = configuration.retryWake ?? RetryWake(owner: "DaemonConnection.reconnect")
         healthy = DemandTimer(owner: "DaemonConnection.healthy", clock: clock)
         // concurrency-allow: drained at once by the store pump into the bounded EventInbox
@@ -143,13 +145,6 @@ public actor DaemonConnection {
         phase = .closed
         releaseHandoffHold()
         continuation.finish()
-    }
-
-    /// Drops the current socket only (app health's restart of a connection that stopped answering): the
-    /// close reaches ``transportClosed(serial:reason:)``, which reconnects. Unlike ``close()``, it never
-    /// stops the reconnect or finishes `events`.
-    public func dropTransport() {
-        if case .ready(let ready) = phase { ready.transport.close() }
     }
 
     /// Also waits for an in-flight endpoint/reconnect attempt to finish before its owner is reaped.
@@ -340,6 +335,7 @@ public actor DaemonConnection {
                         // task-owner: hop onto the actor; a stale serial is ignored there
                         Task { await self?.sessionStreamEvent(item, serial: serial) }
                     }
+                    if Self.resubscribes(after: envelope, serial: serial, gate: gate, on: self, { continuation.yield($0) }) { return }
                     gate.deliver(envelope) { continuation.yield($0) }
                 },
                 onClose: { [weak self] reason in

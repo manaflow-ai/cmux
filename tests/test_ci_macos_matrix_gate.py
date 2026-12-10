@@ -26,6 +26,7 @@ from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
@@ -904,8 +905,6 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertNotRegex("fuzz-14-48213-copy", pattern)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DailyMatrix(unittest.TestCase):
@@ -957,3 +956,7 @@ class DailyMatrix(unittest.TestCase):
         self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)
         self.assertIn("needs.macos-matrix-due.outputs.due != 'false'", text)
         self.assertIn('--hold-minutes 180 --daily', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

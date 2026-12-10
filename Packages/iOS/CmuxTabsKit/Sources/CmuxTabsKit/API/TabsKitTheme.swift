@@ -102,6 +102,12 @@ public struct TabsKitTheme: Sendable {
         public var exitSymbol: String = "chevron.left"
         public var exitLabel: String = "Back"
         public var exitHint: String = "Leaves the tab"
+        /// The page's leading safe-area inset is under an opaque column beside it (a split view's
+        /// sidebar, the Workspaces list): the page there is never seen. With regular-width cards
+        /// (`OverviewLayout.coveredLeading`) the zoom and the quick slide dock's landing run from
+        /// what is seen of the page, square where it meets the column, so no frame shows the empty
+        /// page from under the list.
+        public var leadingInsetCovered = false
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.

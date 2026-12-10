@@ -31,6 +31,13 @@ public nonisolated struct DiffChatPatch: Sendable, Hashable {
         let name = folder.map { ($0 as NSString).lastPathComponent } ?? ""
         title = name.isEmpty || name == "/" ? DiffPageStrings.tabTitle : name
     }
+
+    /// A patch saved with its title (``DiffChatPatchStore``).
+    init(text: String, file: String?, title: String) {
+        self.text = text
+        self.file = file
+        self.title = title
+    }
 }
 
 /// Why a diff tab has no grant (shown by the page as its status message).

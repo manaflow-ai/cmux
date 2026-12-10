@@ -155,8 +155,13 @@ export type QuickModel = {
   /// The provider the row lands, named at its trailing edge (a harness that routes to several).
   provider?: string;
   /// Where a search lists the row's family: 0 (unset) its harness is set up here, 1 a pick sets it
-  /// up first (installs or signs it in), 2 that harness lists the feed's models until it runs.
+  /// up first (installs or signs it in) or it is legacy Gemini CLI beside a working Antigravity, 2 that
+  /// harness lists the feed's models until it runs.
   rank?: number;
+  /// Where a search lists the row's family among those of one `rank` (modelSearch.ts `searchTier`, 0
+  /// first): a harness the query names, then one whose catalog lists the level, mode and Fast the query
+  /// named. A family's place is its best row's.
+  tier?: number;
   /// A search row's match strength (modelRank.ts `matchStrength`, 0 strongest): a family's
   /// matches list stronger ones first, then each line's higher versions.
   match?: number;
@@ -249,6 +254,10 @@ const tabOfAgent = (id: string | undefined) => {
   return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
 };
 
+/// Whether harness `id` is an Antigravity route: a route of the Gemini tab other than legacy Gemini CLI
+/// (`gemini`), the route the tab prefers (`leadRoute`).
+export const isAntigravityRoute = (id: string): boolean => id !== "gemini" && tabOfAgent(id) === GEMINI_TAB;
+
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
 /// never a tab per route.
 export type QuickTab = {
@@ -290,7 +299,32 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.mark = GEMINI_TAB;
     }
   }
-  return geminiUnderCodex([...tabs.values()]);
+  return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));
+}
+
+/// cmux's own models (the plan's included ones, on this Mac the "cmux models" endpoint): their tab's key is the
+/// cmux mark's brand.
+const CMUX_TAB = "cmux";
+const OPENCODE_TAB = "opencode";
+const CLAUDE_TAB = "claude";
+
+/// The cmux tab sits directly under Gemini (Antigravity) and over OpenCode in the default rail (Austin 2026-12-08:
+/// "let's put it under antigravity harness but over opencode"). With no Gemini tab it goes directly over OpenCode,
+/// else under Codex or Claude; with none of them, where the rail put it. A person's own drag order
+/// (modelPickerOrder.ts) still wins over this.
+function cmuxUnderAgents(tabs: QuickTab[]): QuickTab[] {
+  const cmux = tabs.findIndex((tab) => tab.key === CMUX_TAB);
+  if (cmux < 0) return tabs;
+  const has = (key: string) => tabs.some((tab) => tab.key === key);
+  const at = has(GEMINI_TAB)
+    ? { key: GEMINI_TAB, after: true }
+    : has(OPENCODE_TAB)
+      ? { key: OPENCODE_TAB, after: false }
+      : [CODEX_TAB, CLAUDE_TAB].filter(has).map((key) => ({ key, after: true }))[0];
+  if (!at) return tabs;
+  const [tab] = tabs.splice(cmux, 1);
+  tabs.splice(tabs.findIndex((other) => other.key === at.key) + (at.after ? 1 : 0), 0, tab!);
+  return tabs;
 }
 
 const GEMINI_TAB = "gemini";
@@ -398,13 +432,17 @@ export type QuickFamilies = {
   stars?: { has(model: QuickModel): boolean; toggle(model: QuickModel): void };
 };
 
-/// Every model name the models column can show (each tab's models and its Legacy ones), a tag ("New")
-/// with its name, once each and sorted: the menu's default width fits the widest. Sorted, so a star on
-/// or off (a name in or out of Starred, the rail's first tab) never measures the menu again (Lucas
-/// 2026-11-28: an unstar changed the menu's size).
+/// Every model name the models column can show (each tab's models and its Legacy ones), a short tag
+/// ("New") with its name, once each and sorted: the menu's default width fits the widest. Longer row
+/// notes (the Cloud plan's "Included · Non-ZDR (1.5x)", which carry `tagTitle` or run longer than a
+/// short badge) never widen the menu: they take the room left in the row and end in an ellipsis
+/// (`quickModelColumns.css`). Sorted, so a star on or off (a name in or out of Starred, the rail's
+/// first tab) never measures the menu again (Lucas 2026-11-28: an unstar changed the menu's size).
 export function menuSizeNames(list: readonly QuickFamily[]): string[] {
   const names = list.flatMap((family) =>
-    [...family.models, ...family.more].map((model) => (model.tag ? `${model.name}  ${model.tag}` : model.name)),
+    [...family.models, ...family.more].map((model) =>
+      model.tag && !model.tagTitle && model.tag.length <= 8 ? `${model.name}  ${model.tag}` : model.name,
+    ),
   );
   return [...new Set(names)].sort();
 }
@@ -448,9 +486,11 @@ export function searchGroups(
       group.rows.push(row);
     } else if (row.family === group.lead && group.rows[at]!.family !== group.lead) group.rows[at] = row;
   }
-  // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`),
-  // each in rail order.
-  const rank = (group: QuickSearchGroup) => Math.min(...group.rows.map((row) => row.rank ?? 0));
+  // A family whose harness a pick must set up first comes after the ready ones (QuickModel `rank`);
+  // among those, a family the query names or whose catalog lists what it named first (`tier`), each
+  // in rail order.
+  const rank = (group: QuickSearchGroup) =>
+    Math.min(...group.rows.map((row) => row.rank ?? 0)) * 32 + Math.min(...group.rows.map((row) => row.tier ?? 0));
   return [...groups.values()]
     .filter((group) => group.rows.length > 0)
     .map(({ id, name, rows }) => {

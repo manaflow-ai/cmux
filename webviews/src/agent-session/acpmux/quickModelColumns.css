@@ -241,6 +241,8 @@ button.acpmux-cols-profile:hover,
 }
 .acpmux-cols-lists > .acpmux-cols-list:not(.acpmux-cols-rail) {
   grid-area: 2 / 2;
+  /* Rows' offsetTop is their place in the list's scroll (ModelRowWindow measures where they start). */
+  position: relative;
 }
 .acpmux-cols-list {
   min-width: 0;
@@ -480,7 +482,7 @@ button.acpmux-cols-profile:hover,
   place-items: center;
   flex: 0 0 14px;
   width: 14px;
-  color: var(--agent-accent);
+  color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text)));
 }
 /* The running model's mark in the check's slot (QuickModelColumns): no margin of its own, so it sits where the check
    does, and the check's 1.6 px stroke weight. The undo glyph has more ink than the check, so 1.4 px reads as the same
@@ -523,7 +525,7 @@ button.acpmux-cols-profile:hover,
   font-weight: 600;
 }
 .acpmux-cols-group:first-child { padding-top: var(--ds-space-1); }
-/* A row that stays through a search or a tab and moves two rows at most glides from its old slot to
+/* A row that stays through a keystroke of the search and moves two rows at most glides from its old slot to
    its new one (QuickModelColumns flipSlots): one keyframe on one clock, instead of the one-frame jump
    when rows above it leave. A row a keystroke brings in, or moves further, fades in where it lands. */
 @keyframes acpmux-cols-flip { from { transform: translateY(var(--flip-dy, 0)); } to { transform: none; } }
@@ -780,7 +782,9 @@ button.acpmux-cols-profile:hover,
   flex: 0 0 auto;
   width: auto;
   margin-inline-end: auto;
-  color: var(--agent-muted);
+  /* The chosen model's check takes the theme's lit accent, as the effort column's check and every other menu's
+     do (Austin 2026-12-07: the model column's check stayed gray beside an accent effort check). */
+  color: var(--agent-lit-glyph, var(--agent-accent, var(--agent-text)));
 }
 /* The star takes no room: it draws at the row's end. Where the name and check leave no room for it
    (QuickModelColumns markStarRoom, data-star-cover), it takes the check's place under the pointer, or the
@@ -820,6 +824,7 @@ button.acpmux-cols-profile:hover,
   overflow-wrap: normal;
 }
 .acpmux-cols .acpmux-cols-list:not(.acpmux-cols-tune) .acpmux-cols-row[data-tagged] > .acpmux-cols-tag {
+  contain: inline-size;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;

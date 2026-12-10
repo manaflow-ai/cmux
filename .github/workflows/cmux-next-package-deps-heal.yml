@@ -12,7 +12,9 @@ name: cmux-next package deps heal
 #
 # Identity: the manaflow-cmux-pr-autofix App (CMUX_PR_AUTOFIX_APP_ID/KEY, the App base autofix pushes with), minted
 # with contents: write and pull-requests: write. A GITHUB_TOKEN pull request starts no workflow, so its checks
-# would never run. With no App secrets the job only reports what it would open.
+# would never run. With no App secrets the job only reports what it would open. With the secrets set but no token
+# (the installation refused the permissions: runs 48041406973 to 48047386938 on 2026-12-08 planned the fix and
+# opened nothing while reporting success), the run fails, so a red that stays unhealed shows red here too.
 on:
   push:
     branches: [feat-cmux-next]
@@ -90,11 +92,19 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           BRANCH: ${{ steps.plan.outputs.branch }}
+          # Whether the App's secrets are set, and how minting its token went.
+          HAS_APP: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID != '' }}
+          MINT: ${{ steps.app-token.outcome }}
         run: |
           set -euo pipefail
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::warning title=package deps heal::no autofix App token; would open $BRANCH"
             { echo "Would open \`$BRANCH\`:"; echo; cat "$RUNNER_TEMP/heal/body.md"; } >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$HAS_APP" == "true" ]]; then
+              # The fix was planned and nothing opens it: fail, not a green run beside a red that stays.
+              echo "::error title=package deps heal::the autofix App token did not mint (step outcome: $MINT), so $BRANCH was not opened; fix the red by hand, or grant the App's installation contents and pull-requests write"
+              exit 1
+            fi
+            echo "::warning title=package deps heal::no autofix App token; would open $BRANCH"
             exit 0
           fi
           git config user.name "github-actions[bot]"

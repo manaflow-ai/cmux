@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -115,24 +116,7 @@ final class AgentPaneMediaGrants {
 
     /// The media type `data` really is (by its first bytes, not the link), as an extension from
     /// ``types``; nil for anything that is not video or audio.
-    nonisolated static func sniff(_ data: Data) -> String? {
-        let bytes = [UInt8](data.prefix(12))
-        func ascii(_ range: Range<Int>) -> String? {
-            bytes.count >= range.upperBound ? String(bytes: bytes[range], encoding: .ascii) : nil
-        }
-        if ascii(4 ..< 8) == "ftyp", let brand = ascii(8 ..< 12) {
-            switch brand {
-            case "qt  ": return "mov"
-            case "M4A ", "M4B ": return "m4a"
-            default: return "mp4"
-            }
-        }
-        if bytes.starts(with: [0x1A, 0x45, 0xDF, 0xA3]) { return "webm" }
-        if ascii(0 ..< 3) == "ID3" || (bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0) { return "mp3" }
-        if ascii(0 ..< 4) == "RIFF", ascii(8 ..< 12) == "WAVE" { return "wav" }
-        if ascii(0 ..< 4) == "fLaC" { return "flac" }
-        return nil
-    }
+    nonisolated static func sniff(_ data: Data) -> String? { WebMedia.container(data) }
 
     /// Writes a private copy off the main actor, protected from other processes' orphan sweeps.
     func store(_ data: Data, ext: String) async -> URL? {

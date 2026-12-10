@@ -17,6 +17,8 @@ mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
 #[cfg(unix)]
+mod agent_move_v2;
+#[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
 mod agent_start;
@@ -78,8 +80,6 @@ mod change_background;
 #[cfg(unix)]
 mod chat_cd;
 #[cfg(unix)]
-mod chat_move;
-#[cfg(unix)]
 mod chat_pause;
 #[cfg(unix)]
 mod chat_send;
@@ -122,8 +122,6 @@ mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
-mod cloud_preflight;
-#[cfg(unix)]
 mod cloud_preview;
 #[cfg(unix)]
 mod cloud_provider;
@@ -134,13 +132,13 @@ mod cloud_retention;
 #[cfg(unix)]
 mod cloud_route;
 #[cfg(unix)]
-mod cloud_run_account;
-#[cfg(unix)]
 mod cloud_secret;
 #[cfg(unix)]
 mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
+#[cfg(unix)]
+mod cloud_watch;
 #[cfg(unix)]
 mod cloud_web_session;
 #[cfg(unix)]
@@ -335,7 +333,9 @@ mod machine_link;
 mod machine_list_reads;
 #[cfg(unix)]
 mod machine_preview;
+#[cfg(unix)]
 mod machine_request;
+#[cfg(unix)]
 mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -1159,11 +1159,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_cd::run_if_requested(args) {
         return code;
     }
-    // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_move::run_if_requested(args) {
-        return code;
-    }
     // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
     #[cfg(unix)]
     if let Some(code) = chat_pause::run_if_requested(args) {
@@ -1212,7 +1207,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
-        .or_else(|| cloud_preflight::run_if_requested(args))
         .or_else(|| hub::run_if_requested(args))
         .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
@@ -1242,7 +1236,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
-        .or_else(|| cloud_run_account::run_if_requested(args))
         .or_else(|| cloud_retention::run_if_requested(args))
         .or_else(|| cloud_pause_all::run_if_requested(args))
         .or_else(|| vm_usage::run_if_requested(args))
@@ -1254,8 +1247,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_hands::run_if_requested(args))
         .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
-        .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
-        .or_else(|| cloud_wire_watch::run_if_requested(args))
+        .or_else(|| cloud_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| cloud_web_session::run_if_requested(args))

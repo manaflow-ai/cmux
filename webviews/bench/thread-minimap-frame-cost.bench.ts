@@ -1,6 +1,6 @@
 // l10n-allow-file: bench fixture prompts and replies, not shipped UI.
-// Frame cost of the thread rail on a 2,000-row chat: no rail, the compact rail (the default) and the
-// full-height minimap (ScrollMap.tsx, #22784), in the real pane (a production build of the pane's
+// Frame cost of the thread rail on a 2,000-row chat: no rail and the compact rail (the default), in
+// the real pane (a production build of the pane's
 // dev entry and a stand-in acpmux, as test/support/papercutChat.ts) on Chromium. Each arm runs idle,
 // a steady wheel scroll and a streaming reply that appends rows; a Chrome trace of the renderer's main
 // thread gives the busy time in each painted frame (scripting and rendering apart), its p50 and p95,
@@ -28,7 +28,7 @@ import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 
 const ROUNDS = Number(process.argv[2] ?? 3);
 const TURNS = Number(process.argv[3] ?? 1000);
-const ARMS = (process.env.ARMS?.split(",") ?? ["off", "off+canvas", "compact", "full"]) as readonly string[];
+const ARMS = (process.env.ARMS?.split(",") ?? ["off", "off+canvas", "compact"]) as readonly string[];
 /// The VS Code Minimap's budget: its median p95 cost per frame, scrolling and streaming.
 const MINIMAP_BUDGET_MS = 1;
 const GATED = ["scroll", "stream"] as const;

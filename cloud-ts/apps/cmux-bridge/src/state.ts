@@ -35,6 +35,8 @@ export type SessionRecord = {
   movedChat?: string;
   /** cmux's own id for the chat (the agent daemon's ACPMUX_SESSION_ID), which outlives this id: see bridge.ts `rejoin`. */
   chat?: string;
+  /** True when `chat` came from an explicit `_meta.acpmux.chatId` (not inherited shell env), so `rejoin` can run even without `<restored_transcript>`. */
+  chatBound?: boolean;
   createdAt: number;
 };
 
@@ -45,41 +47,71 @@ export type SessionRecord = {
  * docs/composer-integration.md, "needs from v2").
  */
 export class SessionStore {
+  /** Last merged view of the file (other processes' keys always come from disk). */
   private map: Record<string, SessionRecord> = {};
+  /** Keys written by this process; used only to heal a key lost to a concurrent write race, never to overwrite a newer disk entry. */
+  private readonly owned = new Set<string>();
+  private writeSeq = 0;
+
   constructor(private readonly path: string) {
-    this.map = this.read();
+    this.map = this.read() ?? {};
   }
-  private read(): Record<string, SessionRecord> {
+
+  private read(): Record<string, SessionRecord> | null {
+    if (!existsSync(this.path)) return {};
     try {
-      if (existsSync(this.path)) return JSON.parse(readFileSync(this.path, "utf8")) as Record<string, SessionRecord>;
+      const parsed = JSON.parse(readFileSync(this.path, "utf8")) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, SessionRecord>;
+      }
     } catch {}
-    return {};
+    return null;
   }
+
+  /** Fresh view from disk; disk always wins for keys it holds so concurrent bridges never clobber each other's updates. */
+  private refresh(): Record<string, SessionRecord> {
+    const disk = this.read();
+    if (disk === null) return this.map;
+    const merged: Record<string, SessionRecord> = { ...disk };
+    for (const key of this.owned) {
+      if (!(key in merged) && this.map[key]) merged[key] = this.map[key]!;
+    }
+    this.map = merged;
+    return merged;
+  }
+
   /** The chat that shows a thread (the newest, when a moved chat has had more than one). */
   byThread(threadId: string): { id: string; record: SessionRecord } | undefined {
-    this.map = { ...this.read(), ...this.map };
-    const found = Object.entries(this.map)
+    const map = this.refresh();
+    const found = Object.entries(map)
       .filter(([, r]) => r.threadId === threadId)
       .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
     return found ? { id: found[0], record: found[1] } : undefined;
   }
+
   /** The newest started chat cmux knows by `chat`, other than `not`. */
   byChat(chat: string, not: string): { id: string; record: SessionRecord } | undefined {
-    this.map = { ...this.read(), ...this.map };
-    const found = Object.entries(this.map)
+    const map = this.refresh();
+    const found = Object.entries(map)
       .filter(([id, r]) => id !== not && r.chat === chat && r.threadId)
       .sort((a, b) => b[1].createdAt - a[1].createdAt)[0];
     return found ? { id: found[0], record: found[1] } : undefined;
   }
+
   get(id: string): SessionRecord | undefined {
-    return this.map[id] ?? (this.map = { ...this.read(), ...this.map })[id];
+    return this.refresh()[id];
   }
+
   put(id: string, r: SessionRecord) {
-    // Another bridge process (cmux may run one per chat) may have written since this one read.
-    this.map = { ...this.read(), ...this.map, [id]: r };
+    // Another bridge process (cmux runs one per chat) may have written other sessions since this one read:
+    // keep disk's latest copy of every other session and update only `id`.
+    const base = this.refresh();
+    const merged: Record<string, SessionRecord> = { ...base, [id]: r };
+    this.owned.add(id);
+    this.map = merged;
     mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = `${this.path}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.map), { mode: 0o600 });
+    const tmp = `${this.path}.${process.pid}.${++this.writeSeq}.tmp`;
+    writeFileSync(tmp, JSON.stringify(merged), { mode: 0o600 });
     renameSync(tmp, this.path);
   }
 }

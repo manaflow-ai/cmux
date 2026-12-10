@@ -194,7 +194,9 @@ save() {
   # tests' build gives 159 third-party crates other features than acpmux's own build, other hashes, and every
   # agent-pane run rebuilt about 200 crates after a "hit" (5.8 to 9.1 min, no faster than a miss: 16 jobs,
   # 2026-11-26). Building acpmux here too puts its own feature set in the saved target.
-  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux) \
+  # Leave the 15-minute upload budget inside the workflow's 26-minute step, even on a cold prewarm.
+  (cd "$repo/cmux-tui" && CARGO_INCREMENTAL=0 bash "$repo/scripts/ci/timeout.sh" --kill-after=10 540 \
+    cargo build --locked -p acpmux --bin acpmux) \
     || say "cargo build -p acpmux ended with status $?; saving the test build as it is"
   find "$target" -mindepth 1 -maxdepth 3 -type d -name incremental -prune -exec rm -rf -- {} +
   rm -f -- "$manifest"

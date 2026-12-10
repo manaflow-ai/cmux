@@ -22,9 +22,14 @@ public struct ImportedCookie: Sendable, Equatable, CustomStringConvertible, Cust
     public var expires: Date?
     public var created: Date?
     public var lastAccess: Date?
+    /// CHIPS top-level partition site (e.g. `"https://example.com"`), or nil for unpartitioned cookies.
+    public var partitionTopLevelSite: String?
+    /// CHIPS cross-site ancestor bit (`true` when set in a cross-site embedded context).
+    public var hasCrossSiteAncestor: Bool
 
     public init(name: String, value: String, domain: String, path: String = "/", secure: Bool = false, httpOnly: Bool = false,
-                sameSite: SameSite = .unspecified, expires: Date? = nil, created: Date? = nil, lastAccess: Date? = nil) {
+                sameSite: SameSite = .unspecified, expires: Date? = nil, created: Date? = nil, lastAccess: Date? = nil,
+                partitionTopLevelSite: String? = nil, hasCrossSiteAncestor: Bool = false) {
         self.name = name
         self.value = value
         self.domain = domain
@@ -35,6 +40,8 @@ public struct ImportedCookie: Sendable, Equatable, CustomStringConvertible, Cust
         self.expires = expires
         self.created = created
         self.lastAccess = lastAccess
+        self.partitionTopLevelSite = partitionTopLevelSite.flatMap { $0.isEmpty ? nil : $0 }
+        self.hasCrossSiteAncestor = self.partitionTopLevelSite != nil ? hasCrossSiteAncestor : false
     }
 
     /// The host without a domain cookie's leading dot.
@@ -60,7 +67,7 @@ public struct CookieReadResult: Sendable {
     public var cookies: [ImportedCookie]
     /// Rows that could not be decrypted with the source's key.
     public var undecryptable: Int
-    /// Partitioned (CHIPS) or container cookies, which CEF cannot store yet.
+    /// Partitioned (CHIPS) cookies read from Chromium (preserved via CEF API 44) or excluded Firefox container cookies.
     public var partitioned: Int
     /// Already expired at read time.
     public var expired: Int

@@ -129,9 +129,9 @@ extension CEFRuntime {
             } else {
                 _ = shim?.jsDialogReply(token, 0, nil)
             }
-        case .fileDialog(let browser, let dialogID, let mode, _, let defaultPath):
-            // Only while an agent's file offer stands (`CEFRuntime+FileDialogs`).
-            answerFileDialog(dialogID, mode: mode, defaultPath: defaultPath, tab: tabsByBrowser[browser])
+        case .fileDialog(let browser, let dialogID, let mode, let acceptTypes, let defaultPath):
+            // Only while an agent's file offer stands or in-tree pages are on (`CEFRuntime+FileDialogs`).
+            answerFileDialog(dialogID, mode: mode, acceptTypes: acceptTypes, defaultPath: defaultPath, tab: tabsByBrowser[browser])
         case .devToolsResult(let browser, let messageID, let success, let json):
             let key = CEFDevToolsKey(browser: browser, message: messageID)
             let result: Result<String, any Error> = success ? .success(json) : .failure(BrowserTabError.javaScript(json))

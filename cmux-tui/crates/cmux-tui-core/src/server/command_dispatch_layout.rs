@@ -47,27 +47,7 @@ pub(super) fn dispatch(
                 expected_layout_revision,
             )
         }
-        Command::MoveTabToSplit {
-            surface,
-            pane,
-            edge,
-            ratio,
-            sizing,
-            respawn,
-            keep_focus,
-            transaction,
-        } => cmd_tabs::move_tab_to_split(
-            mux,
-            client,
-            surface,
-            pane,
-            edge,
-            ratio,
-            sizing,
-            respawn,
-            keep_focus,
-            transaction,
-        ),
+        Command::MoveTabToSplit(params) => cmd_tabs::move_tab_to_split(mux, client, params),
         Command::MoveTabGroupToSplit { group, pane, edge, ratio, sizing, transaction } => {
             cmd_tabs::move_tab_group_to_split(
                 mux,
