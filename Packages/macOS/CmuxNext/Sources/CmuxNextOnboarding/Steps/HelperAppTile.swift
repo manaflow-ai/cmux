@@ -90,8 +90,10 @@ final class HelperAppTile: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         hover.state.pressed = true
         pressDragged = false
-        // A drag that never reported its end (its session never started) gives the row back.
-        if !dragging { content.alphaValue = 1 }
+        // A drag whose session never reported its end gives the row back. A new press cannot
+        // arrive while AppKit is still delivering a live drag, so a lingering flag is stale.
+        dragging = false
+        content.alphaValue = 1
     }
 
     override func mouseDragged(with event: NSEvent) {
