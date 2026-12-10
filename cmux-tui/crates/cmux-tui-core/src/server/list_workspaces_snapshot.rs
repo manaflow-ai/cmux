@@ -181,7 +181,8 @@ impl ListSnapshots {
         for snapshot in
             held.snapshots.iter().filter(|snapshot| Some(&snapshot.id) == taken.as_ref())
         {
-            *snapshot.used_at.lock().recover_poison() = Instant::now().checked_sub(age).unwrap();
+            let now = Instant::now();
+            *snapshot.used_at.lock().recover_poison() = now.checked_sub(age).unwrap_or(now);
         }
     }
 }
