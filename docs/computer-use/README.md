@@ -366,7 +366,7 @@ meet, so the upgrade refuses it.
 
 A signed app is never changed. Swapping the nested helper breaks the app's outer seal:
 `codesign --verify --deep --strict` fails with "a sealed resource is missing or invalid", every
-exec of its `bin/cmux` then waits on Gatekeeper, and GUI CI steps broke on a fleet Mac. So an app
+exec of its `bin/cmux` then waits on Gatekeeper, and GUI CI steps broke. So an app
 with a seal (`Contents/_CodeSignature/CodeResources`, every Release and NIGHTLY) is refused before
 anything is fetched, and the message names the whole-app signed updater of RFD 0224 ("One update
 system for every place cmux runs"): `cmux nightly install latest`, or Check for Updates. The hot

@@ -31,8 +31,8 @@
 //!
 //! **A signed app is never changed.** Swapping one bundle inside a sealed app breaks the app's
 //! code seal: `codesign --verify --deep --strict` then fails with "a sealed resource is missing
-//! or invalid", every exec of its `bin/cmux` stalls in Gatekeeper, and GUI CI steps on the fleet
-//! broke (aws-m4pro-8, 2026-12-10). RFD 0224 ("One update system for every place cmux runs")
+//! or invalid", every exec of its `bin/cmux` stalls in Gatekeeper, and GUI CI steps
+//! broke (2026-12-10). RFD 0224 ("One update system for every place cmux runs")
 //! updates a signed Mac app only as a whole, through the signed channel. So when the app has a
 //! seal (`Contents/_CodeSignature/CodeResources`), the upgrade refuses before it fetches
 //! anything and names that updater ([`SIGNED_APP`]); steps 3 to 5 run only on an unsealed app.

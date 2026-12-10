@@ -371,7 +371,7 @@ fn computer_use_upgrade_takes_a_renamed_helper() {
 /// The detector of cmuxterm-hq `docs/handbook/signed-app-bundle-mutated-in-place.md` for this
 /// command. `cmux computer-use upgrade --from nightly` swapped the helper inside
 /// `/Applications/cmux NIGHTLY.app/Contents/Library`, and `codesign --verify --deep --strict`
-/// then failed with "a sealed resource is missing or invalid" (GUI CI on aws-m4pro-8,
+/// then failed with "a sealed resource is missing or invalid" (GUI CI,
 /// 2026-12-10). A sealed app is refused before anything is checked or staged, with the RFD 0224
 /// whole-app updater named, and not one byte inside the bundle changes, dry run or not.
 #[test]
