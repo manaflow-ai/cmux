@@ -151,3 +151,16 @@ fn a_bare_wait_after_background_jobs_warns() {
     quiet("cargo test; wait");
     quiet("sleep 1 & cargo test");
 }
+
+/// bg-bd6b2a03e1ac, 2026-12-10: cmux-ci said FAILURE exit=1, the gh line owned the exit 0.
+#[test]
+fn a_command_after_cmux_ci_test_warns() {
+    let cmd = r#"cd /tmp/hqfix; cmux-ci test --repo o/r --ref abc -- "set -o pipefail; python3 t.py" > m2.log 2>&1; tail -3 m2.log; gh run view 1 -R o/r --json headSha --jq '.headSha'"#;
+    assert_eq!(warns(cmd), "last stage is gh, after cmux-ci test: its exit is gh's");
+    assert!(check_end(cmd).is_some());
+    quiet("cd x; cmux-ci test -- make");
+    quiet("cmux-ci test -- make && gh pr view 1");
+    quiet("set -e; cmux-ci test -- make; gh pr view 1");
+    quiet("cmux-ci test -- make || exit 1; gh pr view 1");
+    quiet("cmux-ci test -- make > log; rc=$?; tail log; exit $rc");
+}

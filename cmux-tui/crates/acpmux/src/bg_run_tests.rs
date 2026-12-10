@@ -56,7 +56,7 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
         view(json!({"state": "exited", "exitCode": 0, "command": "x", "receiptExitCode": 1}));
     assert_eq!(
         lost.0,
-        "Background command finished: x (exit 0, but its CMUX_CI_FLEET_RECEIPT says exit_code 1: the job failed and the command lost that exit after cmux-ci)"
+        "Background command finished: x (exit 0, but its cmux-ci verdict says exit 1: the job failed and the command lost that exit after cmux-ci)"
     );
     assert_eq!(lost.1, "failed");
     let receipt = |code: i64| {
@@ -68,6 +68,14 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     assert_eq!(receipt_exit_code(&receipt(0)), None);
     assert_eq!(receipt_exit_code("no receipt\n"), None);
     assert_eq!(receipt_exit_code(&format!("{}{}", receipt(0), receipt(2))), Some(2));
+    // bg-bd6b2a03e1ac: no receipt (receipt=none), the verdict lines, then a gh line owned the exit.
+    let verdict = "cmux-ci test: FAILURE route=r source=a job=j exit=1: the command exited 1\n\
+        cmux-ci test: exit 1: the command failed, or the run ended with no verdict. receipt=none.\n\
+        2609c7c\tpull_request\tlane/x\t2026-12-10T14:17:34Z\n";
+    assert_eq!(receipt_exit_code(verdict), Some(1));
+    assert_eq!(receipt_exit_code("cmux-ci test: FAILURE job=j exit=3: x\n"), Some(3));
+    assert_eq!(receipt_exit_code("cmux-ci test: exit 0: passed\n"), None);
+    assert_eq!(receipt_exit_code("cmux-ci test: SUCCESS job=j exit=0\n"), None);
     // A failed exit is already a failure; a resultLine task prints its own outcome.
     let failed = view(json!({"state": "exited", "exitCode": 1, "command": "make || true"}));
     assert_eq!(failed.0, "Background command finished: make || true (exit 1)");
