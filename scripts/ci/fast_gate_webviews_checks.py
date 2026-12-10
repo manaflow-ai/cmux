@@ -416,8 +416,8 @@ def generate_strings(webviews: Path) -> None:
 def bun_install(cwd: Path) -> int:
     """bun install --frozen-lockfile in CWD. bun unpacks into a temporary directory ($BUN_TMPDIR, else the system
     one) and answers `error: EACCES accessing temporary directory. set $BUN_TMPDIR or $BUN_INSTALL` when it cannot
-    write there: cmux-next fast gates run 46038329362 (hetzner-1-23, 2026-11-27 17:01Z) and run 46050092532
-    (hetzner-2-17, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
+    write there: cmux-next fast gates run 46038329362 (a Linux host, 2026-11-27 17:01Z) and run 46050092532
+    (another Linux host, 18:33Z) failed so, a gate red on a base nobody had changed (cmux#60053 stopped on it). A
     first failure is asked again once with BUN_TMPDIR in a directory this process makes under the runner's own
     temp ($RUNNER_TEMP), which it owns."""
     code = subprocess.run(["bun", "install", "--frozen-lockfile"], cwd=cwd).returncode
@@ -436,7 +436,7 @@ def bun_install(cwd: Path) -> int:
 
 
 # The base worktree's holder in the temp folder, ~1.1 GB (webviews and its node_modules). A run killed by a timeout,
-# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (gcp-codex-lane-5,
+# SIGKILL or a closed session never reaches close(), and acpmux keeps the session TMPDIR it sits in (a cloud lane VM,
 # 2026-11-27: 5.4 GiB of them in one session's TMPDIR, five holders 1.2 to 6.4 h old, none with an owner file, so no
 # sweep could tell a dead run's from a live one). Each holder names its owner (.owner-pid) and the next base checkout
 # removes the holders whose owner is gone, as fast-gates-base-* and ci-receipt-* do (tests/test_ci_holder_sweep.py).
