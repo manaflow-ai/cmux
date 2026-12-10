@@ -1,3 +1,5 @@
+import { rememberRepository, resetGithubRefs, scanReferences } from "./githubRefsStore";
+
 /** GitHub issue and pull request references written in prose. */
 export type GithubReference = {
   start: number;
@@ -69,6 +71,7 @@ export function rememberRepositories(repositories: Iterable<string | undefined>)
     const key = repository.toLowerCase();
     if ([...machineRepositories].some((known) => known.toLowerCase() === key)) continue;
     machineRepositories.add(repository);
+    rememberRepository(repository);
     added = true;
   }
   if (!added) return;
@@ -88,6 +91,7 @@ export function forgetRepositories(): void {
   machineRepositories.clear();
   machineAliases = REPOSITORY_ALIASES;
   sharedNames = new Set();
+  resetGithubRefs();
 }
 
 /**
@@ -106,6 +110,7 @@ export function githubReferences(
   kind: "issues" | "pull" = "issues",
   aliases = false,
 ): GithubReference[] {
+  if (aliases) return knownReferences(text, repository, kind);
   const out: GithubReference[] = [];
   const names = aliases ? machineAliases : undefined;
   for (const match of text.matchAll(REFERENCE)) {
@@ -154,6 +159,35 @@ export function githubReferences(
       href: `https://github.com/${repo}/${kind}/${number.slice(1)}`,
       ...(groups.bareNumber ? { bare: Number(number.slice(1)) } : {}),
     });
+  }
+  return out;
+}
+
+/// An agent reply's references, read by the chat's known references (githubRefsStore.ts, Rust
+/// cmux-github-refs): `owner/repo#N`, a seen repository's short name (`hq#12`, `cmux-infra #12`) and
+/// a bare `#N` after one in the same sentence or list are that repository's (Leo 2026-12-09, of
+/// "cmux-infra #3580 and #3095" drawn as cmuxterm-hq#3095: "this was erroneously marked hq instead
+/// of infra"). Any other bare `#N` is `bare`, for BareReferenceChip to resolve from the chat's
+/// evidence, and needs `repository` (the caller's own) to be kept; an unknown name's `#N` is text.
+function knownReferences(text: string, repository: string | undefined, kind: "issues" | "pull"): GithubReference[] {
+  const out: GithubReference[] = [];
+  for (const ref of scanReferences(text)) {
+    const written = text.slice(ref.start, ref.end);
+    if (ref.repository)
+      out.push({
+        start: ref.start,
+        end: ref.end,
+        text: written,
+        href: `https://github.com/${ref.repository}/${kind}/${ref.number}`,
+      });
+    else if (repository)
+      out.push({
+        start: ref.start,
+        end: ref.end,
+        text: written,
+        href: `https://github.com/${repository}/${kind}/${ref.number}`,
+        bare: ref.number,
+      });
   }
   return out;
 }

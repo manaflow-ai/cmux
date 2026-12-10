@@ -43,6 +43,8 @@ import sys
 INPUTS = [
     "webviews",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+    "cmux-tui/crates/cmux-github-refs",
+    "cmux-tui/rust-toolchain.toml",
     "schemas/settings",
     "schemas/design-scale/design-scale.json",
     "schemas/type-scale/type-scale.json",

@@ -146,6 +146,7 @@ import {
   turnOpener,
   type ReferenceScope,
   type ReferenceScopeCache,
+  setReferenceChat,
 } from "./conversation/bareReferences";
 import { stopReadingAloud } from "./conversation/readAloud";
 import { heightFoldInFlight, heightFoldPlaying, settleFoldsIn } from "./conversation/fold";
@@ -682,9 +683,15 @@ export type VirtualTranscriptProps = Omit<React.ComponentProps<typeof Transcript
 
 /// The bare `#N` scopes of `source` (referenceScopes), kept as the last value while every scope is
 /// unchanged: same reading of every earlier row, same scope for the last row's turn.
-function useTranscriptReferences(source: readonly AcpmuxRow[]): TranscriptReferences {
+function useTranscriptReferences(
+  source: readonly AcpmuxRow[],
+  chat: string | undefined,
+  folder: string | undefined,
+): TranscriptReferences {
   const cache = useRef<ReferenceScopeCache>(undefined as unknown as ReferenceScopeCache);
   cache.current ??= newReferenceScopeCache();
+  // The chat whose evidence its rows are read into, and its folder's remote (githubRefsStore.ts).
+  setReferenceChat(cache.current, chat, folder);
   const held = useRef<
     | {
         source: readonly AcpmuxRow[];
@@ -751,7 +758,11 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   delete stable.extraTopInset;
   const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
   delete stable.sourceRows;
-  const references = useTranscriptReferences(source);
+  const references = useTranscriptReferences(
+    source,
+    stable.sessionId as string | undefined,
+    stable.githubRepository as string | undefined,
+  );
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);

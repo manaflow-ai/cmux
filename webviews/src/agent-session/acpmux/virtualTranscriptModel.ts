@@ -15,7 +15,8 @@ export const NO_ROWS: readonly AcpmuxRow[] = [];
 /// only the latest row leaves every other mounted row alone.
 export function sameReferenceScope(previous: ReferenceScope | undefined, next: ReferenceScope | undefined): boolean {
   if (previous === next) return true;
-  if (!previous || !next || previous.at !== next.at) return false;
+  if (!previous || !next || previous.at !== next.at || previous.end !== next.end) return false;
+  if (previous.evidence.chat !== next.evidence.chat) return false;
   if (previous.evidence.linked.length !== next.evidence.linked.length) return false;
   if (!previous.evidence.linked.every((repo, index) => repo === next.evidence.linked[index])) return false;
   const sameMap = <K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>, valueEqual: (left: V, right: V) => boolean) => {

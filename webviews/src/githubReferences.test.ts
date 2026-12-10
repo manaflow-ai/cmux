@@ -180,8 +180,8 @@ describe("a repository named before the number", () => {
     }
   });
 
-  test("an unknown repository-shaped name is kept for the transcript, never the folder's link", () => {
-    expect(reply("as dev-notes #19225. I")).toEqual([["dev-notes #19225", "", 19225, "dev-notes"]]);
+  test("an unknown repository-shaped name is text, never the folder's link", () => {
+    expect(reply("as dev-notes #19225. I")).toEqual([]);
     expect(reply("dev-notes#843")).toEqual([]);
     // The markdown editor has no transcript: the number is text.
     expect(githubReferences("see dev-notes #12", REPO)).toEqual([]);

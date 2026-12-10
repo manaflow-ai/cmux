@@ -1,28 +1,20 @@
 // Which repository a bare `#N` in the transcript means (Leo 2026-10-22: "in a nother chat it kept
-// only linking to [the folder's repository] and not the cmux repo"). A coordinator chat whose folder is
-// another repository writes cmux pull request numbers, and reading every bare `#N` as the folder's
-// linked each one to the wrong repository. Strongest evidence first:
+// only linking to [the folder's repository] and not the cmux repo"; 2026-12-09: "this was
+// erroneously marked hq instead of infra", "like this became cmux instead of cmuxterm-hq for some
+// reason"). This file reads each row (a prompt, a reply, a completed command and its output) into
+// the chat's evidence in the Rust store (githubRefsStore.ts, cmux-tui crate cmux-github-refs) and
+// gives each turn its scope; the store decides, never guessing:
 //
-// 1. `owner/repo#N` and a GitHub address name their own repository (githubReferences.ts).
-// 2. A bare `#N` takes
-//    a. the repository its own turn names for N: `manaflow-ai/cmux#24175` or its address, in the
-//       prompt or agent message that opened the turn, a reply, or a command and its output;
-//    b. else the repository the chat named N with last before the turn (a later turn never
-//       changes an earlier turn's link);
-//    c. else the candidate that has pull request N, as the App's pull request cache says
-//       (chips/referenceExistence.ts): the folder's repository, then the ones the chat linked;
-//    d. else the folder's repository (or the transcript's, transcriptRepositories.ts).
-// 3. A number that is a pull request in two or more candidates names its repository on the chip
-//    (`dev-notes#843`).
-// 4. Rules c and d only take a candidate whose numbers the chat named are no longer than N: a cmux
-//    chat that named #27262 means no pull request by "#1 / #2" (Leo 2026-10-29: "these auto
-//    render to the pr instead of just #1 #2..."). With no candidate left, N is text.
-// 5. `name #N` names its repository (Leo 2026-12-05: "wrong repo attribution", of "dev-notes
-//    #19225" drawn as cmux#19225): one this machine's folders have (githubReferences.ts
-//    rememberRepositories), else the one of that name the folder or the chat names
-//    (repositoryNamed). A name no repository, or two, has is text, never the folder's link.
+// 1. `owner/repo#N`, `name#N` and a GitHub address name their own repository; a bare `#N` after
+//    one in the same sentence or list is that repository's (`cmux-infra #3580 and #3095`).
+// 2. Else the repository this chat named N with last, up to the end of the reply's turn (a later
+//    turn never changes an earlier turn's link).
+// 3. Else the folder's repository, only while the chat named no other repository, and only for a
+//    number as long as the folder's numbers the chat named (Leo 2026-10-29, "#1 / #2").
+// 4. Else text: never another chat's numbers, and never "a repository that has a pull request N".
 import { createContext } from "react";
 import { githubReferences, isGithubOwner } from "../../../githubReferences";
+import { forgetChat, observeText, setChatFolder } from "../../../githubRefsStore";
 import type { AcpmuxRow } from "../model";
 import { RowMemo } from "../../shared/rowMemo";
 
@@ -36,16 +28,20 @@ export type ReferenceEvidence = {
   linked: readonly string[];
   /** Rule 4: the smallest number the chat named in each repository, by its lowercase name. */
   smallest: ReadonlyMap<string, number>;
+  /** The chat whose known references (githubRefsStore.ts) a bare `#N` resolves against. */
+  chat?: string;
 };
 
-/** A turn's evidence: the transcript's, its own (rule a), and where it starts. */
-export type ReferenceScope = { evidence: ReferenceEvidence; turn: ReadonlyMap<number, string>; at: number };
+/** A turn's evidence: the transcript's, its own (rule a), and where it starts and ends (its last row). */
+export type ReferenceScope = {
+  evidence: ReferenceEvidence;
+  turn: ReadonlyMap<number, string>;
+  at: number;
+  end: number;
+};
 
 /** The row a chip draws in (App.tsx VirtualTranscript); null outside a transcript. */
 export const ReferenceScopeContext = createContext<ReferenceScope | null>(null);
-
-/** The most candidates rule c asks about for one number, the folder's included. */
-export const MAX_CANDIDATES = 3;
 
 type Named = { number?: number; repo: string };
 
@@ -122,7 +118,25 @@ export type ReferenceScopeCache = {
   rowTurn: Map<string, string>;
   evidence?: { key: string; value: ReferenceEvidence };
   scopes: Map<string, { key: string; scope: ReferenceScope }>;
+  /** The chat its rows are read into (githubRefsStore.ts), and its folder's remote. */
+  chat?: string;
+  folder?: string;
 };
+
+/** The chat `cache` reads its rows into, and its folder's remote; another chat reads it again. */
+export function setReferenceChat(cache: ReferenceScopeCache, chat: string | undefined, folder: string | undefined) {
+  if (chat !== undefined && (cache.chat !== chat || cache.folder !== folder)) setChatFolder(chat, folder);
+  if (cache.chat === chat) {
+    cache.folder = folder;
+    return;
+  }
+  cache.chat = chat;
+  cache.folder = folder;
+  // Read again from the first row, into the new chat's evidence.
+  cache.source = undefined;
+  cache.prefix = undefined;
+  cache.prefixLength = 0;
+}
 
 /** The most rows at the transcript's end kept out of the kept reading. */
 const MAX_TAIL = 8;
@@ -157,7 +171,26 @@ const copy = (reading: Reading): Reading => {
   };
 };
 
-function read(reading: Reading, row: Pick<AcpmuxRow, "id" | "kind" | "text" | "items">, at: number) {
+/** What a row shows becomes its chat's known references (githubRefsStore.ts): a prompt or reply's
+ *  text, a command that succeeded and its output. */
+function observeRow(chat: string | undefined, row: Pick<AcpmuxRow, "kind" | "text" | "items">, at: number) {
+  if (chat === undefined) return;
+  if ((row.kind === "user" || row.kind === "assistant") && row.text) observeText(chat, row.text, at);
+  else if (row.kind === "activity")
+    for (const { tool } of row.items ?? [])
+      if (tool && tool.status === "completed" && (tool.exitCode ?? 0) === 0) {
+        if (tool.command) observeText(chat, tool.command, at);
+        if (tool.output) observeText(chat, tool.output, at);
+      }
+}
+
+function read(
+  reading: Reading,
+  row: Pick<AcpmuxRow, "id" | "kind" | "text" | "items">,
+  at: number,
+  chat: string | undefined,
+) {
+  observeRow(chat, row, at);
   if (row.kind === "user") {
     reading.turn = row.id;
     reading.turns.set(row.id, { at, named: new Map() });
@@ -196,6 +229,8 @@ export function referenceScopes(
   if (!kept) {
     cache.generation += 1;
     cache.rowTurn.clear();
+    // Its rows are read again from the first, so the chat's known references are too.
+    if (cache.chat !== undefined) forgetChat(cache.chat);
   }
   const last = source.length - 1;
   // Where the kept reading ends: above the rows a streaming turn changes.
@@ -204,7 +239,7 @@ export function referenceScopes(
   // loop below reads more into it (a copy is O(turns), once per snapshot).
   const reading = kept ? (cache.prefixLength < end ? copy(cache.prefix!) : cache.prefix!) : empty();
   for (let index = kept ? cache.prefixLength : 0; index < end; index++) {
-    read(reading, source[index]!, index);
+    read(reading, source[index]!, index, cache.chat);
     cache.reads += 1;
     cache.rowTurn.set(source[index]!.id, reading.turn);
   }
@@ -219,7 +254,7 @@ export function referenceScopes(
   const whole = changes ? copy(reading) : reading;
   for (let index = end; index <= last; index++) {
     if (changes) {
-      read(whole, source[index]!, index);
+      read(whole, source[index]!, index, cache.chat);
       cache.reads += 1;
     }
     cache.rowTurn.set(source[index]!.id, whole.turn);
@@ -229,20 +264,31 @@ export function referenceScopes(
   let tail = "";
   for (let index = end; index <= last; index++)
     tail += `${source[index]!.kind}:${JSON.stringify(rowNamed(source[index]!))};`;
-  const evidenceKey = `${cache.generation}:${cache.prefixLength}:${tail}`;
+  const evidenceKey = `${cache.chat ?? ""}:${cache.generation}:${cache.prefixLength}:${tail}`;
   if (cache.evidence?.key !== evidenceKey) {
     const linked = [...whole.repos.values()].map(({ repo }) => repo).reverse();
-    cache.evidence = { key: evidenceKey, value: { mentions: whole.mentions, linked, smallest: whole.smallest } };
+    cache.evidence = {
+      key: evidenceKey,
+      value: { mentions: whole.mentions, linked, smallest: whole.smallest, chat: cache.chat },
+    };
     cache.scopes.clear();
   }
   const evidence = cache.evidence.value;
   if (cache.scopes.size > MAX_KEPT_TURNS) cache.scopes.clear();
+  // Where each turn starts, in order, for its end (asked once a row draws).
+  let starts: number[] | undefined;
+  const endOf = (at: number) => {
+    starts ??= [...whole.turns.values()].map((turn) => turn.at).sort((a, b) => a - b);
+    const next = starts.find((start) => start > at);
+    return next === undefined ? Number.MAX_SAFE_INTEGER : next - 1;
+  };
   return (opener) => {
     const turn = whole.turns.get(opener) ?? { at: 0, named: NONE };
-    const key = `${turn.at}:${JSON.stringify([...turn.named])}`;
+    const end = endOf(turn.at);
+    const key = `${turn.at}:${end}:${JSON.stringify([...turn.named])}`;
     const scope = cache.scopes.get(opener);
     if (scope?.key === key) return scope.scope;
-    const next = { evidence, turn: turn.named, at: turn.at };
+    const next = { evidence, turn: turn.named, at: turn.at, end };
     cache.scopes.set(opener, { key, scope: next });
     return next;
   };
@@ -262,60 +308,3 @@ export function turnOpener(cache: ReferenceScopeCache, rows: readonly Pick<Acpmu
 const NONE: ReadonlyMap<number, string> = new Map();
 /** Turns of chats this view drew before, kept no longer than this. */
 const MAX_KEPT_TURNS = 4_000;
-
-/** Rules a and b: the repository the transcript names for `number`, else undefined. */
-export function namedRepository(number: number, scope: ReferenceScope | null): string | undefined {
-  if (!scope) return undefined;
-  const own = scope.turn.get(number);
-  if (own) return own;
-  const mentions = scope.evidence.mentions.get(number) ?? [];
-  let before: string | undefined;
-  for (const mention of mentions) if (mention.at < scope.at) before = mention.repo;
-  return before;
-}
-
-/** Rule 4: whether `number` is as long as every number the chat named in `repo`; a repository
- *  the chat named no number in has no range, so any number is in it. */
-export function inNamedRange(number: number, repo: string, scope: ReferenceScope | null): boolean {
-  const smallest = scope?.evidence.smallest.get(repo.toLowerCase());
-  return smallest === undefined || String(number).length >= String(smallest).length;
-}
-
-/** Rule c's candidates: `fallback` (rule d's) first, then the chat's repositories, latest first,
- *  each only if `number` is in its range (rule 4). */
-export function candidateRepositories(fallback: string, scope: ReferenceScope | null, number: number): string[] {
-  const out = [fallback];
-  for (const repo of scope?.evidence.linked ?? []) {
-    if (out.length >= MAX_CANDIDATES) break;
-    if (!out.some((kept) => kept.toLowerCase() === repo.toLowerCase())) out.push(repo);
-  }
-  return out.filter((repo) => inNamedRange(number, repo, scope));
-}
-
-/** Rules c and d: the first candidate with pull request N, and the others that have it too;
- *  `existing` is undefined (or has none) until the cache answers, and then rule d stands when
- *  `fallback` (the folder's repository) is still a candidate; without it, N is text. */
-export function chooseRepository(
-  candidates: readonly string[],
-  existing: readonly boolean[] | undefined,
-  fallback = candidates[0],
-): { repository: string; alternatives: string[] } | undefined {
-  const found = existing ? candidates.filter((_, index) => existing[index]) : [];
-  if (found.length) return { repository: found[0]!, alternatives: found.slice(1) };
-  return fallback !== undefined && candidates[0] === fallback ? { repository: fallback, alternatives: [] } : undefined;
-}
-
-/** The one repository named `name` (`dev-notes #12`, githubReferences.ts `named`) among the
- *  folder's (`fallback`) and the ones the chat linked; none, or two of that name, is undefined, so
- *  the words stay text rather than link to a repository nobody named. */
-export function repositoryNamed(
-  name: string,
-  fallback: string | undefined,
-  scope: ReferenceScope | null,
-): string | undefined {
-  const key = name.toLowerCase();
-  const found = new Map<string, string>();
-  for (const repo of [...(fallback ? [fallback] : []), ...(scope?.evidence.linked ?? [])])
-    if (repo.slice(repo.indexOf("/") + 1).toLowerCase() === key) found.set(repo.toLowerCase(), repo);
-  return found.size === 1 ? [...found.values()][0] : undefined;
-}
