@@ -143,11 +143,13 @@ nonisolated enum SidebarDocWire {
         var showsLabel: Bool?
         var span: Int?
         var label: String?
+        /// Its place key among its siblings; the records keep it only to tell a fold alone from a fold with a move.
+        var order: String?
         /// Forward-compatible keys (the doc lane's explicit `extra`): `icon_url` until the url body carries it.
         var extra: AnyJSON?
 
         enum CodingKeys: String, CodingKey {
-            case id, section, parent, body, span, label, extra
+            case id, section, parent, body, span, label, extra, order
             case showsLabel = "shows_label"
         }
 
