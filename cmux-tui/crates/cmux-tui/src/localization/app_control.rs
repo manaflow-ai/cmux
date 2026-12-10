@@ -230,12 +230,6 @@ pub(crate) struct PerfMessages {
     pub ab_unsigned: &'static str,
     /// `--unsigned-daemon` without `--rollback`.
     pub ab_unsigned_rollback: &'static str,
-    /// `cmux window record` and `cmux pane record` (cli/app/record.rs).
-    pub record: RecordMessages,
-    /// `cmux app health` (cli/app/health.rs).
-    pub health: HealthMessages,
-    /// `cmux app perf doctor` (cli/app/perf_doctor.rs).
-    pub perf_doctor: PerfDoctorMessages,
 }
 
 /// `cmux app perf doctor`: where the app's frames, CPU and memory go over one window. The JSON keys
