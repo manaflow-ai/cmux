@@ -1,0 +1,42 @@
+/* A hook's run in the Verbose transcript (HookRunNote.tsx): a tool-row line, its body the run's
+   texts in the tool output's box. */
+.cv-hook-run__label {
+  flex: none;
+}
+.cv-hook-run__preview {
+  min-width: 0;
+  overflow: hidden;
+  margin-inline-start: var(--ds-space-fixed-2);
+  color: var(--cv-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
+}
+.cv-hook-run__meta {
+  color: var(--cv-text-muted);
+}
+.cv-hook-run[data-tone="failed"] :is(.cv-tool__icon, .cv-hook-run__meta),
+.cv-hook-run[data-tone="decided"] .cv-hook-run__meta {
+  color: var(--agent-status-failure);
+}
+.cv-hook-run__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-1);
+  padding-inline-start: calc(var(--cv-tool-indent, 22px));
+}
+.cv-hook-run__title {
+  margin: var(--ds-space-fixed-1) 0 0;
+  color: var(--cv-text-muted);
+  font-size: var(--text-detail);
+  font-weight: 500;
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+.cv-hook-run__text {
+  margin-top: 0;
+}
+.cv-hook-run__cut {
+  margin: 0 0 var(--ds-space-fixed-1);
+  color: var(--cv-text-muted);
+  font-size: var(--text-detail);
+}

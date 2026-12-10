@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 public import AppKit
 internal import ObjectiveC
 
@@ -105,6 +106,45 @@ public struct SyntheticInput {
         view.mouseUp(with: up)
     }
 
+    /// Sends a synthesized mouse or scroll `event` to `window` where the app gets a real one, before this returns:
+    /// `NSApp.sendEvent` (the application's own dispatch and every local event monitor), which finds the window by
+    /// the event's window number and hands it to that window's `sendEvent` and hit test. Registered first, so it
+    /// never counts as the person's. An event made with a window (`NSEvent.mouseEvent`) goes as it is; one made from
+    /// a `CGEvent` is addressed first (``address(_:to:)``).
+    ///
+    /// - Returns: False, with nothing sent, when the event does not name `window` (it could not be addressed): the
+    ///   caller hands it to the view under its point itself.
+    @discardableResult
+    public static func send(_ event: NSEvent, addressedTo window: NSWindow) -> Bool {
+        if event.window == nil { address(event, to: window) }
+        guard event.window === window, event.windowNumber == window.windowNumber else { return false }
+        register([event])
+        NSApp.sendEvent(event)
+        return true
+    }
+
+    /// Makes `event`, made from a `CGEvent`, what the window server would have delivered for `window`.
+    /// `NSEvent(cgEvent:)` leaves an event that never went through the window server with no window and no window
+    /// number, whatever its window fields say, and its location a screen point: the application sends such an
+    /// event to no window (it looks the window up by number), and a view that reads `locationInWindow` gets a
+    /// point of the screen. NSEvent has no setters for them, so this writes the three ivars (the window as
+    /// Chromium's test event utils do, AttachWindowToCGEvent). Nothing is written unless all three are there with
+    /// the types this expects.
+    private static func address(_ event: NSEvent, to window: NSWindow) {
+        func ivar(_ name: String, _ type: String) -> Ivar? {
+            guard let ivar = class_getInstanceVariable(NSEvent.self, name), let encoding = ivar_getTypeEncoding(ivar),
+                  String(cString: encoding).hasPrefix(type) else { return nil }
+            return ivar
+        }
+        guard let owner = ivar("_window", "@"), let number = ivar("_windowNumber", "q"),
+              let location = ivar("_location", "{CGPoint=") else { return }
+        let point = window.convertPoint(fromScreen: event.locationInWindow)
+        let fields = Unmanaged.passUnretained(event).toOpaque()
+        object_setIvar(event, owner, window)
+        fields.storeBytes(of: window.windowNumber, toByteOffset: ivar_getOffset(number), as: Int.self)
+        fields.storeBytes(of: point, toByteOffset: ivar_getOffset(location), as: CGPoint.self)
+    }
+
     /// The `pressedMouseButtons` bit a press or release of `event` changes, or 0 (not a press or release).
     private nonisolated static func buttonBit(_ event: NSEvent) -> Int {
         switch event.type {
@@ -155,3 +195,4 @@ extension NSEvent {
         cmuxPressedMouseButtonsWithSynthetic | SyntheticInput.held
     }
 }
+#endif

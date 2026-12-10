@@ -160,6 +160,9 @@ describe("ChatUnavailableState", () => {
       createElement(ChatUnavailableState, {
         unavailable,
         session,
+        // Each state as it reads once shown: offline and paused wait out their delay first (the
+        // delay itself is ChatUnavailableState.test.tsx's).
+        noteDelayMs: 0,
         ...(machine ? { machine } : {}),
         onRemove: none,
         onReconnect: none,
@@ -209,7 +212,7 @@ describe("ChatUnavailableState", () => {
   });
 
   test("a chat still loading shows nothing: no session id, text or buttons", () => {
-    // Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". Past the grace it is offline (above).
+    // Leo, 2026-10-29: "Stop showing nonsense on load". Past the grace it is offline (above).
     const html = render({ reason: "connecting", machine: "box" }, "Studio");
     expect(html).toBe(
       '<div class="acpmux-empty acpmux-unavailable" data-unavailable="connecting" aria-busy="true"></div>',

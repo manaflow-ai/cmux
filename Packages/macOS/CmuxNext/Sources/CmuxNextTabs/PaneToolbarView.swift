@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 public import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextIcons
 
 /// A pinned action's button (`tabs.toolbarButtons`): its symbol, its title and key in the tooltip.
@@ -25,23 +26,45 @@ public struct PaneToolbarItem: Equatable, Sendable {
 }
 
 /// The pane's controls at the tab bar's trailing end (``PaneToolbar``; Leo 2026-10-12, Lawrence
-/// 2026-10-12): the pinned actions' buttons, then "…". They hide at rest (`tabs.restingControlOpacity`,
-/// 0 by default; Lawrence 2026-10-20) while the tabs leave room, show muted at rest once the tabs fill
-/// the bar (`tabs.crowdedControls`; Leo 2026-10-20), and fade in while the pointer is over the tab bar or these
-/// controls (`HoverReveal`, like the strip's plus), while "…"'s menu is open and while one has keyboard
-/// focus, and stay shown, "…" and a pinned zoom button lit, while the pane is zoomed (the pane's
-/// top-right carries the zoom indicator, `PaneZoomIndicatorView`). Their width is kept while they are faded,
-/// so no tab moves when they appear. The overflow glyph also stays in its trailing slot throughout
-/// the opacity fade (Leo 2026-10-26). "…"'s menu opens on press (press-drag-release) and lists what
-/// opens in the pane, then the actions without a button, Search Tabs, then Show in Tab Bar.
+/// 2026-10-12): the actions the person pinned as buttons (`tabs.toolbarButtons`, none by default), a page's own
+/// tools in the row, and a zoomed pane's Exit Zoom. The bar has no "…" pane actions menu (user 2026-11-23,
+/// https://github.com/manaflow-ai/cmux/issues/53356: "this menu and the three dots ant the end, no more"): what it
+/// listed stays on its keys, the strip's +, the tab's right-click and the command palette. Controls always show by default
+/// (user 2026-11-15). In Minimal Mode they hide at rest
+/// (`tabs.restingControlOpacity`, 0 by default; Lawrence 2026-10-20) while the tabs leave room, show
+/// muted at rest once the tabs fill the bar (`tabs.crowdedControls`; Leo 2026-10-20), and fade in while
+/// the pointer is over the tab bar or these controls (`HoverReveal`, like the strip's plus) and while
+/// one has keyboard focus or a tool's menu is open. Their width is kept while they are faded, so no tab moves when they
+/// appear. A zoomed pane shows its Exit Zoom button (``zoomButton``) in the trailing slot, at rest.
 public final class PaneToolbarView: NSView {
-    /// "…"'s menu; nil or empty offers nothing.
-    public var moreMenu: (() -> NSMenu?)?
+    /// A non-interactive host glass surface behind a native row control. Native controls remain the
+    /// hit target while the experiment borrows the App's shared chrome material.
+    @MainActor private final class NativeGlassSurfaceView: NSView {
+        let surface = Glass.makeHostSurface(level: .chrome)
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            addSubview(surface)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func layout() {
+            super.layout()
+            surface.frame = bounds
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     /// Runs a pinned button's action (its catalog id).
     public var onPerform: ((String) -> Void)?
     public var onNativeTool: ((String, String?) -> Void)?
     /// Owner-checked URL selection, paired with the tab-row event publication.
     public var onNativeToolURL: ((String, String?, URL) -> Void)?
+    public var onNativeToolPopup: ((String, NSRect) -> Bool)?, onNativeToolPopupClose: ((String) -> Void)? // +PagePopup
+    var pagePopup: (id: String, hold: HoverReveal.Hold?)?
     /// Opens a validated native menu URL. Injectable for tests; production uses AppKit's workspace.
     public var openURL: (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }
     /// The pane's tab bar, a sibling: hovering its frame reveals the controls too, and once its tabs
@@ -54,15 +77,17 @@ public final class PaneToolbarView: NSView {
         }
     }
 
-    public private(set) var hasMore = false
-    public private(set) var lit = false
+    /// The pane is zoomed: ``zoomButton`` shows in the trailing slot.
+    public private(set) var zoomed = false
+    public var isPaneFocused = true { didSet { if isPaneFocused != oldValue { applyTint() } } } // toggled native tools light only in focused pane
     public private(set) var items: [PaneToolbarItem] = []
-    /// Buttons' room the bar keeps even while fewer show (``show(_:more:lit:reserving:)``).
+    /// Buttons' room the bar keeps even while fewer show (``show(_:zoomed:reserving:nativeItems:)``).
     public private(set) var reservedCount = 0
     public private(set) var buttons: [TitlebarBandButton] = []
     public private(set) var nativeItems: [PaneTabRowTool] = []
     public private(set) var nativeButtons: [TitlebarBandButton] = []
-    private var nativeMoreTool: PaneTabRowTool?
+    private var nativeGlass = false
+    private var nativeGlassSurfaces: [NativeGlassSurfaceView] = []
     /// Each tab's room at the row's trailing end, so its pane's strip ends in one place whichever tab is selected.
     public private(set) var trailingSlots = PaneTrailingSlots()
 #if DEBUG
@@ -71,8 +96,9 @@ public final class PaneToolbarView: NSView {
     var nativeMenuPresenterOverride: (@MainActor (NSMenu, TitlebarBandButton) -> Void)?
     var nativeMenuPresentationObserver: ((NSMenu) -> Void)?
 #endif
-    /// The app's one more button (⋮, OverflowButton); its menu opens on press.
-    public let moreButton = OverflowButton(label: Strings.paneMore)
+    /// A zoomed pane's indicator, in the trailing slot: its click restores the layout through the
+    /// strip's ``TabStripIntent/toggleZoom(_:)``, the tab double-click's and Cmd-Shift-Return's one path.
+    public let zoomButton = TitlebarBandButton(symbol: PaneZoomIndicatorView.symbol)
     /// The tab bar's tracking area (``refreshCorner()``) reports the pointer.
     public private(set) lazy var reveal = HoverReveal(region: self, tracksPointer: false)
     private var corner: NSTrackingArea?
@@ -83,25 +109,27 @@ public final class PaneToolbarView: NSView {
 
     override public init(frame: NSRect) {
         super.init(frame: frame)
-        moreButton.setAccessibilityIdentifier("cmux.pane.more")
-        moreButton.pressMenu = { [weak self] in self?.moreMenu?() }
-        // "⋮" stays shown while its menu is up: the pointer leaves the corner for the menu.
-        let present = moreButton.presentMenu
-        moreButton.presentMenu = { [weak self] menu, button in
-            let hold = self?.reveal.hold()
-            present(menu, button)
-            hold?.release()
-        }
-        moreButton.isHidden = true
-        addSubview(moreButton)
+        zoomButton.roundsAsTabBarControl = true
+        zoomButton.target = self
+        zoomButton.action = #selector(exitZoom)
+        zoomButton.longPressOpensMenu = false
+        zoomButton.refusesFirstResponder = true
+        zoomButton.setAccessibilityLabel(Strings.exitZoom)
+        zoomButton.setAccessibilityIdentifier("cmux.pane.exitZoom")
+        zoomButton.themedToolTip = Strings.exitZoom
+        zoomButton.state = .on
+        zoomButton.isHidden = true
+        addSubview(zoomButton)
+        // The grouped and glass styles' pill, under every button (`appearance.toolbarButtonStyle`).
+        addSubview(groupPill, positioned: .below, relativeTo: nil)
+        _ = reveal.add(groupPill)
         // Hidden at rest by default (Lawrence 2026-10-20; Leo's muted look is a value above 0); a Debug
         // Settings change applies at once. task-owner: this view (cancelled in deinit); event-driven.
         applyRest()
-        _ = reveal.add(moreButton)
         restObservation = Task { [weak self] in
             for await _ in ObservationStream({
                 (TabTunables.restingControlOpacity.value, TabTunables.crowdedControls.value, TabTunables.crowdedControlOpacity.value,
-                 TabTunables.trailingButtons.value)
+                 DesignSettings.shared.sidebarSections.hidesControlsUntilHover, DesignSettings.shared.toolbarButtonStyle)
             }) { self?.applyRest() }
         }
     }
@@ -109,9 +137,8 @@ public final class PaneToolbarView: NSView {
     /// Hidden at rest while the tabs leave room; muted once they fill the bar (Leo 2026-10-20: no
     /// reservation of hidden icons, and no push or overlay that takes the rightmost tabs away).
     private func applyRest() {
-        // The ⋮ shows hover as the tab bar's + and ⌄ beside it do (`TabTunables.trailingButtons`).
-        moreButton.hoverStyle = TabTunables.trailingButtons.value.hoverStyle
-        reveal.restAlpha = TabTunables.restingControlAlpha(crowded: strip?.isCrowded ?? false)
+        applyButtonStyle()
+        reveal.restAlpha = TabTunables.restingControlAlpha(crowded: strip?.isCrowded ?? false, minimal: DesignSettings.shared.sidebarSections.hidesControlsUntilHover)
     }
 
     @available(*, unavailable)
@@ -126,26 +153,25 @@ public final class PaneToolbarView: NSView {
     override public var isFlipped: Bool { true }
     override public var mouseDownCanMoveWindow: Bool { false }
 
-    /// The pinned buttons, whether "…" has a menu, and whether it is lit (the pane is zoomed: shown without hover).
+    /// The pinned buttons, the page's own tools and whether the pane is zoomed (its Exit Zoom shows without hover).
     ///
-    /// - Parameter reserving: buttons' room to keep even while fewer show: the most any tab of the
-    ///   pane shows, so the strip's width (and every tab's) does not follow the selected tab.
-    public func show(_ items: [PaneToolbarItem] = [], more: Bool, lit: Bool, reserving: Int = 0,
+    /// - Parameter reserving: slots to keep even while fewer show: the most any tab of the pane shows, so the
+    ///   strip's width (and every tab's) does not follow the selected tab.
+    /// - Parameter zoomed: the pane is zoomed: ``zoomButton`` shows in the trailing slot.
+    public func show(_ items: [PaneToolbarItem] = [], zoomed: Bool = false, reserving: Int = 0,
                      nativeItems: [PaneTabRowTool] = []) {
-        let filteredNativeItems = nativeItems.filter { $0.id != "chat-menu" }
-        let nextNativeMoreTool = nativeItems.first { $0.id == "chat-menu" }
-        guard items != self.items || more != hasMore || lit != self.lit || reserving != reservedCount ||
-            filteredNativeItems != self.nativeItems || nextNativeMoreTool != nativeMoreTool else { return }
+        let glassChanged = nativeItems.contains(where: \.glass) != self.nativeGlass
+        guard items != self.items || zoomed != self.zoomed || reserving != reservedCount
+            || nativeItems != self.nativeItems || glassChanged else { return }
         reservedCount = reserving
+        self.nativeGlass = nativeItems.contains(where: \.glass)
         if items != self.items { setButtons(items) }
-        if filteredNativeItems != self.nativeItems || nextNativeMoreTool != nativeMoreTool { setNativeButtons(nativeItems) }
-        self.nativeItems = filteredNativeItems
-        hasMore = more
-        self.lit = lit
-        moreButton.isHidden = !more
-        moreButton.state = lit ? .on : .off
+        if nativeItems != self.nativeItems || glassChanged { setNativeButtons(nativeItems) }
+        applyButtonStyle()
+        self.zoomed = zoomed
+        zoomButton.isHidden = !zoomed
         applyTint()
-        reveal.isEnabled = !lit
+        reveal.isEnabled = !zoomed
         invalidateIntrinsicContentSize()
         needsLayout = true
         superview?.needsLayout = true // the strip gives up this width (PaneContentView+Toolbar)
@@ -157,6 +183,7 @@ public final class PaneToolbarView: NSView {
         buttons.forEach { reveal.remove($0); $0.removeFromSuperview() }
         buttons = items.enumerated().map { index, item in
             let button = TitlebarBandButton(symbol: item.symbol)
+            button.roundsAsTabBarControl = true
             button.tag = index
             button.target = self
             button.action = #selector(press(_:))
@@ -183,16 +210,14 @@ public final class PaneToolbarView: NSView {
 
     private func setNativeButtons(_ items: [PaneTabRowTool]) {
         nativeButtons.forEach { reveal.remove($0); $0.removeFromSuperview() }
-        nativeMoreTool = items.first(where: { $0.id == "chat-menu" })
-        moreButton.pressMenu = { [weak self] in
-            guard let tool = self?.nativeMoreTool else { return self?.moreMenu?() }
-            return self?.menu(for: tool)
-        }
-        let buttonItems = items.filter { $0.id != "chat-menu" }
-        nativeItems = buttonItems
-        nativeButtons = buttonItems.enumerated().map { index, item in
+        nativeGlassSurfaces.forEach { $0.removeFromSuperview() }
+        nativeGlassSurfaces = []
+        // A chat's own menu ("chat-menu") is a tool like the others, last in the row.
+        nativeItems = items
+        nativeButtons = items.enumerated().map { index, item in
             let button = TitlebarBandButton(symbol: item.symbol, text: item.text)
-            button.customImage = Self.packGlyph
+            button.roundsAsTabBarControl = true
+            PaneToolbarHeaderGlyph.style(button, fallback: Self.packGlyph)
             button.tag = index
             button.setAccessibilityLabel(item.label)
             button.setAccessibilityIdentifier("cmux.pane.native-toolbar.\(item.id)")
@@ -206,7 +231,7 @@ public final class PaneToolbarView: NSView {
             } else {
                 button.target = self
                 button.action = #selector(pressNative(_:))
-                button.pressMenu = { [weak self] in self?.menu(for: item) }
+                button.pressMenu = { [weak self, weak button] in self?.pressMenu(item, button) }
 #if DEBUG
                 let present = button.presentMenu
                 button.presentMenu = { [weak self] menu, source in
@@ -234,13 +259,18 @@ public final class PaneToolbarView: NSView {
                     }
                 }
             }
+            if nativeGlass {
+                let surface = NativeGlassSurfaceView(frame: .zero)
+                nativeGlassSurfaces.append(surface)
+                addSubview(surface)
+            }
             addSubview(button)
             reveal.add(button)
             return button
         }
     }
 
-    private func menu(for tool: PaneTabRowTool) -> NSMenu? {
+    func menu(for tool: PaneTabRowTool) -> NSMenu? {
         menu(for: tool, only: nil)
     }
 
@@ -278,14 +308,14 @@ public final class PaneToolbarView: NSView {
         return nil
     }
 
-    private func isNativeToolActive(_ tool: PaneTabRowTool) -> Bool {
-        nativeItems.contains(tool) || nativeMoreTool == tool
-    }
+    private func isNativeToolActive(_ tool: PaneTabRowTool) -> Bool { nativeItems.contains(tool) }
 
-    /// Opens a page-supplied native menu, optionally focused on a row's children for palette expansion.
+    /// Opens a page-supplied native menu from its button, optionally focused on a row's children for palette expansion.
     public func presentNativeMenu(toolID: String, menuItemID: String? = nil) {
-        guard let tool = nativeMoreTool, tool.id == toolID, let menu = menu(for: tool, only: menuItemID), !menu.items.isEmpty else { return }
-        moreButton.presentMenu(menu, moreButton)
+        layoutSubtreeIfNeeded()
+        guard let index = nativeItems.firstIndex(where: { $0.id == toolID }), nativeButtons.indices.contains(index),
+              !nativeButtons[index].isHidden, let menu = menu(for: nativeItems[index], only: menuItemID), !menu.items.isEmpty else { return }
+        nativeButtons[index].presentMenu(menu, nativeButtons[index])
     }
 
     private func contextMenu(for tool: PaneTabRowTool) -> NSMenu? {
@@ -299,7 +329,7 @@ public final class PaneToolbarView: NSView {
         return menu
     }
 
-    /// Native tools remain reachable from the overflow menu when a narrow pane cannot fit every
+    /// Native tools remain reachable from the chat's own menu when a narrow pane cannot fit every
     /// supplied button: only those whose button is hidden, so a tool that shows is not listed twice.
     /// The same invoker path keeps the page event identical to a direct press.
     public func nativeOverflowItems() -> [NSMenuItem] {
@@ -367,39 +397,44 @@ public final class PaneToolbarView: NSView {
         let allButtons = buttons + nativeButtons
         let count = max(shownCount, reservedCount)
         guard count > 0 else { return NSSize(width: 0, height: NSView.noIntrinsicMetric) }
-        let inset = Self.trailingGap
         let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth }
-        let reservedWidth = CGFloat(max(0, count - allButtons.count)) * TitlebarBandButton.side
-        let gaps = CGFloat(max(count - 1, 0)) * Metrics.space1 / 2
-        return NSSize(width: buttonWidth + reservedWidth + gaps + inset,
-                      height: NSView.noIntrinsicMetric)
+        let reservedWidth = CGFloat(max(0, count - allButtons.count)) * Metrics.tabBarControlSide // the zoom button, pins another tab shows
+        let gaps = CGFloat(max(count - 1, 0)) * Self.toolGap
+        return NSSize(width: buttonWidth + reservedWidth + gaps + Self.trailingGap, height: NSView.noIntrinsicMetric)
     }
 
-    private var shownCount: Int { buttons.count + nativeButtons.count + (hasMore ? 1 : 0) }
+    private var shownCount: Int { buttons.count + nativeButtons.count + (zoomed ? 1 : 0) }
 
     /// The bar's width beside a page whose own tools share the tab row (a chat's header): what it shows now and the
-    /// trailing gap, never room kept for a hidden "…" or pin (``reservedCount``). That room is the selected tab's to
-    /// keep the strip still; beside a chat it is an empty slot after the chat's own "…", and a pane whose other tabs
-    /// offer none kept 0, so the chat's tools ran to the pane's edge there (Leo 2026-11-07: "there's sometimes this,
-    /// like, ghost area where it thinks there's, like, a fifth icon"). With nothing shown the chat's last tool sits on
-    /// the pane's trailing control column, where "…" sits, in every pane.
+    /// trailing gap, never room kept for a hidden pin (``reservedCount``). That room is the selected tab's to keep the
+    /// strip still; beside a chat it is an empty slot after the chat's own tools (Leo 2026-11-07: "there's sometimes
+    /// this, like, ghost area where it thinks there's, like, a fifth icon"). With nothing shown the chat's last tool
+    /// sits on the pane's trailing control column in every pane.
     public var tabRowWidth: CGFloat {
         let allButtons = buttons + nativeButtons
-        let count = shownCount
         let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth }
-        let moreWidth = hasMore ? TitlebarBandButton.side : 0
-        let gaps = CGFloat(max(count - 1, 0)) * Metrics.space1 / 2
-        return buttonWidth + moreWidth + gaps + Self.trailingGap
+        let gaps = CGFloat(max(shownCount - 1, 0)) * Self.toolGap
+        return buttonWidth + (zoomed ? 1 : 0) * Metrics.tabBarControlSide + gaps + Self.trailingGap
     }
 
     /// The bar's width in a pane `width` wide, which gives it at most half: `sharing`, beside a chat's tools in the row
-    /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it.
+    /// (``tabRowWidth(fitting:)``, only the buttons that still show), else what the strip keeps for it (``fittedWidth(cap:)``).
     public func paneWidth(in width: CGFloat, sharing: Bool) -> CGFloat {
-        sharing ? tabRowWidth(fitting: width / 2) : min(intrinsicContentSize.width, width / 2)
+        sharing ? tabRowWidth(fitting: width / 2) : fittedWidth(cap: width / 2)
+    }
+
+    /// The bar's width beside its tab alone in a pane that gives it at most `cap`: its intrinsic width (with the room kept
+    /// for pins another tab shows) while that fits, else only what ``layout()`` still shows at the cap
+    /// (``tabRowWidth(fitting:)``). The capped intrinsic width kept the room of the buttons that fold at the cap (the
+    /// + menu's creation buttons, a button with no whole slot) empty beside the tabs, which then shrank to fit the rest
+    /// (Leo 2026-11-24: "why half of the space taken up by blank!?").
+    public func fittedWidth(cap: CGFloat) -> CGFloat {
+        let intrinsic = intrinsicContentSize.width
+        return intrinsic <= cap ? intrinsic : min(max(0, cap), tabRowWidth(fitting: cap))
     }
 
     /// The bar's width beside a parked chat in a pane `width` wide (#37548): its width the last time a chat of the pane
-    /// was selected, else the trailing gap alone (beside a chat the bar shows no "…" and no pin), never the bar as it is
+    /// was selected, else the trailing gap alone (beside a chat the bar shows no pin), never the bar as it is
     /// beside the terminal selected now.
     public func paneWidthBesideChat(in width: CGFloat) -> CGFloat { min(trailingSlots.parkedChatToolbar ?? Self.trailingGap, width / 2) }
 
@@ -409,104 +444,215 @@ public final class PaneToolbarView: NSView {
     /// resize's hold), so its need is kept: this bar as it is now, and `sharer`'s tools.
     public func stripSlot(_ tools: CGFloat, in width: CGFloat, of model: TabStripModel, recording: Bool, sharer: PaneTabRowSharing?) -> CGFloat {
         if recording, let selected = model.selectedID {
-            trailingSlots.record(.init(intrinsic: intrinsicContentSize.width, shared: sharer == nil ? nil : tabRowWidth,
+            trailingSlots.record(.init(intrinsic: fittedWidth(cap: width / 2), shared: sharer == nil ? nil : tabRowWidth,
                                        tools: sharer?.tabRowToolsNeed), for: selected, live: model.tabs)
         }
         return max(tools, trailingSlots.reserve(in: width, besides: model.selectedID))
     }
 
-    /// ``tabRowWidth`` in a pane that gives the bar at most `limit` points: up to the leading edge of the last button
-    /// ``layout()`` still shows at that width. A narrow pane folds buttons that do not fit into "…"'s menu, and a bar
-    /// as wide as the cap kept their room empty in the row beside the chat's tools (#37548, Leo 2026-11-07: "there's
-    /// sometimes this, like, ghost area where it thinks there's, like, a fifth icon or something").
+    /// ``tabRowWidth`` in a pane that gives the bar at most `limit` points: what ``layout()`` draws at that width, by
+    /// the same ``foldPlan(room:)``. A narrow pane folds buttons into the chat's "..." in ``foldOrder`` (pins stay in the
+    /// tab bar's right-click), and the one at the edge narrows by the rest, so the bar follows a divider point by point. A
+    /// bar as wide as the cap kept the room of folded buttons empty in the row beside the chat's tools (#37548, Leo
+    /// 2026-11-07: "there's sometimes this, like, ghost area where it thinks there's, like, a fifth icon or something").
     public func tabRowWidth(fitting limit: CGFloat) -> CGFloat {
         let full = tabRowWidth
         guard full > limit else { return full }
-        let side = TitlebarBandButton.side, gap = Metrics.space1 / 2
-        let allButtons = buttons + nativeButtons
-        let trailingSlot: CGFloat = hasMore || reservedCount > allButtons.count ? 1 : 0
-        // The same walk as layout(), at the capped width: a button shows only in a whole slot; creation buttons fold
-        // together once the bar is capped (`alwaysVisible`, the cap being why we are here).
-        var cursor = limit - Self.trailingGap - trailingSlot * (side + gap)
-        var leading = hasMore ? limit - Self.trailingGap - side : limit - Self.trailingGap
-        for index in allButtons.indices.reversed() {
-            let available = max(0, cursor)
-            guard available >= side else { break }
-            let width = min(allButtons[index].preferredWidth, available), x = cursor - width
-            guard x >= 0 else { break }
-            if !(index < items.count && items[index].alwaysVisible) { leading = min(leading, x) }
-            cursor = x - gap
-        }
-        return max(0, min(limit, limit - leading))
+        let plan = foldPlan(room: limit - Self.trailingGap)
+        return max(0, min(limit, plan.drawnWidth + Self.trailingGap))
     }
+
+    // MARK: Folding (Leo 2026-11-29; 2026-12-08)
+
+    /// Which buttons a narrow bar folds and how far the next one narrows: ``layout()`` and ``tabRowWidth(fitting:)``
+    /// read one plan, so the width the strip gives up is the width the buttons draw, in the same layout pass as the
+    /// divider or pane resize (Leo 2026-12-08: "get them to resize and move faster and be more responsive when i move
+    /// the dividers").
+    struct FoldPlan: Equatable {
+        /// Indices into ``buttons`` + ``nativeButtons`` that are folded away.
+        var folded: Set<Int> = []
+        /// The button at the fold's edge, narrowed by ``shrink`` points (its glyph scales and fades with it).
+        var shrinking: Int?
+        var shrink: CGFloat = 0
+        /// The buttons' width as drawn, gaps and Exit Zoom's slot included, the trailing gap not.
+        var drawnWidth: CGFloat = 0
+    }
+
+    /// A chat tool's place in the fold, by its wire id (header/nativeRowTools.ts): lower folds first, nil never.
+    /// The web row's order (Leo 2026-11-29: "its browser icon then terminal icon should gradually just shrink out of
+    /// view, leaving only the session info, then leaving only hte ellipsis"): the quick actions, trailing first; the
+    /// Needs You and pull request chips; the panel toggle (Session Info or the summary); never the chat's "...". The
+    /// person's pinned pane buttons fold last of all (pinned buttons fold into More last, #77345).
+    static func foldRank(nativeID id: String) -> Int? {
+        switch id {
+        case "chat-menu": nil
+        case "needsYou", "pullRequest": 1
+        case "inspector", "summary": 2
+        default: 0
+        }
+    }
+
+    static let pinnedFoldRank = 3
+
+    /// Every foldable button's index in ``buttons`` + ``nativeButtons``, the first to fold first: by rank, then the
+    /// trailing one first within a rank. The + menu's creation buttons fold before anything (they stay in its menu).
+    var foldOrder: [Int] {
+        var ranked: [(rank: Int, index: Int)] = []
+        for (index, item) in items.enumerated() {
+            ranked.append((item.alwaysVisible ? -1 : Self.pinnedFoldRank, index))
+        }
+        for (offset, item) in nativeItems.enumerated() {
+            guard let rank = Self.foldRank(nativeID: item.id) else { continue }
+            ranked.append((rank, items.count + offset))
+        }
+        return ranked.sorted { $0.rank != $1.rank ? $0.rank < $1.rank : $0.index > $1.index }.map(\.index)
+    }
+
+    /// The plan for buttons that must fit `room` points (the bar's width less its trailing gap).
+    func foldPlan(room: CGFloat) -> FoldPlan {
+        Self.foldPlan(widths: (buttons + nativeButtons).map(\.preferredWidth), order: foldOrder, gap: Self.toolGap,
+                      fixed: zoomed ? Metrics.tabBarControlSide + Self.toolGap : 0, room: room)
+    }
+
+    /// `widths` laid from the trailing end with `gap` between, after `fixed` points (Exit Zoom's slot): while they pass
+    /// `room`, whole buttons fold in `order`, and the next one narrows by what is still over, so the row is exactly
+    /// `room` wide at every width (header/headerOverflow.ts `headerFoldPlan`, the web row's same plan).
+    static func foldPlan(widths: [CGFloat], order: [Int], gap: CGFloat, fixed: CGFloat, room: CGFloat) -> FoldPlan {
+        let natural = fixed + widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * gap
+        var plan = FoldPlan(drawnWidth: natural)
+        var over = natural - max(0, room)
+        guard over > 0 else { return plan }
+        for index in order {
+            let step = widths[index] + gap
+            if over >= step {
+                plan.folded.insert(index)
+                plan.drawnWidth -= step
+                over -= step
+                continue
+            }
+            // Quarter points: a sub-pixel step of a divider lays nothing out again.
+            plan.shrink = (over * 4).rounded(.up) / 4
+            plan.shrinking = index
+            plan.drawnWidth -= plan.shrink
+            return plan
+        }
+        return plan // nothing left to fold: layout() hides what still has no slot
+    }
+
+    /// How much of the narrowing button's glyph still shows (1: all), for its fade.
+    private var shrinkLeft: (index: Int, left: CGFloat)?
+
+    /// The gap between the pane's tool buttons: a look's `appearance.metrics.toolbarButtonGap` (its header buttons'
+    /// pitch less their size), else half a `space1`.
+    static var toolGap: CGFloat { Metrics.lookOverride(.toolbarButtonGap) ?? Metrics.space1 / 2 }
 
     override public func layout() {
         super.layout()
-        let side = TitlebarBandButton.side, gap = Metrics.space1 / 2
-        // Fixed slots from the trailing end: "…" in the last (kept while it hides), the buttons before it
-        // in order, so Search Tabs keeps its place whichever tab is selected and fewer pins leave room
-        // only at the leading end.
+        let side = Metrics.tabBarControlSide, gap = Self.toolGap
+        // Fixed slots from the trailing end: Exit Zoom in the last while the pane is zoomed, the buttons before it in
+        // order, so fewer pins leave room only at the leading end.
         let y = buttonTop
         appliedButtonTop = y
-        moreButton.frame = moreFrame()
-        moreButton.plateCornerRadius = Self.moreCornerRadius(inset: Self.trailingGap)
         let allButtons = buttons + nativeButtons
-        let trailingSlot = hasMore || reservedCount > allButtons.count ? 1 : 0
         let widths = allButtons.map(\.preferredWidth)
-        // Creation actions remain in the + menu. Fold their buttons away together when the
-        // pane caps this toolbar's width, keeping pins in their trailing slots. Pins that also
-        // cannot fit return to the more menu instead of overlapping the remaining controls.
-        let requiredWidth = Self.trailingGap + widths.reduce(0, +) + CGFloat(max(0, allButtons.count - 1)) * gap
-            + CGFloat(trailingSlot) * (side + gap)
-        let creationFits = requiredWidth <= bounds.width
-        var cursor = bounds.width - Self.trailingGap - CGFloat(trailingSlot) * (side + gap)
+        // One plan with tabRowWidth(fitting:): the folded buttons hide (the chat's "..." offers a page's tool, the tab
+        // bar's right-click and the palette a pin), the one at the edge narrows, its glyph scaling down with its frame
+        // (TitlebarBandButton `scaleProportionallyDown`) and fading (applyTint), as the web row's did.
+        let plan = foldPlan(room: bounds.width - Self.trailingGap)
+        var cursor = bounds.width - Self.trailingGap + PaneToolbarHeaderGlyph.nudge(allButtons, folded: plan.folded, zoomed: zoomed, side: side)
+        zoomButton.frame = zoomFrame(trailing: bounds.width - Self.trailingGap)
+        if zoomed { cursor -= side + gap }
+        shrinkLeft = nil
         for index in allButtons.indices.reversed() {
             let button = allButtons[index]
-            let available = max(0, cursor)
-            // A button needs its complete icon slot to stay reachable. If only a
-            // partial slot remains, hide it so nativeOverflowItems() can expose it
-            // under the trailing menu instead of drawing over the neighbor.
-            let fits = available >= side
-            let width = fits ? min(widths[index], available) : 0
+            if plan.folded.contains(index) {
+                button.isHidden = true
+                hideGlass(of: index)
+                continue
+            }
+            var width = widths[index], slot = widths[index] + gap
+            if plan.shrinking == index {
+                width = max(0, widths[index] - plan.shrink)
+                slot = max(0, slot - plan.shrink)
+                shrinkLeft = (index, max(0, 1 - plan.shrink / (widths[index] + gap)))
+            }
             let x = cursor - width
-            button.isHidden = !fits || x < 0 || (index < items.count && items[index].alwaysVisible && !creationFits)
-            button.frame = NSRect(x: max(0, x), y: y, width: max(side, width), height: side)
-            cursor = x - gap
+            // A button with no room left at all (nothing more can fold) hides instead of drawing over its neighbor.
+            button.isHidden = width < 1 || x < 0
+            button.frame = PaneToolbarHeaderGlyph.frame(button, x: max(0, x), y: y, width: max(1, width), row: side)
+            if index >= buttons.count {
+                let nativeIndex = index - buttons.count
+                if nativeGlassSurfaces.indices.contains(nativeIndex) {
+                    let surface = nativeGlassSurfaces[nativeIndex]
+                    surface.frame = button.frame
+                    surface.isHidden = button.isHidden
+                }
+            }
+            cursor -= slot
         }
+        layoutGroupPill()
         applyTint()
     }
 
-    /// The trailing slot is independent of hover, focus and menu holds. HoverReveal owns only
-    /// opacity, so the glyph and its hit target stay aligned throughout the fade.
-    func moreFrame() -> NSRect {
-        let side = TitlebarBandButton.side
-        return NSRect(x: max(0, bounds.width - Self.trailingGap - side), y: buttonTop, width: side, height: side)
+    private func hideGlass(of index: Int) {
+        let nativeIndex = index - buttons.count
+        if nativeGlassSurfaces.indices.contains(nativeIndex) { nativeGlassSurfaces[nativeIndex].isHidden = true }
     }
 
-    /// The ⋮ plate's radius `inset` points inside the card's top-trailing corner the bar rests in:
-    /// concentric with it (the card's radius, `Metrics.tabStripCardRadius`, else the one outer
-    /// radius, less the inset), as the first tab is with the top-leading corner. Lawrence 2026-11-07
-    /// on the window's top-right ⋮: "needs to be concentric (related to window concentricity)".
-    static func moreCornerRadius(inset: CGFloat) -> CGFloat {
-        Metrics.cornerRadius(nestedIn: Metrics.tabStripCardRadius ?? Metrics.corners.outer, inset: inset,
-                             size: CGSize(width: TitlebarBandButton.side, height: TitlebarBandButton.side))
+    // MARK: The pill (`appearance.toolbarButtonStyle`)
+
+    /// The grouped and glass styles' one pill behind the shown buttons; hidden in the other styles. It fades with the
+    /// buttons (``reveal``), so a Minimal Mode bar at rest shows no empty pill.
+    let groupPill = ToolbarGroupPill()
+
+    /// The style's hover on the pane's own buttons: inside a pill they brighten their glyph only.
+    private func applyButtonStyle() {
+        let style = DesignSettings.shared.toolbarButtonStyle
+        let paintsFill = style.hoverStyle?.paintsFill ?? true
+        for button in buttons + nativeButtons + [zoomButton] { button.hover.paintsFill = paintsFill }
+        groupPill.style = style
+        needsLayout = true
+    }
+
+    /// The pill around every button that shows, padded by a quarter step, its ends round.
+    private func layoutGroupPill() {
+        let shown = (buttons + nativeButtons + [zoomButton]).filter { !$0.isHidden }.map(\.frame)
+        groupPill.frame = Self.groupPillFrame(around: shown, padding: Metrics.space1 / 4)
+        groupPill.isHidden = !DesignSettings.shared.toolbarButtonStyle.drawsGroup || shown.isEmpty
+    }
+
+    /// The pill's frame around `frames`, `padding` out on every side; zero with nothing to hold.
+    static func groupPillFrame(around frames: [NSRect], padding: CGFloat) -> NSRect {
+        guard let first = frames.first else { return .zero }
+        return frames.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -padding, dy: -padding)
+    }
+
+    /// The Exit Zoom button's slot: the trailing one, on the row, at a tab bar button's size.
+    func zoomFrame(trailing: CGFloat) -> NSRect {
+        let side = Metrics.tabBarControlSide
+        return NSRect(x: max(0, trailing - side), y: buttonTop, width: side, height: side)
+    }
+
+    @objc private func exitZoom() {
+        guard let model = strip?.model, let id = model.selectedID ?? model.tabs.first?.id else { return }
+        model.send(.toggleZoom(id))
     }
 
     /// The last button's gap to the trailing edge: its center on the pane's trailing control column,
     /// above the browser toolbar's ⋮ (`Metrics.paneTrailingControlCenter`, Lawrence msg 19627).
-    static var trailingGap: CGFloat { max(0, Metrics.paneTrailingControlCenter - TitlebarBandButton.side / 2) }
+    static var trailingGap: CGFloat { max(0, Metrics.paneTrailingControlCenter - Metrics.tabBarControlSide / 2) }
 
-    /// The buttons' gap above them in a bar `height` tall, which is also the "…" button's gap to
+    /// The buttons' gap above them in a bar `height` tall, which is also the trailing button's gap to
     /// the trailing edge, so it rests evenly in the pane's corner as the first tab does.
     static func edgeInset(height: CGFloat) -> CGFloat {
-        max(0, ((height - TitlebarBandButton.side) / 2).rounded())
+        max(0, ((height - Metrics.tabBarControlSide) / 2).rounded())
     }
 
     /// The buttons' top: ``edgeInset(height:)``, or in a minimal window's top row the top that centers them on the
     /// row's shared line with the tabs, the traffic lights and the sidebar's + (`TopRowLine`, Leo 2026-11-07).
     /// Measured where the pane will rest (the strip's ``TabStripView/restingDrop``), as the tabs are.
     var buttonTop: CGFloat {
-        let side = TitlebarBandButton.side
+        let side = Metrics.tabBarControlSide
         guard TopRowLineLook.tunable.value != .off, let window, let content = window.contentView else { return Self.edgeInset(height: bounds.height) }
         let resting = convert(bounds, to: nil).offsetBy(dx: 0, dy: -(strip?.restingDrop ?? 0))
         guard WindowTitlebar.isInTopRow(resting, in: window), let line = WindowTitlebar.topRowLine(in: window) else { return Self.edgeInset(height: bounds.height) }
@@ -529,13 +675,21 @@ public final class PaneToolbarView: NSView {
         applyTint()
     }
 
-    /// Lit: the lit glyph (the accent, never fainter than at rest); else the chrome's secondary text.
-    /// Runs again on a theme change.
-    private func applyTint() {
-        moreButton.tintOverride = lit ? performWithTheme { Palette.litGlyph } : nil
-        for (button, item) in zip(buttons, items) { button.contentTintColor = performWithTheme { item.lit ? Palette.litGlyph : Palette.textSecondary } }
-        for (button, item) in zip(nativeButtons, nativeItems) {
-            button.contentTintColor = performWithTheme { item.toggled ? Palette.litGlyph : Palette.textSecondary }
+    /// Lit: the lit glyph (the accent, never fainter than at rest) and selection plate in the focused pane; else secondary text.
+    func applyTint() { // +PagePopup lights a tool while its page popup is open
+        zoomButton.contentTintColor = performWithTheme { Palette.litGlyph }
+        let fade = shrinkLeft
+        func ink(_ color: NSColor, _ index: Int) -> NSColor {
+            guard let fade, fade.index == index else { return color }
+            return color.withAlphaComponent(color.alphaComponent * fade.left)
+        }
+        for (index, (button, item)) in zip(buttons, items).enumerated() {
+            button.contentTintColor = performWithTheme { ink(item.lit ? Palette.litGlyph : Palette.textSecondary, index) }
+        }
+        for (offset, (button, item)) in zip(nativeButtons, nativeItems).enumerated() {
+            let lit = (item.toggled && isPaneFocused) || pagePopup?.id == item.id
+            if button.hover.state.selected != lit { button.hover.state.selected = lit; button.hover.refresh(animated: false) }
+            button.contentTintColor = performWithTheme { ink(lit ? Palette.litGlyph : Palette.textSecondary, buttons.count + offset) }
         }
     }
 
@@ -574,8 +728,8 @@ public final class PaneToolbarView: NSView {
     /// right before the next move.
     public func refreshCorner() {
         let rect = strip.map { $0.frame.union(frame) } ?? frame
-        // Any control that shows (Search Tabs with a chat selected has no "…") brightens on hover.
-        let live = superview != nil && window != nil && (hasMore || !buttons.isEmpty || !nativeButtons.isEmpty) && !isHiddenOrHasHiddenAncestor
+        // Any control that shows brightens on hover.
+        let live = superview != nil && window != nil && (zoomed || !buttons.isEmpty || !nativeButtons.isEmpty) && !isHiddenOrHasHiddenAncestor
         // In a pane the screen's one area serves the corner by its geometry: no own area, which a resize moved with the
         // strip in every layout pass (RESIZE MAIN BUDGET, PaneMotionPointerAreasTests).
         let serving = live ? enclosingPanePointerArea : nil
@@ -603,7 +757,7 @@ public final class PaneToolbarView: NSView {
         reveal.setPointerInside(rect.contains(host.convert(window.mouseLocationOutsideOfEventStream, from: nil)))
     }
 
-    // The tab bar's is this view's only tracking area (the reveal's probe and "…"'s hover own theirs).
+    // The tab bar's is this view's only tracking area (the reveal's probe and each button's hover own theirs).
     override public func mouseEntered(with event: NSEvent) { reveal.setPointerInside(true) }
     override public func mouseExited(with event: NSEvent) { reveal.setPointerInside(false) }
 
@@ -646,7 +800,7 @@ private final class NativeMenuInvoker: NSObject, NSMenuItemValidation {
 extension PaneToolbarView: TitlebarPressDeciding {
     public func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress {
         let point = convert(windowPoint, from: nil)
-        let onButton = ((buttons + nativeButtons).map { $0 as NSView } + [moreButton]).contains { !$0.isHidden && $0.frame.contains(point) }
+        let onButton = ((buttons + nativeButtons).map { $0 as NSView } + [zoomButton]).contains { !$0.isHidden && $0.frame.contains(point) }
         return !onButton && WindowTitlebar.isInTopRow(self) ? .movesWindow : .staysPut
     }
 }

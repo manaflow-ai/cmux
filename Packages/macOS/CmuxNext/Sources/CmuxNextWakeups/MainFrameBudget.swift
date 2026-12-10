@@ -24,11 +24,12 @@ import Darwin
 ///   (``noteRenderPass(nanos:)``), when that is below ``Budgets/total``. So requests whose commits
 ///   are expensive run fewer per frame, and a pass stays under the 8 ms stall target.
 ///
-/// Two rules keep every change on screen within one frame of being due:
-/// - the first task of a class in a frame always fits its budget, so each class makes progress
-///   every frame however long its tasks are;
+/// Two rules keep changes moving without starving behind a busy main thread:
+/// - when neither motion hold nor pending input is active, the first task of a class in a frame runs
+///   (except `.automation` and `.background`, which defer when the last render pass already spent
+///   ``Budgets/passTarget`` until a lighter pass or ``Budgets/idleTimeout``);
 /// - a class that yielded to input in one frame does not yield again in the next one (a person
-///   typing at 30 keys a second never starves the sidebar).
+///   typing at 30 keys a second still keeps its own share while frame budget remains).
 ///
 /// Background work is idle work (Chrome's idle tasks): nobody sees it this frame, so it runs only in
 /// a frame with idle time, one that came on time after the frame before it (no missed refresh) after a
@@ -40,6 +41,9 @@ import Darwin
 /// This is batching to the display cadence, not a throttle: work over budget runs on the next
 /// frame, never later. The app builds one at its composition root and hands it to the one
 /// ``MainWorkScheduler``, whose single display link opens the budget's window once per frame.
+///
+/// Every task it runs, of any class, adds its own time to its owner's record (``ownerTimes``: count, p50 / p95 / p99,
+/// max; `debug.main_budget`'s `owners`), always on, with no allocation on the task's path.
 ///
 /// ```swift
 /// // A budgeted batch drains its queued work one task at a time:
@@ -53,8 +57,10 @@ public final class MainFrameBudget {
     public let board: MainTaskBoard
     public let budgets: Budgets
     public private(set) var stats = Stats()
+    /// Every task's own time by owner, always on (``ownerTimes``, plans/cmux-next/main-thread-scheduling.md G3).
+    let taskTimes = MainTaskTimes(capacity: MainFrameBudget.ownerTimesCapacity)
     private let input: any InputPendingSource
-    private let uptimeNanos: () -> UInt64
+    let uptimeNanos: () -> UInt64
     private let signposts: Bool
     // Frame window.
     private var windowStart: UInt64 = 0
@@ -93,13 +99,17 @@ public final class MainFrameBudget {
     private var yieldedThisFrame: [Bool] = [false, false, false]
     private let totalNanos: UInt64
     private let passTargetNanos: UInt64
-    private let idleTimeoutNanos: UInt64
+    let idleTimeoutNanos: UInt64
+    /// Background work waits for the launch (CMUX-629): ``holdBackgroundForLaunch()``, ``releaseLaunchHold()``.
+    public internal(set) var holdsBackgroundForLaunch = false
+    /// Active motion quiet window holds and render-exhaustion wait tracking (`MainFrameBudget+MotionHold`).
+    var motionHold = MotionHoldState()
     /// The longest render pass since the window opened (charged to the next window).
     private var renderSinceRoll: UInt64 = 0
     /// The render pass this window is charged with.
     private var renderCharge: UInt64 = 0
     private var sequence: UInt32 = 0
-    private var open: [OpenTask] = []
+    var open: [OpenTask] = []
     /// The input check's last answer and when (a frame asks several times; the answer is reused
     /// for a quarter millisecond).
     private var inputAnswer: (at: UInt64, pending: Bool) = (0, false)
@@ -137,10 +147,9 @@ public final class MainFrameBudget {
         // A frame more than one and a half refreshes after the previous tick: one at least was missed.
         if let timestamp, let previous = lastTickTimestamp, let refreshInterval, refreshInterval > 0 {
             frameIsLate = timestamp - previous > refreshInterval * 1.5
-        } else {
-            frameIsLate = false
-        }
+        } else { frameIsLate = false }
         lastTickTimestamp = timestamp
+        if !motionHold.entries.isEmpty { _ = pruneMotionHolds(at: uptimeNanos()) }
         let now = uptimeNanos()
         if windowOpenedOffTick, now &- windowStart < windowLength {
             windowOpenedOffTick = false
@@ -162,6 +171,7 @@ public final class MainFrameBudget {
         yieldedThisFrame = [false, false, false]
         if !backgroundAsked { idleWaitStart = nil }
         backgroundAsked = false
+        resetAutomationRenderWaitOnRoll()
         checkSpent = 0
         renderCharge = renderSinceRoll
         renderSinceRoll = 0
@@ -183,20 +193,27 @@ public final class MainFrameBudget {
         return min(totalNanos, left)
     }
 
-    /// Whether a task of `workClass` may start now. Unbudgeted classes always may. A budgeted one
-    /// may not while input is pending (unless it yielded last frame). Otherwise its first task of
-    /// a frame always may, then it may while its own share is left, and past that, with no input
-    /// pending, on idle time the other classes left; never once the frame's scheduled work reached
-    /// its limit (``Budgets/total``, lowered by an expensive last render pass). A refusal is
-    /// counted: the caller keeps the task for the next frame. Background work runs only in a frame with
-    /// idle time (``hasIdleTime(_:)``).
-    public func mayRun(_ workClass: MainWorkClass) -> Bool {
+    /// Whether a task of `workClass` may start now. Unbudgeted classes always may. While a motion
+    /// quiet window is active (``isMotionHeld``), every budgeted class yields. While input is pending,
+    /// a budgeted class yields unless it yielded last frame (and then runs only within its share and
+    /// remaining frame limit, without bypassing them for the first task). When the prior render pass
+    /// consumed ``Budgets/passTarget`` (`scheduledLimitNanos == 0`), `.background` and `.automation`
+    /// defer until a lighter pass or ``Budgets/idleTimeout``; `.visible` keeps its first task when
+    /// idle of input and motion.
+    public func mayRun(_ workClass: MainWorkClass) -> Bool { mayRun(workClass, recordIdle: true) }
+
+    func mayRun(_ workClass: MainWorkClass, recordIdle: Bool) -> Bool {
         guard let index = Self.index(workClass), let budget = budgets.budget(workClass) else { return true }
+        if workClass == .background, holdsBackgroundForLaunch {
+            stats.heldForLaunch += 1
+            return false
+        }
+        if !motionHold.entries.isEmpty, pruneMotionHolds(at: uptimeNanos()) {
+            stats.heldForMotion += 1
+            return false
+        }
         let now = uptimeNanos()
-        // A task outside any tick while no budgeted link runs (a request on an idle app): a window
-        // older than one frame is over. Never while the link runs (its ticks own the window) and
-        // never while a task runs (a long batch would reset its own budget and keep the main
-        // thread past the frame).
+        // Outside any running link tick or open task, a window older than one refresh is closed.
         if open.isEmpty, !tickOwnsWindow, now &- windowStart >= windowLength { roll(at: now, offTick: true) }
         let pending = inputPending(now)
         if pending, !yieldedLastFrame[index] {
@@ -208,34 +225,38 @@ public final class MainFrameBudget {
             stats.waitedForIdleFrame += 1
             return false
         }
-        guard ranThisFrame[index] else { return true }
-        let underLimit = frameSpentNow(now) < scheduledLimitNanos
+        let limit = scheduledLimitNanos
+        let ran = index == 1 && hasUnconsumedFirstAutomation ? false : ranThisFrame[index]
+        if workClass == .automation, !hasAutomationRenderRoom(now, limit: limit, ran: ran) {
+            stats.deferredOverBudget[index] += 1
+            return false
+        }
+        if !pending, !ran { return true }
+        let underLimit = frameSpentNow(now) < limit
         if underLimit, spentNow(index, workClass: workClass, now: now) < Self.nanos(budget) { return true }
         // Idle time: nothing a person waits on is pending, so the share only orders the classes.
         if !pending, underLimit {
-            stats.idleTasks[index] += 1
+            if recordIdle { stats.idleTasks[index] += 1 }
             return true
         }
         stats.deferredOverBudget[index] += 1
         return false
     }
 
-    /// Whether this frame has idle time for background work: it came on time after the frame before it
-    /// and the last render pass took under half a refresh (the pass target at most). After waiting
-    /// ``Budgets/idleTimeout`` in a row for one, background work runs anyway.
+    /// Whether this frame has idle time for background work: on time with last render pass under half
+    /// a refresh (at most `passTarget`), or after waiting ``Budgets/idleTimeout`` (at most one task).
     private func hasIdleTime(_ now: UInt64) -> Bool {
         backgroundAsked = true
         if !frameIsLate, renderCharge < min(passTargetNanos, windowLength / 2) {
             idleWaitStart = nil
             return true
         }
+        if ranThisFrame[2] { return false }
         guard let since = idleWaitStart else {
             idleWaitStart = now
             return false
         }
-        guard now &- since >= idleTimeoutNanos else { return false }
-        idleWaitStart = nil
-        return true
+        return now &- since >= idleTimeoutNanos
     }
 
     /// Runs one task of `workClass` for `owner`: publishes it on ``board`` (the watchdog names it
@@ -257,9 +278,14 @@ public final class MainFrameBudget {
     public func run<T>(_ workClass: MainWorkClass, owner: MainTaskOwner, _ body: () throws -> T) rethrows -> T {
         sequence &+= 1
         let index = Self.index(workClass)
+        let firstAutomation = index == 1 && !ranThisFrame[1]
         let task = OpenTask(workClass: workClass, owner: owner, sequence: sequence, start: uptimeNanos(),
-                            budgetNanos: budgets.budget(workClass).map(Self.nanos) ?? 0)
-        if let index { ranThisFrame[index] = true }
+                            budgetNanos: budgets.budget(workClass).map(Self.nanos) ?? 0, wasFirstAutomationInFrame: firstAutomation)
+        if let index {
+            if index == 1, !firstAutomation { markAutomationChildStarted() }
+            ranThisFrame[index] = true
+            if index == 2 { idleWaitStart = nil }
+        }
         open.append(task)
         board.begin(workClass, owner: owner.index, sequence: task.sequence, startNanos: task.start, budgetNanos: task.budgetNanos)
         let interval = signposts ? Signposter.stall.begin(.stallMainTask, taskClass: workClass.description, owner: owner.name) : nil
@@ -270,12 +296,27 @@ public final class MainFrameBudget {
         return try body()
     }
 
+    /// Runs one task that arrived on its own, not from a budgeted queue that asked ``mayRun(_:)`` (an
+    /// `ObservationStream` re-evaluation after a change, ``ObservationEvaluationBudget``), as
+    /// ``run(_:owner:_:)`` does. Outside any task, while no budgeted link runs, a window older than one
+    /// frame is closed first, as ``mayRun(_:)`` closes it: on an idle app, evaluations seconds apart are
+    /// charged to their own frames, not summed into one old window.
+    @discardableResult
+    public func runArrived<T>(_ workClass: MainWorkClass, owner: MainTaskOwner, _ body: () throws -> T) rethrows -> T {
+        let now = uptimeNanos()
+        if open.isEmpty, !tickOwnsWindow, now &- windowStart >= windowLength { roll(at: now, offTick: true) }
+        return try run(workClass, owner: owner, body)
+    }
+
     private func finish(index: Int?) {
         let end = uptimeNanos()
         guard let task = open.popLast() else { return }
+        if task.wasFirstAutomationInFrame { motionHold.automationRenderWaitStart = nil }
         let elapsed = end &- task.start
         let own = elapsed > task.childNanos ? elapsed - task.childNanos : 0
         if !open.isEmpty { open[open.count - 1].childNanos &+= elapsed }
+        // Every class, the unbudgeted frame and input tasks too: the store drain is one (G4).
+        taskTimes.record(owner: task.owner.index, nanos: own)
         var over = false
         if let index {
             spent[index] &+= own
@@ -299,14 +340,15 @@ public final class MainFrameBudget {
     }
 
     /// One task that started and has not returned.
-    private struct OpenTask {
+    struct OpenTask {
         var workClass: MainWorkClass
         var owner: MainTaskOwner
         var sequence: UInt32
         var start: UInt64
         var budgetNanos: UInt64
-        /// Time spent in tasks nested in this one.
-        var childNanos: UInt64 = 0
+        var childNanos: UInt64 = 0 // time spent in nested tasks
+        var wasFirstAutomationInFrame = false
+        var hadAutomationChild = false
     }
 
     /// What `workClass` spent this frame, its open tasks' time so far included.
@@ -333,6 +375,7 @@ public final class MainFrameBudget {
     /// Clears the counters (`debug.main_budget reset`).
     public func resetStats() {
         stats = Stats()
+        taskTimes.reset()
     }
 
     private func inputPending(_ now: UInt64) -> Bool {
@@ -344,26 +387,13 @@ public final class MainFrameBudget {
         stats.maxInputCheckNanos = max(stats.maxInputCheckNanos, took)
         // A check inside a task is already in that task's time.
         if open.isEmpty { checkSpent &+= took }
-        inputAnswer = (now, pending)
+        // Stamped when the check *finished*, never when it began: the 250 us window is there to
+        // stop a costly check from running again inside one frame, so timing it from the start
+        // means a check that costs more than the window leaves its own answer already expired, and
+        // every later call in that frame pays for another one. The cost of the thing a gate
+        // suppresses is never the quantity the gate compares (hq docs/handbook
+        // latency-gate-its-own-slowness-switches-off.md).
+        inputAnswer = (now &+ took, pending)
         return pending
-    }
-
-    private static func index(_ workClass: MainWorkClass) -> Int? {
-        switch workClass {
-        case .input, .frame: nil
-        case .visible: 0
-        case .automation: 1
-        case .background: 2
-        }
-    }
-
-    /// `duration` in whole nanoseconds (negative durations count as zero).
-    public static func nanos(_ duration: Duration) -> UInt64 {
-        let (seconds, attoseconds) = duration.components
-        return UInt64(clamping: seconds) &* 1_000_000_000 &+ UInt64(clamping: attoseconds / 1_000_000_000)
-    }
-
-    private static func milliseconds(_ nanos: UInt64) -> String {
-        String(format: "%.2f", Double(nanos) / 1_000_000)
     }
 }

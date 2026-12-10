@@ -8,7 +8,13 @@
 //! `viewer_backlog_bytes` and `snapshot-request` reach the viewer as a
 //! new READY snapshot; the viewer is never disconnected for being slow. Two
 //! seconds after output goes idle the viewer gets `digest {generation, offset,
-//! version, sha256}` of the host's READY encoding.
+//! version, sha256, screen}`: `sha256` of the host's READY encoding, and
+//! `screen {version, alt, cols, rows, cursor: [x, y], row_hashes}`, the
+//! policy-free screen digest of the same terminal state (libghostty-vt
+//! `ghostty_terminal_screen_digest`; one 16-hex-digit hash per active row),
+//! which a mirror compares with its own screen (`ghostty_surface_screen_digest`)
+//! to notice drift and send `snapshot-request` with reason `digest_mismatch`.
+//! A viewer that does not know `screen` ignores it.
 //!
 //! Capability `terminal-snapshot-history-v1`: every READY is followed by
 //! `snapshot {phase: "history", generation, offset, version, compression:
@@ -87,6 +93,9 @@ pub const TERMINAL_SNAPSHOT_LOCAL_HISTORY_CAPABILITY: &str = "terminal-snapshot-
 /// Largest uncompressed history chunk. Its compressed base64 stays far under
 /// the per-stream outbound byte cap with a live frame pending.
 pub(crate) const HISTORY_CHUNK_BYTES: usize = 1 << 20;
+/// How long a sized snapshot attach waits for a hosted PTY's resize before
+/// capturing the initial READY snapshot (mirrors `cmd_attach::INITIAL_HOSTED_RESIZE_TIMEOUT`).
+const INITIAL_HOSTED_RESIZE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 /// The only snapshot encoding the host speaks.
 pub const SNAPSHOT_ENCODING_GHOSTSNP: &str = "ghostsnp";
 
@@ -170,7 +179,7 @@ pub(crate) fn set_visibility(
     params: AttachVisibilityParams,
 ) -> anyhow::Result<Value> {
     let viewers =
-        mux.control_clients.snapshot_viewers.set_visible(client, params.surface, params.visible);
+        mux.control_clients().snapshot_viewers.set_visible(client, params.surface, params.visible);
     Ok(json!({"viewers": viewers}))
 }
 
@@ -284,7 +293,7 @@ pub(crate) fn handle_request(
     {
         anyhow::bail!("unsupported_version");
     }
-    let gates = mux.control_clients.snapshot_viewers.gates(client, params.surface);
+    let gates = mux.control_clients().snapshot_viewers.gates(client, params.surface);
     if gates.is_empty() {
         anyhow::bail!("not_attached");
     }
@@ -444,42 +453,36 @@ fn deflate(raw: &[u8]) -> std::io::Result<Vec<u8>> {
 
 fn digest_json(surface: SurfaceId, digest: &TerminalSnapshotDigest) -> Value {
     let sha256 = hex(&digest.sha256);
-    json!({
+    let mut value = json!({
         "event": "digest",
         "surface": surface,
         "generation": digest.generation,
         "offset": digest.offset,
         "version": digest.version,
         "sha256": sha256,
-    })
+    });
+    if let (Some(screen), Some(object)) = (&digest.screen, value.as_object_mut()) {
+        object.insert("screen".to_owned(), screen_digest_json(screen));
+    }
+    value
 }
 
-/// The `output`/`colors-changed` event of a snapshot viewer, or `None` for a
-/// frame a snapshot viewer never receives (grid changes become snapshots).
-fn frame_json(
-    surface: SurfaceId,
-    frame: &AttachFrame,
-    generation: u64,
-    offset: u64,
-) -> Option<Value> {
-    match frame {
-        AttachFrame::Output(output) => Some(json!({
-            "event": "output", "surface": surface, "data": base64(output),
-            "generation": generation, "offset": offset,
-        })),
-        AttachFrame::OutputWithColors { output, colors } => Some(json!({
-            "event": "output", "surface": surface, "data": base64(output),
-            "generation": generation, "offset": offset,
-            "colors": terminal_colors_json(**colors, true),
-        })),
-        AttachFrame::ColorsChanged(colors) => {
-            let mut value = terminal_colors_json(**colors, true);
-            value.insert("event", json!("colors-changed"));
-            value.insert("surface", json!(surface));
-            Some(value)
-        }
-        AttachFrame::Resized { .. } | AttachFrame::ResizedWithColors { .. } => None,
-    }
+/// `screen` of the idle digest: libghostty-vt's policy-free screen digest
+/// (`ghostty_terminal_screen_digest`), each row hash as 16 lowercase hex
+/// digits (a JSON number cannot hold every u64).
+fn screen_digest_json(screen: &ghostty_vt::ScreenDigest) -> Value {
+    json!({
+        "version": screen.version,
+        "alt": screen.alternate,
+        "cols": screen.cols,
+        "rows": screen.rows,
+        "cursor": [screen.cursor_x, screen.cursor_y],
+        "row_hashes": screen
+            .row_hashes
+            .iter()
+            .map(|hash| format!("{hash:016x}"))
+            .collect::<Vec<_>>(),
+    })
 }
 
 fn frame_output_len(frame: &AttachFrame) -> usize {
@@ -506,6 +509,8 @@ struct SnapshotWorker {
     tail: Option<PendingTail>,
     /// Output held while the viewer is hidden (`set-attach-visibility`), sent as one `output` event.
     hidden_batch: Vec<u8>,
+    /// `attach-frames-v1`: plain output goes out as OUTPUT frames, not `output` lines.
+    frames: bool,
 }
 
 /// A hidden viewer's batch goes out at once past this many bytes (a hidden `yes` stays bounded).
@@ -528,11 +533,53 @@ impl SnapshotWorker {
             return true;
         }
         let bytes = std::mem::take(&mut self.hidden_batch);
-        let value = json!({
-            "event": "output", "surface": self.surface_id, "data": base64(&bytes),
-            "generation": self.generation, "offset": self.offset,
-        });
-        self.send(&value)
+        self.send_output(&bytes, None)
+    }
+
+    /// Send one `output` event at the viewer's position (the offset after its last byte). An
+    /// `attach-frames-v1` viewer gets plain output as OUTPUT frames, whose offset is that of
+    /// the first byte; output with a colors sidecar stays one JSON line.
+    fn send_output(&self, output: &[u8], colors: Option<&Value>) -> bool {
+        let sent = if self.frames && colors.is_none() {
+            self.writer.send_output_frames_backpressured(
+                output,
+                self.offset.saturating_sub(output.len() as u64),
+                &self.outbound_stream,
+            )
+        } else {
+            self.writer.send_snapshot_output_backpressured(
+                self.surface_id,
+                output,
+                (self.generation, self.offset),
+                colors,
+                &self.outbound_stream,
+            )
+        };
+        match sent {
+            Ok(()) => true,
+            Err(error) => {
+                handle_attach_send_error(&self.lifecycle, &error);
+                false
+            }
+        }
+    }
+
+    /// Send `frame` as the event a snapshot viewer gets for it (none for a
+    /// grid change, which becomes a snapshot).
+    fn send_frame(&self, frame: &AttachFrame) -> bool {
+        match frame {
+            AttachFrame::Output(output) => self.send_output(output, None),
+            AttachFrame::OutputWithColors { output, colors } => {
+                self.send_output(output, Some(&terminal_colors_json(**colors, true)))
+            }
+            AttachFrame::ColorsChanged(colors) => {
+                let mut value = terminal_colors_json(**colors, true);
+                value.insert("event", json!("colors-changed"));
+                value.insert("surface", json!(self.surface_id));
+                self.send(&value)
+            }
+            AttachFrame::Resized { .. } | AttachFrame::ResizedWithColors { .. } => true,
+        }
     }
 
     fn send(&self, value: &Value) -> bool {
@@ -678,11 +725,7 @@ impl SnapshotWorker {
                     if frame_output_len(&frame) > 0 {
                         digest_at = Some(Instant::now() + SNAPSHOT_DIGEST_IDLE);
                     }
-                    flushed
-                        && match frame_json(self.surface_id, &frame, self.generation, self.offset) {
-                            Some(value) => self.send(&value),
-                            None => true,
-                        }
+                    flushed && self.send_frame(&frame)
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if self.tail.is_some() => {
                     self.send_tail_chunk()
@@ -732,7 +775,7 @@ impl SnapshotWorker {
             &self.lifecycle,
             &self.outbound_stream,
         );
-        self.mux.control_clients.snapshot_viewers.unregister(
+        self.mux.control_clients().snapshot_viewers.unregister(
             self.client,
             self.surface_id,
             self.outbound_stream.id,
@@ -787,6 +830,13 @@ fn attach(
 ) -> anyhow::Result<Value> {
     let MarkedClientAttach { lease, size_rollback, client_changed, .. } =
         mark_client_attached(mux, client, surface_id, outbound_stream.clone(), initial_size)?;
+    if initial_size.is_some() {
+        // Mirror cmd_attach: wait for a hosted PTY to apply the attach's initial
+        // size before capturing the first snapshot so the viewer gets one READY
+        // snapshot at its target grid instead of a stale-size snapshot followed
+        // by a resize snapshot.
+        surface.settle_hosted_viewer_size(Instant::now() + INITIAL_HOSTED_RESIZE_TIMEOUT);
+    }
     let stream = match surface.attach_snapshot_stream(lifecycle.clone(), backlog, local_history) {
         Ok(stream) => stream,
         Err(error) => {
@@ -830,7 +880,7 @@ fn attach(
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }
-    mux.control_clients.snapshot_viewers.register(
+    mux.control_clients().snapshot_viewers.register(
         client,
         surface_id,
         outbound_stream.id,
@@ -850,6 +900,7 @@ fn attach(
         offset,
         tail,
         hidden_batch: Vec::new(),
+        frames: mux.control_clients().supports_capability(client, super::ATTACH_FRAMES_CAPABILITY),
     };
     let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
     let spawned =
@@ -857,7 +908,7 @@ fn attach(
             if worker_committed.recv().is_ok() {
                 worker.run();
             } else {
-                worker.mux.control_clients.snapshot_viewers.unregister(
+                worker.mux.control_clients().snapshot_viewers.unregister(
                     worker.client,
                     worker.surface_id,
                     worker.outbound_stream.id,
@@ -866,7 +917,7 @@ fn attach(
         });
     if let Err(error) = spawned {
         lifecycle.cancel();
-        mux.control_clients.snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
+        mux.control_clients().snapshot_viewers.unregister(client, surface_id, outbound_stream.id);
         rollback_failed_attach(mux, client, surface_id, outbound_stream.id, size_rollback);
         return Err(error.into());
     }
@@ -914,76 +965,13 @@ pub(super) fn attach_overflow_json(surface: SurfaceId) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshot_throttled_reply_names_its_request() {
-        let reply = request_reply(
-            SnapshotAdmission::Throttled { retry_after_ms: 120 },
-            7,
-            Some("req-42".into()),
-            Some("digest_mismatch".into()),
-        )
-        .unwrap();
-        assert_eq!(
-            reply,
-            json!({
-                "status": "snapshot_throttled",
-                "retry_after_ms": 120,
-                "surface": 7,
-                "request_id": "req-42",
-                "reason": "digest_mismatch",
-            })
-        );
-        let collapsed =
-            request_reply(SnapshotAdmission::Collapsed, 7, Some("req-43".into()), None).unwrap();
-        assert_eq!(collapsed["request_id"], "req-43");
-        assert!(request_reply(SnapshotAdmission::NotAttached, 7, None, None).is_err());
-    }
-
-    #[test]
-    fn snapshot_request_accepts_only_spec_reasons_and_bounded_ids() {
-        let request =
-            |value: Value| -> SnapshotRequestParams { serde_json::from_value(value).unwrap() };
-        assert!(validate_request(&request(json!({"surface": 1}))).is_ok());
-        for reason in SNAPSHOT_REQUEST_REASONS {
-            assert!(validate_request(&request(json!({"surface": 1, "reason": reason}))).is_ok());
-        }
-        assert!(validate_request(&request(json!({"surface": 1, "reason": "because"}))).is_err());
-        let long = "x".repeat(MAX_REQUEST_ID_BYTES + 1);
-        assert!(validate_request(&request(json!({"surface": 1, "request_id": long}))).is_err());
-        let ok = "x".repeat(MAX_REQUEST_ID_BYTES);
-        assert!(validate_request(&request(json!({"surface": 1, "request_id": ok}))).is_ok());
-    }
-
-    #[test]
-    fn snapshot_attach_params_fall_back_on_another_version() {
-        let ours = ghostty_vt::snapshot_version();
-        let params: SnapshotAttachParams =
-            serde_json::from_value(json!({"snapshot": "ghostsnp", "snapshot_version": ours}))
-                .unwrap();
-        assert!(params.wants_snapshot().unwrap());
-        assert_eq!(params.backlog_bytes(), DEFAULT_VIEWER_BACKLOG_BYTES);
-        let other: SnapshotAttachParams = serde_json::from_value(
-            json!({"snapshot": "ghostsnp", "snapshot_version": ours.wrapping_add(1)}),
-        )
-        .unwrap();
-        assert!(!other.wants_snapshot().unwrap());
-        let unknown: SnapshotAttachParams =
-            serde_json::from_value(json!({"snapshot": "png"})).unwrap();
-        assert!(unknown.wants_snapshot().is_err());
-        let tiny: SnapshotAttachParams =
-            serde_json::from_value(json!({"viewer_backlog_bytes": 1})).unwrap();
-        assert_eq!(tiny.backlog_bytes(), MIN_VIEWER_BACKLOG_BYTES);
-        let older: SnapshotAttachParams = serde_json::from_value(
-            json!({"snapshot": "ghostsnp", "snapshot_version": ours, "snapshot_images": true}),
-        )
-        .unwrap();
-        assert!(older.wants_snapshot().unwrap(), "an older viewer's snapshot_images still parses");
-    }
-}
+#[path = "terminal_snapshot_tests.rs"]
+mod tests;
 
 #[cfg(all(test, unix))]
 #[path = "terminal_snapshot_socket_tests.rs"]
 mod socket_tests;
+
+#[cfg(all(test, unix))]
+#[path = "terminal_snapshot_screen_digest_tests.rs"]
+mod screen_digest_tests;

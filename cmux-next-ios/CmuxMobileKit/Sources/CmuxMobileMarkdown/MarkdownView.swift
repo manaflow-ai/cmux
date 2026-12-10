@@ -62,15 +62,8 @@ struct MarkdownBlockMarker: ViewModifier {
         if let marks {
             let marked = marks.isMarked(block)
             let space = marks.frameSpace
+            // No tint behind the block: Find in Chat scrolls to it and VoiceOver hears it as selected.
             content
-                .background {
-                    if marked {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.yellow.opacity(0.28))
-                            .padding(-6)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(space))
                 } action: { [block] frame in
@@ -103,8 +96,9 @@ public struct MarkdownBlockView: View {
             if MarkdownInlineMath.contains(text) {
                 WebMarkdownView(markdown: text, style: .body)
             } else {
+                // No `.textSelection`: on iOS it took the long press and selected the whole
+                // paragraph. The enclosing row's context menu offers Select Text (CMUX-33).
                 InlineText(source: text)
-                    .textSelection(.enabled)
             }
         case .list(let list):
             MarkdownListView(list: list)
@@ -170,7 +164,7 @@ struct MarkdownTableView: View {
     let margin: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(0..<table.columnCount, id: \.self) { column in
@@ -187,13 +181,12 @@ struct MarkdownTableView: View {
                 }
             }
             .padding(.horizontal, margin - 12)
+            // A hold selects a cell's text; a message's table has no long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
         }
         .scrollIndicators(.hidden)
         .trailingOverflowFade()
         .padding(.horizontal, -margin)
-        .contextMenu {
-            Button("Copy Table", systemImage: "doc.on.doc") { UIPasteboard.general.string = table.plainText }
-        }
     }
 
     private func cell(_ text: String, column: Int, header: Bool) -> some View {

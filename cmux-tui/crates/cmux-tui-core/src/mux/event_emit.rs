@@ -1,8 +1,23 @@
 //! Subscriptions and event emission: mux event, config reload, attached surface and session subscriptions, and the emit_* helpers that publish terminal and tree events.
 
 use super::*;
+use crate::mux::resource_content::collect_screen_split_ids;
+
+/// Runs once, at the next committed workspace delta of session `.0`'s mux, after its commit
+/// and before its event, with the registry lock still held: a test reads the committed rows
+/// there, as a stream on its own reader can. By session: tests share the process.
+#[cfg(test)]
+type CommittedHook = (String, Box<dyn FnOnce() + Send>);
+#[cfg(test)]
+static COMMITTED_BEFORE_EMIT_FOR_TEST: Mutex<Option<CommittedHook>> = Mutex::new(None);
 
 impl Mux {
+    /// The revision of what `list-workspaces` shows (`list-workspaces-known-v1`,
+    /// mux/tree_revision.rs). Read it before reading the tree.
+    pub(crate) fn tree_revision(&self) -> String {
+        self.tree_revision.current()
+    }
+
     pub fn subscribe(&self) -> MuxEventReceiver {
         self.subscribers.subscribe()
     }
@@ -86,14 +101,33 @@ impl Mux {
         ) {
             self.respawn_gate.wake_waiters();
         }
+        if tree_revision::changes_tree(&event) {
+            self.tree_revision.bump();
+        }
+        if matches!(event, MuxEvent::TerminalRegistryChanged { .. }) {
+            // One atomic swap; wakes the freeing timer only while it has no deadline.
+            self.note_launch_for_freeing();
+        }
         self.activity.observe(&event);
+        if journal_plugin_demand_tapped() {
+            self.note_journal_plugin_demand_event(&event);
+        }
         if let MuxEvent::Conversation(conversation) = &event {
             self.chiefs().brains.observe(conversation);
         }
         self.subscribers.emit(event);
     }
 
+    /// Output the terminal's reader read: the echo of an armed person's input (server/activity.rs). Every read
+    /// notes it, not only the one that dirties the terminal: with no renderer taking frames (a bytes-mode attach,
+    /// the wake-echo probe) the terminal stays dirty after its first output and no later output reaches
+    /// [`Self::emit_terminal_output`] (RFD 0167: the census saw 1 echo in 782 wakes). One atomic load unless armed.
+    pub(crate) fn note_terminal_output_for_echo(&self, runtime_id: SurfaceId) {
+        self.activity.note_output(runtime_id);
+    }
+
     pub(crate) fn emit_terminal_output(&self, runtime_id: SurfaceId) {
+        self.activity.note_output(runtime_id);
         for placement in self.terminal_event_placements(runtime_id) {
             self.emit(MuxEvent::SurfaceOutput(placement));
         }
@@ -129,7 +163,7 @@ impl Mux {
 
     pub(crate) fn emit_terminal_title(&self, surface: SurfaceId, title: Arc<str>) {
         for placement in self.terminal_event_placements(surface) {
-            self.emit(MuxEvent::TitleChanged { surface: placement, title: title.clone() });
+            self.emit(MuxEvent::terminal_title(placement, title.clone()));
         }
     }
 
@@ -174,6 +208,27 @@ impl Mux {
         }
     }
 
+    /// Tells subscribers that the selection moved in the workspace that holds `pane`: its active
+    /// screen, a screen's active pane, a pane's active tab, or the focused workspace. One
+    /// `selection-changed` carries all of them for that workspace, so a client that reads
+    /// selection deltas applies it with no snapshot; every other subscriber hears
+    /// `tree-changed`, as before. A pane no workspace holds any more sends `tree-changed`.
+    pub(super) fn emit_selection_changed_for_pane(&self, pane: PaneId) {
+        let workspace = self.with_state(|state| {
+            state.screen_of(pane).and_then(|(wi, _)| state.workspaces.get(wi)).map(|ws| ws.id)
+        });
+        self.emit_selection_changed_in(workspace);
+    }
+
+    /// [`Self::emit_selection_changed_for_pane`] for a workspace already known; `None` (it is
+    /// gone) sends `tree-changed`.
+    pub(super) fn emit_selection_changed_in(&self, workspace: Option<WorkspaceId>) {
+        match workspace {
+            Some(workspace) => self.emit(MuxEvent::TreeSelectionChanged(Some(workspace))),
+            None => self.emit(MuxEvent::TreeChanged),
+        }
+    }
+
     pub(super) fn emit_tree_delta(&self, delta: TreeDelta, selection_resync: bool) {
         #[cfg(test)]
         if let Some(revision) = delta.workspace_revision
@@ -190,13 +245,37 @@ impl Mux {
         }
     }
 
+    /// Set the hook [`COMMITTED_BEFORE_EMIT_FOR_TEST`] runs for this mux.
+    #[cfg(test)]
+    pub(crate) fn set_workspace_committed_hook_for_test(
+        &self,
+        hook: impl FnOnce() + Send + 'static,
+    ) {
+        *COMMITTED_BEFORE_EMIT_FOR_TEST.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((self.session.clone(), Box::new(hook)));
+    }
+
     pub(super) fn emit_committed_workspace_delta(
         &self,
-        _registry: &WorkspaceRegistry,
-        delta: TreeDelta,
+        registry: &WorkspaceRegistry,
+        mut delta: TreeDelta,
         selection_resync: bool,
     ) {
         debug_assert!(delta.workspace_revision.is_some());
+        #[cfg(test)]
+        if let Some((_, hook)) = COMMITTED_BEFORE_EMIT_FOR_TEST
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_if(|(session, _)| *session == self.session)
+        {
+            hook();
+        }
+        // One read per delta, here, instead of one per subscriber in
+        // `tree_delta_json`. A failed read leaves the fields out, as before.
+        delta.mutation = delta
+            .workspace_revision
+            .and_then(|revision| registry.event_mutation(revision).ok().flatten())
+            .map(|(origin, mutation_id)| Arc::new(DeltaMutation { origin, mutation_id }));
         self.emit_tree_delta(delta, selection_resync);
     }
 
@@ -214,21 +293,78 @@ impl Mux {
         }
     }
 
-    pub(crate) fn rebuild_split_screen_index(state: &mut State) {
-        fn index_node(
-            node: &Node,
-            workspace_index: usize,
-            screen_index: usize,
-            screen: ScreenId,
-            index: &mut HashMap<SplitId, (usize, usize, ScreenId)>,
-        ) {
-            if let Node::Split { id, a, b, .. } = node {
-                index.insert(*id, (workspace_index, screen_index, screen));
-                index_node(a, workspace_index, screen_index, screen, index);
-                index_node(b, workspace_index, screen_index, screen, index);
+    /// [`Self::rebuild_split_screen_index`] for one screen whose layout just changed by gaining
+    /// panes and splits (a split, a new pane): the indexes of that screen only, so the work
+    /// follows the screen and not the session. `old_splits` is
+    /// `collect_screen_split_ids` of the screen as it was before the change. Splits that left
+    /// the screen drop out of both indexes; panes it holds are (re)recorded. A change that
+    /// removes panes from the screen needs the full rebuild.
+    pub(crate) fn reindex_screen_after_growth(
+        state: &mut State,
+        workspace_index: usize,
+        screen_index: usize,
+        old_splits: &HashSet<SplitId>,
+    ) {
+        #[cfg(test)]
+        crate::walk_counters::index_rebuild_visited(1);
+        let Some(screen) =
+            state.workspaces.get(workspace_index).and_then(|ws| ws.screens.get(screen_index))
+        else {
+            return Self::rebuild_split_screen_index(state);
+        };
+        debug_assert!(
+            screen.layout_column_projection_is_consistent(),
+            "screen {} has a stale layout column projection",
+            screen.id
+        );
+        let screen_id = screen.id;
+        let mut new_splits = HashSet::new();
+        collect_screen_split_ids(screen, &mut new_splits);
+        let mut located = HashMap::new();
+        index_node(&screen.root, workspace_index, screen_index, screen_id, &mut located);
+        let panes = screen.root.pane_ids_vec();
+        for split in old_splits {
+            state.split_screens.remove(split);
+            if !new_splits.contains(split)
+                && let Some(public_id) = state.resource_indexes.split_ids.remove(split)
+            {
+                state.resource_indexes.splits.remove(&public_id);
             }
         }
+        state.split_screens.extend(located);
+        for pane_id in panes {
+            let Some(tabs) = state.panes.get(&pane_id).map(|pane| pane.tabs.clone()) else {
+                continue;
+            };
+            state.resource_indexes.pane_screen.insert(pane_id, screen_id);
+            for slot in tabs {
+                state.register_placed_tab_identity(slot);
+                if state.resource_indexes.tab_ids.contains_key(&slot) {
+                    state.resource_indexes.tab_pane.insert(slot, pane_id);
+                }
+            }
+        }
+    }
 
+    /// After the workspaces `low..=high` changed positions (a move), record their new positions
+    /// in `split_screens`: the splits of those workspaces only, not a walk of the session.
+    pub(crate) fn reindex_workspace_positions(state: &mut State, low: usize, high: usize) {
+        let high = high.min(state.workspaces.len().saturating_sub(1));
+        for workspace_index in low..=high {
+            #[cfg(test)]
+            crate::walk_counters::index_rebuild_visited(1);
+            let Some(workspace) = state.workspaces.get(workspace_index) else { continue };
+            let mut located = HashMap::new();
+            for (screen_index, screen) in workspace.screens.iter().enumerate() {
+                index_node(&screen.root, workspace_index, screen_index, screen.id, &mut located);
+            }
+            state.split_screens.extend(located);
+        }
+    }
+
+    pub(crate) fn rebuild_split_screen_index(state: &mut State) {
+        #[cfg(test)]
+        crate::walk_counters::index_rebuild_visited(state.workspaces.len());
         let mut index = HashMap::new();
         for (workspace_index, workspace) in state.workspaces.iter().enumerate() {
             for (screen_index, screen) in workspace.screens.iter().enumerate() {
@@ -254,5 +390,19 @@ impl Mux {
             generation: registry.generation().to_string(),
             terminal_revision,
         });
+    }
+}
+
+fn index_node(
+    node: &Node,
+    workspace_index: usize,
+    screen_index: usize,
+    screen: ScreenId,
+    index: &mut HashMap<SplitId, (usize, usize, ScreenId)>,
+) {
+    if let Node::Split { id, a, b, .. } = node {
+        index.insert(*id, (workspace_index, screen_index, screen));
+        index_node(a, workspace_index, screen_index, screen, index);
+        index_node(b, workspace_index, screen_index, screen, index);
     }
 }

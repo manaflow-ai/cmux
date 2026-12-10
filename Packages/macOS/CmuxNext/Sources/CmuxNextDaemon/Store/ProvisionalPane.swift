@@ -41,9 +41,15 @@ public struct ProvisionalPane: Sendable, Hashable {
     /// as its title from the key's frame, as the daemon's tab will, so nothing renames the tab when that one arrives
     /// (RESIZE VIDEOS T1). Nil: the daemon picks the folder; the stand-in shows the placeholder.
     public private(set) var cwd: String?
+    /// Set when the pane wraps a whole split (`split-around-v1`, Insert New at a divider): the split shows
+    /// that split and the new pane after it, where the split request names the split's last pane.
+    public private(set) var around: SplitID?
     /// Set when the pane opens before the target on the split axis (Split Left, Split Up; `split {before: true}`,
     /// `split-before-v1`): the split shows it as its first side, where the daemon's split puts it.
     public private(set) var before = false
+    /// Atomic split sizing policy (`split-sizing-policy-v1`): when `.even`, the optimistic split projection
+    /// equalizes the same-axis chain in the same tree mutation as inserting the provisional pane.
+    public private(set) var sizing: SplitSizingPolicy?
 
     /// This pane, its terminal opening in `cwd` (the create's own folder, ``cwd``).
     public func opening(in cwd: String?) -> ProvisionalPane {
@@ -52,10 +58,24 @@ public struct ProvisionalPane: Sendable, Hashable {
         return pane
     }
 
+    /// This pane, wrapping split `around` whole instead of splitting its target alone (``around``).
+    public func wrapping(_ around: SplitID?) -> ProvisionalPane {
+        var pane = self
+        pane.around = around
+        return pane
+    }
+
     /// This pane, opening before the target on the split axis when `before` (``before``).
     public func placed(before: Bool) -> ProvisionalPane {
         var pane = self
         pane.before = before
+        return pane
+    }
+
+    /// This pane, with atomic split sizing policy `sizing` (``sizing``).
+    public func sized(_ sizing: SplitSizingPolicy?) -> ProvisionalPane {
+        var pane = self
+        pane.sizing = sizing
         return pane
     }
 

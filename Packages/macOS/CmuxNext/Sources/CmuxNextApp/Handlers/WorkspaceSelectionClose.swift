@@ -18,6 +18,7 @@ enum WorkspaceSelectionClose {
         }
         let closing = members.map(\.0.id), undoWindow = WorkspaceBulkClose.survivor(closing: closing, AppActionContext(services: services))
         let incognito = members.contains { windows.isIncognito(workspace: $0.0.id) }, selected = WorkspaceCloseSelection()
+        let pinned = asked ? [] : WorkspaceBulkClose.pinned(members, services) // read at the press, before the rows leave
         let cleanups = WorkspaceGroupClose.closeCleanups(closing, services)
         let seen = Set(DaemonClosedHistory.entries([.workspace], in: services).map(\.item.id)), warn = services.settings?.snapshot.warnBeforeClosingTab ?? CmuxConfigSnapshot.warnBeforeClosingTabDefault
         let flow = WorkspaceSelectionCloseFlow(
@@ -28,11 +29,11 @@ enum WorkspaceSelectionClose {
                 controller?.sidebar.model.noteUserIntent()
                 return InstantClose.begin(ids, in: state.id, windows: windows)
             },
-            // A terminal that may run a program, or nothing left to undo it: the rows stay until the person answers.
-            mayAsk: { !asked && WorkspaceClose.mayAsk(members, warn: warn, askWithoutUndo: undoWindow == nil) },
+            // A pinned workspace, a terminal that may run a program, or nothing left to undo it: the rows stay until the person answers.
+            mayAsk: { !asked && (!pinned.isEmpty || WorkspaceClose.mayAsk(members, warn: warn, askWithoutUndo: undoWindow == nil)) },
             question: {
-                guard !asked, var prompt = await WorkspaceBulkClose.prompt(members, warn: warn, askWithoutUndo: undoWindow == nil, incognito: incognito) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398); a Return typed before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard !asked, let prompt = await WorkspaceBulkClose.prompt(members, warn: warn, askWithoutUndo: undoWindow == nil, incognito: incognito, pinned: pinned) else { return nil }
                 return { await withCheckedContinuation { answer in
                     DestructiveConfirmation.present(prompt, in: controller?.window ?? windows.active?.window, settings: services.settings) { answer.resume(returning: $0) }
                 } }
@@ -40,7 +41,7 @@ enum WorkspaceSelectionClose {
             restore: {
                 guard let shownAtPress, closing.contains(shownAtPress), services.workspace(id: shownAtPress) != nil, let controller,
                       controller.state.workspaceID == selected.afterPress else { return }
-                windows.show(workspaceID: shownAtPress, in: controller.state)
+                windows.registry.closeSelection.repairing { windows.show(workspaceID: shownAtPress, in: controller.state) } // the close's selection, no gesture
             },
             listed: { services.workspace(id: $0) != nil }, machines: { services.machines.daemons },
             offerUndo: { names, undone in

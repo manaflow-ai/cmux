@@ -27,7 +27,14 @@ runs only nightly-next's app build, so it keeps one DerivedData per identity and
 each new tip on it. Every runner of the dedicated nightly-only minis (`<host>-glaeda-nightly-only-K`) does
 the same through the Mac's host build root (below). An incremental build is a real compile of every changed file. It
 starts clean (CLEAN_REASONS) when:
-- the last build on it did not finish (no `mark-built` after `prepare`);
+- the last build on it did not finish (no `mark-built` after `prepare`), unless xcodebuild ran to its end and
+  reported a failed build (fail-host: status 65, a compile error) and the build before it had not failed too.
+  xcodebuild records a task's result only once the task has finished, so the tasks the failed build completed
+  are as reusable as a finished build's, and the import and structure rules below, checked against the failed
+  build's commit, cover what it compiled: every build into the DerivedData since the last clean one was itself
+  checked against the one before it, and no import, structure or key change across each step means none across
+  the chain. Run 43371038867 failed on a Swift error on the signing Mac, and the next build, 43390156751, compiled clean
+  for 438 s. A second failure in a row starts clean, so kept state that breaks the build cannot break every one;
 - the key changed: the toolchain (Xcode, SDK, DEVELOPER_DIR) or a lockfile, toolchain
   pin or submodule commit (KEY_PATHS). A Cargo.lock is not one: the Release build's cargo
   phases (Build Diff Sidecar, Bundle optchat-chief, Bundle cmux-mobile-host) list their lockfiles
@@ -118,10 +125,10 @@ NOTICES_CACHE_MAX_BYTES = 8 << 30
 
 def owned(runner: str) -> bool:
     # A Glaeda mini runner (<member>-glaeda[-K]) or the dedicated nightly-next
-    # builder (cmux22-nightly-next, plans/cmux-next/nightly-builder-DESIGN.md),
+    # builder (the nightly-next builder mini, plans/cmux-next/nightly-builder-DESIGN.md),
     # whose admission hook runs only this build. Without it the dedicated
     # builder compiled every head cold (425 cache misses, xcodebuild 505 s
-    # against 254 s on cmux15, run 39396919366).
+    # against 254 s on the signer Mac, run 39396919366).
     return re.fullmatch(r'[a-zA-Z0-9._-]+-(?:glaeda(?:-[0-9]+)?|nightly-next)', runner) is not None
 
 
@@ -144,6 +151,159 @@ def dedicated(runner: str) -> bool:
 
 def keeps_state(runner: str) -> bool:
     return owned(runner) or dedicated(runner)
+
+
+KEEP_STATE_FLAG = 'CMUX_NIGHTLY_KEEP_STATE'
+# nightly-next-one's kept tree, one per Mac: GitHub picks either signing runner of the Mac per run, and a tree per
+# runner would build cold twice and then be only as fresh as that runner's last run. One fixed name, never
+# <member>-glaeda[-K] (glaeda-disk removes trees of that pattern after 12 h idle).
+ONE_JOB_STATE = 'one-job'
+ONE_JOB_LEASE = 'build.lease'
+
+
+def flagged() -> bool:
+    """nightly-next-one sets CMUX_NIGHTLY_KEEP_STATE=1: it keeps an incremental DerivedData, SourcePackages and
+    compilation cache in one tree per Mac, $HOME/Library/Caches/cmux-nightly-next/one-job (0700), whatever the
+    runner's name, and builds from one fixed source path in it (one_job_host_root), never the Mac's shared
+    host build root. The job holds glaeda's exclusive
+    whole-Mac claim, so one runs at a time; its lease (take_lease) makes a second one wait, bounded, all the same."""
+    return os.environ.get(KEEP_STATE_FLAG) == '1'
+
+
+def state_key(runner: str) -> str:
+    return ONE_JOB_STATE if flagged() else runner
+
+
+def one_job_host_root(home: Path) -> Path:
+    """nightly-next-one's build root: src (the checkout cloned whole), DerivedData and SourcePackages at one path
+    on the Mac, inside its 0700 tree, never the Mac's shared /Users/Shared root."""
+    return home / STATE_ROOT / ONE_JOB_STATE / 'host'
+
+
+def worker_pid() -> int:
+    """This job's Runner.Worker: the nearest ancestor of this process by that name, 0 when there is none."""
+    pid = os.getpid()
+    for _ in range(64):
+        try:
+            out = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
+                                 timeout=10, check=False).stdout.split(None, 1)
+        except (OSError, subprocess.TimeoutExpired):
+            return 0
+        if len(out) < 2 or not out[0].isdigit():
+            return 0
+        if os.path.basename(out[1].split(' ', 1)[0].strip()) == 'Runner.Worker':
+            return pid
+        pid = int(out[0])
+        if pid <= 1:
+            return 0
+    return 0
+
+
+def live_worker(pid: int) -> bool:
+    if pid <= 1:
+        return False
+    try:
+        command = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True,
+                                 timeout=10, check=False).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return True  # cannot tell: treat the holder as live
+    return os.path.basename(command.split(' ', 1)[0]) == 'Runner.Worker'
+
+
+# Each job that takes the one-job tree, and its timeout-minutes in .github/workflows/nightly.yml: GitHub ends
+# the holder by then, so a second job waits for the tree no longer than that (tests read the workflow).
+LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
+LEASE_BOUND_DEFAULT_MINUTES = 360
+# The waiter keeps this much of its own bound for its build.
+LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
+LEASE_POLL_SECONDS = 10
+
+
+def lease_bound_seconds(job: str) -> int:
+    return 60 * LEASE_BOUND_MINUTES.get(job, LEASE_BOUND_DEFAULT_MINUTES)
+
+
+def yield_tree(why: str) -> bool:
+    """take_lease's answer when it may not have the tree: this job builds from empty DerivedData in its own
+    workspace and leaves the kept tree and its lease alone. A held tree costs a cold build, never a red run."""
+    print(f'::warning title=nightly build state::{why}; this job builds from empty DerivedData in its own workspace '
+          '(nightly-next-one never shares its kept tree)', flush=True)
+    return False
+
+
+def take_lease(state: Path) -> bool:
+    """Hold the one-job tree for this job, under an flock of the lease file, so the tree is never shared
+    concurrently; release_lease ends it. While another live job (its Runner.Worker still runs) holds it, wait
+    for it, up to the holder's own bound (the deadline its lease records: its start plus its job's
+    timeout-minutes) and never past this job's own bound less LEASE_WAIT_HEADROOM_SECONDS. A holder alive past
+    its deadline is hung, and a holder whose lease records no deadline (written before deadlines were) has no
+    bound to wait for: both are refused at once. Refused, or still held when the wait ends: False (yield_tree),
+    and the caller builds cold in its own workspace; True once this job holds the tree. Why: run 48282852235's nightly-next-prebuild failed at once on
+    run 48277063102's live prebuild, which ended 3 min later, and the fixed 900 s wait before this gave up on a
+    prebuild with up to 45 min left (2026-12-09)."""
+    import fcntl
+    job = os.environ.get('GITHUB_JOB', '')
+    started = time.time()
+    me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
+          'worker': worker_pid(), 'job': job, 'deadline': int(started + lease_bound_seconds(job))}
+    own_end = started + max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS)
+    announced = False
+    while True:
+        holder: dict = {}
+        with open(state / ONE_JOB_LEASE, 'a+', encoding='utf-8') as lease:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = f'{state} is being taken by another job right now'
+            else:
+                lease.seek(0)
+                try:
+                    holder = json.loads(lease.read() or '{}')
+                except ValueError:
+                    holder = {}
+                if not isinstance(holder, dict):
+                    holder = {}
+                if not (holder and holder.get('tracking') != me['tracking']
+                        and live_worker(int(holder.get('worker') or 0))):
+                    if holder and holder.get('tracking') != me['tracking']:
+                        print(f'Taking {state} from run {holder.get("run")}, whose job has ended')
+                    lease.seek(0)
+                    lease.truncate()
+                    lease.write(json.dumps(me, sort_keys=True))
+                    return True
+                busy = f'{state} is held by run {holder.get("run")} (Runner.Worker {holder.get("worker")})'
+                if not isinstance(holder.get('deadline'), int):
+                    return yield_tree(f'{busy}, whose lease records no bound')
+        now = time.time()
+        deadline = holder.get('deadline')
+        if deadline is not None and now >= deadline:
+            return yield_tree(f'{busy}, alive past its own bound '
+                              f'({time.strftime("%H:%M:%SZ", time.gmtime(deadline))})')
+        end = min(deadline, own_end) if deadline is not None else own_end
+        if now >= end:
+            return yield_tree(f'{busy} after waiting {int(now - started)} s')
+        if not announced:
+            print(f'{busy}; waiting for it until {time.strftime("%H:%M:%SZ", time.gmtime(end))}', flush=True)
+            announced = True
+        time.sleep(min(LEASE_POLL_SECONDS, max(1, end - now)))
+
+
+def release_lease(home: Path) -> bool:
+    import fcntl
+    path = home / STATE_ROOT / ONE_JOB_STATE / ONE_JOB_LEASE
+    if not path.is_file():
+        return False
+    with open(path, 'r+', encoding='utf-8') as lease:
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        try:
+            holder = json.loads(lease.read() or '{}')
+        except ValueError:
+            holder = {}
+        if holder.get('tracking') != os.environ.get('RUNNER_TRACKING_ID', ''):
+            return False
+        lease.seek(0)
+        lease.truncate()
+    return True
 
 
 def git(workspace: Path, *args: str) -> str:
@@ -231,8 +391,10 @@ def clean_reason(state: dict, key: str, workspace: Path) -> str:
         return 'no earlier build on this builder'
     if not checkpoint_complete(state):
         return 'the kept build state is malformed'
-    if state['built'] is not True:
+    if state['built'] is not True and state.get('failed') is not True:
         return 'the last build did not finish'
+    if state['built'] is not True and state.get('after_failure') is True:
+        return 'the last two builds on this DerivedData failed'
     if state.get('key') != key:
         return 'the toolchain, a lockfile or a submodule changed'
     changed = structure_changed(workspace, str(state.get('sha') or ''))
@@ -280,10 +442,10 @@ def mark_built(workspace: Path, home: Path, runner: str) -> bool:
     """Record that the build prepared on this workspace finished, so the next one may build on it (the workflow
     step runs only when prepare chose a mode)."""
     derived = workspace / 'build-universal'
-    if not dedicated(runner) or not derived.is_symlink():
+    if not (dedicated(runner) or flagged()) or not derived.is_symlink():
         return False
     state_file = derived.resolve().parent / INCREMENTAL_STATE
-    if (home / STATE_ROOT / runner).resolve() not in state_file.parents:
+    if (home / STATE_ROOT / state_key(runner)).resolve() not in state_file.parents:
         return False
     state = read_state(state_file)
     if not checkpoint_complete(state):
@@ -334,11 +496,11 @@ def tree_bytes(path: Path) -> int:
 
 def notices_cache(home: Path, runner: str) -> Path:
     """The kept notices crate sources, emptied once they pass the size bound."""
-    cache = home / STATE_ROOT / runner / NOTICES_CACHE
+    cache = home / STATE_ROOT / state_key(runner) / NOTICES_CACHE
     if cache.is_dir() and tree_bytes(cache) > NOTICES_CACHE_MAX_BYTES:
         remove(cache)
     # Keep only the crate sources fetch_crates.py writes (registry/ and git/),
-    # which the notices read as text. The iroh-ffi, cmux-cua and cmux-tui
+    # which the notices read as text. The cmux-tui
     # checkouts are where generate-third-party-notices.sh runs cargo, so
     # each job checks them out again: a file another job planted there
     # (a .cargo/config.toml) never runs in this one.
@@ -355,14 +517,24 @@ def notices_cache(home: Path, runner: str) -> Path:
 
 
 def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str) -> bool:
-    if not keeps_state(runner) or track != 'nightly-next':
+    if not (keeps_state(runner) or flagged()) or track != 'nightly-next':
         return False
-    runner_state = home / STATE_ROOT / runner
+    runner_state = home / STATE_ROOT / state_key(runner)
+    if flagged():
+        runner_state.mkdir(parents=True, exist_ok=True)
+        for private in (home / STATE_ROOT, runner_state):
+            private.chmod(0o700)
+        if not take_lease(runner_state):
+            # Refused or held past the wait: no kept state, no host build root. main writes no
+            # CMUX_NIGHTLY_HOST_BUILD_ROOT, so the Release build uses the empty build-universal
+            # app-start-release-derived-data-empty.sh made; mark-built, release and finish-host find nothing of
+            # this job's to record.
+            return False
     derived = workspace / 'build-universal'
     remove(derived)
     identity = hashlib.sha256(f'{workspace.resolve()}\n{toolchain}'.encode()).hexdigest()[:32]
     incremental = None
-    if dedicated(runner):
+    if dedicated(runner) or flagged():
         try:
             incremental = prepare_incremental(workspace, runner_state, identity, input_key(workspace, toolchain))
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -398,7 +570,8 @@ def toolchain_identity() -> str:
 
 
 def seed_packages(packages: Path, workspace: Path) -> None:
-    """The host's package checkouts, seeded once from this slot's own (a clone, so nothing is fetched again)."""
+    """The host's package checkouts, seeded once from this slot's own (a clone, so nothing is fetched again),
+    without the slot's workspace-state.json."""
     if packages.exists():
         return
     slot = workspace / '.spm-cache'
@@ -413,12 +586,56 @@ def seed_packages(packages: Path, workspace: Path) -> None:
         try:
             if not cloned:
                 shutil.copytree(slot.resolve(), staging, symlinks=True)
+            # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
+            # that one slot's artifacts (run 43304572615). The build's resolve writes this tree's own.
+            remove(staging / 'workspace-state.json')
             staging.replace(packages)
             return
         except OSError as error:
             print(f'::warning title=nightly host build root::package checkouts not seeded ({error})')
             remove(staging)
     packages.mkdir(parents=True, exist_ok=True)
+
+
+# Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
+HOST_CRASH_MARK = 'xcode-service-crashed'
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. One signer Mac ran at
+# 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
+HOST_DISK_FULL_PERCENT = 90
+
+
+def disk_used_percent(path: Path) -> float:
+    override = os.environ.get('CMUX_NIGHTLY_DISK_USED_PERCENT')
+    if override:
+        return float(override)
+    usage = shutil.disk_usage(path)
+    return 100.0 * usage.used / usage.total if usage.total else 0.0
+
+
+def prune_reason(root: Path) -> str:
+    """Why ROOT's compilation cache and DerivedData must go before this build, or ''."""
+    if (root / HOST_CRASH_MARK).exists():
+        return 'the Xcode build service crashed in the last build'
+    used = disk_used_percent(root)
+    if used > HOST_DISK_FULL_PERCENT:
+        return f'the data volume is {used:.0f}% used (over {HOST_DISK_FULL_PERCENT}%)'
+    return ''
+
+
+def prune_host(root: Path) -> str:
+    """Drop ROOT's CAS and DerivedData (only paths this script made) when prune_reason says so; returns
+    the reason, or ''."""
+    why = prune_reason(root)
+    if not why:
+        return ''
+    targets = [root / 'CompilationCache', root / 'DerivedData']
+    freed = sum(tree_bytes(path) for path in targets if path.is_dir() and not path.is_symlink())
+    for path in targets:
+        remove(path)
+    (root / HOST_CRASH_MARK).unlink(missing_ok=True)
+    print(f'NEXT host build root pruned: {why}; removed CompilationCache and DerivedData '
+          f'({freed / 2**30:.1f} GiB) in {root}', flush=True)
+    return why
 
 
 def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]:
@@ -428,7 +645,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    reason = clean_reason(state, key, src)
+    reason = prune_host(root) or clean_reason(state, key, src)
     derived_data = root / 'DerivedData'
     if reason:
         remove(derived_data)
@@ -442,11 +659,39 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     link(src / '.spm-cache', root / 'SourcePackages')
     remove(src / 'build-universal')
     head = git(src, 'rev-parse', 'HEAD').strip()
-    state = {'key': key, 'sha': head, 'built': False, 'since_clean': 0 if reason else since_clean(state) + 1}
+    state = {'key': key, 'sha': head, 'built': False, 'since_clean': 0 if reason else since_clean(state) + 1,
+             'after_failure': not reason and state.get('built') is not True}
     temporary = state_file.with_suffix('.tmp')
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
-    return ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build')
+    if reason:
+        return 'clean', reason
+    after = ', on a failed build' if state['after_failure'] else ''
+    return 'incremental', f'{state["since_clean"]} since the last clean build{after}'
+
+
+# xcodebuild's status when it ran to its end and the build failed (a compile or link error). Any other
+# status (a signal, a timeout's kill, a wrapper's own error) leaves the build unfinished.
+XCODEBUILD_FAILED = 65
+
+
+def fail_host(root: Path, status: int) -> bool:
+    """After a build in ROOT that xcodebuild ended with a failure: record it, so the next build may build on
+    what it finished (clean_reason). Only XCODEBUILD_FAILED counts; a killed build stays unfinished."""
+    state_file = root / HOST_STATE
+    state = read_state(state_file)
+    if status != XCODEBUILD_FAILED or not checkpoint_complete(state) or state['built'] is True:
+        return False
+    state['failed'] = True
+    temporary = state_file.with_suffix('.tmp')
+    try:
+        temporary.write_text(json.dumps(state, sort_keys=True))
+        temporary.replace(state_file)
+    except OSError as error:
+        print(f'::warning title=nightly build state::could not record the failed build ({error}); '
+              'the next build starts clean')
+        return False
+    return True
 
 
 def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
@@ -463,7 +708,7 @@ def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
     derived = workspace / 'build-universal'
     if derived.is_symlink():
         slot = derived.resolve()
-        if (home / STATE_ROOT / runner).resolve() in slot.parents:
+        if (home / STATE_ROOT / state_key(runner)).resolve() in slot.parents:
             remove(slot.parent / INCREMENTAL_STATE)
             remove(slot)
     remove(derived)
@@ -483,7 +728,7 @@ def main(argv: list[str]) -> int:
     workspace = Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve()
     if len(argv) == 3 and argv[1] == 'prepare':
         runner = os.environ.get('RUNNER_NAME', '')
-        if keeps_state(runner) and argv[2] == 'nightly-next':
+        if (keeps_state(runner) or flagged()) and argv[2] == 'nightly-next':
             if prepare(workspace, Path.home(), runner, argv[2], toolchain_identity()):
                 cache = notices_cache(Path.home(), runner)
                 print(f'NEXT third-party notices read crate sources kept in {cache}')
@@ -491,7 +736,13 @@ def main(argv: list[str]) -> int:
                 if github_env:
                     with open(github_env, 'a', encoding='utf-8') as env:
                         env.write(f'CMUX_NEXT_NOTICES_CACHE={cache}\n')
-                        if dedicated(runner):
+                        if flagged():
+                            # The Release build runs from one fixed source path on the Mac, whichever signing
+                            # runner (each with its own workspace) took the job: Xcode's DerivedData and
+                            # compilation cache record absolute source paths (app-host-build-root.sh).
+                            env.write('CMUX_NIGHTLY_HOST_BUILD_ROOT=1\n')
+                            env.write(f'CMUX_NIGHTLY_HOST_ROOT={one_job_host_root(Path.home())}\n')
+                        elif dedicated(runner):
                             # The Release build step may take the host build root (app-host-build-root.sh).
                             env.write('CMUX_NIGHTLY_HOST_BUILD_ROOT=1\n')
         return 0
@@ -506,11 +757,21 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == 'finish-host':
         finish_host(Path(argv[2]), workspace, Path.home(), os.environ.get('RUNNER_NAME', ''))
         return 0
+    if len(argv) == 4 and argv[1] == 'fail-host':
+        if fail_host(Path(argv[2]), int(argv[3]) if argv[3].isdigit() else -1):
+            print('NEXT Release build failed in xcodebuild; the next build may build on what it finished')
+        return 0
     if len(argv) == 2 and argv[1] == 'mark-built':
         if mark_built(workspace, Path.home(), os.environ.get('RUNNER_NAME', '')):
             print('NEXT Release build finished; the next build on this builder may build on its DerivedData')
         return 0
-    print('usage: nightly_build_state.py prepare TRACK | mark-built | prepare-host ROOT | finish-host ROOT', file=sys.stderr)
+    if len(argv) == 2 and argv[1] == 'release':
+        if release_lease(Path.home()):
+            print('nightly-next-one released its kept tree')
+        return 0
+    print('usage: nightly_build_state.py prepare TRACK | mark-built | release | prepare-host ROOT | finish-host ROOT'
+          ' | fail-host ROOT STATUS',
+          file=sys.stderr)
     return 2
 
 

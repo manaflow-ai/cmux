@@ -30,12 +30,14 @@ public nonisolated enum SidebarGroupHeaderStyle: String, Sendable, CaseIterable,
 }
 
 /// Where a sidebar group's members' line sits against its header (`sidebar.groupLineLayout`, Debug). Leo
-/// 2026-10-23, on the line: "THE FUCKING THHIN PURPLE LIINE IS THE GROUP!!!! THE POINT IS WHY DID IT GET SO OVFF
-/// FUCKING CENTER ... PLUS THE SHAPING ON IT... WTF HAPPENED TO IT BEING PUSHED TO THE LEFT!?" Every layout keeps
-/// the line where the header's rail reach puts it (`SidebarStyle.groupRailReach`) and draws Chrome's shape: 2 pt,
-/// flat ends, the header bar's color. The members keep the ungrouped rows' left edge in every layout.
+/// 2026-10-23, on the line: "The thhin purple liine is the group!!!! The point is why did it get so ovff
+/// CENTER ... Plus the shaping on it... What happened to it being pushed to the left!?" Every layout places
+/// the line from the pill edge its header and members share (`SidebarStyle.groupRailOffset`) and draws Chrome's
+/// shape: 2 pt, flat ends, the header bar's color. The header and members keep the ungrouped rows' left edge in
+/// every layout.
 public nonisolated enum SidebarGroupLineLayout: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// The line's left edge is the header bar's (Lawrence 2026-10-23), a cut below the bar.
+    /// The line in its lane left of the header bar's edge, beside the members and clear of their fills, a cut below
+    /// the bar.
     case edge
     /// Leo's join option ("option to just.. join the line would be cute", "it should all be lined up on the
     /// left"): as `edge`, with no cut, the bar's bottom-left corner square: bar and line read as one L.
@@ -86,46 +88,4 @@ public nonisolated enum SidebarNoColorGroupLook: String, Sendable, CaseIterable,
         "sidebar.noColorGroup", .sidebar, "Group with no color",
         help: "How a group with no color reads as a group: a faint neutral surface behind its header and members, or plain rows.",
         default: .glass, code: "SidebarNoColorGroupLook.tunable")
-}
-
-/// How much of its color a group header's glass takes (`sidebar.groupGlass`). Leo 2026-11-05: "We can afford to put
-/// glass here, so why the f*** do we not have glass for this? ... still keeping the colors, it's just, like, but just
-/// make it glassier", "Why is it just one solid opaque block? Why does it not have any sort of rim at all?" The glass
-/// itself is the shared `group` surface role (`SurfaceRole.group`: its veil over the sidebar's glass, `GlassRimView`'s
-/// rim, the opaque Reduce Transparency fallback); this choice sets only how strongly the group's color, raised in chroma
-/// (`GroupTint.glassRGB`), tints that veil. The palette is unchanged.
-public nonisolated enum SidebarGroupGlass: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// A clear tint of the color.
-    case glass
-    /// More of the color: the default, the one whose colors still read over a busy wallpaper in the gallery
-    /// (`AANoColorGroupGalleryTests`; `glass` washed out on dark, `frost` read as no color).
-    case vivid
-    /// A light tint: mostly the role's frost.
-    case frost
-    /// The opaque bar before (cx-qno.22).
-    case solid
-
-    /// The share of the color over the role's veil, dark and light; 1 for the solid bar.
-    public func tint(dark: Bool) -> Double {
-        switch self {
-        case .glass: dark ? 0.30 : 0.22
-        case .vivid: dark ? 0.44 : 0.34
-        case .frost: dark ? 0.16 : 0.12
-        case .solid: 1
-        }
-    }
-
-    public var tunableTitle: String {
-        switch self {
-        case .glass: "Tinted glass"
-        case .vivid: "Vivid glass"
-        case .frost: "Frosted glass"
-        case .solid: "Solid bar"
-        }
-    }
-
-    public static let tunable = Tunable<SidebarGroupGlass>.choice(
-        "sidebar.groupGlass", .sidebar, "Group header glass",
-        help: "How strongly a group header's glass takes its color: tinted, vivid or frosted glass with a rim, or the solid bar.",
-        default: .vivid, code: "SidebarGroupGlass.tunable")
 }

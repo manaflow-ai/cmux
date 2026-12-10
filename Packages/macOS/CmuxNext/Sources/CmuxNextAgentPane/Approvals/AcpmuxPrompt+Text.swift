@@ -19,6 +19,8 @@ nonisolated public extension Array where Element == [String: Any] {
     /// The option of these offered ones an allow once (`allow`) or a deny maps to; nil when not
     /// offered exactly once.
     func acpmuxOption(allow: Bool) -> String? { AcpmuxPermissionPrompt.option(allow: allow, offered: self) }
+    /// The offered `allow_always` option (an Always allow), else nil.
+    var acpmuxAlwaysOption: String? { AcpmuxPermissionPrompt.alwaysOption(offered: self) }
 }
 
 nonisolated public extension String {
@@ -37,4 +39,9 @@ nonisolated public extension Data {
     init(acpmuxRequest id: Int, method: String, params: [String: Any]) {
         self = AcpmuxPermissionPrompt.frame(id: id, method: method, params: params)
     }
+
+    /// The feed bridge's `_acpmux/watch` (id 3): one row, since the bridge reads only the watch's
+    /// notices. Without a limit it answered the whole session list (31 MB with ~10,000 peer
+    /// sessions), past its line's cap, so the line closed and asked again on each reconnect.
+    static let acpmuxFeedWatch = Data(acpmuxRequest: 3, method: "_acpmux/watch", params: ["enabled": true, "limit": 1])
 }

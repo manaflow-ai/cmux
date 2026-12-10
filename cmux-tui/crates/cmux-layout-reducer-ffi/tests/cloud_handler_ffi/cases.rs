@@ -46,7 +46,7 @@ fn an_argument_check_answers_its_value_or_its_refusal() {
     assert_eq!(
         ok(
             c"cloud_handler_arg",
-            json!({"check": "id", "missing": "ruleIDRequired", "args": {"path": " r1 "}})
+            json!({"check": "id", "missing": "publicationRequired", "args": {"path": " r1 "}})
         ),
         json!({"value": "r1"})
     );
@@ -72,7 +72,7 @@ fn new_machine_options_parse_into_one_request() {
     );
     assert_eq!(
         body,
-        json!({"value": {"name": "lane-vm-1", "size": "medium", "memoryMb": 8192, "persistent": false,
+        json!({"value": {"name": "lane-vm-1", "size": "medium", "cpu": 4, "memoryMb": 8192, "persistent": false,
                "bootstrapPath": "/Users/me/boot.sh", "bootstrapKind": "lane", "machineConfigPath": null, "repo": null}})
     );
     let request = body["value"].clone();
@@ -110,22 +110,6 @@ fn decisions_answer_their_route() {
         ok(c"cloud_handler_creation", json!({"listed": true, "failed": true})),
         json!({"state": "failed"})
     );
-    assert_eq!(
-        ok(c"cloud_handler_attachable", json!({"connected": true, "hasAppLink": true})),
-        json!({"attachable": true})
-    );
-    assert_eq!(
-        ok(
-            c"cloud_handler_desktop",
-            json!({"defaultViewer": "rd", "allows": true, "capability": true, "title": "box"})
-        ),
-        json!({"viewer": "rd"})
-    );
-    assert_eq!(
-        ok(c"cloud_handler_confirmation", json!({"action": "cloudKillMachine"})),
-        json!({"prompt": "killMachine"})
-    );
-    assert_eq!(ok(c"cloud_handler_confirmation", json!({"action": "x"})), json!({"prompt": null}));
     assert_eq!(
         ok(
             c"cloud_handler_team",
@@ -212,6 +196,19 @@ fn answers_and_fields_shape_through_the_abi() {
 }
 
 #[test]
+fn a_change_gate_answers_whether_it_asks_and_never_toasts_a_routine_change() {
+    assert_eq!(
+        ok(c"cloud_handler_change_gate", json!({"action": "cloudResizeMachine"})),
+        json!({"asks": false, "toast": false})
+    );
+    assert_eq!(
+        ok(c"cloud_handler_change_gate", json!({"action": "palette.cloud.fork"})),
+        json!({"asks": true, "toast": false})
+    );
+    assert_eq!(call(c"cloud_handler_change_gate", b"{}").0, ERR_INVALID);
+}
+
+#[test]
 fn unknown_ops_and_bad_json_are_refused() {
     assert_eq!(call(c"cloud_handler_nope", b"{}").0, ERR_INVALID);
     assert_eq!(call(c"cloud_handler_arg", b"not json").0, ERR_INVALID);
@@ -219,4 +216,15 @@ fn unknown_ops_and_bad_json_are_refused() {
         call(c"cloud_handler_arg", br#"{"check":"id","missing":"other","args":{}}"#).0,
         ERR_INVALID
     );
+}
+
+#[test]
+fn new_machine_provider_survives_the_swift_bridge() {
+    for provider in ["gcp", "own-host", "freestyle"] {
+        let body = ok(
+            c"cloud_handler_arg",
+            json!({"check": "newMachine", "home": "/Users/me", "args": {"provider": provider}}),
+        );
+        assert_eq!(body["value"]["provider"], provider);
+    }
 }

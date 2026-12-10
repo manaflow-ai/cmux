@@ -1,7 +1,9 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextDaemon
+import CmuxNextNotifications
 import CmuxNextWindowRules
 
 /// Notification actions over the daemon's retained unread markers
@@ -18,7 +20,7 @@ enum NotificationHandlers {
         let services = context.services
         let panel = NotificationsPanelController(context: context)
         registry.bind("showNotifications", run: { _ in panel.toggle() })
-        services.pages.register(services.feedPage)
+        FeedGitHubActions.bind(into: registry, services: services)
         registry.bind("clearAllNotifications", requires: ack, daemon: context.daemon, run: { _ in
             _ = try context.requireConnection()
             context.daemon.send("notification.clear") { connection in
@@ -38,9 +40,13 @@ enum NotificationHandlers {
         })
         registry.bind("markOldestUnreadAndJumpNext", requires: ack, daemon: context.daemon, run: { _ in try run(.markOldestAndJumpNext, context) })
         registry.bind("markAllNotificationsRead", requires: ack, daemon: context.daemon, run: { _ in try run(.markAllRead, context) })
-        // Mark Tab Read/Unread: reads an unread tab, else marks it unread (any tab, no notification needed).
+        // Toggle Unread (Option-Command-U), classic's rule (#44931): a workspace that shows an unread dot is read, all of
+        // it, as its row's Mark as Read; else the focused tab is marked unread, as classic marks the focused panel (any tab,
+        // no notification needed). The workspace row's Mark as Read / Mark as Unread show this key.
         registry.bind("toggleUnread", run: { invocation in
-            guard let (pane, id) = context.scope(invocation).tab, let tab = pane.tab(id) else {
+            let scope = context.scope(invocation)
+            if let workspace = scope.workspace, workspace.showsUnreadDot { return try WorkspaceMetadataHandlers.acknowledge([workspace], context) }
+            guard let (pane, id) = scope.tab, let tab = pane.tab(id) else {
                 throw ActionFailure(message: MiscHandlerStrings.noPane)
             }
             try TabUnreadMark.toggle(tab, pane: pane.pane, context: context)
@@ -86,6 +92,9 @@ enum NotificationHandlers {
         })
         NotificationSettingsHandlers.bind(into: registry, context: context)
         AgentChatMuteHandlers.bind(into: registry, context: context)
+        registry.bindEffect(AgentChatRename.action) { // Rename Agent Session…
+            AgentChatRename.effect(registry, $0, environment: QuitAgents.environment(context.services), chat: context.daemonTab($0)?.tab.agentSession)
+        }
         SubagentLimitHandlers.bind(into: registry, context: context)
         AgentChatIdentifierHandlers.bind(into: registry, context: context)
         // View Chat Only (`cmux agent view <chat>`, the palette): the All chats row's View Only opener.
@@ -109,22 +118,17 @@ enum NotificationHandlers {
         }
     }
 
-    /// The tabs with an unread marker, in tree order; a workspace whose kept unread count is zero is skipped unread.
-    static func unreadTabs(_ context: AppActionContext) -> [LocatedTab] {
-        context.daemon.store.workspaces.filter { $0.unreadCount > 0 }.flatMap { workspace in
-            workspace.screens.flatMap(\.panes).flatMap { pane in pane.tabs.filter(\.hasUnread).map { LocatedTab(tab: $0, pane: pane, workspace: workspace) } }
-        }
-    }
-
-    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens.
+    /// Runs an unread verb: `notifications::plan` names the unread tabs it acknowledges and the one it opens. Jump to Latest
+    /// Unread picks from the sidebar's dots past the one shown now (`DaemonStore.unreadDotPlaces`); a workspace's own mark shows it as left.
     static func run(_ verb: WindowRules.UnreadVerb, _ context: AppActionContext) throws {
-        let tabs = unreadTabs(context)
-        guard let plan = WindowRules().unreadPlan(verb, createdAt: tabs.map { $0.tab.notification?.createdAtMs }), plan.refusal == nil else {
+        let window = context.services.windows.active, places = verb != .jumpToUnread ? context.daemon.store.unreadNotificationPlaces() : context.daemon.store.unreadDotPlaces(shownTab: window?.focusedPane?.stripModel.selectedID?.rawValue, shownWorkspace: window?.state.workspaceID)
+        guard let plan = WindowRules().unreadPlan(verb, createdAt: places.map(\.createdAtMs)), plan.refusal == nil else {
             throw ActionFailure(message: MiscHandlerStrings.noUnread)
         }
-        let acknowledged = plan.acknowledge.filter(tabs.indices.contains).map { tabs[$0].tab.surface }
+        let acknowledged = plan.acknowledge.filter(places.indices.contains).compactMap { places[$0].tab?.tab.surface }
         if !acknowledged.isEmpty { try acknowledge(acknowledged, context) }
-        if let index = plan.open, tabs.indices.contains(index) { try open(tabs[index], context) }
+        guard let place = plan.open.flatMap({ places.indices.contains($0) ? places[$0] : nil }) else { return }
+        if let (pane, tab) = place.tab { try open(LocatedTab(tab: tab, pane: pane, workspace: place.workspace), context) } else if ActionRunScope.viewChangeAllowed() { context.window(showing: place.workspace.id) }
     }
 
     /// Shows the tab and opens its notification: it is read unless

@@ -2,11 +2,12 @@
 //! acpmux, the Cloud receiver and `cmux host` itself, plus cmux-tui-hook)
 //! on the newest feat-cmux-next build by itself, with no image bake in the
 //! way (plans/cmux-next/vm-image.md 4.5). The image is a cache: a machine
-//! from a stale image only boots one update later.
+//! from a stale image takes the channel's build before it first reports ready
+//! ([`first_ready`]), within a bound; past it, one update later.
 //!
 //! The `updater` role ([`role`]) checks the signed channel ([`channel`]) 30 s
 //! after `cmux host run` starts (a boot, or the restart of an update), on
-//! every resume, and every minute. When the channel names another
+//! every resume, and every 15 s. When the channel names another
 //! build than the current profile links, it:
 //!
 //! 1. waits until no acpmux session runs a turn or waits on a permission,
@@ -38,16 +39,32 @@
 //! work user's `~/.cmux/bin/cmux-tui` is not the store link (the Mac app's
 //! in-place `cmux link machine update` replaced it).
 //! `cmux host update status|check|guard` are the operator verbs ([`role::verb`]).
+//! `cmux host update adopt` is the one update from outside for a machine this
+//! does not run on (an image from before it, or a replaced work link): a Mac's
+//! carrier dial runs it over the exec route when the machine never registers
+//! on the relay ([`role::adopt`], cmuxterm-hq#7086).
 
 pub mod carrier;
 pub mod channel;
+pub mod credential_wake;
+#[cfg(target_os = "linux")]
+pub mod first_ready;
 #[cfg(unix)]
 pub mod gate;
+pub mod look;
+#[cfg(all(test, unix))]
+#[path = "requests_in_flight_tests.rs"]
+mod requests_in_flight_tests;
+#[cfg(target_os = "linux")]
+mod resolve;
+#[cfg(all(test, target_os = "linux"))]
+mod resolve_tests;
 #[cfg(target_os = "linux")]
 pub mod role;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;
+pub mod unread;
 
 use std::fs;
 use std::io;
@@ -56,7 +73,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::config::Paths;
-use channel::{Binary, CMUX_TUI, CMUX_TUI_HOOK, Payload};
+use channel::{Binary, CMUX_TUI, CMUX_TUI_HOOK, Payload, lower_hex};
 
 /// While this file exists the machine does not update itself.
 pub const OFF_FILE: &str = "/etc/cmux/no-self-update";
@@ -91,6 +108,13 @@ pub struct State {
     pub last: Option<String>,
     #[serde(default)]
     pub last_at: u64,
+    /// The last check and update run as codes, for the Cloud status report
+    /// ([`look`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<look::Look>,
+    /// The pre-ready check survives the exec into the channel build. Absent on older images.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_ready: Option<look::FirstReady>,
 }
 
 /// An update whose new build has not proved itself yet.
@@ -105,6 +129,14 @@ pub struct Pending {
     /// The store entry of the cmux-tui being replaced.
     pub old_cmux_tui: String,
     pub started_at: u64,
+    /// The acpmux sessions mid-turn, waiting on a permission or starting when the
+    /// flip queued its restarts ([`busy_sessions_in`], read right before them; empty
+    /// is the expected case: the flip waited for idle). The new build counts the ones
+    /// its acpmux did not keep ([`turns_lost_in`]) into the swap's `turns_lost`.
+    /// None: not read (a pending file from an older build, or acpmux did not answer).
+    /// The names stay on the machine; only the count is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turns_at_restart: Option<Vec<String>>,
 }
 
 /// What a check found, before anything changed.
@@ -116,6 +148,8 @@ pub enum Decision {
     Older,
     /// The channel's build was rolled back here before.
     RolledBack,
+    /// The channel's staged rollout does not cover this machine yet (why).
+    Staged(String),
     Update(Box<Plan>),
 }
 
@@ -142,6 +176,7 @@ impl Plan {
             cmux_tui_hook: self.cmux_tui_hook.sha256.clone(),
             old_cmux_tui: self.old_cmux_tui.clone(),
             started_at: now,
+            turns_at_restart: None,
         }
     }
 
@@ -174,11 +209,25 @@ pub fn decide(
     if old_tui == tui.sha256 && old_hook == hook.sha256 {
         return Ok(Decision::Current);
     }
-    if payload.committed_at < state.applied_committed_at {
+    // A machine on a revoked build leaves it for the channel's, older or not, staged or not.
+    let revoked =
+        [Some(old_tui.as_str()), Some(old_hook.as_str()), state.applied_commit.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|have| !have.is_empty() && payload.revoked.iter().any(|r| r == have));
+    if !revoked && payload.committed_at < state.applied_committed_at {
         return Ok(Decision::Older);
     }
     if state.rolled_back.contains(&tui.sha256) {
         return Ok(Decision::RolledBack);
+    }
+    if !revoked
+        && let Some(why) = payload
+            .rollout
+            .for_ring(rollout_ring(paths))
+            .held_back(host_id(paths).as_deref(), &payload.commit)
+    {
+        return Ok(Decision::Staged(why));
     }
     let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
     Ok(Decision::Update(Box::new(Plan {
@@ -186,6 +235,79 @@ pub fn decide(
         committed_at: payload.committed_at,
         cmux_tui: tui.clone(),
         cmux_tui_hook: hook.clone(),
+        old_cmux_tui: old_tui,
+        old_cmux_tui_hook: old_hook,
+        from,
+        to,
+    })))
+}
+
+/// The rollout ring the platform wrote for this machine ([`cmux_rollout::RING_FILE`]):
+/// internal machines read the channel's internal-first share; no file reads as customer.
+pub fn rollout_ring(paths: &Paths) -> cmux_rollout::Ring {
+    cmux_rollout::Ring::read(&paths.at(cmux_rollout::RING_FILE))
+}
+
+/// The id a staged rollout buckets this machine by: its bound instance id, else its
+/// machine id; `None` when neither file names one (the machine waits for 100%).
+pub fn host_id(paths: &Paths) -> Option<String> {
+    [crate::config::BOUND_INSTANCE_FILE, crate::config::MACHINE_ID_FILE].iter().find_map(|file| {
+        let text = fs::read_to_string(paths.at(file)).ok()?;
+        let id = text.trim();
+        (!id.is_empty()).then(|| id.to_owned())
+    })
+}
+
+/// A build a client hands the machine itself (`cmux host update install`, the cmux NEXT
+/// app's own pinned build): its cmux-tui SHA-256 and size, the commit that built it and
+/// that commit's time (the order the channel keeps too).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub sha256: String,
+    pub size: u64,
+    pub commit: String,
+    pub committed_at: u64,
+}
+
+/// What `cmux host update install` does with `pinned`, the profile's cmux-tui being
+/// `old_tui`: nothing when the profile already links it, nothing when it is older than
+/// the last build applied here (an app never moves a machine back), nothing for a
+/// build rolled back here; otherwise an update. Reads no file.
+pub fn pinned_decision(old_tui: &str, state: &State, pinned: &Pinned) -> Option<Decision> {
+    if old_tui == pinned.sha256 {
+        return Some(Decision::Current);
+    }
+    if pinned.committed_at < state.applied_committed_at {
+        return Some(Decision::Older);
+    }
+    if state.rolled_back.contains(&pinned.sha256) {
+        return Some(Decision::RolledBack);
+    }
+    None
+}
+
+/// [`decide`] for a pinned build instead of the channel's: only cmux-tui changes, the
+/// profile keeps its cmux-tui-hook (the app pins no hook build).
+pub fn decide_pinned(paths: &Paths, state: &State, pinned: &Pinned) -> Result<Decision, String> {
+    if !lower_hex(&pinned.sha256, 64) || !lower_hex(&pinned.commit, 40) {
+        return Err("the pinned build names no sha256 or commit".to_owned());
+    }
+    let from = store::current_generation(paths).map_err(|e| e.to_string())?;
+    let old_tui = store::linked_package(paths, from, CMUX_TUI)
+        .map_err(|e| format!("current profile: {e}"))?;
+    let old_hook = store::linked_package(paths, from, CMUX_TUI_HOOK)
+        .map_err(|e| format!("current profile: {e}"))?;
+    if let Some(decision) = pinned_decision(&old_tui, state, pinned) {
+        return Ok(decision);
+    }
+    let to = store::generations(paths).last().copied().unwrap_or(from).max(from) + 1;
+    let binary =
+        |sha256: &str, size: u64| Binary { url: String::new(), sha256: sha256.to_owned(), size };
+    Ok(Decision::Update(Box::new(Plan {
+        commit: pinned.commit.clone(),
+        committed_at: pinned.committed_at,
+        cmux_tui: binary(&pinned.sha256, pinned.size),
+        cmux_tui_hook: binary(&old_hook, 0),
         old_cmux_tui: old_tui,
         old_cmux_tui_hook: old_hook,
         from,
@@ -203,6 +325,81 @@ pub fn off_reason(paths: &Paths) -> Option<String> {
         Ok(target) if target == Path::new(CURRENT_CMUX_TUI) => None,
         Ok(target) => Some(format!("{WORK_CMUX_TUI_LINK} points at {}", target.display())),
         Err(_) => Some(format!("{WORK_CMUX_TUI_LINK} is not the store link")),
+    }
+}
+
+/// Where [`relink_work_link`] keeps the file the Mac app's in-place update left at
+/// [`WORK_CMUX_TUI_LINK`], beside it.
+pub const WORK_CMUX_TUI_KEPT: &str = "/home/cmux/.cmux/bin/cmux-tui.pre-adopt";
+
+/// What [`relink_work_link`] changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relinked {
+    /// The work link already pointed at [`CURRENT_CMUX_TUI`].
+    Unchanged,
+    /// A link elsewhere, or none, now points at [`CURRENT_CMUX_TUI`].
+    Linked,
+    /// A regular file there was kept at [`WORK_CMUX_TUI_KEPT`], and the link made.
+    KeptFile,
+}
+
+/// Points [`WORK_CMUX_TUI_LINK`] at [`CURRENT_CMUX_TUI`] again, so the work user's
+/// session daemon follows `/opt/cmux/current` and [`off_reason`] no longer finds the
+/// link replaced (`cmux host update adopt`). A regular file there (the Mac app's
+/// in-place `cmux link machine update`) is kept at [`WORK_CMUX_TUI_KEPT`]; a link
+/// elsewhere is replaced. The new link is made beside it and renamed over it, owned
+/// like its folder. When making it fails, a file it kept goes back first, so an error
+/// leaves the work link as it was.
+#[cfg(unix)]
+pub fn relink_work_link(paths: &Paths) -> io::Result<Relinked> {
+    use std::os::unix::fs::MetadataExt as _;
+    let link = paths.at(WORK_CMUX_TUI_LINK);
+    let kept = match fs::symlink_metadata(&link) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if fs::read_link(&link)? == Path::new(CURRENT_CMUX_TUI) {
+                return Ok(Relinked::Unchanged);
+            }
+            false
+        }
+        Ok(meta) if meta.is_file() => {
+            fs::rename(&link, paths.at(WORK_CMUX_TUI_KEPT))?;
+            true
+        }
+        Ok(_) => {
+            return Err(io::Error::other(format!("{WORK_CMUX_TUI_LINK} is not a file or a link")));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    let made = (|| {
+        let dir = link.parent().ok_or_else(|| io::Error::other("the work link has no folder"))?;
+        fs::create_dir_all(dir)?;
+        let owner = fs::metadata(dir)?;
+        let part = dir.join(".cmux-tui.adopt-part");
+        let _ = fs::remove_file(&part);
+        std::os::unix::fs::symlink(CURRENT_CMUX_TUI, &part)?;
+        // Only root may give it away; a test's own folder already has its owner.
+        let _ = std::os::unix::fs::lchown(&part, Some(owner.uid()), Some(owner.gid()));
+        fs::rename(&part, &link)
+    })();
+    match made {
+        Ok(()) if kept => Ok(Relinked::KeptFile),
+        Ok(()) => Ok(Relinked::Linked),
+        Err(e) => {
+            if kept {
+                let _ = fs::rename(paths.at(WORK_CMUX_TUI_KEPT), &link);
+            }
+            Err(e)
+        }
+    }
+}
+
+/// Undoes [`relink_work_link`] when the flip after it failed: the file this run kept
+/// goes back (only that one: a `.pre-adopt` file from an earlier adopt stays).
+#[cfg(unix)]
+pub fn restore_work_link(paths: &Paths, relinked: Relinked) {
+    if relinked == Relinked::KeptFile {
+        let _ = fs::rename(paths.at(WORK_CMUX_TUI_KEPT), paths.at(WORK_CMUX_TUI_LINK));
     }
 }
 
@@ -272,6 +469,22 @@ pub fn busy_sessions_in(ls: &str) -> Option<Vec<String>> {
     busy_sessions_at(ls, now_ms)
 }
 
+/// The requests acpmux is serving now that its restart would cut (`requestsInFlight` of
+/// `acpmux --json daemon status`: an agent's start, a command's read; never a turn, which the
+/// session's row holds, nor a long wait), each as an update's reason to wait. An acpmux too old
+/// to report them, or a status that is not JSON, names none: the sessions' rules still hold.
+/// A Cloud machine's update restarted acpmux under an agent's start and under commands run on
+/// the machine, each cut before its answer (cmuxterm-hq findings 2026-12-01).
+pub fn requests_in_flight_in(status: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(status.trim()) else {
+        return Vec::new();
+    };
+    let Some(methods) = v.get("requestsInFlight").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    methods.iter().map(|m| format!("acpmux request {}", m.as_str().unwrap_or("?"))).collect()
+}
+
 /// How recently a session of an acpmux too old to report `starting` was created or changed for
 /// an update to wait on it: an agent start takes well under this, and the update only waits.
 pub const UNREPORTED_START_MS: u64 = 120_000;
@@ -305,6 +518,36 @@ pub fn busy_sessions_at(ls: &str, now_ms: u64) -> Option<Vec<String>> {
         .map(|s| s.get("name").and_then(Value::as_str).unwrap_or("?").to_owned())
         .collect();
     Some(busy)
+}
+
+/// Of the sessions mid-turn at an update's restart (`at_restart`, by name), how many the new
+/// acpmux's `acpmux --json ls` shows it did not keep: gone from the list, or with no live
+/// agent (`idle`: none was adopted; `disconnected`: it died). A session still running, waiting,
+/// or `ready` (its turn ended under the new daemon), or closed by its user, was kept. A name
+/// listed twice counts once. None when `ls` is not a session list.
+pub fn turns_lost_in(ls: &str, at_restart: &[String]) -> Option<u32> {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(ls.trim()).ok()?;
+    let rows = v.get("sessions")?.as_array()?;
+    let mut names: Vec<&String> = at_restart.iter().collect();
+    names.sort_unstable();
+    names.dedup();
+    let lost = names
+        .into_iter()
+        .filter(|name| {
+            let row = rows
+                .iter()
+                .filter(|s| s.get("peer").is_none())
+                .find(|s| s.get("name").and_then(Value::as_str) == Some(name.as_str()));
+            match row {
+                None => true,
+                Some(s) => {
+                    matches!(s.get("status").and_then(Value::as_str), Some("idle" | "disconnected"))
+                }
+            }
+        })
+        .count();
+    Some(u32::try_from(lost).unwrap_or(u32::MAX))
 }
 
 pub fn record_installed(state: &mut State, plan: &Plan) {

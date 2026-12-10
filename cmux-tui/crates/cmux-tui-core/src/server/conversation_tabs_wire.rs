@@ -29,13 +29,18 @@ use super::{
 };
 use crate::Actor;
 use crate::mux::TabSplit;
+use crate::mux::tab_strip::tab_place::{CreateRequest, TabPlaceRequest};
 use crate::state::conversation_tabs::ConversationTabTarget;
 use crate::state::conversation_tabs_store::{
-    AGENT_SESSION_TABS_CAPABILITY, CLOSED_CONVERSATION_TABS_CAPABILITY, CONVERSATION_KIND,
+    AGENT_SESSION_TABS_CAPABILITY, CLOSED_CONVERSATION_TABS_CAPABILITY,
     CONVERSATION_TABS_CAPABILITY, ConversationTabDowngrade, ConversationTabRecord,
-    PAGE_TABS_CAPABILITY, conversation_tabs_present, downgrade_conversation_tabs,
+    PAGE_TABS_CAPABILITY,
 };
 use crate::workspace_registry::WorkspaceMutation;
+
+#[cfg(unix)]
+use crate::server::agent_transfer::landed::MuxLandedExt;
+pub(crate) use crate::tab_projection::TabProjection;
 
 /// `new-conversation-tab`: a tab showing `conversation` of the `local` or
 /// `cloud` conversation owner, an acpmux `agent_session`
@@ -77,9 +82,19 @@ pub(super) struct NewConversationTabParams {
     /// (`conversation-tab-split-v1`).
     #[serde(default)]
     split: Option<ConversationTabSplitParams>,
+    /// `tab-create-place-v1`: where the tab goes in the strip of `pane`.
+    /// `transaction` then also names this creation for a later request of
+    /// the connection (`place.after_creation`). Refused with `workspace` or
+    /// `split`.
+    #[serde(default)]
+    place: Option<TabPlaceRequest>,
 }
 
 impl NewConversationTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+
     /// A Native owner provisions this machine's agent tabs only. Other
     /// conversation owners and app pages keep their existing admission path.
     #[cfg(unix)]
@@ -108,7 +123,6 @@ pub(crate) const CONVERSATION_TAB_SPLIT_CAPABILITY: &str = "conversation-tab-spl
 /// `new-frontend-browser-tab {pane, split}` (`frontend-browser-tab-split-v1`)
 /// takes the same object.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct ConversationTabSplitParams {
     direction: String,
     #[serde(default)]
@@ -116,6 +130,13 @@ pub(super) struct ConversationTabSplitParams {
     /// `split-client-split-id-v1`: caller-minted public id of the new split.
     #[serde(default)]
     split_id: Option<String>,
+    /// `split-around-v1`: the split (handle) the new split wraps whole;
+    /// `pane` must be its last leaf and `direction` `right` or `down`.
+    #[serde(default)]
+    around: Option<crate::SplitId>,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    #[serde(default)]
+    sizing: Option<crate::SplitSizingPolicy>,
 }
 
 impl ConversationTabSplitParams {
@@ -141,12 +162,19 @@ impl ConversationTabSplitParams {
                 anyhow::anyhow!("bad request: split_id {split_id:?} is not a split id")
             })?;
         }
+        anyhow::ensure!(
+            self.around.is_none() || matches!(direction, "right" | "down"),
+            "bad request: around needs direction \"right\" or \"down\""
+        );
         Ok(TabSplit {
             pane,
             direction,
             pane_id: self.pane_id,
             split_id: self.split_id,
             ratio: None,
+            around: self.around,
+            reopen_chain: None,
+            sizing: self.sizing,
         })
     }
 }
@@ -155,7 +183,6 @@ impl ConversationTabSplitParams {
 /// session (absent for a new chat), the agent kind and the display name of
 /// the host machine.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct AgentSessionParams {
     host: String,
     #[serde(default)]
@@ -258,7 +285,7 @@ const TRANSFER_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 #[cfg(unix)]
 fn root_session_stays_here(mux: &Mux, session: &str) -> bool {
     use super::agent_session_attach::agent_session_link::AcpmuxLink;
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else { return false };
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else { return false };
     let Ok(link) = AcpmuxLink::connect(&socket, |_| {}) else { return false };
     let info = link.call(
         "_acpmux/info",
@@ -292,7 +319,7 @@ fn landed_agent_session(_mux: &Mux, _session: &str) -> bool {
 
 #[cfg(unix)]
 fn started_here(mux: &Mux, session: &str) -> bool {
-    mux.control_clients.agent_sessions.known_children.contains(session)
+    mux.control_clients().agent_sessions.known_children.contains(session)
 }
 
 /// Agent session attach is unix-only (server.rs).
@@ -352,8 +379,13 @@ pub(super) fn create(
         rows,
         transaction,
         split,
+        place,
     } = params;
     super::validate_client_transaction(transaction.as_deref())?;
+    anyhow::ensure!(
+        place.is_none() || (workspace.is_none() && split.is_none()),
+        "bad request: place goes with pane, not with workspace or split"
+    );
     let target = match (pane, workspace, split) {
         (_, None, Some(split)) => ConversationTabTarget::Split(split.tab_split(pane)?),
         (_, None, None) => ConversationTabTarget::Pane(pane),
@@ -369,6 +401,11 @@ pub(super) fn create(
     };
     let size = paired_surface_size("new-conversation-tab", cols, rows)?;
     let record = record_of(mux, conversation, owner, agent_session, page, route)?;
+    // Not carried: the `tab-added` of a conversation tab gets `transaction`
+    // from the field of its own capability (`conversation-tab-transaction-v1`).
+    let request =
+        CreateRequest { client, pane, place: place.as_ref(), transaction: transaction.as_deref() };
+    let placing = mux.place_tab_creation(request, None, false)?;
     // The creation's own `tab-added` carries `transaction`: one delta per
     // tab. A replay emits nothing and echoes it in the result only.
     let outcome = mux.new_conversation_tab_as(
@@ -379,6 +416,8 @@ pub(super) fn create(
         size,
         transaction.as_deref(),
     )?;
+    // A replay made no tab: its creation names the tab that was there.
+    placing.made(outcome.surface.id);
     let identity = outcome.surface.resource_identity();
     // A replay returns the tab's current record (a bound session included).
     let record = mux.conversation_tab_of(&outcome.surface).unwrap_or(record);
@@ -438,7 +477,7 @@ pub(super) fn bind(
     // No write to or for a teammate's attachment lands between its tab check and its write
     // (agent_session_attach.rs `while_shared`).
     #[cfg(unix)]
-    let _rebinding = mux.control_clients.agent_sessions.rebinding();
+    let _rebinding = mux.control_clients().agent_sessions.rebinding();
     let (record, replayed) = mux.bind_conversation_tab_session_as(
         actor,
         surface,
@@ -447,11 +486,6 @@ pub(super) fn bind(
         harness.as_deref(),
     )?;
     Ok(json!({"surface": surface, "conversation": record.wire(), "replayed": replayed}))
-}
-
-/// The raw tree `kind` of a tab: `conversation` for a conversation tab.
-pub(super) fn raw_tab_kind(surface_kind: &'static str, conversation: bool) -> &'static str {
-    if conversation { CONVERSATION_KIND } else { surface_kind }
 }
 
 /// The conversation tab capabilities one connection negotiated.
@@ -520,14 +554,17 @@ impl MessageWriter {
         &self,
         text: Arc<BudgetedText>,
     ) -> std::io::Result<Arc<BudgetedText>> {
-        if self.conversation_tabs.downgrade().is_none()
-            && self.conversation_tabs.closed.load(Ordering::Acquire)
-        {
+        if self.tab_projection().is_canonical() {
             return Ok(text);
         }
         if !text.contains("\"conversation") {
             return Ok(text);
         }
+        if !may_hold_a_conversation_kind(&text) {
+            return Ok(text);
+        }
+        #[cfg(test)]
+        REPLY_PARSES.with(|parses| parses.set(parses.get().saturating_add(1)));
         let Ok(mut value) = serde_json::from_str::<Value>(&text) else { return Ok(text) };
         if !self.project_tab_kinds(&mut value) {
             return Ok(text);
@@ -544,193 +581,62 @@ impl MessageWriter {
     }
 
     fn project_tab_kinds(&self, value: &mut Value) -> bool {
-        let mut changed = false;
-        if let Some(downgrade) = self.conversation_tabs.downgrade()
-            && conversation_tabs_present()
-        {
-            changed |= downgrade_conversation_tabs(value, downgrade);
-        }
-        if !self.conversation_tabs.closed.load(Ordering::Acquire) {
-            changed |= downgrade_closed_tabs(value);
-        }
-        changed
+        self.tab_projection().project(value)
+    }
+
+    /// What this connection reads of the tab kinds now.
+    pub(super) fn tab_projection(&self) -> TabProjection {
+        TabProjection::new(
+            self.conversation_tabs.downgrade(),
+            self.conversation_tabs.closed.load(Ordering::Acquire),
+        )
     }
 }
 
-/// Older native apps already understand live conversation tabs, but closed
-/// kinds need their own opt-in. Keep the safe metadata and browser fallback.
+#[cfg(test)]
+thread_local! {
+    static REPLY_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Test seam: the messages that the outbound projection parsed from their text on this thread.
+#[cfg(test)]
+pub(super) fn message_parses_on_this_thread() -> u64 {
+    REPLY_PARSES.with(std::cell::Cell::get)
+}
+
+/// Whether `text`, a JSON message, may hold a value that the outbound projection rewrites. The
+/// projection parses the whole message when this holds, so it must hold for every message that
+/// the projection changes, and should not hold for the others.
 ///
-/// Closed records have a small, stable schema (`closed -> members/screens/tabs`),
-/// and history rows have the `kind:closed` discriminator. Walk only those known
-/// containers: resource projections and other opaque payloads are deliberately
-/// left byte-for-byte untouched.
-fn downgrade_closed_tabs(value: &mut Value) -> bool {
-    let Some(object) = value.as_object_mut() else { return false };
-    let mut changed = false;
-
-    if let Some(closed) = object.get_mut("closed") {
-        changed |= downgrade_closed_groups(closed);
-    }
-    if let Some(entries) = object.get_mut("entries") {
-        changed |= downgrade_closed_history_entries(entries);
-    }
-    // Resource responses wrap `closed.list` and `history.entries.list` under
-    // `result`; the older control protocol uses the same payload under
-    // `data`. These are the only response envelopes we unwrap, so an opaque
-    // frontend projection containing a similarly shaped object is untouched.
-    for key in ["result", "data"] {
-        if let Some(payload) = object.get_mut(key) {
-            changed |= downgrade_closed_response_payload(payload);
-        }
-    }
-    // Session snapshots keep closed history in `extra.state.closed`; session
-    // deltas carry the same records in `changes[].value`. These are explicit
-    // protocol paths, so unrelated nested frontend data remains opaque.
-    if let Some(extra) = object.get_mut("extra")
-        && let Some(state) = extra.get_mut("state")
-        && let Some(closed) = state.get_mut("closed")
-    {
-        changed |= downgrade_closed_groups(closed);
-    }
-    if let Some(changes) = object.get_mut("changes") {
-        changed |= downgrade_closed_changes(changes);
-    }
-    // Journal stream records wrap the same state changes under `payload`.
-    // This is a known journal envelope; do not recurse through arbitrary payload fields.
-    if let Some(payload) = object.get_mut("payload").and_then(Value::as_object_mut)
-        && let Some(changes) = payload.get_mut("changes")
-    {
-        changed |= downgrade_closed_changes(changes);
-    }
-    // A resource stream item is itself a history row. Do not recurse into its
-    // arbitrary fields; only the closed-row discriminator is a known schema.
-    changed |= downgrade_closed_history_entry_object(object);
-    changed
-}
-
-fn downgrade_closed_changes(value: &mut Value) -> bool {
-    let Some(changes) = value.as_array_mut() else { return false };
-    let mut changed = false;
-    for change in changes {
-        let is_closed_upsert = change.get("resource").and_then(Value::as_str) == Some("closed")
-            && change.get("kind").and_then(Value::as_str) == Some("state_upsert");
-        if is_closed_upsert && let Some(value) = change.get_mut("value") {
-            changed |= downgrade_closed_group(value);
-        }
-    }
-    changed
-}
-
-fn downgrade_closed_response_payload(value: &mut Value) -> bool {
-    match value {
-        Value::Array(items) => {
-            let history = items.iter().any(|item| {
-                item.get("kind").and_then(Value::as_str) == Some("closed")
-                    && item.get("closed_kind").is_some()
-            });
-            if history {
-                downgrade_closed_history_entries(value)
-            } else {
-                downgrade_closed_groups(value)
-            }
-        }
-        Value::Object(_) => downgrade_closed_tabs(value),
-        _ => false,
-    }
-}
-
-fn downgrade_closed_groups(value: &mut Value) -> bool {
-    match value {
-        Value::Array(items) => {
-            let mut changed = false;
-            for item in items {
-                changed |= downgrade_closed_group(item);
-            }
-            changed
-        }
-        Value::Object(_) => downgrade_closed_group(value),
-        _ => false,
-    }
-}
-
-fn downgrade_closed_group(value: &mut Value) -> bool {
-    let Some(object) = value.as_object_mut() else { return false };
-    if !matches!(
-        object.get("kind").and_then(Value::as_str),
-        Some("tab" | "screen" | "workspace" | "window" | "group")
-    ) {
-        return false;
-    }
-    let mut changed = false;
-    // `public_item` exposes a group's first member at the top level and all
-    // members under `members`; both contain only the closed record schema.
-    for key in ["screens", "members"] {
-        if let Some(children) = object.get_mut(key) {
-            changed |= downgrade_closed_group_children(children);
-        }
-    }
-    changed
-}
-
-fn downgrade_closed_group_children(value: &mut Value) -> bool {
-    match value {
-        Value::Array(items) => {
-            let mut changed = false;
-            for item in items {
-                changed |= {
-                    if item.get("tabs").is_some() {
-                        downgrade_closed_screens(item)
-                    } else {
-                        downgrade_closed_group(item)
-                    }
-                };
-            }
-            changed
-        }
-        Value::Object(object) if object.contains_key("tabs") => downgrade_closed_screens(value),
-        Value::Object(_) => downgrade_closed_group(value),
-        _ => false,
-    }
-}
-
-fn downgrade_closed_screens(value: &mut Value) -> bool {
-    let Some(object) = value.as_object_mut() else { return false };
-    let Some(tabs) = object.get_mut("tabs") else { return false };
-    let Some(tabs) = tabs.as_array_mut() else { return false };
-    let mut changed = false;
-    for tab in tabs {
-        let Some(tab) = tab.as_object_mut() else { continue };
-        if tab.get("kind").and_then(Value::as_str) == Some(CONVERSATION_KIND) {
-            tab.insert("kind".into(), json!("browser"));
-            changed = true;
-        }
-    }
-    changed
-}
-
-fn downgrade_closed_history_entries(value: &mut Value) -> bool {
-    let Some(entries) = value.as_array_mut() else { return false };
-    let mut changed = false;
-    for entry in entries {
-        changed |= downgrade_closed_history_entry(entry);
-    }
-    changed
-}
-
-fn downgrade_closed_history_entry(value: &mut Value) -> bool {
-    let Some(object) = value.as_object_mut() else { return false };
-    downgrade_closed_history_entry_object(object)
-}
-
-fn downgrade_closed_history_entry_object(object: &mut serde_json::Map<String, Value>) -> bool {
-    if object.get("kind").and_then(Value::as_str) == Some("closed")
-        && object.get("closed_kind").and_then(Value::as_str) == Some("conversation_tab")
-    {
-        object.insert("closed_kind".into(), json!("browser_tab"));
-        true
-    } else {
-        false
-    }
+/// The projection rewrites only two string values: `"conversation"` (a tab's `kind` or
+/// `content_kind`, a closed tab's `kind`) and `"conversation_tab"` (a closed history row's
+/// `closed_kind`). Neither needs an escape, so each is written as that exact token. A token that is
+/// an object key is followed by `:` (after optional whitespace); a value never is. The key
+/// `"conversation"` of every raw tab (`null` for a terminal) therefore does not make it hold. A
+/// token that is only the end of a longer string (`"a\"conversation"`) may make it hold: that costs
+/// a parse, never a missed rewrite.
+///
+/// Its caller runs it only after `text.contains("\"conversation")` (the check the projection had
+/// before), so a message with no such text (a `tab.list` reply of terminals) costs that one scan
+/// and nothing more. Here one scan for the prefix that both tokens share reads only the few bytes
+/// after each hit.
+///
+/// The text after a hit is taken with `str::get`: the bounds and boundary check that an index
+/// makes, with no panic path, no allocation and no second scan. That check cannot fail (a hit ends
+/// where the next character starts, at most at the end of `text`); if it did, the answer is the
+/// safe one, a parse.
+#[inline]
+pub(super) fn may_hold_a_conversation_kind(text: &str) -> bool {
+    const PREFIX: &str = "\"conversation";
+    text.match_indices(PREFIX).any(|(at, _)| {
+        let Some(rest) = text.get(at + PREFIX.len()..) else {
+            return true;
+        };
+        let Some(after) = rest.strip_prefix('"').or_else(|| rest.strip_prefix("_tab\"")) else {
+            return false;
+        };
+        !after.trim_start_matches([' ', '\t', '\n', '\r']).starts_with(':')
+    })
 }
 
 /// v2 `client.metadata.update {capabilities}`: the same additive set as raw
@@ -751,7 +657,7 @@ pub(super) fn set_resource_capabilities(
     let capabilities: Vec<String> = serde_json::from_value(capabilities.clone()).map_err(|_| {
         crate::resource::ResourceError::validation_invalid(Some("capabilities"), "must be strings")
     })?;
-    mux.control_clients.set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
+    mux.control_clients().set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
         |error| crate::resource::ResourceError::validation_invalid(None, error.to_string()),
     )
 }
@@ -760,7 +666,7 @@ pub(super) fn set_resource_capabilities(
 #[path = "conversation_tabs_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // agent_session_attach is unix-only
 #[path = "agent_session_tabs_tests.rs"]
 mod agent_session_tests;
 
@@ -785,5 +691,13 @@ mod page_tabs_tests;
 mod conversation_tab_split_tests;
 
 #[cfg(test)]
+#[path = "conversation_tab_chat_only_tests.rs"]
+mod conversation_tab_chat_only_tests;
+
+#[cfg(test)]
 #[path = "closed_conversation_tabs_tests.rs"]
 mod closed_conversation_tabs_tests;
+
+#[cfg(test)]
+#[path = "conversation_kind_precheck_tests.rs"]
+mod conversation_kind_precheck_tests;

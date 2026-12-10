@@ -17,6 +17,64 @@ struct AgentIncomingCard: View {
     @State private var open: Set<Int> = []
 
     var body: some View {
+        if incoming.chief != nil, let message = incoming.messages.first {
+            chiefBubble(message)
+        } else {
+            card
+        }
+    }
+
+    /// A message a Chief's turn sent this chat (acpmux `fromChief`), as the person asked (CMUX-51: "if
+    /// sent from chief, make it a blue bubble (not from me)"): a blue bubble at the right, under the
+    /// Chief's own name and a "Chief" tag (only once: none when the name says Chief), so it never reads as the person's grey bubble. Its sender
+    /// is said in words too (the line and the accessibility label), not by colour alone.
+    private func chiefBubble(_ message: AgentIncoming.Message) -> some View {
+        let name = message.sender
+        return VStack(alignment: .trailing, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+                    .font(.footnote)
+                    .foregroundStyle(Color(uiColor: .systemBlue))
+                    .accessibilityHidden(true)
+                Text(name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
+                if incoming.edited { AgentIncomingChip(label: "edited") }
+                Text(at, style: .time)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            if !attachments.isEmpty {
+                SentAttachments(attachments: attachments)
+            }
+            Text(Self.inlineMarkdown(message.text))
+                .font(.body)
+                .lineSpacing(4)
+                .foregroundStyle(.white)
+                .tint(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .background(Color(uiColor: .systemBlue), in: .rect(cornerRadius: 20, style: .continuous))
+                // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+                .textSelection(.enabled)
+        }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { $0 * 0.8 }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)") : Text("From Chief \(name): \(message.text)"))
+        .accessibilityIdentifier("agent-chat.chief-bubble")
+    }
+
+    /// The message's inline Markdown (bold, code, links), its line breaks kept; as written when it
+    /// does not read.
+    static func inlineMarkdown(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
             if !attachments.isEmpty {
@@ -38,17 +96,7 @@ struct AgentIncomingCard: View {
         .background(Color.cmuxMobileBubble.opacity(0.55), in: .rect(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 16, style: .continuous))
-        .contextMenu {
-            Section(AgentTurn.menuTimestamp(at)) {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = incoming.text }
-                // The prompt the agent got, envelope and all.
-                Button("Copy as Sent", systemImage: "envelope") { UIPasteboard.general.string = incoming.raw }
-                if let id = incoming.messageID {
-                    Button("Copy Message ID \(id)", systemImage: "number") { UIPasteboard.general.string = id }
-                }
-            }
-        }
+        .textSelection(.enabled)
         .accessibilityElement(children: .contain)
     }
 
@@ -70,7 +118,7 @@ struct AgentIncomingCard: View {
             } label: {
                 headerLine(chevron: allOpen).contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(allOpen ? "Closes every message" : "Opens every message")
         } else {
             headerLine(chevron: nil)
@@ -82,7 +130,7 @@ struct AgentIncomingCard: View {
             // One sender, however many messages: its family's mark and its own badge, in the tone of
             // its session id (the Mac's), else its name.
             let one = incoming.oneSenderKey.flatMap { _ in incoming.messages.first }
-            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey ?? "messages", assignedTone: one?.tone, size: 16)
+            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey, assignedTone: one?.tone, size: 16)
             Group {
                 if incoming.messages.count != 1 {
                     Text("\(incoming.messages.count) messages")
@@ -97,8 +145,8 @@ struct AgentIncomingCard: View {
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
             // were me?"): never the person's.
-            tag(incoming.unverified ? "unverified" : "agent")
-            if incoming.edited { tag("edited") }
+            if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
+            if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
                 .font(.caption)
@@ -110,15 +158,6 @@ struct AgentIncomingCard: View {
                     .rotationEffect(.degrees(open ? 90 : 0))
             }
         }
-    }
-
-    private func tag(_ label: LocalizedStringKey) -> some View {
-        Text(label)
-            .font(.caption2.weight(.medium))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(.quaternary, in: .capsule)
     }
 
     private func stacked(_ message: AgentIncoming.Message, index: Int) -> some View {
@@ -148,7 +187,7 @@ struct AgentIncomingCard: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
                 MarkdownView(markdown: message.text, margin: 0)
@@ -162,6 +201,37 @@ struct AgentIncomingCard: View {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return line.replacingOccurrences(of: #"^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+)"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+    }
+}
+
+extension AgentIncoming.Tag {
+    /// The capsule's word.
+    var label: LocalizedStringKey {
+        switch self {
+        case .chief: "Chief"
+        case .unverified: "unverified"
+        case .agent: "agent"
+        }
+    }
+}
+
+/// The header's small capsule ("agent", "unverified", "edited"). Its own view, never a helper
+/// method named like a `View` modifier: a `tag(_:)` helper here lost overload resolution to
+/// SwiftUI's `View.tag(_:)` (a `String` literal beats a `LocalizedStringKey` one), so the header
+/// drew the whole card again inside itself, without end, and the transcript crashed with a stack
+/// overflow on the first agent message it laid out (TestFlight 20261110000821, 2026-11-09). The
+/// Chief's bubble kept two such `tag("…")` calls after the helper was gone, which compiled the same
+/// way and crashed the chat when it scrolled up to a Chief's message (AgentHistoryScrollUITests).
+struct AgentIncomingChip: View {
+    let label: LocalizedStringKey
+
+    var body: some View {
+        Text(label)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(.quaternary, in: .capsule)
     }
 }
 #endif

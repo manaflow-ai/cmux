@@ -1,8 +1,9 @@
 import type { ChatMenuItem } from "./chatHeaderToolsModel";
 import type { Translate } from "../i18n";
 import { openForkMenu } from "../conversation/messageMenu";
+import { FORK_ICON } from "../icons/forkIcon";
 
-/** Primary Fork is a leaf action; destination choices never interpose on the ordinary click. */
+/** Primary Fork is a leaf action; Option-click (or ⌘K) opens destination choices. */
 export function forkMenuRows(
   throughSeq: number,
   fork: () => void,
@@ -13,18 +14,10 @@ export function forkMenuRows(
     {
       key: "fork",
       label: t("chatMenu.fork"),
-      icon: "agent.fork",
+      icon: FORK_ICON,
       onSelect: (event) => {
         if (event?.altKey && choose(throughSeq, event.currentTarget)) return;
         fork();
-      },
-    },
-    {
-      key: "forkTo",
-      label: t("chatMenu.forkTo"),
-      icon: "agent.fork",
-      onSelect: (event) => {
-        choose(throughSeq, event?.currentTarget);
       },
     },
   ];

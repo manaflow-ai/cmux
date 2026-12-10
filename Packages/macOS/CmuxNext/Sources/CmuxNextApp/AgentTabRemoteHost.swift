@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import Foundation
@@ -22,12 +23,8 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     var reconnect: AgentSessionAttachClient.Reconnect?
     /// `.observe` opens the remote session as a read-only viewer with no mutation fallback.
     var mode: AgentSessionAttachClient.Mode = .attach
-    /// Present only for a Cloud VM resolved by the native machine registry.
-    var cloudMachineID: String?
+    var cloudMachineID: String?, personName: String?
     var cloudAccount: [String?]?
-    var cloudCredentialRecoveryAvailable = false, cloudTeamMachine = false // the start passed no personal login (team machine)
-    /// The App opens this Cloud chat's hand-off turns (``CloudHandoffTurnOpener``).
-    var cloudHandoffs = false
     /// The machine's daemon answers the folder trust question (`agent-session-trust-v1`).
     var servesTrust = false
     /// The machine's daemon says whether a keyed acpmux restart loses nothing
@@ -36,21 +33,20 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     /// The machine's daemon relays a chat's own sign-in (`agent-session-login-v1`) and opens its side
     /// chats there (`agent-session-side-v1`): a new chat's page offers Sign in and New side chat.
     var servesLogin = false, servesSide = false
-    /// A Cloud machine's link owner answer (``CloudMachineLinks/ownerLink``), read at each trust call
-    /// and never kept. Nil for a machine that is not a Cloud machine.
+    /// The machine's daemon forks a chat through a turn there (`agent-session-fork-v1`): a new chat's page offers Fork.
+    var servesFork = false, knownCapabilities = false
+    /// A new chat signs its agent in there before it has a session (`agent-session-login-machine-v1`).
+    var servesMachineLogin = false
+    /// After Claude Code signs in from a chat, retire the Mac's legacy model connections.
+    var claudeSignedIn: (@Sendable () async -> Void)?
     var ownerLink: AgentSessionAttachClient.OwnerLink?
-    /// Brings the machine's daemon to this app's build now and answers whether an update turn ran
-    /// (``DaemonUpdatePolicy/updateNow(_:)``); nil where the app cannot. A start that the machine's
-    /// older daemon refused (``AgentRemoteStartRefusal/olderDaemonCodes``, which says which) runs it, then tries once
-    /// more: a fresh Cloud machine boots its image's cmux-tui, and the automatic update runs in the background, so a
-    /// first chat right after it came up would otherwise reach the old daemon (Leo: "whenever i start a chat it should be able to send me to cloud automatically").
     var updateMachine: (@Sendable () async -> Bool)?
-    /// The chat runs on the person's own Cloud VM (``RemoteAcpmuxWire/ownerCloud(_:served:)``).
     var ownerCloud: RemoteAcpmuxWire.OwnerCloud?
+    var chatNoted: RemoteAcpmuxWire.ChatNoted?, hostCall: RemoteAcpmuxWire.HostCall?
+    static func notesChats(of machine: String) -> RemoteAcpmuxWire.ChatNoted { { AgentTurnStateStore.shared.noteRemote($0, host: $1, machine: machine) } }
 
     func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
-        try await AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint,
-                                                              method: method, params: params, timeout: timeout)
+        try await AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint, method: method, params: params, timeout: timeout)
     }
 
     /// The keyed restart of the machine's acpmux (an SSH machine, or a paired server on the ssh
@@ -79,52 +75,43 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                 throw AgentRemoteStartRefusal(code: "agent_session.unknown_tab", machine: machine)
             }
         }
+        let machineSignIn = if cloudMachineID == nil { true } else { await ownerLink?() != nil }
         let route: AgentPaneRemoteRoute
-        // The folder trust question of this machine (cx-1bhjj), on the tab as its store lists it.
-        let ask: RemoteAcpmuxWire.Trust = { [existing, surface, endpoint, reconnect, ownerLink] (cwd: String, level: String?, home: Bool) async throws -> Data in
-            let client = AgentSessionAttachClient(surface: try await existing?()?.surface ?? surface, reconnect: reconnect, endpoint: endpoint)
-            let answer: Result<Data, any Error>
-            do { answer = .success(try await AgentTabRemoteClient(client: client, mode: .attach).mapped { try await client.trust(cwd: cwd, level: level, homeConfirmed: home, ownerLink: ownerLink) }) } catch { answer = .failure(error) }
-            await client.close()
-            return try answer.get()
-        }
+        // The folder trust question of this machine (cx-1bhjj) and a new chat's sign-in there before it
+        // has a session (hq#11225), each on the tab as its store lists it.
+        let tab: AgentTabRemoteClient.TabSurface = { [existing, surface] in try await existing?()?.surface ?? surface }
+        let ask = AgentTabRemoteClient.trust(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
+        let machineLogin = AgentTabRemoteClient.machineLogin(tab: tab, reconnect: reconnect, endpoint: endpoint, ownerLink: ownerLink)
         if let session {
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect] in
-                let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, endpoint: endpoint)
+            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, chatNoted, machineSignIn] in
+                let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, endpoint: endpoint)
                 let cloudRepository = AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint)
-                return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: hostID, linksAlias: linksHost, trust: mode == .attach && servesTrust ? ask : nil, ownerCloud: mode == .attach ? ownerCloud : nil, cloudRepository: cloudRepository)
+                return RemoteAcpmuxWire(client: AgentTabRemoteClient(client: client, mode: mode), session: session, host: hostID, linksAlias: linksHost, trust: mode == .attach && servesTrust ? ask : nil, ownerCloud: mode == .attach ? ownerCloud : nil, cloudRepository: cloudRepository, servesLogin: mode == .attach && servesLogin, servesSide: mode == .attach && servesSide, servesFork: mode == .attach && servesFork, knownCapabilities: knownCapabilities, machineSignIn: machineSignIn, claudeSignedIn: claudeSignedIn, chatNoted: mode == .attach ? chatNoted : nil, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: mode == .attach ? hostCall : nil)
             }
         } else if let start, mode == .attach {
-            // A new chat: nothing runs on that machine until the page's first send (cx-k21v). The
-            // page shows the New Tab page or an empty chat; its `session/new` starts the chat.
-            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [endpoint, reconnect] in
-                RemoteAcpmuxWire(start: { [approvals = approvals, servesKeyedReason, updateMachine] cwd, harness, model in
+            route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [endpoint, reconnect, chatNoted] in
+                RemoteAcpmuxWire(start: { [approvals = approvals, servesKeyedReason, updateMachine, restartsInStart = cloudMachineID == nil] cwd, harness, model in
                     let started: AgentTabRemoteStart.Started
                     do {
                         started = try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: servesKeyedReason,
-                                                                  updateMachine: updateMachine)
+                                                                  updateMachine: updateMachine, restartsInStart: restartsInStart)
                             .keyedStart(cwd, harness, model, proceed: Self.proceedAlways, start: start)
                     } catch let refusal as AgentRemoteStartRefusal {
-                        throw AgentSessionRemoteError(code: refusal.code, message: servesTrust ? refusal.userMessage : refusal.withoutTrust.userMessage, folder: refusal.folder)
+                        throw AgentSessionRemoteError(code: refusal.code, message: servesTrust ? refusal.userMessage : refusal.withoutTrust.userMessage, folder: refusal.folder, facts: refusal.pageFacts)
                     }
                     let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
                     return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
-                }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud,
-                cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
-                servesLogin: servesLogin, servesSide: servesSide)
+                }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
+                servesLogin: servesLogin, servesSide: servesSide, servesFork: servesFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
             }
         } else {
             throw AgentRemoteStartRefusal.startUnsupported(machine: machine)
         }
         var handshake = AgentPaneHandshake.acpmux(.remote(route), sessionId: session)
-        // The chat exists on its machine: never a fallback to another one.
         if session != nil { handshake.sessionMustExist = true }
-        // The composer's machine chip names the chat's machine, not this Mac (cx-k21v).
         handshake.machineName = machine
         (handshake.cloudMachineID, handshake.cloudAccount) = (cloudMachineID, cloudAccount)
-        (handshake.cloudCredentialRecoveryAvailable, handshake.cloudTeamMachine) = (cloudCredentialRecoveryAvailable, cloudTeamMachine ? true : nil)
         handshake.cloudRepositoryAvailable = cloudMachineID != nil
-        if cloudHandoffs { handshake.cloudHandoffs = true }
         return handshake
     }
 
@@ -138,8 +125,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     /// try): its throw stops the start there, and what it threw is what this throws.
     func startNow(cwd: String?, harness: String, model: String? = nil, proceed: @escaping @Sendable () async throws -> Void) async throws -> AgentTabRemoteStart.Started {
         guard let start else { throw AgentRemoteStartRefusal.startUnsupported(machine: machine) }
-        return try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: servesKeyedReason, updateMachine: updateMachine)
+        return try await AgentRemoteStartCoordinator(approvals: approvals, servesKeyedReason: servesKeyedReason, updateMachine: updateMachine, restartsInStart: cloudMachineID == nil)
             .keyedStart(cwd, harness, model, proceed: proceed, start: start)
     }
-
 }

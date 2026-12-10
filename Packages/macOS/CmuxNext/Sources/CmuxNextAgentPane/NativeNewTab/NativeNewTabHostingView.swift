@@ -1,3 +1,4 @@
+import CmuxNextDesign
 public import AppKit
 
 /// The native New Tab page in a pane tab: the AppKit ``NativeNewTabView``, plus the field the pane
@@ -11,6 +12,10 @@ public final class NativeNewTabHostingView: NSView {
 
     /// The page's text field. AppKit makes it with the page, so it exists before the first layout.
     public var fieldView: NSView? { page.fieldView }
+
+    /// Whether ``layout()`` has run at least once in a window so ``fieldView`` has a real non-zero
+    /// frame (pre-warmed spares lay out during `warmNative()`, so they start ready on handoff).
+    public private(set) var hasLaidOut = false
 
     /// Runs once, at the first layout in a window: the host sends the keys typed since Cmd-T to the
     /// field (the New Tab input hold).
@@ -41,10 +46,22 @@ public final class NativeNewTabHostingView: NSView {
     override public func layout() {
         super.layout()
         guard let window else { return }
-        if window.firstResponder === self { window.makeFirstResponder(page.fieldView) }
+        hasLaidOut = true
+        if window.firstResponder === self { FocusRoute(.system, "new tab page laid out: its field takes the host's keys").moveKeyboard(in: window, to: page.fieldView) }
         if let ready = onFieldReady {
             onFieldReady = nil
             ready()
         }
+    }
+}
+
+extension NativeNewTabHostingView {
+    /// The shown native New Tab page under `view`, depth first.
+    public static func shown(in view: NSView) -> NativeNewTabHostingView? {
+        if let host = view as? NativeNewTabHostingView, !host.isHiddenOrHasHiddenAncestor { return host }
+        for subview in view.subviews {
+            if let host = shown(in: subview) { return host }
+        }
+        return nil
     }
 }

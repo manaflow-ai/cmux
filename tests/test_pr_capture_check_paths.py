@@ -21,7 +21,13 @@ import unittest
 
 import yaml
 
-import git_fixture_env  # noqa: F401  (disables git auto maintenance)
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/pr-body-checks.yml").read_text())
@@ -100,7 +106,7 @@ class MergeCommitFixture(unittest.TestCase):
         output = self.temp / "github_output"
         output.write_text("")
         full = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "GH_LOG": str(self.gh_log),
-                "RUNNER_TEMP": str(self.temp), "GITHUB_OUTPUT": str(output), **env}
+                "RUNNER_TEMP": str(self.temp), "GH_TOKEN": "test-token", "GITHUB_OUTPUT": str(output), **env}
         result = subprocess.run(["bash", "-e", "-c", step(name)["run"]], cwd=self.clone, env=full,
                                 capture_output=True, text=True)
         outputs = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
@@ -150,7 +156,9 @@ class CapturePathsTests(MergeCommitFixture):
             (self.clone / path).write_text((ROOT / path).read_text())
         result, _ = self.run_step("Check the description for a real capture", LISTED="",
                                   BODY="", LABELS="", PR="1", REPOSITORY="o/r", HEAD_SHA="a" * 40,
-                                  GH_FILES="docs/readme.md")
+                                  GH_FILES="docs/readme.md",
+                                  # The step's env (#66207): the read takes READ_TOKEN, else github.token.
+                                  GH_TOKEN="github-token", READ_TOKEN="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(self.gh_calls()), 1)
         self.assertIn("pulls/1/files", self.gh_calls()[0])

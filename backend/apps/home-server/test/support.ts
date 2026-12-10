@@ -2,11 +2,22 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Server } from "bun"
+import { setDefaultTimeout } from "bun:test"
 import { Admission, type AccessConfig } from "../src/admission.ts"
 import { Router } from "../src/router.ts"
 import { buildServerRuntime, type ServerRuntime } from "../src/server-env.ts"
 import { listen } from "../src/server.ts"
 import type { PeerIdentity, Tailnet, TailnetSelf } from "../src/tailscale.ts"
+
+/**
+ * Outer bounds, not expected durations. Every test here waits on the event it checks (an HTTP answer, a socket
+ * frame), so these only stop a test that would otherwise hang. bun's default of 5 s per test is a wall clock that
+ * a busy CI runner exceeds with nothing wrong: the run is then failed, afterEach stops the server under the still
+ * running body, and the body reports ECONNREFUSED on top (backend.yml run 47602377002, 2026-12-06).
+ */
+export const TEST_OUTER_BOUND_MS = 120_000
+export const EVENT_WAIT_MS = 60_000
+setDefaultTimeout(TEST_OUTER_BOUND_MS)
 
 /** Fake tailnet: peer address -> WhoIs answer. */
 export class FakeTailnet implements Tailnet {
@@ -89,7 +100,7 @@ export const client = (s: TestServer, peer: string) => {
         ws.onopen = () => resolve()
         ws.onerror = () => reject(new Error(`socket ${path} failed`))
       })
-      const next = async (match: (f: any) => boolean, timeoutMs = 3000): Promise<any> => {
+      const next = async (match: (f: any) => boolean, timeoutMs = EVENT_WAIT_MS): Promise<any> => {
         const deadline = Date.now() + timeoutMs
         for (;;) {
           const i = frames.findIndex(match)

@@ -92,6 +92,7 @@ pub(super) struct Reopened {
     /// A closed pane's id to the pane split off its neighbor again; the
     /// group's kept tabs of that pane follow it there.
     panes: std::collections::HashMap<String, super::closed_pane_split::SplitPane>,
+    gesture: super::closed_pane_chain::ReopenGestureState,
     /// The request's `fallback_pane`, live: where a tab whose pane and
     /// workspace are gone reopens.
     fallback_pane: Option<PaneId>,
@@ -194,6 +195,9 @@ fn commit_reopen(
     // A deleted space (SPACE-DELETE-CLOSES-ITS-WORKSPACES) comes back first,
     // so its reopened workspaces get their pins and groups back.
     let room = record.get("room").filter(|room| room.is_object()).cloned();
+    // A close that emptied several spaces (LAST-WORKSPACE-CLOSES-SPACE) keeps
+    // the others in `also_rooms`; they come back with the first.
+    let also_rooms = record["also_rooms"].as_array().cloned().unwrap_or_default();
     // A deleted personal workspace group (Ungroup, Delete Group) has no
     // member: its reopen forms the group again around its open workspaces.
     let group = record.get("group").filter(|group| group.is_object()).cloned();
@@ -233,18 +237,16 @@ fn commit_reopen(
         .context("reopened item has no workspace")?;
     let mut changes = vec![change];
     changes.extend(others);
-    let room_restored = match &room {
-        Some(room) => {
-            let local = crate::state::values::local_registry_id(transaction)?;
-            crate::workspace_registry::personal_mutations::room_archive::restore_room(
-                transaction,
-                room,
-                &local,
-                &reopened.placements,
-            )?
-        }
-        None => false,
-    };
+    let mut room_restored = false;
+    for room in room.iter().chain(also_rooms.iter().filter(|room| room.is_object())) {
+        let local = crate::state::values::local_registry_id(transaction)?;
+        room_restored |= crate::workspace_registry::personal_mutations::room_archive::restore_room(
+            transaction,
+            room,
+            &local,
+            &reopened.placements,
+        )?;
+    }
     for (closed_key, reopened_key) in &reopened.placements {
         changes.extend(restore_placement(transaction, closed_key, reopened_key)?);
     }
@@ -411,11 +413,16 @@ impl Mux {
         let (restore, _) = choose(members, chosen.as_deref())?;
         // A closed pane split off another pane of the same gesture comes back after it.
         let restore = super::closed_pane_split::neighbors_first(restore);
-        let fallback_pane = request
-            .fallback_pane
-            .as_deref()
-            .and_then(|pane| self.with_state(|state| pane_by_public_id(state, pane)));
-        let mut reopened = Reopened { fallback_pane, ..Reopened::default() };
+        let all_members = record["members"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let (fallback_pane, gesture) = self.with_state(|state| {
+            let fallback =
+                request.fallback_pane.as_deref().and_then(|p| pane_by_public_id(state, p));
+            (
+                fallback,
+                super::closed_pane_chain::ReopenGestureState::capture(state, all_members, &restore),
+            )
+        });
+        let mut reopened = Reopened { fallback_pane, gesture, ..Reopened::default() };
         for member in &restore {
             self.reopen_member(&mutation.actor, &closed_id, member, &mut reopened)?;
         }
@@ -812,17 +819,19 @@ impl Mux {
         // earlier reopen, while still in the tab's workspace. With it gone,
         // the neighbor it was split off takes the tab first, then splits
         // again (cx-gzh.32).
-        let (home, neighbor) = self.with_state(|state| {
-            (
-                super::closed_pane_split::home_pane(state, record, &reopened.panes),
-                super::closed_pane_split::split_neighbor(state, record, &reopened.panes),
-            )
+        let (home, neighbor, plan) = self.with_state(|state| {
+            let home = super::closed_pane_split::home_pane(state, record, &reopened.panes);
+            let neighbor = super::closed_pane_split::split_neighbor(state, record, &reopened.panes);
+            let plan =
+                home.is_none().then_some(neighbor).flatten().and_then(|n| {
+                    reopened.gesture.plan_for_member(state, n, record, &reopened.panes)
+                });
+            (home, neighbor, plan)
         });
-        // An agent or viewer tab whose pane is gone opens straight in that
-        // pane split off its neighbor again: one `pane-added`, no tab in the
-        // neighbor first.
         let direct = match (home, neighbor) {
-            (None, Some(neighbor)) => self.reopen_tab_split_again(actor, neighbor, record, tab),
+            (None, Some(neighbor)) => {
+                self.reopen_tab_split_again(actor, neighbor, record, tab, plan)
+            }
             _ => None,
         };
         let (surface, home) = match direct {
@@ -920,7 +929,11 @@ impl Mux {
         };
         let home = match split_from {
             Some(neighbor) => {
-                let pane = self.split_closed_pane_again(actor, surface, neighbor, &record["split"]);
+                let plan = self.with_state(|state| {
+                    reopened.gesture.plan_for_member(state, neighbor, record, &reopened.panes)
+                });
+                let pane =
+                    self.split_closed_pane_again(actor, surface, neighbor, &record["split"], plan);
                 let split = pane.and_then(|pane| {
                     self.with_state(|state| super::closed_pane_split::SplitPane::of(state, pane))
                 });

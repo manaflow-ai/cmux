@@ -14,7 +14,7 @@ extension AppActions {
     static func bindWorkspaces(_ services: AppServices) {
         let registry = services.registry
         registry.bind("newTab", invoke: { newWorkspace(services, $0) })
-        registry.bind("closeWorkspace", invoke: { closeWorkspace(services, $0) })
+        registry.bindEffect("closeWorkspace", effect: { closeWorkspace(services, $0) })
         registry.bindEffect("renameWorkspace", effect: { invocation in
             guard let workspace = scope(services, invocation).workspace, let key = workspace.key else { return .done }
             if let name = invocation["name"]?.stringValue, !name.isEmpty {
@@ -67,11 +67,11 @@ extension AppActions {
         #if DEBUG || CMUX_BENCH_HOOKS
         services.pages.register(DebugHomeNativeFixture(openPanel: services.openPanel, homes: services.home.chiefHomes))
         #endif
-        registry.bind("home.channels") { _ = HomeChannelsPageTab.open(services) }
+        registry.bind("home.channels") { _ = HomeChannelsPageTab.open(services) }; services.onboarding.chief.bindMeetChief(into: registry)
         // Home = the home workspace and its left dock (cx-ebm.59.5), in the active window or the one that has it;
         // the sidebar's Home entry, so a dock showing Channels goes back to Messages (cx-frn2y).
         registry.bind("home.show") { if showHome(services), services.home.dockMode == .channels { HomeDockTab.view(services)?.switchTo(.messages) } }
-        HomeSettingActions().bind(into: registry, settings: { [weak services] in services?.settings }, unavailable: RefusalStrings.homeNotReady, summonChiefPet: { [weak services] petOn in services?.notifications.chiefPet?.summon(petOn: petOn) })
+        HomeChannelsSetting().bind(into: registry, settings: { [weak services] in services?.settings }, unavailable: RefusalStrings.homeNotReady)
         // The composer's attach button as an action (home.attachFiles): a path
         // goes to the shown Home composer through its own intake (as a drop);
         // without one the shown composer opens its file picker.
@@ -97,10 +97,18 @@ extension AppActions {
         }
         // The Home page's New Message, Invite, New Chief, Archive Chief and Open Conversation.
         bindHomeConversations(services)
+        ChiefParticipantActions.bindSetMyPicture(into: services.registry, connection: { services.home.connection }, window: { services.windows.active?.window })
         bindHomeGroups(services)
         bindHomeMessaging(services)
+        // Edit Chief…, Set Chief Model…, Set Chief Effort… and Make Agent a Chief… (`cmux chief edit|engine|adopt`).
+        HomeChiefRegistryActions(connection: { services.home.connection }, conversations: { services.home.homeStore.rows.filter { !services.home.isCloudConversation($0.id) }.map(\.summary) },
+                                 deleted: { services.home.directory.deletedLocalChiefs }, openEditor: { chief in
+            guard !services.home.dock.isClassic else { return HomeChiefRegistryActions.editNeedsChannels }
+            openChannelsRoute("/chief/\(chief)/edit", services) { _ in services.registry.refuse(HomeChiefRegistryActions.editNeedsChannels) }
+            return nil
+        }).bind(into: registry)
         services.home.chiefHomes.bind(into: registry)  // Start now on a queued agent: its pill's menu, the palette, the CLI
-        // Debug > Save Last 10 Seconds (DEV and NIGHTLY) and, in DEV, Agent Messages Playground; All Themes Playground (HomeDebugActions).
+        // Palette "Debug: Save Last 10 Seconds" (DEV and NIGHTLY) and, in DEV, Agent Messages Playground; All Themes Playground (HomeDebugActions).
         HomeDebugActions(flightRecorderOff: RefusalStrings.homeFlightRecorderOff, themeFolders: Bundle.main.resourceURL.map { [$0.appending(path: "ghostty/themes")] } ?? [], homes: services.home.chiefHomes).bind(into: registry)
                 registry.bind("moveWorkspaceUp", invoke: { moveWorkspace(services, $0, by: -1) })
         registry.bind("moveWorkspaceDown", invoke: { moveWorkspace(services, $0, by: 1) })
@@ -117,7 +125,7 @@ extension AppActions {
     /// The window whose sidebar lists `workspace`'s row: the window that owns it, else the active one.
     static func renameRowWindow(_ workspace: WorkspaceModel, _ services: AppServices) -> WindowController? {
         let windows = services.windows
-        let owner = windows.registry.value.owner(of: workspace.id).flatMap(windows.controller(for:))
+        let owner = windows.actingWindow(for: workspace.id).flatMap(windows.controller(for:))
         return [owner, windows.active].compactMap { $0 }.first { $0.sidebar.model.workspace(SidebarWorkspaceID(workspace.id)) != nil }
     }
 
@@ -126,57 +134,56 @@ extension AppActions {
     /// in the active window unless `focus` is false (the CLI's default).
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
-    /// (`NewWorkspaceFocus`).
+    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
     private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
-        // Who asked: the run's own origin (a script's nested run is not the person's, though its handed invocation says user).
-        let byPerson = (ActionRunScope.current?.origin ?? invocation.origin) == .user
         var spawn = WorkspaceSpawn(invocation)
-        if !byPerson { spawn.opensNewTabPage = false } // only the person's own run opens the New Tab page and its key hold
         let windows = services.windows
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
-        let focus = NewWorkspaceFocus(invocation)
-        let show = focus.shows
+        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
+        // `machine` (App machine id; the CLI's `--session`): born on that
+        // session's daemon (plans/cmux-next/data-model.md 1.3).
+        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
+        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
+        let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
+            origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
+            focus: invocation["focus"]?.boolValue, activate: invocation["activate"]?.boolValue,
+            hasMachine: invocation["machine"] != nil, machineConnected: daemon?.connection != nil,
+            inheritsWindowCwd: NewTerminalStart.inherits(.window), focusedOnHome: focused?.daemon === services.daemon,
+            hasOpenWindow: hasOpenWindow, sourceWindow: sourceWindow?.state.id,
+            targetWindow: pick,
+            tabs: NewWorkspaceDecision.TabFacts(services.agentTabs, on: daemon ?? services.daemon)))
+        spawn.opensNewTabPage = decision.opensNewTabPage // only the person's own run opens the New Tab page and its key hold
+        let focus = decision.focus
         // A person's Cmd-N starts where they work: the focused terminal's folder or the focused
         // agent chat's exact folder, unless `window-inherit-working-directory = false`.
-        if byPerson, invocation["machine"] == nil, NewTerminalStart.inherits(.window),
-           let focused = sourceWindow?.focusedPane, focused.daemon === services.daemon {
+        if decision.inheritsCwd, let focused {
             spawn.inheritedCwd = NewTerminalStart.inherited(besides: focused.selectedTab, in: focused.pane, services: services)
         }
-        // The Cloud toggle (#26062): a person's new workspace gets its own new Cloud machine.
-        // Only a window shows the machine's progress; without one, or without Cloud, it opens here and says so.
-        let cloudRoute = CloudHandlers.startNewWorkspaceInCloud(invocation, cwd: spawn.cwd ?? spawn.inheritedCwd, window: focus.shows ? sourceWindow?.state : nil, services)
-        guard case .thisMac(let cloudNotice) = cloudRoute else { return }
 
         // Shown: the active window, or a new one when none is open. Not
         // shown (the CLI default): the most recent window lists it, or a new
         // window when none is open (a workspace never lives in no window).
-        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
-        let target: String? = show || !hasOpenWindow ? windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id) : nil
-        // `machine` (App machine id; the CLI's `--session`): born on that
-        // session's daemon (plans/cmux-next/data-model.md 1.3).
-        let daemon = (invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue).flatMap(services.machines.daemon(machine:))
-        if invocation["machine"] != nil, daemon?.connection == nil {
+        let target: String? = decision.picksTarget ? pick : nil
+        if decision.refusal != nil { // the app's own words for Rust's refusal
             services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
         // moment waits for the new page's field, in order (cx-kql5h), not for the workspace to show.
         let input = services.keyRouter.newTabInputCoordinator
-        let opensPage = show && hasOpenWindow && spawn.opensNewTabPage && spawn.command == nil && spawn.firstChat == nil
-            && spawn.firstSession == nil && services.agentTabs.opensFirstPage(on: daemon ?? services.daemon)
-        let keys = opensPage && target == sourceWindow?.state.id ? input.beginIncoming(in: sourceWindow?.window) : nil
+        let keys = decision.holdsPageKeys ? input.beginIncoming(in: sourceWindow?.window) : nil
         spawn.inputToken = keys
         // The person's own new workspace with a terminal in the window they type in: every key from now is that terminal's
         // and waits for it, and the keyboard stays its until their next intent (dogfood v2.2.3: the keys went to the Chief).
-        let terminalWindow = byPerson && show && hasOpenWindow && target == sourceWindow?.state.id
-            && !WorkspaceCreation.opensPage(spawn, on: daemon ?? services.daemon, tabs: services.agentTabs) ? sourceWindow : nil
+        let terminalWindow = decision.holdsTerminalKeys ? sourceWindow : nil
         let creationKeys = services.keyRouter.creationInputCoordinator, terminalKeys = creationKeys.beginWorkspace(in: terminalWindow), keyWindow = terminalWindow?.window
         // Automation never competes with the person (CLAUDE.md, "Go past Chrome where cmux is scripted"): a script's, the
         // CLI's, MCP's or the socket's workspace with focus is made and listed without being shown (its create and tasks run
         // without view change), and shown once it exists only if no text input has the person's keyboard then.
-        let quiet = !byPerson && show && hasOpenWindow ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
+        let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
         let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()
@@ -201,10 +208,6 @@ extension AppActions {
                 } else if quiet == nil, focus.activatesApp, let target {
                     focusWindow(windows, target)
                 }
-                // In the window the workspace opened in (with every window closed, the new one).
-                if let cloudNotice, let window = target.flatMap(windows.controller(for:))?.window ?? windows.active?.window {
-                    CmuxToastCenter.shared.show(CmuxToast(id: "cloud-new-workspace-here", message: cloudNotice, duration: .seconds(8)), in: window)
-                }
                 return nil
             } catch is CancellationError {
                 return nil // a close took it before it started (WorkspaceLanes)
@@ -224,42 +227,45 @@ extension AppActions {
     /// is resolved at the press. A person's run that may ask about running
     /// programs keeps its row until the answer; otherwise the row leaves at the
     /// press (`WorkspaceCloseFlow`).
-    private static func closeWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
+    private static func closeWorkspace(_ services: AppServices, _ invocation: ActionInvocation) -> ActionEffect {
         let window = services.windows.active?.state.id
         let lanes = WorkspaceLanes.shared
         if invocation.target == nil, invocation["workspace"] == nil, let window,
-           lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: PendingWorkspaceRows.shared.remove) { return }
+           lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: PendingWorkspaceRows.shared.remove) { return .done }
         guard let workspace = scope(services, invocation).workspace, let key = workspace.key, services.selectionCloses.canStart(workspace.id)
-        else { return } // a second press during the close sends nothing
+        else { return .done } // a second press during the close sends nothing
         // A person's close of one of several selected rows closes them all, as the sidebar's Delete does.
-        if invocation.origin == .user, !invocation.closesRowOnly, let sidebar = services.windows.registry.value.owner(of: workspace.id).flatMap(services.windows.controller(for:))?.sidebar.model,
-           case let ids = sidebar.closeTargets(for: SidebarWorkspaceID(workspace.id)), ids.count > 1 { return sidebar.send(.close(ids)) }
+        if invocation.origin == .user, !invocation.closesRowOnly, let sidebar = services.windows.actingWindow(for: workspace.id).flatMap(services.windows.controller(for:))?.sidebar.model,
+           case let ids = sidebar.closeTargets(for: SidebarWorkspaceID(workspace.id)), ids.count > 1 { sidebar.send(.close(ids)); return .done }
         // The workspace's own machine, for the question and the close alike. `offline`: a person's close on a machine that is
         // not connected (a paused Cloud VM): its row leaves as any other, and the close waits for the machine outside the
         // window's lane (later creates and closes never wait for it) until it connects or leaves the app (the row then lists
         // again); a row that cannot hide says why. CLI and socket closes still fail at once.
         let daemon = services.machines.daemon(forWorkspace: workspace.id) ?? services.activeDaemon, offline = !daemon.isLive && invocation.origin == .user
-        let id = workspace.id, owner = services.windows.registry.value.owner(of: id)
+        let id = workspace.id, owner = services.windows.actingWindow(for: id) // the window the person closes it in
         let controller = owner.flatMap(services.windows.controller(for:)), shownAtPress = controller?.state.workspaceID == id
         // The unpinned group this close may empty (cx-rcby), read before the workspace leaves; `deleteIfEmpty` rechecks.
         let personalGroup = PersonalGroupLife(machines: services.machines).groupsClosing([id]).first
         let warn = services.settings?.snapshot.warnBeforeClosingTab ?? CmuxConfigSnapshot.warnBeforeClosingTabDefault, selected = WorkspaceCloseSelection()
+        let undo = WorkspaceGroupClose.singleCloseUndo(workspace, invocation, services)
+        let pinned = invocation.asksIfRunning ? WorkspaceBulkClose.pinned([(workspace, daemon)], services) : [] // a person's close of a pinned one always asks (as classic)
         let flow = WorkspaceCloseFlow(
             // Instant (ClosingWorkspaces): the row starts closing and the selection moves now, in one sidebar pass.
             hide: {
                 // A person's close animates its row out even when the row leaves after their answer to the question
                 // (or after the terminals' answer), past the press's window for motion (calm-sidebar-movement).
                 if invocation.origin == .user { controller?.sidebar.model.noteUserIntent() }
+                services.keyRouter.creationInputCoordinator.drop(closing: workspace.screens.flatMap(\.panes)) // before the window shows the next workspace: its terminal's focus takes what is held
                 let hidden = !InstantClose.begin([id], in: owner, windows: services.windows).isEmpty
                 selected.afterPress = controller?.state.workspaceID
                 return hidden
             },
-            // A terminal that may run a program (and the warning on): the row stays until the person answers.
-            mayAsk: { WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
-            // The question, when a terminal runs a program: on the window that lists the workspace, above its pages.
+            // A pinned workspace, or a terminal that may run a program (and the warning on): the row stays until the person answers.
+            mayAsk: { !pinned.isEmpty || WorkspaceClose.mayAsk([(workspace, daemon)], warn: warn) },
+            // The question, when it is pinned or a terminal runs a program: on the window that lists the workspace, above its pages.
             question: {
-                guard var prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn) else { return nil }
-                prompt.returnConfirms = false
+                // Return closes (#74398): a Return typed into the terminal before the question showed presses nothing (CmuxDialogPresentation.isTypedAheadReturn).
+                guard let prompt = await WorkspaceBulkClose.prompt([(workspace, daemon)], warn: warn, pinned: pinned) else { return nil }
                 return {
                     await withCheckedContinuation { answer in
                         DestructiveConfirmation.present(prompt, in: controller?.window ?? services.windows.active?.window,
@@ -272,22 +278,19 @@ extension AppActions {
             send: { hidden in
                 // Told only once the close goes ahead: a cancelled question keeps the workspace's remote terminals.
                 let terminals = WorkspaceClose.closing(workspace, on: daemon)
+                if !offline || hidden { undo?.offer() } // toasts v2: the close goes ahead, so its Undo shows
                 let close: @MainActor () async -> ActionWorkFailure? = {
                     let failure = await daemon.failureOnceConnected("close-workspace", waits: offline, while: { services.machines.daemons.contains { $0 === daemon } }) { connection in
                         try await ClosingWorkspaces.shared.refusal()
                         try await WorkspaceClose.close(key, terminals: terminals, on: connection, awaitingReplyOn: daemon)
                     }
+                    if failure != nil { undo?.withdraw() }
                     // Wait for the close event before deciding whether its personal group is empty.
                     if failure == nil, let connection = daemon.connection { await daemon.appliedThroughReply(on: connection, after: "close workspace") }
                     if failure == nil, let personalGroup {
                         PersonalGroupLife(machines: services.machines).deleteIfEmpty(personalGroup, failed: { _ in controller?.sidebar.resync() })
                     }
-                    // A person's close of a Cloud workspace keeps its machine (Leo, 2026-11-08): say so, and until when.
-                    if failure == nil, invocation.origin == .user, let machine = services.machines.session(daemon.machineID)?.machine, let shown = controller?.window ?? services.windows.active?.window {
-                        CmuxToastCenter.shared.show(CmuxToast(id: "cloud-close-keeps-machine", message: CloudStrings.closeKeepsMachine(until: machine.evictAt), duration: .seconds(8)), in: shown)
-                    }
-                    guard hidden else { return failure }
-                    ClosingWorkspaces.shared.end(id, refused: failure != nil, reason: WorkspaceClose.shownReason(failure), in: controller?.window)
+                    if hidden, failure == nil { ClosingWorkspaces.shared.end(id, refused: false, in: nil) } // refused: the effect's `takeBack`
                     return failure
                 }
                 return !offline ? lanes.run(in: window, close) : hidden ? Task { await close() } : Task { services.registry.refuse(CloudStrings.closeNotConnected(services.machines.machineName(daemon.machineID) ?? daemon.machineID)); return nil }
@@ -298,10 +301,11 @@ extension AppActions {
                 guard hidden else { return }
                 ClosingWorkspaces.shared.end(id, refused: false, in: nil)
                 if shownAtPress, services.workspace(id: id) != nil, let controller, controller.state.workspaceID == selected.afterPress {
-                    services.windows.show(workspaceID: id, in: controller.state)
+                    services.windows.registry.closeSelection.repairing { services.windows.show(workspaceID: id, in: controller.state) } // the close's selection, no gesture
                 }
-            })
-        if let work = flow.start(id, asks: invocation.asksIfRunning) { services.registry.track(work) }
+            },
+            closeTarget: offline ? nil : (daemon, !workspace.ephemeral, services.machines.reopenCoordinator))
+        return flow.effect(id, asks: invocation.asksIfRunning) { ClosingWorkspaces.shared.end(id, refused: true, reason: WorkspaceClose.shownReason($0), in: controller?.window) }
     }
 
     /// Makes window `id` key and activates the app. A new window still
@@ -321,18 +325,19 @@ extension AppActions {
     private static func moveWorkspace(_ services: AppServices, _ invocation: ActionInvocation, by offset: Int) {
         // A person's Move Up/Down on one of several selected rows moves them as one block, as Cmd-Opt-Up/Down does.
         if invocation.origin == .user, let workspace = scope(services, invocation).workspace,
-           let sidebar = services.windows.registry.value.owner(of: workspace.id).flatMap(services.windows.controller(for:))?.sidebar.model,
+           let sidebar = services.windows.actingWindow(for: workspace.id).flatMap(services.windows.controller(for:))?.sidebar.model,
            case let id = SidebarWorkspaceID(workspace.id), sidebar.actionTargets(for: id).count > 1 {
             sidebar.moveActionTargets(of: id, offset < 0 ? .up : .down)
             return
         }
         if services.machines.local.store.personal.isLoaded { return movePersonalWorkspace(services, invocation, by: offset) }
+        if let workspace = scope(services, invocation).workspace, services.windows.active?.sidebar.model.selectableWorkspaces.contains(where: { $0.id.rawValue == workspace.id }) != true, (try? moveBandWorkspace(workspace, services, origin: invocation.origin, { _ in .step(offset) })) == true { return } // pinned, no list row: among Pinned's items
         let store = services.activeDaemon.store
         guard let workspace = scope(services, invocation).workspace, let key = workspace.key,
               let index = store.workspaces.firstIndex(where: { $0 === workspace }) else { return }
         // Up/down among the workspaces its window lists: the daemon index of
         // the neighbor in that window (other windows' workspaces are skipped).
-        let members = Set(services.windows.registry.value.owner(of: workspace.id).map(services.windows.registry.members(of:)) ?? [])
+        let members = Set(services.windows.actingWindow(for: workspace.id).map(services.windows.registry.members(of:)) ?? [])
         let visible = store.workspaces.filter { members.isEmpty || members.contains($0.id) }
         guard let position = visible.firstIndex(where: { $0 === workspace }), visible.indices.contains(position + offset),
               let target = store.workspaces.firstIndex(where: { $0 === visible[position + offset] }), target != index else { return }

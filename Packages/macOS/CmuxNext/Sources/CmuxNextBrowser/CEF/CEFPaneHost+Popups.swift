@@ -30,9 +30,13 @@ extension CEFPaneHost {
         tab.popupOpenerHost = self
         host.add(tab)
         runtime.register(tab, browser: browser)
+        // The fork copied the opener's WebAuthn refusal (InheritWebAuthnMode): the person's input takes it back.
+        tab.webAuthnRefused = opener?.webAuthnRefused ?? false
+        tab.historyActorMarked = opener?.historyActorMarked ?? false // the fork copies it too (API 37)
         // Opened by a page: past a new tab's first paint (PageBackground), and
         // Chromium, not us, drives its document, so its page area is its own.
         tab.reachedFirstRealPage(settled: true)
+        tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
         // Chromium made the popup this window's active tab. Show the opener
         // again on the next turn (this may run inside Chromium's tab
@@ -45,7 +49,7 @@ extension CEFPaneHost {
     func reactivateVisibleTab() {
         guard let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID else { return }
         lastActivated = browser
-        _ = runtime.shim?.tabActivate(browser)
+        hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
     }
 
     /// The panel shows a popup that is still in its opener's window: create
@@ -89,12 +93,17 @@ extension CEFPaneHost {
             #endif
             if moved == 1 {
                 tab.awaitsWindowMove = false
+                tab.regroupedFrom = nil
                 if let opener = tab.popupOpenerHost { openers.append(opener) }
             } else if tab.homeHost != nil {
                 // An agent's background tab stays its pane's, open: it is drawn as before.
                 runtime.logger.error("CEF tab \(browser) could not move into an agent window; it stays in its pane")
                 tab.agentWindowRefused = true
                 returnHome(tab)
+            } else if let from = tab.regroupedFrom {
+                // A tab joining its pane's window stays open in the window it had.
+                runtime.logger.error("CEF tab \(browser) could not move into its pane's window; it stays in its own")
+                returnFromRegroup(tab, to: from)
             } else {
                 runtime.logger.error("CEF popup \(browser) could not move into its own window; closing it")
                 tab.close()
@@ -102,10 +111,16 @@ extension CEFPaneHost {
         }
         if let visible = visibleTab, !visible.awaitsWindowMove, let browser = visible.browserID {
             lastActivated = browser
-            _ = shim.tabActivate(browser)
+            hostView.inTree.movingPage { _ = shim.tabActivate(browser) }
             // The shown popup names the page window now: its placeholder closes below.
             hostView.layerHosting.pageShown(browser: browser)
+            hostView.inTree.pageShown(browser: browser)
             hostView.postGeometryChange()
+            // The popup window asked for its page's keyboard when it showed (`BrowserPopupWindows.open`), while the
+            // page was still in its opener's window: the ask was kept (`awaitsWindowMove`), and the in-tree attach of
+            // this window's placeholder came before the move, so nothing granted it. In tree the page takes the keys
+            // only through a grant (no page window becomes key), so the move grants it now (CMUX-1255).
+            visible.grantPendingFocusIfShown()
         }
         if let blank = placeholder, tabs.contains(where: { $0 !== blank && !$0.awaitsWindowMove && $0.browserID != nil }) {
             placeholder = nil

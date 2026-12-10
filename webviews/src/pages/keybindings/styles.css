@@ -1,153 +1,482 @@
-/* Keyboard Shortcuts page; the shared base (colors, menu) is shared/pageBase.css. No blue:
-   selection, hover and the "on" state of a toggle are the foreground at low alpha. */
-/* The recorder's two lights: taken keys in the diff viewer's standard deletion red, a save in its
-   standard addition green (appearance.ts STANDARD_DELETION / STANDARD_ADDITION), softer than the
-   system's danger red and success green. */
+/* Keyboard Shortcuts page (V2: Categorized Settings Groups), inheriting Phase 1 refined Settings
+   tokens (settings/look.css + settings/refined.css) over the shared host theme (--cmux-*). */
 :root {
   --keys-taken: light-dark(#b42318, #ff8a80); /* theme-fixed: the diff's standard deletion red */
   --keys-saved: light-dark(#257a3e, #8fd88f); /* theme-fixed: the diff's standard addition green */
+
+  /* Phase 1 refined Settings surface & ink ramp derived from host theme tokens. */
+  --keys-base: var(--cmux-surface-solid, Canvas);
+  --keys-ink: var(--page-text);
+  --keys-muted: var(--page-text-2);
+  --keys-faint: var(--page-text-3);
+  --keys-card-fill: light-dark(
+    color-mix(in srgb, var(--keys-base) 96%, var(--cmux-tone-light)),
+    color-mix(in srgb, var(--cmux-tone-light) 3.1%, var(--keys-base))
+  );
+  --keys-card-border: light-dark(
+    color-mix(in srgb, var(--keys-ink) 8%, transparent),
+    color-mix(in srgb, var(--cmux-tone-light) 7%, transparent)
+  );
+  --keys-card-shadow: var(--elevation-1);
+  --keys-line: light-dark(
+    color-mix(in srgb, var(--keys-ink) 6.5%, transparent),
+    color-mix(in srgb, var(--cmux-tone-light) 5.5%, transparent)
+  );
+  --keys-control-fill: light-dark(
+    color-mix(in srgb, var(--keys-ink) 3.5%, var(--keys-base)),
+    color-mix(in srgb, var(--cmux-tone-light) 7.5%, var(--keys-base))
+  );
+  --keys-control-hover: light-dark(
+    color-mix(in srgb, var(--keys-ink) 7%, var(--keys-base)),
+    color-mix(in srgb, var(--cmux-tone-light) 11%, var(--keys-base))
+  );
+  --keys-control-line: light-dark(
+    color-mix(in srgb, var(--keys-ink) 11%, transparent),
+    color-mix(in srgb, var(--cmux-tone-light) 9.5%, transparent)
+  );
+  --keys-control-line-hover: color-mix(in srgb, var(--keys-ink) 16%, transparent);
+  --keys-control-shadow:
+    inset 0 1px 0
+      light-dark(
+        color-mix(in srgb, var(--cmux-tone-light) 80%, transparent),
+        color-mix(in srgb, var(--cmux-tone-light) 4.5%, transparent)
+      ),
+    var(--elevation-1);
+  --keys-row-hover: color-mix(in srgb, var(--keys-ink) 2.8%, transparent);
+  --keys-row-active: color-mix(in srgb, var(--keys-ink) 5.2%, transparent);
+  --keys-seg-track: color-mix(in srgb, var(--keys-ink) 5%, transparent);
+  --keys-seg-active: light-dark(
+    var(--cmux-tone-light),
+    color-mix(in srgb, var(--cmux-tone-light) 9%, var(--keys-base))
+  );
+  --keys-seg-active-shadow: var(--elevation-1);
+
+  /* Tactile keycap plate surfaces. */
+  --keys-cap-top: light-dark(
+    var(--cmux-tone-light),
+    color-mix(in srgb, var(--cmux-tone-light) 8.5%, var(--keys-base))
+  );
+  --keys-cap-bot: light-dark(
+    color-mix(in srgb, var(--keys-ink) 3.5%, var(--cmux-tone-light)),
+    color-mix(in srgb, var(--cmux-tone-light) 5.5%, var(--keys-base))
+  );
+  --keys-cap-border: light-dark(
+    color-mix(in srgb, var(--keys-ink) 10%, transparent),
+    color-mix(in srgb, var(--cmux-tone-light) 9%, transparent)
+  );
+  --keys-cap-highlight: light-dark(
+    color-mix(in srgb, var(--cmux-tone-light) 92%, transparent),
+    color-mix(in srgb, var(--cmux-tone-light) 5.5%, transparent)
+  );
+  --keys-cap-shadow:
+    0 1px 0 light-dark(
+      color-mix(in srgb, var(--keys-ink) 7%, transparent),
+      color-mix(in srgb, var(--keys-base) 75%, transparent)
+    ),
+    inset 0 1px 0 var(--keys-cap-highlight);
+
+  /* Semantic roles (quiet conflicts, recording warning, primary action). */
+  --keys-primary-bg: var(--ds-color-accent);
+  --keys-primary-ink: var(--ds-color-on-accent);
+  --keys-danger: var(--ds-color-danger);
+  --keys-danger-soft: color-mix(in srgb, var(--ds-color-danger) 10%, transparent);
+  --keys-danger-line: color-mix(in srgb, var(--ds-color-danger) 24%, transparent);
+  --keys-warning: var(--ds-color-attention);
+  --keys-warning-soft: color-mix(in srgb, var(--ds-color-attention) 11%, transparent);
+  --keys-warning-line: color-mix(in srgb, var(--ds-color-attention) 26%, transparent);
+  --keys-focus: color-mix(in srgb, var(--keys-ink) 34%, transparent);
+
+  /* Layout & geometry measurements aligned to Settings Phase 1. */
+  --keys-column: 740px;
+  --keys-page-pad-x: clamp(var(--ds-space-4), 4vw, 36px);
+  --keys-control-h: calc(30px * var(--cmux-interface-scale, 1));
+  --keys-control-radius: var(--cmux-button-radius, calc(7px * var(--cmux-interface-scale, 1)));
+  --keys-row-min-h: calc(46px * var(--cmux-interface-scale, 1));
+  --keys-row-pad-y: calc(10px * var(--cmux-interface-scale, 1));
+  --keys-group-gap: calc(20px * var(--cmux-interface-scale, 1));
+  --keys-group-head-gap: calc(7px * var(--cmux-interface-scale, 1));
+  --keys-cap-h: calc(22px * var(--cmux-interface-scale, 1));
+  --keys-cap-pad-x: 5.5px;
+  --keys-cap-word-pad-x: 6.5px;
+  --keys-cap-radius: 5.5px;
+  --keys-rec-cap-h: calc(34px * var(--cmux-interface-scale, 1));
+  --keys-when-max: 175px;
+  --keys-weight-medium: 500;
+  --keys-heading-size: calc(22px * var(--cmux-interface-scale, 1));
+  --keys-btn-pad-x: 11px;
+  --keys-pill-pad-x: 9px;
+  --keys-pill-h: calc(24px * var(--cmux-interface-scale, 1));
+  --keys-toggle-h: calc(22px * var(--cmux-interface-scale, 1));
+  --keys-when-input-h: calc(26px * var(--cmux-interface-scale, 1));
+  --keys-conflict-stripe-inset: 8px;
 }
+
+:root[data-cmux-see-through]:not([data-reduce-transparency]) {
+  --keys-card-fill: color-mix(in srgb, var(--keys-ink) 4.5%, transparent);
+  --keys-control-fill: color-mix(in srgb, var(--keys-ink) 9.5%, transparent);
+  --keys-control-hover: color-mix(in srgb, var(--keys-ink) 14%, transparent);
+  --keys-cap-top: color-mix(in srgb, var(--keys-ink) 10%, transparent);
+  --keys-cap-bot: color-mix(in srgb, var(--keys-ink) 7%, transparent);
+}
+
+:root:is([data-borders="none"], [data-cmux-borders="none"]) {
+  --keys-card-border: transparent;
+  --keys-line: transparent;
+  --keys-control-line: transparent;
+  --keys-control-line-hover: transparent;
+}
+
+/* ---------- Page Shell ---------- */
 
 .keys-page {
   display: flex;
   flex-direction: column;
   height: 100vh;
   min-width: 0;
+  color: var(--keys-ink);
+}
+
+.keys-shell {
+  width: 100%;
+  max-width: var(--keys-column);
+  margin: 0 auto;
+  min-width: 0;
 }
 
 .keys-header {
+  flex: none;
+  min-width: 0;
+  padding: var(--ds-space-5) var(--keys-page-pad-x) var(--ds-space-3);
+}
+
+.keys-header > .keys-shell {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 18px var(--page-edge) 10px;
-  border-bottom: 1px solid var(--page-separator);
+  gap: var(--ds-space-3);
+}
+
+.keys-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-4);
+  min-height: var(--keys-control-h);
 }
 
 .keys-title {
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
+  font-size: var(--keys-heading-size);
+  font-weight: var(--weight-emphasis);
+  letter-spacing: -0.022em;
+  line-height: 1.25;
+  color: var(--keys-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.keys-search-row {
+.keys-header-actions {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: var(--ds-space-2);
+  flex-shrink: 0;
+}
+
+/* Tactile Settings secondary action buttons (30px height, hairline rim, subtle elevation). */
+.keys-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-1);
+  height: var(--keys-control-h);
+  padding: 0 var(--keys-btn-pad-x);
+  border-radius: var(--ds-radius-control);
+  border: 1px solid var(--keys-control-line);
+  background: var(--keys-control-fill);
+  color: var(--keys-ink);
+  font-size: var(--text-detail);
+  font-weight: var(--keys-weight-medium);
+  letter-spacing: -0.005em;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    opacity var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+.keys-btn {
+  box-shadow: var(--keys-control-shadow);
+}
+
+.keys-btn .keys-icon {
+  color: var(--keys-muted);
+}
+
+.keys-btn:hover:not(:disabled) {
+  background: var(--keys-control-hover);
+  border-color: var(--keys-control-line-hover);
+}
+
+.keys-btn:disabled {
+  opacity: 0.45;
+}
+
+/* ---------- Unified 30px Toolbar ---------- */
+
+.keys-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-/* The field's frame: the input and, while search by keys records, its badge. */
 .keys-search-field {
+  position: relative;
   display: flex;
-  flex: 1;
+  flex: 1 1 240px;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-2);
+  height: var(--keys-control-h);
   min-width: 0;
-  border-radius: 7px;
-  border: 1px solid var(--page-separator);
+  padding: 0 var(--ds-space-1) 0 var(--ds-space-2);
+  border-radius: var(--keys-control-radius);
+  border: 1px solid var(--keys-control-line);
+  background: var(--keys-control-fill);
+  transition:
+    border-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 .keys-search-field:focus-within {
-  border-color: var(--page-text-3);
+  border-color: var(--keys-focus);
+}
+
+.keys-search-field.recording {
+  border-color: var(--keys-warning-line);
+  background: var(--keys-card-fill);
+}
+
+.keys-search-field.recording {
+  box-shadow: 0 0 0 2px var(--keys-warning-soft);
+}
+
+.keys-search-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--keys-faint);
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 .keys-search {
   flex: 1;
   min-width: 0;
-  font-size: 15px;
-  padding: 6px 10px;
-  border: none;
+  height: 100%;
+  padding: 0;
+  border: 0;
   background: transparent;
+  color: var(--keys-ink);
+  font-size: var(--text-detail);
   outline: none;
   user-select: text;
 }
 
 .keys-search::placeholder {
-  color: var(--page-text-3);
+  color: var(--keys-faint);
 }
 
-/* The field's clear button is a button: it gets the pointer, and it shows whenever the field has
-   text, focused or not (Chromium shows it only on focus or hover; search by keys keeps the focus
-   on the page, not the field). */
+/* Clear button stays accessible whenever text or recorded keys are present. */
 .keys-search::-webkit-search-cancel-button {
   cursor: default;
-  opacity: 1;
+  opacity: 0.72;
   pointer-events: auto;
 }
 
-/* Search by keys: "Recording Keys" at the field's end; how to leave it on hover. */
+.keys-search::-webkit-search-cancel-button:hover {
+  opacity: 1;
+}
+
+/* Search-by-keys mode badge inside the search box. */
 .keys-search-badge {
   flex: none;
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  margin-right: 4px;
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
+  gap: var(--ds-space-1);
+  height: var(--ds-control-icon);
+  padding: 0 var(--ds-space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
   white-space: nowrap;
-  color: var(--page-text);
-  background: var(--page-selection);
+  color: var(--keys-warning);
   cursor: default;
 }
 
-.keys-filters {
-  display: flex;
-  flex-wrap: wrap;
+.keys-search-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ds-radius-full);
+  background: var(--keys-warning);
+  flex-shrink: 0;
+}
+
+/* Inline Search-by-Keys toggle inside the search bar. */
+.keys-record {
+  flex: none;
+  display: inline-flex;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--ds-space-1);
+  height: var(--keys-toggle-h);
+  padding: 0 var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--keys-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+.keys-record:hover:not(:disabled) {
+  background: var(--keys-control-hover);
+  color: var(--keys-ink);
+}
+
+.keys-record.on {
+  background: var(--keys-primary-bg);
+  color: var(--keys-primary-ink);
+}
+
+.keys-record.on:hover:not(:disabled) {
+  background: var(--keys-primary-bg);
+  color: var(--keys-primary-ink);
+}
+
+.keys-record:disabled {
+  opacity: 0.45;
+}
+
+/* Segmented Filter Control (All / Modified / Conflicts). */
+.keys-filter-seg {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: var(--keys-control-h);
+  padding: var(--grid-half-step);
+  gap: var(--grid-half-step);
+  border-radius: var(--keys-control-radius);
+  border: 1px solid var(--keys-card-border);
+  background: var(--keys-seg-track);
+  font-variant-numeric: tabular-nums;
+}
+
+.keys-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: var(--keys-pill-h);
+  padding: 0 var(--keys-pill-pad-x);
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--keys-muted);
+  font-size: var(--text-detail);
+  font-weight: var(--keys-weight-medium);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
+}
+
+.keys-filter-pill:hover {
+  color: var(--keys-ink);
+}
+
+.keys-filter-pill.on {
+  background: var(--keys-seg-active);
+  color: var(--keys-ink);
+}
+
+.keys-filter-pill.on {
+  box-shadow: var(--keys-seg-active-shadow);
+}
+
+.keys-filter-count {
+  font-size: var(--text-caption);
+  color: var(--keys-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.keys-filter-pill.on .keys-filter-count {
+  color: var(--keys-muted);
+}
+
+.keys-filter-pill.has-conflicts .keys-filter-count {
+  color: var(--keys-danger);
+}
+
+/* Active Same-Key Conflict Filter Strip. */
+.keys-same-key-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--keys-danger-line);
+  background: var(--keys-danger-soft);
+  font-size: var(--text-detail);
+  color: var(--keys-ink);
+}
+
+.keys-same-key-left {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
   min-width: 0;
 }
 
-.keys-toggle {
+.keys-same-key-left > span:first-child {
+  color: var(--keys-muted);
+}
+
+.keys-same-key-clear {
   flex: none;
-  white-space: nowrap;
-  border: 1px solid var(--page-separator);
+  padding: var(--grid-half-step) var(--ds-space-2);
+  border: 0;
+  border-radius: var(--ds-radius-sm);
   background: transparent;
-  color: var(--page-text-2);
-  padding: 3px 10px;
-  border-radius: 6px;
+  color: var(--keys-danger);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
   cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
-.keys-toggle:hover {
-  background: var(--page-hover);
+.keys-same-key-clear:hover {
+  background: var(--keys-danger-soft);
 }
 
-/* Search by keys: a keyboard icon beside the search field, as tall as the field. */
-.keys-search-row .keys-record {
-  width: 32px;
-  height: auto;
-  border: 1px solid var(--page-separator);
-  border-radius: 7px;
-}
-
-.keys-search-row .keys-record.on {
-  color: var(--page-text);
-  background: var(--page-selection);
-  border-color: var(--page-text-3);
-}
-
-.keys-toggle.on {
-  color: var(--page-text);
-  background: var(--page-selection);
-  border-color: var(--page-text-3);
-}
-
+/* Error / Unsupported Notice. */
 .keys-notice {
   font: inherit;
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 10px 18px 0;
-  padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--page-separator);
-  color: var(--page-text-2);
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border-radius: calc(var(--ds-radius-control) + var(--ds-space-1));
+  border: 1px solid var(--keys-card-border);
+  background: var(--keys-card-fill);
+  color: var(--keys-muted);
+  font-size: var(--text-detail);
 }
 
 .keys-notice > span {
@@ -155,248 +484,479 @@
   min-width: 0;
 }
 
+/* ---------- Scroller & Categorized / Flattened Settings Cards ---------- */
+
+/* Its top padding is KeybindingsPage `SCROLL_PAD`, where the windowed rows start. */
 .keys-scroll {
+  position: relative;
   flex: 1;
   overflow-y: auto;
-  padding: 4px 10px 18px;
+  overflow-x: hidden;
+  padding: var(--ds-space-1) var(--keys-page-pad-x) var(--ds-space-6);
+}
+
+.keys-flat-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--grid-half-step) var(--ds-space-2);
+  font-size: var(--text-detail);
+  color: var(--keys-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .keys-table {
   width: 100%;
-  border-collapse: separate;
-  border-spacing: 0;
-  table-layout: fixed;
   outline: none;
 }
 
-.keys-table th {
-  text-align: left;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--page-text-2);
-  padding: 8px 8px 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.keys-body {
+  display: flex;
+  flex-direction: column;
 }
 
+.keys-slot {
+  display: flex;
+  flex-direction: column;
+}
+
+.keys-gap {
+  flex: none;
+}
+
+/* V2 Category Section Header (13px muted Settings label above each card). */
+.keys-group-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--keys-group-gap) var(--grid-half-step) var(--keys-group-head-gap);
+}
+
+.keys-group-header.first {
+  padding-top: var(--ds-space-1);
+}
+
+.keys-group-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  font-size: var(--text-body);
+  font-weight: var(--keys-weight-medium);
+  color: var(--keys-muted);
+  letter-spacing: -0.005em;
+  font-variant-numeric: tabular-nums;
+}
+
+.keys-group-count {
+  color: var(--keys-faint);
+  font-weight: var(--weight-regular);
+}
+
+/* Flattened Single-Card Header Row (shown while searching or filtering). */
+.keys-flat-head {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, auto) auto 52px;
+  align-items: center;
+  gap: var(--ds-space-3);
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border: 1px solid var(--keys-card-border);
+  border-bottom: 1px solid var(--keys-line);
+  border-radius: var(--ds-radius-xl) var(--ds-radius-xl) 0 0;
+  background: var(--keys-card-fill);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
+  color: var(--keys-faint);
+  letter-spacing: 0.01em;
+}
+
+.keys-head-key {
+  text-align: right;
+}
+
+/* ---------- Shortcut Rows (Virtualized 12px Settings Cards) ---------- */
+
+.keys-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(0, auto) auto 52px;
+  align-items: center;
+  gap: var(--ds-space-3);
+  min-height: var(--keys-row-min-h);
+  padding: var(--keys-row-pad-y) var(--ds-space-4);
+  background: var(--keys-card-fill);
+  border-left: 1px solid var(--keys-card-border);
+  border-right: 1px solid var(--keys-card-border);
+  border-bottom: 1px solid var(--keys-line);
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.keys-row[data-group-first] {
+  border-top: 1px solid var(--keys-card-border);
+  border-top-left-radius: var(--ds-radius-xl);
+  border-top-right-radius: var(--ds-radius-xl);
+}
+
+.keys-row[data-group-last] {
+  border-bottom: 1px solid var(--keys-card-border);
+  border-bottom-left-radius: var(--ds-radius-xl);
+  border-bottom-right-radius: var(--ds-radius-xl);
+}
+
+.keys-row[data-group-last] {
+  box-shadow: var(--keys-card-shadow);
+}
+
+.keys-row:hover {
+  background:
+    linear-gradient(var(--keys-row-hover), var(--keys-row-hover)),
+    var(--keys-card-fill);
+}
+
+.keys-row.selected,
+.keys-row.recording {
+  background:
+    linear-gradient(var(--keys-row-active), var(--keys-row-active)),
+    var(--keys-card-fill);
+}
+
+/* Quiet left conflict accent stripe on colliding bindings. */
+.keys-row.has-conflict::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: var(--keys-conflict-stripe-inset);
+  bottom: var(--keys-conflict-stripe-inset);
+  width: var(--grid-half-step);
+  border-radius: 0 var(--grid-half-step) var(--grid-half-step) 0;
+  background: var(--keys-danger);
+}
+
+/* Command column: generous width, clean single title + quiet inline source. */
 .keys-col-command {
-  width: 34%;
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
 }
 
-.keys-col-key {
-  width: 24%;
-}
-
-.keys-col-when {
-  width: 20%;
-}
-
-/* Wide enough for "Ghostty default" and its translations (nxdog47 cut it). */
-.keys-col-source {
-  width: max(12%, 9.5em);
-}
-
-.keys-col-actions {
-  width: 84px;
-}
-
-.keys-table td {
-  padding: 4px 8px;
-  vertical-align: middle;
+.keys-command-title {
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-body);
+  font-weight: var(--keys-weight-medium);
+  color: var(--keys-ink);
+  letter-spacing: -0.008em;
 }
 
-.keys-row td:first-child {
-  border-radius: 6px 0 0 6px;
-}
-
-.keys-row td:last-child {
-  border-radius: 0 6px 6px 0;
-}
-
-.keys-row:hover td {
-  background: var(--page-hover);
-}
-
-.keys-row.selected td {
-  background: var(--page-selection);
-}
-
-.keys-row.removed .keys-command-title,
-.keys-row.removed .keys-caps {
-  color: var(--page-text-3);
+.keys-row.removed .keys-command-title {
+  color: var(--keys-muted);
   text-decoration: line-through;
 }
 
-.keys-command-title,
-.keys-command-id {
-  display: block;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.keys-meta-sep {
+  flex: none;
+  color: var(--keys-faint);
+  opacity: 0.65;
+  font-size: var(--text-caption);
 }
 
-.keys-command-id {
-  font-size: 11px;
-  color: var(--page-text-3);
-  font-family: ui-monospace, "SF Mono", Menlo, monospace;
-}
-
-.keys-col-key {
-  white-space: nowrap;
-}
-
-.keys-caps {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  vertical-align: middle;
-  max-width: 100%;
-}
-
-.keys-cap {
-  font: 12px var(--font-ui);
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--page-separator);
-  border-bottom-width: 2px;
-  color: var(--page-text);
-}
-
-/* The keys are the control that records new ones: a hover box like the when cell's, and the
-   pressed look while it records. */
-.keys-key-button {
+.keys-source-tag {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  max-width: 100%;
-  min-height: 24px;
-  margin-left: -4px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  vertical-align: middle;
-  cursor: default;
+  gap: var(--grid-half-step);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  color: var(--keys-faint);
+  white-space: nowrap;
 }
 
-.keys-key-button:hover {
-  background: var(--page-hover);
+.keys-source-tag.keys-source-user {
+  color: var(--keys-muted);
+  font-weight: var(--keys-weight-medium);
 }
 
-.keys-key-button[aria-pressed="true"] {
-  background: var(--page-selection);
-  box-shadow: inset 0 0 0 1px var(--page-text-3);
+.keys-source-tag.keys-source-ghostty {
+  color: var(--keys-muted);
 }
 
-.keys-placeholder {
-  font-size: 12px;
-  color: var(--page-text-3);
+.keys-source-tag .keys-icon {
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+  color: var(--keys-faint);
 }
 
-.keys-row.recording .keys-col-key {
-  color: var(--page-text);
-}
-
-.keys-conflict {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  margin-left: 6px;
-  vertical-align: middle;
-  border: 0;
-  background: transparent;
-  color: var(--page-text-2);
-  font-size: 11px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  cursor: default;
-}
-
-/* A system-wide key another app holds: a quiet mark beside the keys, its reason in the tooltip. */
+/* System-wide key held by another app: subtle warning mark beside command title. */
 .keys-held-elsewhere {
+  flex: none;
   display: inline-flex;
   align-items: center;
-  margin-left: 6px;
-  vertical-align: middle;
-  color: var(--page-text-2);
+  justify-content: center;
+  width: var(--ds-control-icon);
+  height: var(--ds-control-icon);
+  border-radius: var(--ds-radius-sm);
+  color: var(--keys-warning);
 }
 
-.keys-conflict:hover {
-  background: var(--page-hover);
-  color: var(--page-text);
+.keys-held-elsewhere:hover {
+  background: var(--keys-warning-soft);
+}
+
+/* When column: placed 2nd visually, strictly bounded to 175px with ellipsis so command names stay wide. */
+.keys-col-when {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
 }
 
 .keys-when {
   display: block;
-  width: 100%;
-  min-height: 22px;
-  text-align: left;
+  max-width: var(--keys-when-max);
+  min-height: var(--ds-control-icon);
+  padding: var(--grid-half-step) var(--ds-space-1);
   border: 0;
+  border-radius: var(--ds-radius-sm);
   background: transparent;
-  padding: 2px 4px;
-  border-radius: 4px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px;
-  color: var(--page-text-2);
+  font-size: var(--text-caption);
+  color: var(--keys-muted);
+  text-align: left;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
   cursor: text;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out),
+    opacity var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
 .keys-when:hover:not(:disabled) {
-  background: var(--page-hover);
+  background: var(--keys-row-active);
+  color: var(--keys-ink);
 }
 
 .keys-when:disabled {
   cursor: default;
 }
 
+.keys-when.empty {
+  color: var(--keys-faint);
+  opacity: 0;
+}
+
+.keys-when.empty:not(:disabled)::after {
+  content: "+ when";
+}
+
+.keys-when.empty:disabled {
+  pointer-events: none;
+}
+
+.keys-row:hover .keys-when.empty:not(:disabled),
+.keys-row:has([data-popup-open]) .keys-when.empty:not(:disabled),
+.keys-when.empty:not(:disabled):focus-visible {
+  opacity: 1;
+}
+
 .keys-when-input {
-  width: 100%;
+  width: var(--keys-when-max);
+  max-width: 100%;
+  height: var(--keys-when-input-h);
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--keys-focus);
+  background: var(--keys-control-fill);
+  color: var(--keys-ink);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 11px;
-  padding: 2px 4px;
-  border-radius: 4px;
-  border: 1px solid var(--page-text-3);
-  background: transparent;
+  font-size: var(--text-caption);
   outline: none;
   user-select: text;
 }
 
-.keys-col-source {
-  font-size: 11px;
-  color: var(--page-text-2);
+/* Keybinding column: placed 3rd visually, right-aligned beside actions. */
+.keys-col-key {
+  grid-column: 3;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
   white-space: nowrap;
-  text-overflow: ellipsis;
+}
+
+.keys-key-button {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: var(--ds-control-compact);
+  padding: var(--grid-half-step) var(--ds-space-1);
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  vertical-align: middle;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.keys-key-button:hover {
+  background: var(--keys-row-active);
+}
+
+.keys-key-button[aria-pressed="true"] {
+  background: var(--keys-row-active);
+  box-shadow: inset 0 0 0 1px var(--keys-focus);
+}
+
+.keys-placeholder {
+  font-size: var(--text-detail);
+  color: var(--keys-faint);
+  padding: 0 var(--ds-space-1);
+}
+
+/* Tactile Keycap Plates over ui/KeyHint markup (preserves exact textContent for shortcuts). */
+.keys-caps {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ds-space-1);
+  vertical-align: middle;
+  max-width: 100%;
+}
+
+.keys-caps .ui-key-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--grid-half-step);
+  line-height: 1;
+  color: var(--keys-ink);
+}
+
+.keys-caps .ui-key-hint + .ui-key-hint::before {
+  content: "then";
+  padding-inline: var(--grid-half-step);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  color: var(--keys-faint);
+}
+
+.keys-caps .ui-key-hint-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--keys-cap-h);
+  min-width: var(--keys-cap-h);
+  padding: 0 var(--keys-cap-pad-x);
+  border-radius: var(--keys-cap-radius);
+  border: 1px solid var(--keys-cap-border);
+  background: linear-gradient(180deg, var(--keys-cap-top) 0%, var(--keys-cap-bot) 100%);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
+  line-height: 1;
+  color: var(--keys-ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.keys-caps .ui-key-hint-key {
+  box-shadow: var(--keys-cap-shadow);
+}
+
+.keys-caps .ui-key-hint-key[data-word] {
+  margin-inline-start: 0;
+  padding: 0 var(--keys-cap-word-pad-x);
+}
+
+.keys-row.removed .keys-caps {
+  opacity: 0.48;
+  text-decoration: line-through;
+}
+
+.keys-row.removed .keys-caps .ui-key-hint-key {
+  text-decoration: line-through;
+}
+
+/* Quiet restrained conflict indicator (no loud neon pills), ordered left of keycaps visually. */
+.keys-conflict {
+  order: -1;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  height: var(--keys-cap-h);
+  padding: 0 var(--ds-space-1);
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--keys-danger);
+  font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+.keys-conflict .keys-icon {
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+}
+
+.keys-conflict:hover {
+  background: var(--keys-danger-soft);
+}
+
+/* Row Actions column (hover-reveal Reset & Remove). */
+.keys-col-actions {
+  grid-column: 4;
+  grid-row: 1;
+  display: flex;
+  justify-content: flex-end;
 }
 
 .keys-actions {
-  display: flex;
+  display: inline-flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: var(--grid-half-step);
 }
 
 .keys-icon-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 22px;
+  width: var(--ds-control-compact);
+  height: var(--ds-control-compact);
   border: 0;
   background: transparent;
-  color: var(--page-text-2);
-  border-radius: 5px;
+  color: var(--keys-muted);
+  border-radius: var(--ds-radius-control);
   cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
 .keys-icon-button:hover,
 .keys-icon-button[aria-pressed="true"] {
-  background: var(--page-hover);
-  color: var(--page-text);
+  background: var(--keys-control-hover);
+  color: var(--keys-ink);
+}
+
+.keys-icon-button.keys-remove:hover {
+  background: var(--keys-danger-soft);
+  color: var(--keys-danger);
 }
 
 .keys-row .keys-icon-button {
@@ -415,16 +975,16 @@
   opacity: 1;
 }
 
-/* It follows the pointer's dwell (pages/shared/desktop.css --cmux-hover-reveal-*): in for as long as the pointer stays, out a little faster, at once from the keyboard. */
+/* Immediate reveal when selected, recording, or keyboard-focused. */
 .keys-row.selected .keys-icon-button,
 .keys-row.recording .keys-icon-button,
 .keys-row:has(:focus-visible) .keys-icon-button {
   transition: none;
 }
 
-/* Text fields draw no ring: their caret and their box show focus (desktop.css, cx-ncc.57). */
+/* Keyboard focus rings (text fields draw no ring per desktop.css). */
 .keys-page :focus-visible:not(:where(input:not([type="button"], [type="submit"], [type="reset"], [type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="image"]), textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"])):not([role="menu"], .ui-popup) {
-  outline: 2px solid var(--page-text-3);
+  outline: 2px solid var(--keys-focus);
   outline-offset: 1px;
 }
 
@@ -441,119 +1001,129 @@
   white-space: nowrap;
 }
 
-.keys-empty {
+/* ---------- Empty State Card ---------- */
+
+.keys-empty-wrap {
   flex: 1;
-  display: grid;
-  place-items: center;
-  color: var(--page-text-3);
-  padding: 24px;
+  padding: var(--ds-space-2) var(--keys-page-pad-x) var(--ds-space-6);
+}
+
+.keys-empty-surface {
+  border: 1px solid var(--keys-card-border);
+  border-radius: var(--ds-radius-xl);
+  background: var(--keys-card-fill);
+}
+
+.keys-empty-surface {
+  box-shadow: var(--keys-card-shadow);
+}
+
+.keys-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-6) var(--ds-space-5);
+  color: var(--keys-muted);
   text-align: center;
 }
 
-/* Narrow panes: each row stacks (command over keys, then when and source); no column is hidden. */
-@media (max-width: 560px) {
-  .keys-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+.keys-empty > .keys-icon {
+  width: var(--ds-icon-20);
+  height: var(--ds-icon-20);
+  color: var(--keys-faint);
+}
+
+.keys-empty-title {
+  font-size: var(--text-body);
+  font-weight: var(--keys-weight-medium);
+  color: var(--keys-ink);
+}
+
+.keys-empty-reset {
+  margin-top: var(--ds-space-1);
+}
+
+/* ---------- Narrow Pane Responsive Layout ---------- */
+
+@media (max-width: 640px) {
+  .keys-header {
+    padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-2);
   }
 
-  .keys-table,
-  .keys-table tbody {
-    display: block;
+  .keys-header-top {
+    flex-wrap: wrap;
+    gap: var(--ds-space-2);
+  }
+
+  .keys-scroll {
+    padding: var(--ds-space-1) var(--ds-space-4) var(--ds-space-5);
+  }
+
+  .keys-flat-head {
+    display: none;
+  }
+
+  .keys-table.is-flat .keys-row[data-index="0"] {
+    border-top: 1px solid var(--keys-card-border);
+    border-top-left-radius: var(--ds-radius-xl);
+    border-top-right-radius: var(--ds-radius-xl);
   }
 
   .keys-row {
-    display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "command actions"
-      "key source"
-      "when when";
-    border-radius: 6px;
-    padding: 4px 0;
-    border-bottom: 1px solid var(--page-separator);
+    row-gap: var(--ds-space-2);
+    column-gap: var(--ds-space-2);
+    padding: var(--ds-space-3);
   }
 
-  .keys-row td,
-  .keys-row td:first-child,
-  .keys-row td:last-child {
-    width: auto;
-    border-radius: 0;
-    padding: 2px 8px;
-    background: transparent;
+  .keys-col-command {
+    grid-column: 1;
+    grid-row: 1;
   }
 
-  .keys-row:hover td,
-  .keys-row.selected td {
-    background: transparent;
+  .keys-col-actions {
+    grid-column: 2;
+    grid-row: 1;
   }
 
-  .keys-row:hover {
-    background: var(--page-hover);
+  .keys-col-key {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
   }
 
-  .keys-row.selected {
-    background: var(--page-selection);
-  }
-
-  .keys-row .keys-col-command {
-    grid-area: command;
-  }
-
-  .keys-row .keys-col-key {
-    grid-area: key;
-  }
-
-  .keys-row .keys-col-when {
-    grid-area: when;
-  }
-
-  .keys-row .keys-col-source {
-    grid-area: source;
-    text-align: right;
-  }
-
-  .keys-row .keys-col-actions {
-    grid-area: actions;
+  .keys-col-when {
+    grid-column: 2;
+    grid-row: 2;
+    justify-content: flex-end;
   }
 
   .keys-row .keys-icon-button {
     opacity: 1;
   }
-
-  /* An empty condition keeps a thin click target instead of a full line. */
-  .keys-row .keys-when:empty {
-    min-height: 12px;
-    padding: 0 4px;
-  }
 }
 
-.keys-spacer {
-  flex: 1;
-}
+/* ---------- Studio Recorder Popover ---------- */
 
-/* The recorder over a row's keys while it records (KeybindingsPage `Recorder`): the shared popover
-   glass, centered: "Press ⌫ to delete", the keys as large caps (a click starts over), "or click
-   keys to edit further", a same-keys warning, then Close with its keys. Fills are tints over the
-   glass, never opaque. */
-/* Chromium draws a backdrop blur over the page's own pixels, not in their place, so the text
-   under a see-through page's popup reads crisp through the glass (glass.css, CHROMIUM OVER THE
-   WINDOW GLASS). The recorder carries text over the rows: its underlay is the text floor
-   (desktop.css --surface-text-min), not a menu's, so the rows under it fade out. */
 .ui-popup.keys-recorder {
   --glass-underlay: var(--surface-text-min, 92%);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 280px;
+  max-width: 320px;
+  padding: var(--ds-space-4) var(--ds-space-4) var(--ds-space-3);
+  border-radius: var(--ds-radius-xl);
+  text-align: center;
 }
 
-/* Chromium only (WebKit's backdrop blurs in place): over an opaque window too, the tint alone
-   lets the crisp rows through, so the recorder lays it over the underlay in every window. Under
-   Reduce Transparency (the system's, or the host's data-reduce-transparency) the underlay is left
-   out, as glass.css leaves out its own: the tint is opaque there, so the popup is the same. */
 @media not (prefers-reduced-transparency: reduce) {
   @supports not (-webkit-backdrop-filter: none) {
-    :root:not([data-glass-lens], [data-reduce-transparency]) .ui-popup.ui-glass.keys-recorder {
+    :root:not([data-glass-lens], [data-reduce-transparency], [data-glass="off"]) .ui-popup.ui-glass.keys-recorder {
       background:
         linear-gradient(var(--glass-tint), var(--glass-tint)),
         color-mix(in srgb, var(--glass-surface) var(--glass-underlay), transparent);
@@ -561,46 +1131,19 @@
   }
 }
 
-.ui-popup.keys-recorder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  min-width: 240px;
-  max-width: 320px;
-  padding: 12px;
-  text-align: center;
-}
-
 .keys-recorder-hint {
-  font-size: var(--text-body);
+  font-size: var(--text-detail);
   color: var(--ui-fg-2);
-  letter-spacing: var(--text-body--letter-spacing);
+  line-height: 1.4;
 }
 
-/* "Press ⌫ to delete" leads the recorder: brighter than the other hints, not the full ink. */
 .keys-recorder-delete {
+  font-size: var(--text-caption);
   color: color-mix(in srgb, var(--ui-fg) 75%, transparent);
 }
 
-.keys-recorder-hint-cap {
-  display: inline-block;
-  margin: 0 4px;
-  padding: 0 4px;
-  border-radius: 4px;
-  font: inherit;
-  color: var(--ui-fg);
-  box-shadow: inset 0 0 0 0.5px var(--ui-line);
-}
-
-/* "Press ⌫ to delete" reads as one line of text: the glyph in the text's own size and ink, no
-   keycap box, as a native menu writes a key. */
-.keys-recorder-hint > .keys-recorder-hint-cap {
-  margin: 0;
-  padding: 0;
-  border-radius: 0;
-  box-shadow: none;
-  color: inherit;
+.keys-recorder-button .ui-key-hint {
+  margin-inline: var(--ds-space-1);
 }
 
 .keys-recorder-keys {
@@ -608,72 +1151,66 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 32px;
-  padding: 4px 8px;
+  gap: var(--ds-space-2);
+  min-height: var(--keys-rec-cap-h);
+  padding: var(--ds-space-1) var(--ds-space-2);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   background: transparent;
   color: var(--ui-fg-2);
   font: inherit;
+  cursor: default;
 }
 
 .keys-recorder-keys.recorded {
   color: var(--ui-fg);
 }
 
-/* A refused shortcut (Raycast's "Already used by", in cmux's words): the app's reason as the
-   title in the theme's danger red, and the keys it refused tinted the same. */
 .keys-recorder-refusal {
   display: block;
   max-width: 280px;
-  font-size: var(--text-title);
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: var(--weight-emphasis);
   color: var(--keys-taken);
-  letter-spacing: var(--text-title--letter-spacing);
+  letter-spacing: -0.01em;
 }
 
 .keys-recorder-refusal .keys-recorder-owner {
-  font-weight: 700;
+  font-weight: var(--weight-strong);
 }
 
 .keys-recorder-keys.refused .keys-recorder-cap {
   color: var(--keys-taken);
-  background: color-mix(in srgb, var(--keys-taken) 18%, transparent);
+  background: color-mix(in srgb, var(--keys-taken) 16%, transparent);
 }
 
-/* The keys turn red as the taken light shines through (with motion; at once without). */
 :root:not([data-cmux-motion="off"]) .keys-recorder-cap {
   transition:
-    color var(--cmux-motion-standard, 180ms) ease-out,
-    background-color var(--cmux-motion-standard, 180ms) ease-out;
+    color var(--cmux-motion-standard) var(--cmux-ease-out),
+    background-color var(--cmux-motion-standard) var(--cmux-ease-out);
 }
 
-/* Keys taken while the last save's light is still mounted: it stays hidden, never replays. */
 .keys-recorder-light.off {
   visibility: hidden;
 }
 
-/* The taken light: the green light's red twin, shining down through the whole glass, and it
-   stays on while the keys are taken (the green one only flashes). */
 .keys-recorder-light.danger {
   inset: 0;
   height: auto;
   opacity: 1;
-  /* Brightest at the rim, through the whole glass, almost gone at the bottom. */
   background: radial-gradient(
     150% 130% at 50% 0%,
-    color-mix(in srgb, var(--keys-taken) 16%, transparent) 0%,
-    color-mix(in srgb, var(--keys-taken) 6%, transparent) 45%,
+    color-mix(in srgb, var(--keys-taken) 18%, transparent) 0%,
+    color-mix(in srgb, var(--keys-taken) 6%, transparent) 48%,
     color-mix(in srgb, var(--keys-taken) 2%, transparent) 85%,
     transparent 100%
   );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--keys-taken) 45%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--keys-taken) 50%, transparent);
 }
 
 .keys-recorder-stroke {
   display: inline-flex;
-  gap: 4px;
+  gap: var(--ds-space-1);
 }
 
 .keys-recorder-cap {
@@ -681,21 +1218,22 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
+  min-width: var(--keys-rec-cap-h);
+  height: var(--keys-rec-cap-h);
+  padding: 0 var(--ds-space-2);
+  border-radius: var(--ds-radius-lg);
   font: inherit;
-  font-size: var(--text-body);
+  font-size: var(--text-title);
+  font-weight: var(--keys-weight-medium);
   color: inherit;
-  background: var(--ui-hover);
+  background: linear-gradient(180deg, var(--keys-cap-top) 0%, var(--keys-cap-bot) 100%);
   box-shadow:
-    inset 0 0 0 0.5px var(--ui-line),
-    inset 0 -1px 0 var(--ui-line);
-    letter-spacing: var(--text-body--letter-spacing);
+    inset 0 0 0 var(--cmux-hairline, 1px) var(--keys-cap-border),
+    inset 0 1px 0 var(--keys-cap-highlight),
+    0 2px 0 color-mix(in srgb, var(--keys-base) 55%, transparent);
+  letter-spacing: -0.01em;
 }
 
-/* The saved keys' conflicts, one line of text in the primary ink: "ⓘ Conflicts with: A, B". */
 .keys-recorder-conflict {
   display: block;
   font-size: var(--text-caption);
@@ -704,25 +1242,24 @@
 }
 
 .keys-recorder-conflict .keys-icon {
-  margin-inline-end: 4px;
+  margin-inline-end: var(--ds-space-1);
   vertical-align: -2px;
 }
 
 .keys-recorder-conflict-label {
-  margin-inline-end: 4px;
+  margin-inline-end: var(--ds-space-1);
 }
 
-/* The footer: the action on the left, cut to one line with an ellipsis, and a small Close with its
-   keys on the right. */
 .keys-recorder-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ds-space-2);
   align-self: stretch;
   min-width: 0;
-  padding-top: 8px;
-  border-top: 0.5px solid var(--ui-line);
+  margin-top: var(--ds-space-1);
+  padding-top: var(--ds-space-2);
+  border-top: 1px solid var(--keys-line);
 }
 
 .keys-recorder-command {
@@ -733,49 +1270,56 @@
   text-overflow: ellipsis;
   text-align: start;
   font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
   color: var(--ui-fg-2);
-  letter-spacing: var(--text-caption--letter-spacing);
 }
 
 .keys-recorder-button {
   flex: none;
-  height: 20px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ui-fg-2);
+  display: inline-flex;
+  align-items: center;
+  height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  border: 1px solid var(--keys-control-line);
+  border-radius: var(--ds-radius-control);
+  background: var(--keys-control-fill);
+  color: var(--ui-fg);
   font: inherit;
   font-size: var(--text-caption);
+  font-weight: var(--keys-weight-medium);
   white-space: nowrap;
-  letter-spacing: var(--text-caption--letter-spacing);
+  cursor: default;
+  transition: background-color var(--cmux-motion-quick) var(--cmux-ease-out);
 }
 
 .keys-recorder-choices {
   display: inline-flex;
   flex: none;
-  gap: 4px;
+  gap: var(--ds-space-1);
 }
 
-/* The primary choice: the primary ink, no fill (the hover still fills). */
 .keys-recorder-overwrite {
-  color: var(--ui-fg);
+  border-color: transparent;
+  background: var(--keys-primary-bg);
+  color: var(--keys-primary-ink);
 }
 
 .keys-recorder-button:hover {
-  background: var(--ui-hover);
+  background: var(--keys-control-hover);
   color: var(--ui-fg);
 }
 
-/* A button's key boxes read in the button's own ink (grey for Close), not the primary. */
-.keys-recorder-button .keys-recorder-hint-cap {
-  margin: 0 2px;
-  color: inherit;
+.keys-recorder-overwrite:hover {
+  background: var(--keys-primary-bg);
+  color: var(--keys-primary-ink);
+  opacity: 0.9;
 }
 
-/* Each key pops in as it goes down; the modifiers held before a key wait at half strength. Only
-   when the person allows motion (the motion gate and Reduce Motion), and it never delays a key:
-   with no motion a cap is there in one frame. */
+.keys-recorder-overwrite .ui-key-hint {
+  color: var(--keys-primary-ink);
+  opacity: 0.7;
+}
+
 .keys-recorder-stroke.held .keys-recorder-cap {
   opacity: 0.6;
 }
@@ -783,21 +1327,14 @@
 @keyframes keys-cap-in {
   from {
     opacity: 0;
-    transform: scale(0.8);
+    transform: scale(0.84);
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-cmux-motion="off"]):not([data-cmux-motion="reduced"]) .keys-recorder-keys.recorded .keys-recorder-cap {
-    animation: keys-cap-in var(--cmux-motion-micro, 120ms) ease-out;
+    animation: keys-cap-in var(--cmux-motion-micro) var(--cmux-ease-out);
   }
-}
-
-/* The confirm light (a save on release): a green glow along the top edge of the glass, as if a
-   light sat under its rim, that rises and fades once per save. The popup holds it (relative) and
-   clips it to its rounded corners. Motion off: no light (the keys at full strength say it). */
-.ui-popup.keys-recorder {
-  position: relative;
 }
 
 .keys-recorder-light {
@@ -806,16 +1343,14 @@
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  /* As the taken light, in green: brightest at the rim, through the whole glass, almost gone at
-     the bottom; it flashes once per save. */
   background: radial-gradient(
     150% 130% at 50% 0%,
-    color-mix(in srgb, var(--keys-saved) 16%, transparent) 0%,
-    color-mix(in srgb, var(--keys-saved) 6%, transparent) 45%,
+    color-mix(in srgb, var(--keys-saved) 18%, transparent) 0%,
+    color-mix(in srgb, var(--keys-saved) 6%, transparent) 48%,
     color-mix(in srgb, var(--keys-saved) 2%, transparent) 85%,
     transparent 100%
   );
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--keys-saved) 45%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--keys-saved) 50%, transparent);
 }
 
 @keyframes keys-recorder-light {
@@ -830,14 +1365,10 @@
   }
 }
 
-/* The motion scale's ceiling (desktop.css `--cmux-motion-large`) and 200ms more (Lucas
-   2026-10-24: the save light read too short at the ceiling); a fade, not a move, so Reduce
-   Motion keeps it; motion off: none. */
 :root:not([data-cmux-motion="off"]) .keys-recorder-light {
-  animation: keys-recorder-light calc(var(--cmux-motion-large, 240ms) + 200ms) ease-out;
+  animation: keys-recorder-light calc(var(--cmux-motion-large) + 200ms) var(--cmux-ease-out);
 }
 
-/* The taken light rises once, then holds. */
 @keyframes keys-recorder-light-on {
   from {
     opacity: 0;
@@ -845,5 +1376,5 @@
 }
 
 :root:not([data-cmux-motion="off"]) .keys-recorder-light.danger {
-  animation: keys-recorder-light-on var(--cmux-motion-large, 240ms) ease-out;
+  animation: keys-recorder-light-on var(--cmux-motion-large) var(--cmux-ease-out);
 }

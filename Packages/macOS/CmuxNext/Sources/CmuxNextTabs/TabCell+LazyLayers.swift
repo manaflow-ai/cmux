@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 import QuartzCore
 
 // Layers a tab needs only sometimes, created on first need and removed when
@@ -35,32 +36,41 @@ extension TabCell {
         themeScope.perform { badgeLayer.backgroundColor = badgeColor?.cgColor }
     }
 
-    func makeCloseLayers() -> (background: CALayer, glyph: CAShapeLayer) {
+    func makeCloseLayers() -> (background: CALayer, glyph: CALayer) {
         if let closeBackgroundLayer, let closeGlyphLayer { return (closeBackgroundLayer, closeGlyphLayer) }
         let background = CALayer()
         background.cornerCurve = .continuous
-        background.actions = ["backgroundColor": Self.fade, "bounds": NSNull(), "position": NSNull()]
-        let glyph = CAShapeLayer()
+        background.actions = Self.noActions
+        let glyph = CALayer()
         glyph.actions = Self.noActions
-        glyph.fillColor = nil
-        glyph.lineWidth = Metrics.space1 * 0.65
-        glyph.lineCap = .round
+        glyph.contentsGravity = .resizeAspect
         glyph.contentsScale = scale
         layer.insertSublayer(background, above: titleLayer)
         layer.insertSublayer(glyph, above: background)
         closeBackgroundLayer = background
         closeGlyphLayer = glyph
-        applyCloseColors()
+        applyCloseColors(animated: false)
         return (background, glyph)
     }
 
-    func applyCloseColors() {
+    func applyCloseColors(animated: Bool = false) {
         guard let closeBackgroundLayer, let closeGlyphLayer else { return }
+        if metrics.closeColors.isSet { return TabCloseThemeColors(cell: self).apply(animated: animated) } // the theme's close colors (`appearance.tabClose.*`)
         themeScope.perform {
-            closeGlyphLayer.strokeColor = (isCloseHovered ? Palette.textPrimary : Palette.textSecondary).cgColor
+            // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose` + `ChromeHover`):
+            // icon-pack `.actionClose` tinted secondary at rest and primary on hover/press, over the shared
+            // `ChromeHover` fill (`Palette.hoverFill` / `Palette.pressedFill`).
+            let tint = isCloseHovered || isClosePressed ? Palette.textPrimary : Palette.textSecondary
+            closeGlyphTint = tint
+            closeGlyphLayer.removeAnimation(forKey: ColorTransition.layerKey)
+            closeGlyphLayer.mask = nil
+            closeGlyphLayer.backgroundColor = nil
+            closeGlyphLayer.contentsScale = scale
+            closeGlyphLayer.contents = TabPackIconCache.shared.image(name: .actionClose, tint: tint, size: metrics.closeGlyphSize, scale: scale)
             // The `disc` treatment draws the fill while the x stands in for the status, so it reads as a button there.
             let disc = metrics.hoverCloseSwap == .disc && visibility.closeReplacesStatus
-            closeBackgroundLayer.backgroundColor = ChromeHover.fillColor(.init(hovering: isCloseHovered || disc, pressed: isClosePressed))?.cgColor
+            let fill = ChromeHover.fillColor(.init(hovering: isCloseHovered || disc, pressed: isClosePressed))
+            ChromeHover.paint(closeBackgroundLayer, fill, animated: animated, pressed: isClosePressed)
         }
     }
 
@@ -69,15 +79,6 @@ extension TabCell {
         closeGlyphLayer?.removeFromSuperlayer()
         closeBackgroundLayer = nil
         closeGlyphLayer = nil
-    }
-
-    /// The close button's x: two diagonals across `glyph`.
-    static func closeGlyphPath(in glyph: CGRect) -> CGPath {
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: glyph.minX, y: glyph.minY))
-        path.addLine(to: CGPoint(x: glyph.maxX, y: glyph.maxY))
-        path.move(to: CGPoint(x: glyph.maxX, y: glyph.minY))
-        path.addLine(to: CGPoint(x: glyph.minX, y: glyph.maxY))
-        return path
+        closeGlyphTint = nil
     }
 }

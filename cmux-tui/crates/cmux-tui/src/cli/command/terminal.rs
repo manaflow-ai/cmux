@@ -169,7 +169,11 @@ pub(super) fn parse_terminal(
             selectors.insert("terminal", "term", selector)?;
             let mut params = Map::new();
             if let Some(after) = flags.take("after") {
-                validate_decimal("--after", &after)?;
+                // `--after end`: only output printed from now on.
+                if after != "end" {
+                    validate_decimal("--after", &after)
+                        .map_err(|_| UsageError::new("--after must be `end` or an offset (a canonical unsigned decimal string, a read's next_offset)"))?;
+                }
                 params.insert("after".into(), Value::String(after));
             }
             if let Some(max_bytes) = flags.take("max-bytes") {
@@ -261,7 +265,12 @@ pub(super) fn parse_terminal(
         }
         [selector, "close"] => {
             selectors.insert("terminal", "term", selector)?;
-            request(ResourceOperation::TerminalClose, selectors, flags, Map::new())
+            let mut params = Map::new();
+            // Ends it only when nothing shows it (no tab, no keep mark, no attach stream).
+            if flags.boolean("if-unplaced") {
+                params.insert("if_unplaced".into(), Value::Bool(true));
+            }
+            request(ResourceOperation::TerminalClose, selectors, flags, params)
         }
         [selector, "keep", state] => {
             // `set-terminal-keep` resolves only exact terminal identities, so

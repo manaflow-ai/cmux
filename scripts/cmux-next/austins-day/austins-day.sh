@@ -58,8 +58,8 @@ driver_args=("$@")
 for a in ${driver_args[@]+"${driver_args[@]}"}; do [ "$a" != "--seconds" ] || { echo "--seconds is set by the lease" >&2; exit 2; }; done
 if [ -n "$build" ]; then [ -z "$base$head" ] || usage; elif [ -z "$base" ] || [ -z "$head" ]; then usage; fi
 [[ $runs =~ ^[1-9][0-9]*$ ]] || usage
-out=${out:-${TMPDIR:-/tmp}/austins-day-$(date -u +%Y%m%dT%H%M%SZ)}
-mkdir -p "$out"
+# The default is a folder mktemp makes, never a guessable shared-temp name another account could make first.
+if [ -n "$out" ]; then mkdir -p "$out"; else out=$(mktemp -d "${TMPDIR:-/tmp}/austins-day-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX"); fi
 # capture-host on PATH (the installed hq tools) and the ssh routes to the capture minis.
 . "$repo/scripts/cmux-next/capture-host-env.sh"
 command -v capture-host >/dev/null || { echo "capture-host not found (install the hq tools: cmux-ci capture)" >&2; exit 2; }
@@ -185,8 +185,8 @@ run_arm() {
   acquired=$(date +%s)  # the lease's 10 minutes start now
   local info
   info=$(capture-host slot-info "$lease")
-  host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' <<<"$info")
-  slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' <<<"$info")
+  host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
+  slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
   preferred_host=${preferred_host:-$host}
   echo "[$arm round $round] lease $lease host $host slot $slot (job $job, $commit)"
   printf '{"arm": "%s", "sha": "%s", "job": "%s", "round": %s, "position": %s, "host": "%s", "lease": "%s", "harness": "%s"}\n' \
@@ -283,7 +283,7 @@ else
 fi
 [ ${#dirs[@]} -gt 0 ] || { echo "no run finished" >&2; exit 1; }
 # summarize.py checks that the head does not change the harness (git diff base head): both commits must be here.
-if [ -z "$build" ]; then git -C "$repo" fetch -q origin "$base_commit" "$head_commit" 2>/dev/null || true; fi
+if [ -z "$build" ]; then git -C "$repo" fetch -q --no-recurse-submodules origin "$base_commit" "$head_commit" 2>/dev/null || true; fi
 if [ "$aa" = 1 ]; then
   python3 -I "$here/summarize.py" --aa "$out/summary.json" "${dirs[@]}"
 else

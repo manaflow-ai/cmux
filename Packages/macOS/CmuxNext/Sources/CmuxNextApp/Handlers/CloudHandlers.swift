@@ -4,157 +4,45 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
-import CmuxNextRemoteLocalhostService
-import CmuxNextRemoteView
+import CmuxNextDaemonService
 
-/// Cloud and account actions over the kept Cloud library (`CmuxNextCloud`):
-/// Stack sign-in, `/api/vm`, and each machine's daemon tree. A machine is
-/// the invocation's `machine:` target (a machine section's context menu or
-/// CLI `--target machine:vm-…`), else, for a person's own gesture only, the
-/// machine of the active window's workspace, else the only machine. Work runs in tasks; failures surface
-/// as a sheet (and in the log), refusals reach the control socket.
+/// Account, SSH secret delivery, SSH chat move, and Hosted Chief computer-control actions.
+/// Any retired Cloud v1 actions in the Action Catalog fall through to `bindUnavailable`.
 enum CloudHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         let cloud = context.services.cloud
         let reason: @MainActor () -> String? = { cloud.unavailableReason }
-        let signedInReason: @MainActor () -> String? = { cloud.unavailableReason ?? (cloud.isSignedIn ? nil : CloudStrings.signInFirst) }
-        bindMachineActions(into: registry, context: context, reason: signedInReason)
-        bindBrowserActions(into: registry, context: context, reason: signedInReason)
-        CloudGitHubHandlers.bind(into: registry, context: context, reason: signedInReason)
-        bindNetworkActions(into: registry, context: context, reason: signedInReason)
-        bindDomainActions(into: registry, context: context, reason: signedInReason)
-        bindListActions(into: registry, context: context)
-        CloudStartSession.bind(into: registry, context: context, reason: signedInReason)
-        bindCreation(into: registry, context: context, reason: { cloud.unavailableReason })
+        bindComputerControl(into: registry, context: context)
         bindAccount(into: registry, context: context, reason: reason)
         bindMove(into: registry, context: context)
-        bindSignInRecovery(into: registry, cloud: cloud)
-        CloudMachineStage.gatePowerActions(into: registry, context: context)
-        // Open Desktop on a machine without a desktop: out of its menu, its run refused with why.
-        ActionTargetVisibility.gate("cloudOpenDesktop", in: registry) { invocation in
-            (try? machine(invocation, context)).flatMap { $0.machine.opensCarrierDesktop ? nil : CloudStrings.desktopUnavailable($0.machine.title) }
-        }
-        // Any catalog row added later without a handler stays covered.
-        registry.bindUnavailable(registry.unboundActionIDs(in: [.cloud]), ActionFailure(message: MiscHandlerStrings.cloud))
+        bindOwnMachineSecrets(into: registry, context: context)
+        PaletteVerbActions(host: context.services).bindSecretRemove(into: registry)
+        // Any retired or unbound .cloud catalog action stays covered and names the action.
+        for id in registry.unboundActionIDs(in: [.cloud]) { registry.bindUnavailable(id, reason: MiscHandlerStrings.cloudUnbound(id)) }
     }
 
-    /// Binds `id` with an availability reason and a throwing body.
+    /// Binds `id` with an availability reason and a throwing body; a thrown `not_found` stays one.
     static func bind(_ id: ActionID, _ registry: ActionRegistry, reason: @escaping @MainActor () -> String?,
                      _ body: @escaping @MainActor (ActionInvocation) throws -> Void) {
-        let bound = registry.bind(id, unavailable: reason, invoke: { [weak registry] invocation in
-            do { try body(invocation) } catch { registry?.refuse(RefusalStrings.describe(error)) }
+        registry.bind(id, unavailable: reason, invoke: { [weak registry] invocation in
+            do { try body(invocation) } catch { registry?.refuse(thrown: error) }
         })
-        assert(bound, "\(id) is not in the action catalog")
     }
 
-    static func bindMachineCreation(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
-        let cloud = context.services.cloud
-        let signedOutCreation = cloud.signedOutCreation
-        let bound = registry.bindEffect("newCloudMachine", requires: nil, unavailable: reason) { invocation in
-            let request = try CloudHandlers.newMachineRequest(invocation)
-            let actionOrigin = CloudHandlers.origin(of: invocation)
-            let window = invocation.allowsViewChange ? context.services.windows.active?.state : nil
-            // The chat the person asked from, read now: sign-in may finish after focus moved.
-            let chat = CloudChatPick.chatTab(invocation, context.services)
-            let start: @MainActor () -> ActionWorkFailure? = {
-                guard cloud.isSignedIn else { return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.signInFirst) }
-                if let reason = cloud.unavailableReason { return ActionWorkFailure(refusal: .unavailable, reason: reason) }
-                if let window, context.services.windows.controller(for: window.id) == nil {
-                    return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.createDeclined)
-                }
-                if request.takesPlainPath, actionOrigin == .user, window != nil {
-                    CloudHandlers.beginWorkspaceSetup(context, window: window, askedBy: invocation.callerAgentSession, chat: chat, environment: invocation["environment"]?.stringValue)
-                    return nil
-                }
-                let flow = CloudHandlers.creationFlow(context, startedByPerson: actionOrigin == .user, capCard: invocation.isPersonsOwnRun,
-                                         askedBy: invocation.callerAgentSession, reveals: invocation.allowsViewChange)
-                guard request.takesPlainPath else {
-                    CloudHandlers.createRequested(request, flow: flow, window: window, context)
-                    return nil
-                }
-                CloudHandlers.reportCreatedMachine(flow.start(in: window, existing: nil), context)
-                return nil
-            }
-            guard !cloud.isSignedIn else {
-                signedOutCreation.cancel()
-                return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.createDeclined), start: start)
-            }
-            guard actionOrigin == .user else {
-                return .refused(CloudStrings.signInFirst)
-            }
-            let expected = signedOutCreation.reserve()
-            return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.createDeclined), authorize: {
-                let authorized = await signedOutCreation.perform(expected: expected,
-                    signIn: { await cloud.auth.signIn() }, resume: {})
-                guard authorized, cloud.isSignedIn else {
-                    return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.signInFirst)
-                }
-                if let reason = cloud.unavailableReason {
-                    return ActionWorkFailure(refusal: .unavailable, reason: reason)
-                }
-                if let window, context.services.windows.controller(for: window.id) == nil {
-                    return ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.createDeclined)
-                }
-                return nil
-            }, cancelAuthorization: { signedOutCreation.cancel(expected: expected) }, start: start)
-        }
-        assert(bound, "newCloudMachine is not in the action catalog")
-    }
-
-    // MARK: Resolution
-
-    /// The Cloud machine an invocation acts on.
-    ///
-    /// Only a person's own gesture in this app may mean "the machine I'm looking at" (the active
-    /// window's machine, else the only one). A CLI, MCP, script, page or remote run must name
-    /// its machine (`--target machine:<id>`): an agent's `cloud kill-machine --confirm true`
-    /// never kills whatever machine the window happens to show.
-    static func machine(_ invocation: ActionInvocation, _ context: AppActionContext) throws -> CloudMachineSession {
-        let machines = context.services.machines
-        if let target = invocation.target, target.kind == .machine {
-            // The Cloud machine id (`cloud diagnostics`, `new-machine`), or the `machine_…`
-            // resource id `cmux machine list` prints for a connected one.
-            guard let session = machines.session(target.id)
-                ?? machines.cloud.first(where: { $0.daemon.identity?.machineResourceID?.rawValue == target.id }) else {
-                throw ActionFailure.notFound(CloudStrings.unknownMachine(target.id))
-            }
-            return session
-        }
-        guard origin(of: invocation) == .user else { throw ActionFailure(message: CloudStrings.noMachine) }
-        if let state = context.services.windows.active?.state, let session = machines.session(state.machineID) { return session }
-        if machines.cloud.count == 1, let only = machines.cloud.first { return only }
-        throw ActionFailure(message: CloudStrings.noMachine)
-    }
-
-    /// Who started the run `invocation` belongs to. A nested perform builds its
-    /// invocation with the default `user` origin, so the enclosing run's scope
-    /// (``ActionRunScope``) decides: a composite action from the CLI stays the CLI's.
+    /// Who started the run `invocation` belongs to.
     static func origin(of invocation: ActionInvocation) -> ActionOrigin {
         ActionRunScope.current?.origin ?? invocation.origin
-    }
-
-    /// Whether a machine change goes: a person's own run yes; an agent's or a script's once the person allows it (CloudChangeRequest, naming the machine and what was asked).
-    static func allows(_ id: ActionID, _ invocation: ActionInvocation, _ registry: ActionRegistry, _ context: AppActionContext) -> @MainActor () async -> Bool {
-        let person = origin(of: invocation) == .user, request = CloudChangeRequest(machine: (try? machine(invocation, context))?.machine.title, asked: invocation.arguments.compactMapValues { $0.stringValue ?? $0.intValue.map(String.init) }); return { person ? true : await request.allowed(registry.descriptor(for: id)?.title ?? id.rawValue, in: context.services.windows.active?.window) }
-    }
-
-    /// The origin of a connect an invocation starts: `user` only for the
-    /// user's own gesture in this app (click, menu, palette, key); the CLI,
-    /// MCP, a script, another client or a page connects as `script`.
-    static func connectOrigin(for invocation: ActionInvocation) -> CloudLinkOrigin {
-        invocation.origin == .user ? .user : .script
     }
 
     /// The active cmux window (sheets attach there, never to a helper panel).
     static func window(_ context: AppActionContext) -> NSWindow? { context.services.windows.active?.window }
 
-    /// Runs Cloud work off the action; a thrown error becomes a sheet.
+    /// Runs work off the action; a thrown error becomes a failure toast.
     static func run(_ label: String, _ context: AppActionContext, _ work: @escaping @MainActor () async throws -> Void) {
         let logger = context.services.cloud.logger
         Task {
-            do { try await work() } catch CloudMachineCreateFlow.Failure.declined {
-                // The person said no in the confirmation: nothing to report.
-                logger.info("\(label, privacy: .public): declined")
+            do { try await work() } catch is CancellationError {
+                logger.info("\(label, privacy: .public): cancelled")
             } catch {
                 logger.error("\(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                 CloudPresenter.failure(error, in: window(context))
@@ -162,8 +50,7 @@ enum CloudHandlers {
         }
     }
 
-    /// Runs a Cloud mutation while reporting completion to action.run callers.
-    /// Interactive callers still receive the usual failure sheet.
+    /// Runs a mutation while reporting completion to action.run callers.
     static func runTracked(_ label: String, _ context: AppActionContext, _ work: @escaping @MainActor () async throws -> Void) {
         let logger = context.services.cloud.logger
         let interactive = !context.services.registry.isCapturingRefusal
@@ -188,7 +75,6 @@ enum CloudHandlers {
 
     @MainActor static func reveal(_ surface: SurfaceID, in pane: PaneModel, workspaceID: String, _ context: AppActionContext) {
         let select: (PaneController) -> Void = { controller in
-            // Through the run's view-change gate (ActionRunScope).
             controller.selectWhenReported(surface: surface)
         }
         if let controller = context.services.paneController(for: pane) {
@@ -200,9 +86,7 @@ enum CloudHandlers {
         Task { @MainActor in
             // concurrency-allow: the observation task is cancelled by the bounded race below
             let mounted = await withTaskGroup(of: Bool.self) { group -> Bool in
-                group.addTask {
-                    await waitForPaneController(pane, context)
-                }
+                group.addTask { await waitForPaneController(pane, context) }
                 group.addTask {
                     // wakeup-allow: one-shot mount deadline; this task is cancelled when the observation wins
                     try? await Task.sleep(for: .seconds(10))
@@ -221,151 +105,5 @@ enum CloudHandlers {
             return true
         }
         return false
-    }
-
-    /// The machine's first workspace that no other machine also lists (``CloudMachineWorkspace``), created (with a terminal) when it has none.
-    private static func firstWorkspaceResult(on session: CloudMachineSession, _ context: AppActionContext,
-                                             beforeCreate: () throws -> Void = {}) async throws -> (id: String, created: Bool) {
-        let daemon = session.daemon, machines = context.services.machines
-        guard daemon.connection != nil else { throw ActionFailure(message: CloudStrings.notConnected) }
-        return try await CloudMachineWorkspace.first(in: daemon.store, notConnected: ActionFailure(message: CloudStrings.notConnected),
-                                                     listedElsewhere: { id in machines.daemons.contains { $0 !== daemon && $0.store.workspace(id: id) != nil } },
-                                                     beforeCreate: beforeCreate) { await context.services.windows.createWorkspace(on: daemon) }
-    }
-
-    static func firstWorkspace(on session: CloudMachineSession, _ context: AppActionContext) async throws -> String {
-        try await firstWorkspaceResult(on: session, context).id
-    }
-
-    /// Open Desktop (`cloud open-desktop`): the machine's desktop in a new workspace on this Mac, in the
-    /// remote view pane on its `cmux-rd` host over the carrier (`carrier dial --service desktop`), opened
-    /// watching the agent with Take over in the pane's toolbar. A machine with no carrier desktop (a classic
-    /// one, or one that serves none) fails here with the Cloud error, never a blank tab; the carrier refuses a teammate.
-    /// `viewer` is only ever `rd`.
-    @MainActor static func openDesktop(_ session: CloudMachineSession, _ context: AppActionContext, viewer: String? = nil) throws {
-        let services = context.services, title = session.machine.title
-        guard viewer == nil || viewer == "rd", session.machine.opensCarrierDesktop,
-              let record = RemoteViewTabRecord(host: session.machineID.lowercased(), target: .virtual, mode: .view, cloudDesktop: true, cloudRd: true)
-        else { throw ActionFailure(message: CloudStrings.desktopUnavailable(title)) }
-        openDesktopPane(record, name: CloudStrings.desktopWorkspaceName(title), services)
-    }
-
-    /// A remote view pane tab for `record` in a new workspace on this Mac's daemon.
-    @MainActor private static func openDesktopPane(_ record: RemoteViewTabRecord, name: String, _ services: AppServices) {
-        let address = record.url.absoluteString
-        // The person's run scope, captured here: their approval goes on the tab this open makes.
-        let scope = ActionRunScope.current, cache = services.cache
-        WorkspaceHandlers.createAndShow(services: services, name: name, daemon: services.machines.local) { connection, terminal in
-            guard let pane = terminal.pane else { return }
-            let created = try await connection.newFrontendBrowserTab(url: address, engine: .webkit, in: pane, title: name)
-            // The approval goes on the exact tab the daemon made for this open, never on whichever
-            // tab first shows the same address (#29208): until then the tab asks for Connect.
-            let key = created.tabResourceID?.rawValue ?? "surface:\(created.surface.rawValue)"
-            await MainActor.run { cache.personOpenedRemoteView(key, url: record.url, scope: scope) }
-            if let surface = terminal.surface { try await connection.closeTab(surface) }
-        }
-    }
-
-    /// The existing workspace and pane where a Cloud terminal should land.
-    /// Keep the durable workspace key on the spawn request so terminals stay
-    /// attached to the machine after daemon handle ids are recycled.
-    /// `proceed` runs right before each workspace this creates: its throw creates nothing.
-    @MainActor static func terminalAnchor(on session: CloudMachineSession, _ context: AppActionContext,
-                                          proceed: () throws -> Void = {}) async throws -> (id: String, key: WorkspaceKey, pane: PaneModel) {
-        let result = try await firstWorkspaceResult(on: session, context, beforeCreate: proceed)
-        let id = result.id
-        if let anchor = anchor(id: id, on: session) { return anchor }
-        if let anchor = await mirroredAnchor(id: id, on: session) { return anchor }
-        // A workspace created from a live empty tree may still be awaiting its
-        // mirror; do not issue a duplicate create while that request is pending.
-        guard !result.created else { throw ActionFailure(message: CloudStrings.notConnected) }
-        try proceed()
-        guard let created = await context.services.windows.createWorkspace(on: session.daemon) else {
-            throw ActionFailure(message: CloudStrings.notConnected)
-        }
-        guard let anchor = await mirroredAnchor(id: created, on: session) else {
-            throw ActionFailure(message: CloudStrings.notConnected)
-        }
-        return anchor
-    }
-
-    @MainActor static func mirroredAnchor(id: String, on session: CloudMachineSession) async -> (id: String, key: WorkspaceKey, pane: PaneModel)? {
-        // concurrency-allow: the observation task exits on cancellation; this bounds a daemon mirror race
-        let mirrored = await withTaskGroup(of: Bool.self) { group -> Bool in
-            group.addTask { await waitForAnchor(id: id, on: session) }
-            group.addTask {
-                // wakeup-allow: one-shot ten-second daemon mirror deadline
-                try? await Task.sleep(for: .seconds(10))
-                return false
-            }
-            defer { group.cancelAll() }
-            return await group.next() ?? false
-        }
-        return mirrored ? anchor(id: id, on: session) : nil
-    }
-
-    @MainActor static func anchor(id: String, on session: CloudMachineSession) -> (id: String, key: WorkspaceKey, pane: PaneModel)? {
-        guard let workspace = session.daemon.store.workspaces.first(where: { $0.id == id }),
-              let key = workspace.key,
-              let pane = workspace.screens.first?.panes.first else { return nil }
-        return (id, key, pane)
-    }
-
-    @MainActor private static func waitForAnchor(id: String, on session: CloudMachineSession) async -> Bool {
-        for await ready in ObservationStream({ anchor(id: id, on: session) != nil }) where ready { return true }
-        return false
-    }
-
-    /// Attaches to `session` (``CloudMachineSession/attach(origin:)``): a
-    /// paused machine (cmux Cloud's idle auto-pause) resumes, and the work
-    /// waits for its daemon instead of refusing with "not connected". A
-    /// legacy machine with no connection reads its record again first, since
-    /// the app's copy may still say running. `waitsForLink` (Open Machine, Leo 2026-11-01: "when i tried to
-    /// click it this happens"): a person's gesture also waits for the link the attach started; else returns.
-    static func attached(_ session: CloudMachineSession, _ invocation: ActionInvocation,
-                         within limit: Duration = .seconds(300), waitsForLink: Bool = false) async throws {
-        // A machine that is resuming is waited for, not refused (``requireAttachableState(_:waitingOutResume:)``).
-        try await requireAttachableState(session, waitingOutResume: min(limit, CloudStartSession.connectWait))
-        await session.refreshIfMaybePaused()
-        try await requireAttachableState(session, waitingOutResume: min(limit, CloudStartSession.connectWait))
-        session.attach(origin: connectOrigin(for: invocation))
-        let daemon = session.daemon
-        if waitsForLink, origin(of: invocation) == .user, !session.resuming, daemon.connection == nil, let reason = await CloudWait.linkFailure(
-            within: limit, connected: { daemon.connection != nil }, failure: { session.stage.failure }, deadline: CloudStrings.notConnected) { throw ActionFailure(message: reason) }
-        guard session.resuming else { return }
-        _ = await CloudWait.holds(within: limit) { daemon.connection != nil || session.resumeFailure != nil }
-        if let failure = session.resumeFailure { throw ActionFailure(message: failure) }
-        guard daemon.connection != nil else { throw ActionFailure(message: CloudStrings.notConnected) }
-    }
-
-    /// ``attached(_:_:within:)``, then "not connected" unless the daemon
-    /// answers: a live machine whose link is down refuses, as before.
-    static func attachedAndConnected(_ session: CloudMachineSession, _ invocation: ActionInvocation) async throws {
-        try await attached(session, invocation)
-        guard session.daemon.connection != nil else { throw ActionFailure(message: CloudStrings.notConnected) }
-    }
-
-    /// Whether `session` can take an attach now: its machine is not changing and its daemon is connected.
-    static func attachable(_ session: CloudMachineSession) -> Bool {
-        !session.machine.shownStatus.isChanging && session.daemon.connection != nil
-    }
-
-    static func requireAttachableState(_ session: CloudMachineSession) throws {
-        if let reason = CloudStrings.machineChanging(session.machine.shownStatus) { throw ActionFailure(message: reason) }
-    }
-
-    /// ``requireAttachableState(_:)`` after waiting out a resume (``CloudWait/outwaitResume(of:within:read:)``): a
-    /// machine that is resuming is waited for, up to `limit`, instead of refused with "This machine is resuming"
-    /// (prod, 2026-11-05: `cloud start-chat` refused at once after `cloud resume-machine`, then worked in 12 s once
-    /// the machine ran). A pause or delete still refuses at once, and so does a resume still running at `limit`.
-    static func requireAttachableState(_ session: CloudMachineSession, waitingOutResume limit: Duration) async throws {
-        await CloudWait.outwaitResume(of: { session.machine.shownStatus }, within: limit) { await session.refresher?(false) }
-        try requireAttachableState(session)
-    }
-
-    static func commandArgument(_ invocation: ActionInvocation) throws -> String {
-        let command = invocation["command"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !command.isEmpty else { throw ActionFailure(message: CloudStrings.commandRequired) }
-        return command
     }
 }

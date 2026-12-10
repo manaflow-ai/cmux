@@ -1,10 +1,11 @@
 import { translate, type Translate } from "./i18n";
 import { shownName, type SlashCommand } from "./slashCommands";
 import { PLUS_RECENT_COMMANDS } from "./recentCommands";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /**
- * The + menu's groups, top to bottom (Leo, 2026-10-31: "our + button is ass" / "inside chat and in
- * the composer it's ass"; the reference is ChatGPT's + menu): attach first, then the composer's own
+ * The + menu's groups, top to bottom (Leo, 2026-10-31: "our + button is bad" / "inside chat and in
+ * the composer it's bad"; the reference is ChatGPT's + menu): attach first, then the composer's own
  * actions (Plan, Goal, the project, @), then a few recent commands and the one "Commands and
  * skills…" row, then the searches, then the host's catalog groups. Skills are never listed here
  * whole (Leo, 2026-11-01: "our + button results are still really bad"): they live under / (the
@@ -44,6 +45,8 @@ export type ComposerPlusRegistryOptions = {
   commands?: readonly SlashCommand[];
   translate?: Translate;
   canCapture?: boolean;
+  /// Record Screen…: the chat reads a recording kept on this Mac (a chat here).
+  canRecord?: boolean;
   canChooseProject?: boolean;
   planMode?: { id: string; name: string; description: string };
   /** The commands picked last that this chat's agent advertises, most recent first (recentCommands.ts). */
@@ -55,12 +58,24 @@ const COMMANDS = {
   attachFiles: "composer.attachFiles",
   attachScreenshot: "composer.attachScreenshot",
   attachWindow: "composer.attachWindow",
+  recordScreen: "composer.recordScreen",
   chooseProject: "composer.chooseProject",
   planMode: "composer.planMode",
   mention: "composer.mention",
   commands: "composer.commands",
   searchFiles: "searchFiles",
 } as const;
+
+/// What the host's `composer.capture` takes (AgentPaneCapture.swift): a region, a window, or a
+/// recording from the system's Screenshot toolbar.
+export type CaptureMode = "screen" | "window" | "video";
+
+/// The + menu's capture rows, by command.
+export const CAPTURE_MODES: Readonly<Record<string, CaptureMode | undefined>> = {
+  [COMMANDS.attachScreenshot]: "screen",
+  [COMMANDS.attachWindow]: "window",
+  [COMMANDS.recordScreen]: "video",
+};
 
 const staticRows: readonly ComposerPlusEntry[] = [
   {
@@ -111,6 +126,20 @@ export function composerPlusRegistry(options: ComposerPlusRegistryOptions = {}):
         action: { kind: "command", id: COMMANDS.attachWindow },
       },
     );
+  }
+  // Leo, 2026-11-07: "could we also have a more native screenshot/screensharer (ergonomic
+  // one)/video recording of the app type thing/route?" A recording goes as a video link, so it does
+  // not wait on the model taking images.
+  if (options.canRecord) {
+    rows.push({
+      id: "add.recording",
+      section: "attach",
+      name: label("composer.recordScreen"),
+      description: "",
+      icon: "remote.display",
+      keywords: ["record", "recording", "video", "screen recording", "movie", "capture", "bug", "report"],
+      action: { kind: "command", id: COMMANDS.recordScreen },
+    });
   }
 
   if (options.planMode) {
@@ -252,6 +281,10 @@ export function composerPlusSections(
 
 export const COMPOSER_PLUS_MOTION = "none" as const;
 
+export function isComposerCommand(id: string): boolean {
+  return Object.values(COMMANDS).includes(id as (typeof COMMANDS)[keyof typeof COMMANDS]);
+}
+
 export function runComposerPlusAction(
   action: ComposerPlusAction,
   handlers: {
@@ -264,7 +297,7 @@ export function runComposerPlusAction(
     handlers.slash(action.command);
     return true;
   }
-  if (Object.values(COMMANDS).includes(action.id as (typeof COMMANDS)[keyof typeof COMMANDS])) {
+  if (isComposerCommand(action.id)) {
     handlers.command(action.id, action.modeId);
     return true;
   }
@@ -306,7 +339,9 @@ export function nativeComposerExtensions(value: unknown): ComposerPlusExtension[
       typeof item.description !== "string" ||
       !item.id ||
       !item.name.trim() ||
-      !item.description.trim()
+      !item.description.trim() ||
+      // No Cloud row while cmux Cloud is off by release flag (the app also leaves its Cloud actions unbound).
+      (/cloud/i.test(item.id) && !releaseFlagOn("cloudRelease"))
     )
       return [];
     return [

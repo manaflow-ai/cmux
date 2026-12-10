@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 public import Observation
 
@@ -21,13 +22,30 @@ public final class PersonalStore {
     /// other fields moving (`last_seen_ms`, names, capabilities) no longer wake the sidebar's pass, which walked and
     /// sorted every workspace on main for each `list-personal` that touched any session record.
     public private(set) var sessionIcons: [SessionIcon] = [] {
-        didSet { sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        didSet {
+            sessionIconIndex = Dictionary(sessionIcons.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            sessionIDsByKey = nil
+        }
     }
+    /// `sessionIcons` by the key `sessionID(keyedBy:_:)` reads from each (the first record wins), built once per set
+    /// of the list: hang-watch 371c4a73e0 (cmuxterm-hq#26883) was each sidebar pass scanning every record per machine.
+    @ObservationIgnored private var sessionIDsByKey: [String: String]?
+    /// How many times `sessionIDsByKey` was built (tests read it).
+    @ObservationIgnored public private(set) var sessionIDsByKeyBuilds = 0
     /// Sessions each room follows.
     public internal(set) var follows: [ProfileID: Set<String>] = [:]
     public internal(set) var pins: [WorkspacePin] = [] {
-        didSet { pinIndex = personalPinIndex(pins) }
+        didSet {
+            if !expectedPins.isEmpty { dropSettledExpectations() }
+            rebuildPinIndex()
+        }
     }
+    /// Pins this client sent before a workspace's create that no snapshot carries yet, by session then key (client
+    /// state, never from the daemon). The pin's reply comes before `personal-changed`'s refetch, and the workspace's own
+    /// delta can come first: without these a new space's first workspace showed unpinned, so in `default`, and its window
+    /// fell back to the space it came from, the row sliding over when the pin landed (Leo 2026-11-11, "it shouldn't just
+    /// bounce you back"). A snapshot that pins the workspace, or its create failing, drops one.
+    public private(set) var expectedPins: [String: [String: ProfileID]] = [:]
     /// Personal workspace groups in order, each in one room.
     public internal(set) var groups: [WorkspaceGroupModel] = []
     /// Room of each personal group.
@@ -46,8 +64,21 @@ public final class PersonalStore {
                     ? (offsets[Self.orderKey($0)] ?? .max) < (offsets[Self.orderKey($1)] ?? .max)
                     : $0.index < $1.index
             }
+            workspaceOrderBySession = Dictionary(grouping: workspaceOrder, by: \.sessionID)
+            var positions: [String: [Int]] = [:]
+            for (position, row) in workspaceOrder.enumerated() { positions[row.sessionID, default: []].append(position) }
+            workspacePositionsBySession = positions
+            orderMemos = [:]
+            refreshChoices(workspaceIndex)
         }
     }
+    /// Each workspace's choices besides its place, one observed cell per workspace (PersonalStore+Choices.swift).
+    @ObservationIgnored let choiceCells = ObservedMap<PersonalWorkspaceAddress, PersonalWorkspaceChoices>()
+    /// The workspaces `choiceCells` holds, and each one's own theme, as of the last list set.
+    @ObservationIgnored var choiceAddresses: Set<PersonalWorkspaceAddress> = []
+    @ObservationIgnored var workspaceThemes: [PersonalWorkspaceAddress: String] = [:]
+    /// Moves only when some workspace's own theme was set, changed or cleared (PersonalStore+Choices.swift).
+    public internal(set) var workspaceThemesRevision: UInt64 = 0
     /// Per-terminal themes, keyed `session_id` then terminal key.
     public internal(set) var terminalThemes: [String: [String: String]] = [:]
     /// Browser profile records (`browser-profiles-v1`), in order.
@@ -66,6 +97,16 @@ public final class PersonalStore {
     /// `workspaces` by personal position, sorted once when the list is set: the sidebar's pass reads it on every run
     /// instead of sorting every personal row of every session each time.
     @ObservationIgnored private var workspaceOrder: [PersonalWorkspace] = []
+    /// `workspaceOrder` split by session (each keeps its personal order), built with it: a machine's sidebar order walks its own
+    /// rows, not every row of every machine (580 machines x every row was Leo's NIGHTLY main thread, 2026-11-29).
+    @ObservationIgnored private var workspaceOrderBySession: [String: [PersonalWorkspace]] = [:]
+    /// Each session's rows' positions in `workspaceOrder`, parallel to `workspaceOrderBySession`: the mixed sidebar
+    /// places groups by those positions without walking every session's rows once per machine.
+    @ObservationIgnored private var workspacePositionsBySession: [String: [Int]] = [:]
+    /// Each session's last ``ordered(_:session:)`` answer, cleared when the list is set (PersonalStore+Order.swift).
+    @ObservationIgnored var orderMemos: [String: PersonalOrderMemo] = [:]
+    /// How many times ``ordered(_:session:)`` walked a list instead of answering from its memo (tests read it).
+    @ObservationIgnored public internal(set) var orderBuilds = 0
     /// `sessions` by id, rebuilt when the list is set.
     @ObservationIgnored private var sessionIndex: [String: SessionRecord] = [:]
     /// `sessionIcons` by id, rebuilt when the list is set.
@@ -93,6 +134,17 @@ public final class PersonalStore {
         _ = sessionIcons
         return sessionIconIndex[id]
     }
+    /// The id of the first session whose icon record `key` maps to `value`; observes `sessionIcons` only. `key` is
+    /// one function for the store's life (the app's machine id of a transport): its index is kept until the list moves.
+    public func sessionID(keyedBy key: (SessionIcon) -> String?, _ value: String) -> String? {
+        let icons = sessionIcons
+        if let built: [String: String] = sessionIDsByKey { return built[value] }
+        var fresh: [String: String] = [:]
+        for record in icons { if let k = key(record), fresh[k] == nil { fresh[k] = record.id } }
+        sessionIDsByKey = fresh
+        sessionIDsByKeyBuilds += 1
+        return fresh[value]
+    }
     public func group(_ id: WorkspaceGroupID) -> WorkspaceGroupModel? { groups.first { $0.id == id } }
     /// The group the sidebar-document group item `id` names, as the daemon reads it: `itm_g_<id>` first.
     public func group(item id: String) -> WorkspaceGroupModel? {
@@ -108,7 +160,47 @@ public final class PersonalStore {
     /// index kept with it: no work per call.
     public var pinnedRooms: [String: [String: ProfileID]] {
         _ = pins
+        _ = expectedPins
         return pinIndex
+    }
+
+    /// Workspace `key` of `session` is in room `room` from now until a snapshot pins it (`expectedPins`). A key the
+    /// daemon already pins needs none: its pin wins, and a pin that changes nothing brings no refetch to drop one.
+    public func expectPin(session: String, key: WorkspaceKey, room: ProfileID) {
+        guard pins.allSatisfy({ $0.sessionID != session || $0.workspaceKey != key }),
+              expectedPins[session]?[key.rawValue] != room else { return }
+        expectedPins[session, default: [:]][key.rawValue] = room
+        rebuildPinIndex()
+    }
+
+    /// The create of workspace `key` ended without it: its expected pin goes, on whichever session it was.
+    public func forgetExpectedPin(key: String) {
+        guard expectedPins.values.contains(where: { $0[key] != nil }) else { return }
+        for session in Array(expectedPins.keys) {
+            expectedPins[session]?[key] = nil
+            if expectedPins[session]?.isEmpty == true { expectedPins[session] = nil }
+        }
+        rebuildPinIndex()
+    }
+
+    /// Drops the expectations a snapshot now pins (to any room: the daemon's pin wins).
+    private func dropSettledExpectations() {
+        let pinned = personalPinIndex(pins)
+        var kept: [String: [String: ProfileID]] = [:]
+        for (session, keys) in expectedPins {
+            let open = keys.filter { pinned[session]?[$0.key] == nil }
+            if !open.isEmpty { kept[session] = open }
+        }
+        if kept != expectedPins { expectedPins = kept }
+    }
+
+    /// `pins` as the index, with each expected pin no snapshot carries yet laid over it.
+    private func rebuildPinIndex() {
+        var index = personalPinIndex(pins)
+        for (session, keys) in expectedPins {
+            for (key, room) in keys where index[session]?[key] == nil { index[session, default: [:]][key] = room }
+        }
+        pinIndex = index
     }
 
     public func workspace(session: String, key: String) -> PersonalWorkspace? {
@@ -126,6 +218,32 @@ public final class PersonalStore {
     public var workspacesInOrder: [PersonalWorkspace] {
         _ = workspaces
         return workspaceOrder
+    }
+
+    /// `session`'s rows by personal position: `workspacesInOrder` filtered to that session, without walking the other sessions' rows.
+    public func workspacesInOrder(session: String) -> [PersonalWorkspace] {
+        _ = workspaces
+        return workspaceOrderBySession[session] ?? []
+    }
+
+    /// Walks `session`'s rows in personal order with group anchors (each a ``workspacesInOrder`` index, as a
+    /// group's `top_index`) placed among them: `group(i)` for every in-range anchor at or before a row's position, in
+    /// `anchors` order, then `row`. Costs the session's rows plus the anchors, not every session's rows: the sidebar pass
+    /// runs this once per machine (583 machines on Leo's NIGHTLY, cmux#67633's class). Out-of-range anchors are skipped.
+    public func walkRows(session: String, anchors: [Int?], group: (Int) -> Void, row: (PersonalWorkspace) -> Void) {
+        _ = workspaces
+        let count = workspaceOrder.count
+        var placed: [(Int, Int)] = []
+        for (offset, anchor) in anchors.enumerated() {
+            if let anchor, anchor >= 0, anchor < count { placed.append((offset, anchor)) }
+        }
+        placed.sort { (lhs: (Int, Int), rhs: (Int, Int)) -> Bool in lhs.1 == rhs.1 ? lhs.0 < rhs.0 : lhs.1 < rhs.1 }
+        var pending = placed.makeIterator(), upcoming = pending.next()
+        for (position, own) in zip(workspacePositionsBySession[session] ?? [], workspaceOrderBySession[session] ?? []) {
+            while let anchor = upcoming, anchor.1 <= position { group(anchor.0); upcoming = pending.next() }
+            row(own)
+        }
+        while let anchor = upcoming { group(anchor.0); upcoming = pending.next() }
     }
 
     /// The final personal index (`workspace.place`) that puts the row of `key` on `session` right after the last row of

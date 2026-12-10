@@ -22,3 +22,37 @@ fn every_reply_shape_parses() {
         );
     }
 }
+
+/// A peer's AutoCloud state (RFD 0172) reaches the page's picker badges:
+/// enrolled, accepting, owner idle and its capability words, never its
+/// owner's policy. The macOS host's own filter kept these (AcpmuxPaneMethods
+/// +ReplyShapes.swift) before it read this one.
+#[test]
+fn status_keeps_a_peers_autocloud_badges_only() {
+    let reply = r#"{"jsonrpc":"2.0","id":4,"result":{"peers":[{"name":"mini","url":"ssh://me@mini","health":{"autoCloud":{"enrolled":true,"accepting":false,"ownerIdle":true,"caps":["macos","xcode",3],"team":"t","hours":"9-5"}}}]}}"#;
+    let text =
+        cmux_agent_pane_policy::ffi::filter_reply("_acpmux/status", reply, "\"p1\"").unwrap();
+    let got: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        got["result"]["peers"][0]["health"]["autoCloud"],
+        serde_json::json!({"enrolled": true, "accepting": false, "ownerIdle": true, "caps": ["macos", "xcode"]})
+    );
+    assert_eq!(got["id"], "p1");
+}
+
+/// Hub-discovered peers carry no URL; they distinguish personal devices (`where: "device"`) from
+/// Cloud machines (`where: "cloud"`). Keep `where` so the pane never lists a personal Mac under
+/// Cloud machines, while dropping hub routing metadata (`via`, `deviceHub`).
+#[test]
+fn status_and_reconnect_keep_hub_peer_where_and_drop_hub_metadata() {
+    for method in ["_acpmux/status", "_acpmux/peer_reconnect"] {
+        let reply = r#"{"jsonrpc":"2.0","id":9,"result":{"peers":[{"name":"macbook-pro-189","connected":true,"state":"connected","via":"hub","where":"device","deviceHub":{"listed":false}},{"name":"cloud-chats-11","connected":true,"state":"connected","via":"hub","where":"cloud"}]}}"#;
+        let text = cmux_agent_pane_policy::ffi::filter_reply(method, reply, "\"p2\"").unwrap();
+        let got: Value = serde_json::from_str(&text).unwrap();
+        let peers = got["result"]["peers"].as_array().unwrap();
+        assert_eq!(peers[0]["where"], "device", "{method}");
+        assert_eq!(peers[1]["where"], "cloud", "{method}");
+        assert!(peers[0].get("via").is_none(), "{method}");
+        assert!(peers[0].get("deviceHub").is_none(), "{method}");
+    }
+}

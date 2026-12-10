@@ -1,6 +1,6 @@
 //! NEXT Cloud's machine record as the macOS app shows it, and the rules around it, in Rust so
 //! the app keeps only fields and calls (Leo, 2026-11-02: Cloud logic and its tests belong in
-//! Rust, not Swift). Pure: no I/O. The app hands a server's answer or its own record here, asks
+//! Rust, not Swift). Pure: no I/O, but for [`folder_name`], which looks for `.git` above a folder. The app hands a server's answer or its own record here, asks
 //! what it means or what to do, and acts on the answer. Served over the app FFI's JSON channel
 //! (`cmux-layout-reducer-ffi`, ops `cloud_machine_*` and `cloud_model_*`).
 //!
@@ -13,14 +13,21 @@
 pub mod cap;
 pub mod changes;
 pub mod error;
+pub mod folder_name;
 pub mod github;
-pub mod harness_copy;
+pub mod github_setup;
 mod json;
+pub mod keep_running_allowance;
+pub mod last_seen;
 pub mod limits;
 pub mod list_facts;
 pub mod models;
+pub mod power;
 pub mod preview;
 pub mod push;
+pub mod reads;
 pub mod record;
+pub mod refusals;
 pub mod rules;
+pub mod saved_chat;
 pub mod vm_host;

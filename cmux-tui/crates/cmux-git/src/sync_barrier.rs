@@ -17,29 +17,43 @@
 //! harness start whose every tool call is gated on [`wait_ready`] may go ahead at
 //! the head: its first prompt then waits on the repository's root and instruction
 //! files, not on the whole checkout, while its tools still wait for all of it.
+//!
+//! Past its head a producer may also say which parts of the checkout are in place
+//! ([`Sync::filled`]), in `<marker>.filled`, so a tool that only reads may go ahead
+//! where everything it reads has landed ([`wait_filled`]): the chat plays while the
+//! rest downloads. A reader that wants a part not in place yet says so in
+//! `<marker>.want` ([`Sync::wants`]), and the producer fills it next. Both files are
+//! emptied by [`Sync::begin`], and the ledger is read only while its producer holds
+//! the owner lock past its head, so no earlier sync's ledger is ever believed.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cmux_file_lock::{FileLock, Kind, LockError};
 use sha2::{Digest, Sha256};
 
 /// A producer must hold this before its first change, and mark ready only after
 /// every checkout, submodule and LFS operation has completed successfully.
 pub struct Sync {
-    marker: File,
+    marker: FileLock,
     /// The head lock, held until [`Sync::head_ready`].
-    head: Option<File>,
+    head: Option<FileLock>,
     /// The owner lock: this sync marks heads. Released first on drop (below).
-    owner: Option<File>,
+    owner: Option<FileLock>,
+    /// `<marker>.filled` and `<marker>.want`, emptied when this sync began.
+    filled: PathBuf,
+    want: PathBuf,
+    /// `<marker>.partial` ([`partial`]): written by [`Sync::complete_partial`], removed by
+    /// [`Sync::complete`].
+    partial: PathBuf,
 }
 
 /// Shared locks stay held through the caller's write, preventing a new seed
 /// from starting between the readiness check and the actual filesystem write.
-pub struct Ready(Vec<File>);
+pub struct Ready(Vec<FileLock>);
 
 pub enum Probe {
     Ready(Ready),
@@ -58,7 +72,7 @@ pub enum Probe {
 pub fn wait_ready(path: &Path, timeout: Duration) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        match probe(path)? {
+        match probe_within(path, deadline)? {
             Probe::Ready(ready) => {
                 drop(ready);
                 return Ok(());
@@ -85,6 +99,75 @@ fn head_marker(folder: &Path) -> io::Result<PathBuf> {
 
 fn owner_marker(folder: &Path) -> io::Result<PathBuf> {
     sidecar(folder, ".owner")
+}
+
+fn filled_ledger(folder: &Path) -> io::Result<PathBuf> {
+    sidecar(folder, ".filled")
+}
+
+fn want_ledger(folder: &Path) -> io::Result<PathBuf> {
+    sidecar(folder, ".want")
+}
+
+fn partial_note(folder: &Path) -> io::Result<PathBuf> {
+    sidecar(folder, ".partial")
+}
+
+/// Why `folder` is ready with only part of its files ([`Sync::complete_partial`]): its copy's
+/// source went away mid-fill, and the machine kept what landed so the chat plays on, as a game
+/// plays the part it downloaded. None for a whole folder, a folder with no sync, or a note
+/// that cannot be read. A later sync that completes the folder takes the note away.
+pub fn partial(folder: &Path) -> Option<String> {
+    let note = partial_note(&resolved(folder).ok()?).ok()?;
+    std::fs::read_to_string(note).ok().filter(|reason| !reason.trim().is_empty())
+}
+
+/// The partial folder ([`partial`]) that holds `path`, the folder itself or one of its
+/// ancestors, with its note: the innermost one, as the tool reads it. None when every synced
+/// folder holding `path` is whole, or none is synced.
+pub fn partial_within(path: &Path) -> Option<(PathBuf, String)> {
+    let path = resolved(path).ok()?;
+    path.ancestors().filter(|folder| folder.parent().is_some()).find_map(|folder| {
+        let note = std::fs::read_to_string(partial_note(folder).ok()?).ok()?;
+        (!note.trim().is_empty()).then(|| (folder.to_path_buf(), note.trim().to_owned()))
+    })
+}
+
+/// Whether `ledger` (the lines of a `<marker>.filled`) holds `relative`, a path below the
+/// synced folder (`/`-separated, empty for the folder itself). A line is a file (`a/b.rs`),
+/// `/` (the folder's own files), `a/b/` (that folder's own files, not its subfolders) or
+/// `a/b/**` (everything below `a/b`, and `**` everything). A folder (`is_dir`) is held only whole, since a
+/// search of it reads all of it; a file is held by its own folder's line, so one that is
+/// absent there is absent from the checkout too.
+pub fn ledger_holds(ledger: &str, relative: &str, is_dir: bool) -> bool {
+    let relative = relative.trim_matches('/');
+    let parent = match relative.rsplit_once('/') {
+        Some((parent, _)) => format!("{parent}/"),
+        None => String::from("/"),
+    };
+    ledger.lines().any(|entry| match entry.strip_suffix("**") {
+        Some("") => true,
+        Some(base) => {
+            let base = base.trim_end_matches('/');
+            relative == base
+                || relative.strip_prefix(base).is_some_and(|rest| rest.starts_with('/'))
+        }
+        None if entry.ends_with('/') => !is_dir && !relative.is_empty() && entry == parent,
+        None => !is_dir && entry == relative,
+    })
+}
+
+/// Whether `ledger` holds a shallow (depth-1, non-recursive) listing of directory `relative`
+/// (`""` for the synced folder itself): true when the whole folder is held ([`ledger_holds`]),
+/// or when the ledger explicitly lists `relative`'s own directory line (`/` for root, `a/b/` for
+/// `a/b`). Recursive tools still use [`ledger_holds`].
+pub fn ledger_holds_shallow(ledger: &str, relative: &str) -> bool {
+    if ledger_holds(ledger, relative, true) {
+        return true;
+    }
+    let relative = relative.trim_matches('/');
+    let dir_line = if relative.is_empty() { String::from("/") } else { format!("{relative}/") };
+    ledger.lines().any(|entry| entry == dir_line)
 }
 
 fn sidecar(folder: &Path, suffix: &str) -> io::Result<PathBuf> {
@@ -117,13 +200,29 @@ fn open(path: &Path, create: bool) -> io::Result<File> {
     Ok(file)
 }
 
-fn lock(file: &File, mode: i32) -> io::Result<bool> {
-    // SAFETY: the descriptor remains live for this call and the lock's lifetime.
-    if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } == 0 {
-        return Ok(true);
+/// [`open`] of an existing file for appending, with the same checks.
+fn open_append(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .append(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    let meta = file.metadata()?;
+    // SAFETY: geteuid has no preconditions.
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::other("invalid repository sync marker"));
     }
-    let error = io::Error::last_os_error();
-    if error.kind() == io::ErrorKind::WouldBlock { Ok(false) } else { Err(error) }
+    Ok(file)
+}
+
+/// `kind` on `file` now: the lock, or the file back when another holder has it. Every lock here
+/// is a [`FileLock`], which unlocks before it closes: a child that another thread of this process
+/// forked meanwhile (a git run) keeps no lock through its copy of the descriptor.
+fn try_take(file: File, kind: Kind) -> io::Result<Result<FileLock, File>> {
+    match FileLock::try_take(file, kind) {
+        Ok(lock) => Ok(Ok(lock)),
+        Err(LockError::Busy(file)) => Ok(Err(file)),
+        Err(LockError::Io(error)) => Err(error),
+    }
 }
 
 /// Serializes one folder's first marker with readers that saw no marker yet.
@@ -131,49 +230,121 @@ fn lock(file: &File, mode: i32) -> io::Result<bool> {
 /// wait for each other's writes or startup. They live outside the repository
 /// and share a location even when daemon processes have different TMPDIRs.
 /// Never unlink these inodes, for the same reason as the repository markers.
+///
+/// One empty file per folder ever probed (every ancestor folder of every tool path, and a path
+/// that is not there yet; never a file, [`leases_itself`]), so /tmp keeps some on a busy machine. They stay: no process can tell a file
+/// nobody will open again from one a reader is about to lock, so a sweep could split a lease. A
+/// reboot clears /tmp.
 fn creation_lock(folder: &Path) -> io::Result<File> {
+    open(&creation_lock_path(folder), true)
+}
+
+/// Whether a reader leases `path` itself: not when it is an existing regular file (or other
+/// non-folder). A producer begins only on a folder (a clone, a hold's checkout, a mount), and a
+/// probe still leases every folder above the file, the checkout's own included, so a sync that
+/// could begin there still waits for the reader. Every pre-tool probe names the files a tool
+/// reads or writes; leasing each one left one lease file per file ever touched in /tmp
+/// (about 40% of them on one busy machine).
+fn leases_itself(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map_or(true, |meta| meta.is_dir())
+}
+
+/// Where [`creation_lock`] keeps `folder`'s lease.
+pub fn creation_lock_path(folder: &Path) -> PathBuf {
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let hash = format!("{:x}", Sha256::digest(folder.as_os_str().as_bytes()));
-    open(&PathBuf::from(format!("/tmp/cmux-repo-sync-{uid}-{hash}.lock")), true)
+    PathBuf::from(format!("/tmp/cmux-repo-sync-{uid}-{hash}.lock"))
 }
 
-fn wait_lock(file: &File, mode: i32) -> io::Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !lock(file, mode)? {
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "repository is in use"));
-        }
-        std::thread::sleep(Duration::from_millis(10));
+/// How long one lock wait may take when the caller names no deadline ([`probe`], [`Sync::begin`]).
+const LOCK_WAIT: Duration = Duration::from_secs(30);
+
+/// A lock wait ran out of its budget while another holder kept the lock: the wait decided
+/// nothing about the repository's sync, unlike a marker that says syncing or failed.
+#[derive(Debug)]
+pub struct LockWaitElapsed;
+
+impl std::fmt::Display for LockWaitElapsed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("repository is in use")
     }
-    Ok(())
+}
+
+impl std::error::Error for LockWaitElapsed {}
+
+/// Whether `error` is a [`LockWaitElapsed`]: a wait that ran out, not a marker's verdict.
+pub fn lock_wait_elapsed(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<LockWaitElapsed>())
+}
+
+fn wait_take(file: File, kind: Kind, budget: Duration) -> io::Result<FileLock> {
+    FileLock::take_within(file, kind, budget, Duration::from_millis(10)).map_err(
+        |error| match error {
+            LockError::Busy(_) => io::Error::new(io::ErrorKind::TimedOut, LockWaitElapsed),
+            LockError::Io(error) => error,
+        },
+    )
 }
 
 impl Sync {
     /// `folder` must have its parent canonicalized by the producer's sandbox.
     pub fn begin(folder: &Path) -> io::Result<Self> {
-        let mut file = open(&marker(folder)?, true)?;
-        if !lock(&file, libc::LOCK_EX)? {
+        let Ok(mut marker) = try_take(open(&marker(folder)?, true)?, Kind::Exclusive)? else {
             return Err(io::Error::new(io::ErrorKind::WouldBlock, "repository is in use"));
-        }
+        };
         // Then the head lock, then the owner lock: a reader takes the head as in place only
         // while the owner lock is held and the head lock free, so until both are taken this
         // sync reads as short of its head. Only the marker's holder takes them, and a reader
         // holds either only for one probe, so these waits are short.
-        let head = open(&head_marker(folder)?, true)?;
-        wait_lock(&head, libc::LOCK_EX)?;
-        let owner = open(&owner_marker(folder)?, true)?;
-        wait_lock(&owner, libc::LOCK_EX)?;
+        let head = wait_take(open(&head_marker(folder)?, true)?, Kind::Exclusive, LOCK_WAIT)?;
+        let owner = wait_take(open(&owner_marker(folder)?, true)?, Kind::Exclusive, LOCK_WAIT)?;
         // Take the repository lock first: a reader of an existing marker
         // refuses this sync immediately. A reader that preceded the first
         // marker instead holds the creation lease until its write completes.
-        let creating = creation_lock(folder)?;
-        wait_lock(&creating, libc::LOCK_EX)?;
+        let _creating = wait_take(creation_lock(folder)?, Kind::Exclusive, LOCK_WAIT)?;
+        let file = marker.file_mut();
         file.write_all(b"0")?;
         file.set_len(1)?;
         file.sync_data()?;
-        Ok(Self { marker: file, head: Some(head), owner: Some(owner) })
+        // No reader believes the ledger before the head (the head lock is held), so an
+        // earlier sync's lines go before anyone could read them as this one's.
+        let (filled, want) = (filled_ledger(folder)?, want_ledger(folder)?);
+        open(&filled, true)?.set_len(0)?;
+        open(&want, true)?.set_len(0)?;
+        let partial = partial_note(folder)?;
+        Ok(Self { marker, head: Some(head), owner: Some(owner), filled, want, partial })
+    }
+
+    /// These parts of the checkout are in place ([`ledger_holds`] says what a line holds).
+    /// Say it only once every file the lines cover is written: a reader may read them at
+    /// once. A failed write only leaves readers waiting for the whole checkout.
+    pub fn filled<S: AsRef<str>>(&mut self, lines: &[S]) -> io::Result<()> {
+        let mut text = String::new();
+        for line in lines {
+            text.push_str(line.as_ref());
+            text.push('\n');
+        }
+        let mut file = open(&self.filled, true)?;
+        file.seek(SeekFrom::End(0))?;
+        file.write_all(text.as_bytes())
+    }
+
+    /// What readers have asked for since the last call (paths below the folder), emptied.
+    /// A want written between the read and the emptying is lost; its reader asks again.
+    pub fn wants(&mut self) -> Vec<String> {
+        let Ok(mut file) = open(&self.want, true) else { return Vec::new() };
+        let mut text = String::new();
+        if file.read_to_string(&mut text).is_err() {
+            return Vec::new();
+        }
+        let _ = file.set_len(0);
+        let mut wants: Vec<String> =
+            text.lines().map(|line| line.trim_matches('/').to_owned()).collect();
+        wants.sort();
+        wants.dedup();
+        wants
     }
 
     /// The head is in place and the rest of the checkout still arrives: a reader
@@ -184,13 +355,40 @@ impl Sync {
     /// starts (a `.claude/settings*.json` with hooks): that start would run it on a
     /// partial checkout.
     pub fn head_ready(&mut self) {
-        // Closing the descriptor releases its flock.
+        // The drop unlocks it.
         self.head = None;
     }
 
     /// A failed durability step leaves the barrier incomplete.
-    pub fn complete(mut self) -> io::Result<()> {
-        let file = &mut self.marker;
+    pub fn complete(self) -> io::Result<()> {
+        // Whole now: an earlier partial sync's note goes first, so the folder never reads
+        // ready and whole while it still says what it lacks, nor partial once whole.
+        match std::fs::remove_file(&self.partial) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        self.mark_ready()
+    }
+
+    /// Ready with only what landed: the source of the copy went away (`reason` says how), and
+    /// the folder's head is in place ([`Sync::head_ready`] was called), so the chat that opened
+    /// there plays on with what it has instead of every tool failing for good. The note
+    /// ([`partial`]) is written before the ready byte, so no reader sees the folder ready and
+    /// whole when it is not. A sync that completes the folder later removes it.
+    pub fn complete_partial(self, reason: &str) -> io::Result<()> {
+        if self.head.is_some() {
+            return Err(io::Error::other("a partial sync must have marked its head"));
+        }
+        let mut note = open(&self.partial, true)?;
+        note.set_len(0)?;
+        note.write_all(reason.as_bytes())?;
+        note.sync_data()?;
+        self.mark_ready()
+    }
+
+    fn mark_ready(mut self) -> io::Result<()> {
+        let file = self.marker.file_mut();
         file.seek(SeekFrom::Start(0))?;
         file.write_all(b"1")?;
         if let Err(error) = file.sync_data() {
@@ -200,6 +398,54 @@ impl Sync {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+/// What [`reopen_ended`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reopen {
+    /// The marker an ended producer left short of ready says ready now.
+    Marked,
+    /// Nothing to do: no marker (no sync ever ran here) or one already ready.
+    Nothing,
+    /// A producer holds the marker (still running, or an old daemon not yet gone in an
+    /// overlapping handover): its sync decides while it lives. Ask again once it ended.
+    Held,
+}
+
+/// Marks `folder` ready when a producer that has ended left its marker short of ready, and the
+/// caller now holds the whole folder in place by other means (a projection mounted again with
+/// the whole manifest after the daemon that held a head sync restarted). Without this a head
+/// sync whose process died before its extend left the folder [`Probe::Incomplete`] for good:
+/// every turn refused. A live producer is never overridden ([`Reopen::Held`]).
+pub fn reopen_ended(folder: &Path) -> io::Result<Reopen> {
+    let file = match open(&marker(folder)?, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Reopen::Nothing),
+        Err(error) => return Err(error),
+    };
+    let Ok(mut held) = try_take(file, Kind::Shared)? else { return Ok(Reopen::Held) };
+    let mut byte = [0];
+    if held.file_mut().read(&mut byte)? == 1 && byte[0] == b'1' {
+        return Ok(Reopen::Nothing);
+    }
+    drop(held);
+    // A reader's probe holds the marker shared for a moment, which fails an exclusive take as
+    // a producer's would. Only while a shared take still succeeds (readers alone) is it worth
+    // another try; a producer that began meanwhile holds it exclusively, and its sync decides.
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        match Sync::begin(folder) {
+            Ok(sync) => return sync.complete().map(|()| Reopen::Marked),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                let readers_only = try_take(open(&marker(folder)?, false)?, Kind::Shared)?.is_ok();
+                if !readers_only || Instant::now() >= until {
+                    return Ok(Reopen::Held);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -230,36 +476,57 @@ fn resolved(path: &Path) -> io::Result<PathBuf> {
 /// returns immediately, so a running sync never blocks a reader thread.
 /// No marker means an ordinary local repository, which needs no sync wait.
 pub fn probe(path: &Path) -> io::Result<Probe> {
+    probe_within(path, Instant::now() + LOCK_WAIT)
+}
+
+/// [`probe`], whose creation-lease waits all end by `deadline`: one shared budget for every
+/// ancestor, not a full wait each, so a caller with its own deadline (a hook answered within its
+/// registered timeout) is never held past it. A wait that runs out is a [`LockWaitElapsed`].
+pub fn probe_within(path: &Path, deadline: Instant) -> io::Result<Probe> {
+    probe_with(path, deadline, |_, _| Ok(false))
+}
+
+/// [`probe`], where a folder still syncing past its head counts as ready when `held` says
+/// so, given that folder and the resolved `path` (the folder's ledger holds it).
+fn probe_with(
+    path: &Path,
+    deadline: Instant,
+    mut held_there: impl FnMut(&Path, &Path) -> io::Result<bool>,
+) -> io::Result<Probe> {
     let path = resolved(path)?;
     let mut held = Vec::new();
     let mut head_only = false;
     for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
-        let creating = creation_lock(folder)?;
-        wait_lock(&creating, libc::LOCK_SH)?;
-        held.push(creating);
-        let mut file = match open(&marker(folder)?, false) {
+        if folder != path.as_path() || leases_itself(folder) {
+            let budget = deadline.saturating_duration_since(Instant::now());
+            held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+        }
+        let file = match open(&marker(folder)?, false) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => return Err(error),
         };
-        if !lock(&file, libc::LOCK_SH)? {
+        let mut marker = match try_take(file, Kind::Shared)? {
+            Ok(marker) => marker,
             // Syncing; past its head when its producer let go of the head lock. An
             // outer folder still syncing short of its head wins below.
-            match syncing_state(folder, &file)? {
+            Err(file) => match syncing_state(folder, file)? {
                 Syncing::PastHead => {
-                    head_only = true;
+                    if !held_there(folder, &path)? {
+                        head_only = true;
+                    }
                     continue;
                 }
                 Syncing::ShortOfHead => return Ok(Probe::Syncing),
                 // The producer ended between the two reads: its byte says how.
-                Syncing::Ended => {}
-            }
-        }
+                Syncing::Ended(marker) => marker,
+            },
+        };
         let mut ready = [0];
-        if file.read(&mut ready)? != 1 || ready[0] != b'1' {
+        if marker.file_mut().read(&mut ready)? != 1 || ready[0] != b'1' {
             return Ok(Probe::Incomplete);
         }
-        held.push(file);
+        held.push(marker);
     }
     if head_only {
         return Ok(Probe::HeadReady);
@@ -267,11 +534,77 @@ pub fn probe(path: &Path) -> io::Result<Probe> {
     Ok(Probe::Ready(Ready(held)))
 }
 
+/// [`wait_ready`] for a tool that only reads `path`: it goes ahead as soon as every folder
+/// still syncing says it holds `path` ([`Sync::filled`]), or once the whole checkout is in.
+/// While it waits it asks the producer for `path` ([`Sync::wants`]), about every 500 ms.
+pub fn wait_filled(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, false)
+}
+
+/// [`wait_filled`] for a shallow (depth-1, non-recursive) directory listing such as `LS` or a
+/// single-directory `Glob` like `*`: goes ahead as soon as the directory's own immediate entries
+/// are marked filled (`/` for root, `a/b/` for `a/b`), without waiting for deep subtrees.
+pub fn wait_filled_shallow(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, true)
+}
+
+fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut asked: Option<Instant> = None;
+    loop {
+        let ask = asked.is_none_or(|at| at.elapsed() >= Duration::from_millis(500));
+        let state = probe_with(path, deadline, |folder, path| {
+            let relative = path.strip_prefix(folder).unwrap_or(Path::new(""));
+            let relative = relative.to_string_lossy();
+            // A path not there yet may be a folder still to come (`a/b` while only `a/`'s
+            // own files are in): only a whole folder's line (`a/**`) holds it.
+            let is_dir = std::fs::symlink_metadata(path).map_or(true, |meta| meta.is_dir());
+            let mut ledger = String::new();
+            if let Ok(mut file) = open(&filled_ledger(folder)?, false) {
+                file.read_to_string(&mut ledger)?;
+            }
+            let held = if shallow && is_dir {
+                ledger_holds_shallow(&ledger, &relative)
+            } else {
+                ledger_holds(&ledger, &relative, is_dir)
+            };
+            if !held
+                && ask
+                && let Ok(mut want) = open_append(&want_ledger(folder)?)
+            {
+                let _ = want.write_all(format!("{relative}\n").as_bytes());
+            }
+            Ok(held)
+        })?;
+        if ask {
+            asked = Some(Instant::now());
+        }
+        match state {
+            Probe::Ready(ready) => {
+                drop(ready);
+                return Ok(());
+            }
+            Probe::Incomplete => {
+                return Err(io::Error::other("repository synchronization failed; retry the sync"));
+            }
+            Probe::HeadReady | Probe::Syncing => {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "repository synchronization did not finish",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
 enum Syncing {
     PastHead,
     ShortOfHead,
     /// The marker's lock came free: no producer holds it now, and the caller holds it shared.
-    Ended,
+    Ended(FileLock),
 }
 
 /// A folder whose marker was locked: whether its producer is past its head. The head lock is
@@ -281,26 +614,30 @@ enum Syncing {
 /// past its head only if the owner lock is held too. Only the marker's holder takes it, after
 /// its head lock, which it has let go of, and it lets go of the owner lock before the marker;
 /// a producer from before owner locks never takes it.
-fn syncing_state(folder: &Path, marker: &File) -> io::Result<Syncing> {
+fn syncing_state(folder: &Path, marker: File) -> io::Result<Syncing> {
     let head = match open(&head_marker(folder)?, false) {
         Ok(head) => head,
         // A producer from before head locks: it never marks a head.
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Syncing::ShortOfHead),
         Err(error) => return Err(error),
     };
-    // Released when `head` closes at the end of this call.
-    if !lock(&head, libc::LOCK_SH)? {
+    // Held until this call returns.
+    let Ok(_head) = try_take(head, Kind::Shared)? else {
         return Ok(Syncing::ShortOfHead);
-    }
-    if lock(marker, libc::LOCK_SH)? {
-        return Ok(Syncing::Ended);
+    };
+    if let Ok(marker) = try_take(marker, Kind::Shared)? {
+        return Ok(Syncing::Ended(marker));
     }
     let owner = match open(&owner_marker(folder)?, false) {
         Ok(owner) => owner,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Syncing::ShortOfHead),
         Err(error) => return Err(error),
     };
-    if lock(&owner, libc::LOCK_SH)? { Ok(Syncing::ShortOfHead) } else { Ok(Syncing::PastHead) }
+    if try_take(owner, Kind::Shared)?.is_ok() {
+        Ok(Syncing::ShortOfHead)
+    } else {
+        Ok(Syncing::PastHead)
+    }
 }
 
 impl Drop for Sync {
@@ -314,50 +651,12 @@ impl Drop for Sync {
 
 impl Drop for Ready {
     fn drop(&mut self) {
-        // Closing releases each flock. This explicit clear documents that the
+        // Each lock's drop unlocks it. This explicit clear documents that the
         // otherwise opaque field is the lifetime of the write's read lease.
         self.0.clear();
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The window review F1 (cmux#38084, 8843ee22f76) found: the reader saw the marker locked,
-    /// then the producer failed and dropped both locks. The head lock is free now, but the
-    /// producer never marked its head, so the folder is not past its head.
-    #[test]
-    fn a_producer_that_failed_between_the_reads_is_never_past_its_head() {
-        let dir = std::env::temp_dir().join(format!("cmux-sync-unit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let repo = dir.canonicalize().unwrap().join("repo");
-        let sync = Sync::begin(&repo).unwrap();
-        let marker = open(&marker(&repo).unwrap(), false).unwrap();
-        assert!(!lock(&marker, libc::LOCK_SH).unwrap(), "the reader sees the marker locked");
-        drop(sync);
-        assert!(matches!(syncing_state(&repo, &marker).unwrap(), Syncing::Ended));
-        assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Review F1 (cmux#38084, 9efddcbb52a): a producer from before head locks holds only the
-    /// marker. The head sidecar an earlier sync left is free, and that must not read as this
-    /// producer's head.
-    #[test]
-    fn an_older_producer_beside_a_left_head_sidecar_is_short_of_its_head() {
-        let dir = std::env::temp_dir().join(format!("cmux-sync-legacy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let repo = dir.canonicalize().unwrap().join("repo");
-        let mut sync = Sync::begin(&repo).unwrap();
-        sync.head_ready();
-        sync.complete().unwrap();
-        assert!(head_marker(&repo).unwrap().exists() && owner_marker(&repo).unwrap().exists());
-        let legacy = open(&marker(&repo).unwrap(), true).unwrap();
-        assert!(lock(&legacy, libc::LOCK_EX).unwrap());
-        assert!(matches!(probe(&repo).unwrap(), Probe::Syncing));
-        drop(legacy);
-        assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "sync_barrier_tests.rs"]
+mod tests;

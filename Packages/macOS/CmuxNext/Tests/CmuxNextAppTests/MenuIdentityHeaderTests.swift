@@ -2,11 +2,12 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// The workspace and group menus open as Chrome's tab-group menu does (Leo 2026-10-20): the name
 /// in an editable field and the colors as swatches, in place of Rename… and the color submenu.
-@MainActor
+@MainActor @Suite(.closesItsWindows)
 struct MenuIdentityHeaderTests {
     private let target = ActionTargetRef(kind: .workspace, id: "ws")
 
@@ -76,6 +77,58 @@ struct MenuIdentityHeaderTests {
         #expect(renamed.names == ["de"], "a click outside keeps what was typed")
     }
 
+    /// The field takes the keyboard as the menu opens, with the caret after the name, not the whole name
+    /// selected (Lucas 2026-11-27): a keystroke adds to the name.
+    @Test func theFieldOpensFocusedWithTheCaretAfterTheName() throws {
+        let (registry, menu, _) = workspaceMenu()
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        let field = try #require(header.field)
+        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.contentView = header
+        let editor = try #require(field.currentEditor(), "the field has the keyboard on open")
+        #expect(window.firstResponder === editor)
+        #expect(editor.selectedRange == NSRange(location: 3, length: 0), "the caret is after \"api\", nothing selected")
+    }
+
+    /// manaflow-ai/cmux#71459: ⌘A did nothing in the name field. The open menu hands the key to the field's editor,
+    /// and the main menu's Select All can't run while a menu tracks; the field's ``MenuFieldEditor`` runs it.
+    @Test func editShortcutsWorkInTheNameField() throws {
+        let (registry, menu, _) = workspaceMenu()
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        let field = try #require(header.field)
+        // Only the open menu's own window keeps a view's `enclosingMenuItem`: moving the header into a test window
+        // takes it out of its item (measured on macOS 26.7 and 27.0). So the header stays the item's view, out of
+        // any window, and the field editor sits in the field, as AppKit places it while the field edits.
+        let editor = try #require(field.cell?.fieldEditor(for: field) as? MenuFieldEditor, "the name field edits with the menu's field editor")
+        let undo = WindowUndo()
+        editor.delegate = undo
+        editor.allowsUndo = true
+        editor.string = field.stringValue
+        field.addSubview(editor)
+        // The delegate is not retained: keep it to the end, then take it off.
+        defer { withExtendedLifetime((undo, menu)) { editor.delegate = nil }; editor.removeFromSuperview() }
+        #expect(editor.enclosingMenuItem === menu.items.first)
+        func command(_ character: String, _ keyCode: UInt16, shift: Bool = false) throws -> NSEvent {
+            try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command, timestamp: 0,
+                                          windowNumber: 0, context: nil, characters: character,
+                                          charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
+        }
+
+        editor.keyDown(with: try command("a", 0))
+        #expect(editor.selectedRange == NSRange(location: 0, length: 3), "⌘A selects the whole name")
+
+        editor.insertText("web", replacementRange: editor.selectedRange)
+        editor.breakUndoCoalescing()
+        #expect(editor.string == "web")
+        editor.keyDown(with: try command("z", 6))
+        #expect(editor.string == "api", "⌘Z puts the typed-over name back")
+        editor.keyDown(with: try command("Z", 6, shift: true))
+        #expect(editor.string == "web", "⇧⌘Z types it again")
+    }
+
     /// A multi-row selection renames no one row: the header is the swatches alone.
     @Test func aSelectionGetsSwatchesWithoutAField() throws {
         let (registry, menu, _) = workspaceMenu()
@@ -96,6 +149,37 @@ struct MenuIdentityHeaderTests {
         #expect(menu.items.contains { ActionRegistry.menuRun(of: $0)?.id == "renameWorkspace" })
     }
 
+    /// #39953: the strip keeps a swatch's press. A press it handed up the responder chain went to the open menu's
+    /// tracking, which then kept the release, so the swatch's color never ran. This guards that mechanism (the press
+    /// never reaches the menu); it calls the strip's handlers directly, so it is not a real menu click.
+    @Test func aClickOnASwatchKeepsThePressAndRunsItsColor() throws {
+        let registry = ActionRegistry.standard()
+        let colored = Box()
+        registry.bind("renameWorkspace", invoke: { _ in })
+        registry.bind("palette.workspaceColor", invoke: { colored.names.append($0["color"]?.stringValue ?? "") })
+        let menu = registry.makeContextMenu(for: .workspaceRow, target: target)
+        MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
+        let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
+        let strip = try #require(header.strip)
+        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        window.contentView = header
+        let menuTracking = PressRecorder()
+        strip.nextResponder = menuTracking
+
+        // The first color swatch (No Color is the one before it), at its center. 10 is MenuSwatchStrip.gap, which is
+        // internal to CmuxNextDesign; a swatch's hit area reaches half a gap past it, so a small change still lands.
+        let size = MenuMetrics.iconSize, x = MenuSwatchStrip.ringRoom + (size + 10) + size / 2
+        let point = strip.convert(NSPoint(x: x, y: strip.bounds.midY), to: nil)
+        for (type, send) in [(NSEvent.EventType.leftMouseDown, strip.mouseDown), (.leftMouseUp, strip.mouseUp)] {
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            send(event)
+        }
+        #expect(menuTracking.presses == 0, "the press went past the strip to the menu, which keeps the release")
+        #expect(colored.names.count == 1 && colored.names.first?.isEmpty == false, "the swatch ran its color")
+    }
+
     /// The group menu's colors are per-color actions (`workspaceGroup.color.<color>`).
     @Test func theGroupMenuReadsItsPerColorRows() {
         let registry = ActionRegistry.standard()
@@ -104,6 +188,18 @@ struct MenuIdentityHeaderTests {
         let colors = menu.items.first?.submenu?.items.compactMap(MenuIdentityHeader.color(of:)) ?? []
         #expect(colors == [.blue, .red])
     }
+}
+
+/// Stands in for the open menu's tracking: it records each press the strip hands up the responder chain.
+@MainActor private final class PressRecorder: NSResponder {
+    var presses = 0
+    override func mouseDown(with event: NSEvent) { presses += 1 }
+}
+
+/// Stands in for the menu window's undo manager, which a field editor out of a window has not.
+@MainActor private final class WindowUndo: NSObject, NSTextViewDelegate {
+    let manager = UndoManager()
+    func undoManager(for view: NSTextView) -> UndoManager? { manager }
 }
 
 @MainActor private final class Box {

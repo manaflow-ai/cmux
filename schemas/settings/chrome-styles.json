@@ -56,58 +56,6 @@
   },
   "styles": [
     {
-      "id": "default",
-      "actionName": "default",
-      "title": "Default",
-      "symbol": "macwindow",
-      "keywords": [],
-      "summary": "Today's defaults, with the sidebar on the window's color and a hairline on its edge.",
-      "implies": {
-        "sidebar.border": true
-      }
-    },
-    {
-      "id": "card",
-      "actionName": "card",
-      "title": "Card",
-      "symbol": "rectangle.inset.filled",
-      "keywords": [
-        "card",
-        "rounded",
-        "curved",
-        "dividers",
-        "minimal"
-      ],
-      "summary": "The curved main pane on one color; a line only between panes, no outline on a lone pane, no shade; a hairline on the sidebar's edge.",
-      "implies": {
-        "chrome.mainPane.curved": true,
-        "layout.paneSeparation": "dividers",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
-      "id": "card-outlined",
-      "actionName": "cardOutlined",
-      "title": "Card with Outlines",
-      "symbol": "rectangle.split.2x1",
-      "keywords": [
-        "card",
-        "outlined",
-        "outline",
-        "borders"
-      ],
-      "summary": "The curved main pane on one color; each pane outlined; a hairline on the sidebar's edge.",
-      "implies": {
-        "chrome.mainPane.curved": true,
-        "layout.paneSeparation": "borders",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
       "id": "flat",
       "actionName": "flat",
       "title": "Flat",
@@ -128,140 +76,48 @@
       }
     },
     {
-      "id": "flat-sidebar-line",
-      "actionName": "flatSidebarLine",
-      "title": "Flat with Sidebar Line",
-      "symbol": "sidebar.left",
+      "id": "shell",
+      "actionName": "shell",
+      "title": "Shell",
+      "symbol": "rectangle.inset.filled",
       "keywords": [
-        "flat",
-        "sidebar",
-        "line",
-        "border"
+        "shell",
+        "card",
+        "rounded",
+        "frame",
+        "floating",
+        "tabs"
       ],
-      "summary": "Flat, no line between panes (the resize cursor shows a divider), plus a hairline on the sidebar's edge.",
-      "implies": {
-        "chrome.mainPane.curved": false,
-        "layout.paneSeparation": "none",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
-      "id": "bare",
-      "actionName": "bare",
-      "title": "Bare",
-      "symbol": "rectangle.dashed",
-      "keywords": [
-        "bare",
-        "no lines",
-        "borderless",
-        "seamless",
-        "minimal"
-      ],
-      "summary": "No card, one color, no pane or sidebar lines (tab and palette separators stay).",
-      "implies": {
-        "chrome.mainPane.curved": false,
-        "layout.paneSeparation": "none",
-        "sidebar.border": false,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
-      "id": "panes",
-      "actionName": "panes",
-      "title": "Panes",
-      "symbol": "square.grid.2x2",
-      "keywords": [
-        "panes",
-        "cards",
-        "outlined",
-        "gaps",
-        "borders"
-      ],
-      "summary": "No card, one color; every pane its own outlined rounded card with small gaps; a hairline on the sidebar's edge.",
-      "implies": {
-        "chrome.mainPane.curved": false,
-        "layout.paneSeparation": "borders",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
-      "id": "two-tone",
-      "actionName": "twoTone",
-      "title": "Two-Tone",
-      "symbol": "rectangle.lefthalf.filled",
-      "keywords": [
-        "two-tone",
-        "shade",
-        "sidebar",
-        "background",
-        "card"
-      ],
-      "summary": "The curved main pane with a soft separate sidebar shade.",
+      "summary": "Quiet recessed outer shell wrapping every side of rounded content cards, with floating pill tabs.",
       "implies": {
         "chrome.mainPane.curved": true,
         "layout.paneSeparation": "dividers",
         "sidebar.border": false,
-        "appearance.sidebarSurface": "separate",
-        "chrome.mainPane.shadeDark": 0.12,
-        "chrome.mainPane.shadeLight": 0.02
+        "appearance.sidebarSurface": "same",
+        "chrome.mainPane.borderlessStep": 0
       }
     },
     {
-      "id": "floating",
-      "actionName": "floating",
-      "title": "Floating Panes",
-      "symbol": "square.grid.2x2.fill",
+      "id": "connected-tab-sheet",
+      "actionName": "connectedTabSheet",
+      "title": "Connected Tab Sheet",
+      "symbol": "rectangle.topthird.inset.filled",
       "keywords": [
-        "floating",
-        "panes",
-        "cards",
-        "gaps",
+        "connected",
+        "tab",
+        "sheet",
+        "folder",
+        "card",
         "rounded",
-        "darker",
-        "background",
-        "no borders"
+        "fillets"
       ],
-      "summary": "Darker window and sidebar; every pane a lighter rounded card, no borders, one even gap on all sides.",
+      "summary": "Quiet recessed outer shell where the active tab connects down into the rounded content card with concave fillets.",
       "implies": {
         "chrome.mainPane.curved": true,
-        "layout.paneSeparation": "cards",
+        "layout.paneSeparation": "dividers",
         "sidebar.border": false,
-        "appearance.sidebarSurface": "separate",
-        "chrome.mainPane.shadeDark": 0.14,
-        "chrome.mainPane.shadeLight": 0.03,
-        "chrome.floatingPanes": true
-      }
-    },
-    {
-      "id": "blocks",
-      "actionName": "blocks",
-      "title": "Blocks",
-      "symbol": "square.split.2x2.fill",
-      "keywords": [
-        "blocks",
-        "blocky",
-        "solid",
-        "flat",
-        "tonal",
-        "no borders",
-        "no lines",
-        "borderless"
-      ],
-      "summary": "Solid blocks of tonal fill with no lines anywhere: a deeper sidebar and window, every pane a lighter rounded block, one even gap.",
-      "implies": {
-        "chrome.mainPane.curved": true,
-        "layout.paneSeparation": "cards",
-        "sidebar.border": false,
-        "appearance.sidebarSurface": "separate",
-        "chrome.mainPane.shadeDark": 0.34,
-        "chrome.mainPane.shadeLight": 0.08,
-        "chrome.floatingPanes": true,
-        "appearance.borders": "none"
+        "appearance.sidebarSurface": "same",
+        "chrome.mainPane.borderlessStep": 0
       }
     }
   ]

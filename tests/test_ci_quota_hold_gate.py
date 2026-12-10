@@ -29,12 +29,15 @@ DRAFT_SKIPPED workflows also skip draft pull requests: a draft cannot merge, so
 its checks run once, when it is marked ready (the `ready_for_review` trigger).
 
 Each list maps a workflow to the jobs it covers; an empty tuple means every job
-that does not wait on another. pr-checks.yml folds several pull request checks
-into one run, so only some of its jobs are held or skip drafts.
+that does not wait on another. pr-checks.yml runs its checks as steps of one job
+(CI v2 step 6): the job's pick step (STEP_GATED) drops the held steps and a
+draft's, and keeps split-plan, which reads only git (tests/test_pr_checks_base_only.py
+runs that step on every combination).
 """
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -54,8 +57,22 @@ GATE = "vars.CI_QUOTA_HOLD != '1'"
 # completion and that the nightly must not compete with during the hold.
 HOLD_GATED: dict[str, tuple[str, ...]] = {
     "gallery-advisory.yml": (),
-    "pr-checks.yml": ("link", "size", "ui-review"),
+    "cmux-next-hot-verify.yml": ("plan",),
+    "pr-checks.yml": ("advisory",),
 }
+
+# workflow -> job -> the id of the step that reads the hold and drops the held steps: a job of one workflow whose
+# steps are held one by one, not with a job `if:` (its other steps run during the hold).
+STEP_GATED: dict[str, dict[str, str]] = {
+    "pr-checks.yml": {"advisory": "pick"},
+}
+# workflow -> (dispatcher workflow, job, step name): a job that only a dispatch starts (its own pull_request run
+# skips), whose edit hold and draft skip live on the dispatching step's `if:` (tests/test_ci_advisory_off_head.py).
+DISPATCHED: dict[str, tuple[str, str, str]] = {
+    "pr-checks.yml": ("pr-router.yml", "route", "Hand the advisory report to the base tip"),
+}
+STEP_GATE_ENV = "${{ vars.CI_QUOTA_HOLD }}"
+STEP_GATE_RUN = '[ "$HOLD" != 1 ] || continue'
 
 # Optional pull request workflows that skip drafts and run on ready_for_review.
 # Only workflows whose skipped run no merger reads as a pass: next-autoland
@@ -65,8 +82,11 @@ HOLD_GATED: dict[str, tuple[str, ...]] = {
 # missing on the head dispatches the gates rather than passing.
 DRAFT_SKIPPED: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": (),
-    "gallery-advisory.yml": (),
-    "pr-checks.yml": ("link", "size", "ui-review"),
+    # gallery-advisory.yml left: no pull request starts it since #48517, so it has no draft to skip.
+    "cmux-next-hot-verify.yml": ("plan",),
+    # Its job runs split-plan on a draft (it always did) and its pick step drops the other steps; a draft's
+    # edit starts no runner. The rest run on ready_for_review.
+    "pr-checks.yml": ("advisory",),
 }
 # Checks a merger reads as a pass when skipped; they must never skip drafts.
 NEVER_DRAFT_SKIPPED = (
@@ -74,6 +94,7 @@ NEVER_DRAFT_SKIPPED = (
 )
 DRAFT = "!github.event.pull_request.draft"
 PR_EVENTS = ("pull_request", "pull_request_target")
+ROUTED: dict[str, dict] = json.loads((ROOT / "scripts/ci/pr_router.json").read_text(encoding="utf-8"))["callees"]
 
 DELIVERY = re.compile(r"^(nightly.*|cmux-next-dev-daily.*|.*promote.*|release)\.ya?ml$")
 
@@ -108,8 +129,36 @@ def covered_jobs(workflow: dict, listed: tuple[str, ...] = ()) -> dict[str, dict
     return {job_id: job for job_id, job in jobs.items() if not job.get("needs")}
 
 
-def ungated_jobs(workflow: dict, listed: tuple[str, ...] = ()) -> list[str]:
-    return [job_id for job_id, job in covered_jobs(workflow, listed).items() if GATE not in str(job.get("if", ""))]
+def step_gated(job: dict, step_id: str | None) -> bool:
+    """Whether the job's step `step_id` reads the hold into HOLD and drops the held steps with it."""
+    step = next((s for s in job.get("steps") or [] if isinstance(s, dict) and s.get("id") == step_id), None)
+    return (step is not None and (step.get("env") or {}).get("HOLD") == STEP_GATE_ENV
+            and STEP_GATE_RUN in str(step.get("run", "")))
+
+
+def ungated_jobs(workflow: dict, listed: tuple[str, ...] = (), name: str = "",
+                 dispatch: dict | None = None) -> list[str]:
+    steps = STEP_GATED.get(name, {})
+    return [job_id for job_id, job in covered_jobs(workflow, listed).items()
+            if not (step_gated(job, steps[job_id]) and edit_gated(job) and (dispatch is None or edit_gated(dispatch))
+                    if job_id in steps else GATE in str(job.get("if", "")))]
+
+
+def dispatch_step(name: str, workflows: dict[Path, dict], by_name: dict[str, Path]) -> dict | None:
+    """The step that dispatches workflow `name`'s run (DISPATCHED), or None when `name` is not dispatched."""
+    if name not in DISPATCHED:
+        return None
+    workflow, job_id, step_name = DISPATCHED[name]
+    path = by_name.get(workflow)
+    job = (((workflows.get(path) or {}).get("jobs") or {}).get(job_id) or {}) if path else {}
+    return next((s for s in job.get("steps") or [] if isinstance(s, dict) and s.get("name") == step_name), {})
+
+
+def edit_gated(job: dict) -> bool:
+    """A step-gated job holds in its pick step; one whose `if:` also starts it on a description edit holds there
+    too, so an edit during a hold starts no runner at all (the pick step would only drop every step on it)."""
+    condition = str(job.get("if", ""))
+    return "'edited'" not in condition or GATE in condition
 
 
 def events(workflow: dict) -> dict:
@@ -141,6 +190,10 @@ def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[st
             failures.append(f"{name} skips drafts in a job that produces a required check")
         workflow = workflows[path]
         triggers = events(workflow)
+        routed = ROUTED.get(name)
+        if routed is not None and "workflow_call" in triggers and not any(event in triggers for event in PR_EVENTS):
+            # A pr-router callee: the router listens for its pull_request types (scripts/ci/pr_router.json).
+            triggers = {**triggers, "pull_request": {"types": routed.get("types", [])}}
         pr_events = [event for event in PR_EVENTS if event in triggers]
         if not pr_events:
             failures.append(f"{name} has no pull request trigger to skip drafts on")
@@ -148,7 +201,10 @@ def draft_violations(paths: list[Path] | None = None, listed: dict[str, tuple[st
             types = (triggers[event] or {}).get("types") if isinstance(triggers[event], dict) else None
             if not types or "ready_for_review" not in types:
                 failures.append(f"{name} skips drafts but `{event}` does not list ready_for_review")
-        for job_id, job in covered_jobs(workflow, listed[name]).items():
+        dispatch = dispatch_step(name, workflows, by_name)
+        if dispatch is not None and DRAFT not in str(dispatch.get("if", "")):
+            failures.append(f"{name}'s dispatch step in {DISPATCHED[name][0]} does not skip drafts (`{DRAFT}`)")
+        for job_id, job in covered_jobs(workflow, listed[name]).items() if dispatch is None else ():
             if DRAFT not in str(job.get("if", "")):
                 failures.append(f"{name} job {job_id!r} does not skip drafts (`{DRAFT}`)")
     return failures
@@ -166,10 +222,18 @@ def violations(paths: list[Path] | None = None, gated: dict[str, tuple[str, ...]
         if path is None:
             failures.append(f"{name} is listed in HOLD_GATED but does not exist")
             continue
-        for job_id in ungated_jobs(workflows[path], gated[name]):
+        dispatch = dispatch_step(name, workflows, by_name)
+        for job_id in ungated_jobs(workflows[path], gated[name], name, dispatch):
             failures.append(f"{name} job {job_id!r} does not gate on `{GATE}`")
 
     owners = required_owners(workflows)
+    for target, (workflow, _, _) in DISPATCHED.items():
+        # A dispatcher may read the hold in its dispatch step's `if:` only (it holds the dispatched run's edits).
+        dispatcher = by_name.get(workflow)
+        if dispatcher is None or target not in gated:
+            continue
+        step = dispatch_step(target, workflows, by_name) or {}
+        texts[dispatcher] = texts[dispatcher].replace(str(step.get("if", "")), "")
     for path, text in texts.items():
         if VARIABLE not in text:
             continue
@@ -202,6 +266,18 @@ class QuotaHoldGateTests(unittest.TestCase):
     def test_draft_skipping_workflows_run_when_marked_ready(self) -> None:
         self.assertEqual(draft_violations(), [])
 
+    def test_a_dropped_dispatch_draft_skip_is_reported(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            original = (WORKFLOWS / "pr-router.yml").read_text(encoding="utf-8")
+            self.assertEqual(original.count(f" && {DRAFT}"), 1)
+            dropped = self.write(directory, "pr-router.yml", original.replace(f" && {DRAFT}", "", 1))
+            others = [p for p in workflow_files() if p.name != dropped.name]
+            failures = draft_violations(others + [dropped])
+        self.assertTrue(any("dispatch step in pr-router.yml does not skip drafts" in f for f in failures), failures)
+
     def test_a_dropped_ready_for_review_trigger_is_reported(self) -> None:
         import tempfile
 
@@ -230,10 +306,36 @@ class QuotaHoldGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             original = (WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8")
-            dropped = self.write(directory, "pr-checks.yml", original.replace(f"{GATE} && ", "", 1))
+            self.assertIn(f"HOLD: {STEP_GATE_ENV}", original)
+            dropped = self.write(directory, "pr-checks.yml", original.replace(f"HOLD: {STEP_GATE_ENV}", "HOLD: ''", 1))
             others = [p for p in workflow_files() if p.name != dropped.name]
             failures = violations(others + [dropped])
-        self.assertTrue(any("'link' does not gate" in f for f in failures), failures)
+        self.assertTrue(any("'advisory' does not gate" in f for f in failures), failures)
+
+    def test_a_dropped_edit_gate_is_reported(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            original = (WORKFLOWS / "pr-router.yml").read_text(encoding="utf-8")
+            gate = f" && {GATE}"
+            self.assertEqual(original.count(gate), 1, "the advisory dispatch step's `if:` holds description edits")
+            dropped = self.write(directory, "pr-router.yml", original.replace(gate, "", 1))
+            others = [p for p in workflow_files() if p.name != dropped.name]
+            failures = violations(others + [dropped])
+        self.assertTrue(any("'advisory' does not gate" in f for f in failures), failures)
+
+    def test_a_dropped_job_gate_is_reported(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            original = (WORKFLOWS / "gallery-advisory.yml").read_text(encoding="utf-8")
+            self.assertIn(GATE, original)
+            dropped = self.write(directory, "gallery-advisory.yml", original.replace(GATE, "true"))
+            others = [p for p in workflow_files() if p.name != dropped.name]
+            failures = violations(others + [dropped])
+        self.assertTrue(any("gallery-advisory.yml job" in f and "does not gate" in f for f in failures), failures)
 
     def test_a_required_workflow_reading_the_variable_is_reported(self) -> None:
         import tempfile

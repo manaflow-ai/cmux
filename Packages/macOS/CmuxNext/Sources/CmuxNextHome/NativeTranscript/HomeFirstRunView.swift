@@ -9,15 +9,11 @@ public enum HomeFirstRunAction: Sendable, Equatable {
     case openTerminal
     /// A new agent chat (`palette.newAgentChat`).
     case startAgent
-    /// Show or hide the floating Chief pet (`home.toggleChiefPet`).
-    case togglePet
-    /// Bring memory from other tools found on this Mac (`chief.importMemories`).
-    case importMemories
 }
 
 /// The empty Chief conversation's first-run panel, the Chief's front page: the Chief's face
 /// and what it does (`HomeFirstRunHero`), then things to do now, each a row with its shortcut
-/// (start an agent, open a terminal) and the Chief pet's Show / Hide, then the user's agents
+/// (start an agent, open a terminal), then the user's agents
 /// at a glance, most urgent first, each opening its tab, then the "Switching" card with the
 /// core switching keys (`HomeFirstRunSwitchCard`, hidden for good by its Hide button). Hidden
 /// once the conversation has a message (`HomeNativeTranscriptView.updateFirstRun`). A short
@@ -25,11 +21,6 @@ public enum HomeFirstRunAction: Sendable, Equatable {
 final class HomeFirstRunView: NSView {
     let terminal = HomeFirstRunRow(title: HomeStrings.firstRunOpenTerminal, icon: .terminalNew)
     let agent = HomeFirstRunRow(title: HomeStrings.firstRunStartAgent, icon: .agentChat)
-    /// Show Chief Pet, or Hide Chief Pet while it shows (`setPetShown`).
-    let pet = HomeFirstRunRow(title: HomeStrings.firstRunShowPet, icon: .agentChief)
-    /// "Bring your memory from Claude Code and ChatGPT": in the panel only while the host offers it (`setMemoryOffer`).
-    let memory = HomeFirstRunRow(title: "", icon: .actionDownload)
-    private(set) var memoryOffer: String?
     /// The Chief's face and what it does; out of the layout when it does not fit.
     let hero = HomeFirstRunHero()
     /// The Chief's first-open message, above the hero (`setIntro`); out of the layout until it has text and fits.
@@ -63,9 +54,45 @@ final class HomeFirstRunView: NSView {
 
     static let maxWidth: CGFloat = 340
 
+    /// How many times the panel measured its parts (the full pass of `layout()`). A pane width change that keeps the
+    /// column's width, and any layout while the panel is hidden, add none (HomeFirstRunWidthChangeTests).
+    private(set) var measurePasses = 0
+    /// How many times the panel asked its stack for its fitting size (HomeFirstRunWidthChangeTests).
+    private(set) var fittingSizePasses = 0
+
+    /// What the last measure pass measured the parts from: the column's width, the scale and everything the panel
+    /// shows. A layout with the same values keeps every part's size and only centres the column (a pane resize above
+    /// `maxWidth` + 48 pt: one layout a frame in a key resize of the Home), and with a new height fits again (`fit`).
+    /// Compared, so a part its owner changes directly (`starters`) is in it too; `setShortcuts` clears it, because the
+    /// card's `apply` changes what shows with the same keys.
+    private struct Measured: Equatable {
+        var column, scale: CGFloat
+        var intro: String?
+        var prompts: [String]
+        var startersLook: HomeStarterChips.Look
+        var switching: HomeSwitchKeys?
+        var agents: [HomeAgentGlance]
+    }
+
+    private var measured: Measured?
+
+    /// What the last fit kept: the height it fitted, which parts showed (`Fit`), and the stack's fitting size then.
+    private var fitted: (height: CGFloat, fit: Fit, size: CGSize)?
+
+    /// Which parts fit: what the stack's fitting size depends on besides the measured parts' sizes.
+    private struct Fit: Equatable {
+        var actions, card, intro, hero, starters: Bool
+        var agents: Int
+    }
+
+    /// A hidden panel (a conversation with messages) is not measured: it is when it shows again.
+    override var isHidden: Bool {
+        didSet { if oldValue, !isHidden { needsLayout = true } }
+    }
+
     var rows: [HomeFirstRunRow] { actionRows + agentRows }
     /// The action rows, in panel order.
-    var actionRows: [HomeFirstRunRow] { memoryOffer == nil ? [agent, terminal, pet] : [agent, terminal, memory, pet] }
+    var actionRows: [HomeFirstRunRow] { [agent, terminal] }
 
     /// The theme's colours, kept for agent rows made after the last theme pass.
     private struct Colors {
@@ -88,15 +115,13 @@ final class HomeFirstRunView: NSView {
         intro.isHidden = true
         introHeight.isActive = true
         introWidth.isActive = true
-        agentsHeader.font = .systemFont(ofSize: 12, weight: .medium)
+        agentsHeader.font = .systemFont(ofSize: TypeScale.Base.detail, weight: TypeScale.emphasis)
         agentsHeader.isSelectable = false
         agentsHeader.lineBreakMode = .byTruncatingTail
         agentsHeader.setAccessibilityRole(.staticText)
         headerWidth.isActive = true
         terminal.onClick = { [weak self] in self?.onAction(.openTerminal) }
         agent.onClick = { [weak self] in self?.onAction(.startAgent) }
-        pet.onClick = { [weak self] in self?.onAction(.togglePet) }
-        memory.onClick = { [weak self] in self?.onAction(.importMemories) }
         stack.orientation = .vertical
         stack.alignment = .centerX
         stack.spacing = 6
@@ -134,7 +159,7 @@ final class HomeFirstRunView: NSView {
         applyStoredColors()
         needsLayout = true
         if let focused {
-            window?.makeFirstResponder(zip(shown, agentRows).first { $0.0.id == focused }?.1 ?? agent)
+            FocusRoute(.system, "Home first run: agents listed").moveKeyboard(in: window, to: zip(shown, agentRows).first { $0.0.id == focused }?.1 ?? agent)
         }
     }
 
@@ -158,7 +183,8 @@ final class HomeFirstRunView: NSView {
     /// Measured from the parts' fixed heights, and a view's `isHidden`
     /// changes only when what fits does (hidden arranged views leave the
     /// stack's layout).
-    private func fitAgentRows() {
+    @discardableResult
+    private func fitAgentRows() -> Fit {
         let row = HomeFirstRunRow.height * scale, gap = 6 * scale, group = 14 * scale
         let actions = CGFloat(actionRows.count) * row + CGFloat(actionRows.count - 1) * gap
         let actionsFit = actions <= bounds.height
@@ -196,11 +222,12 @@ final class HomeFirstRunView: NSView {
             let spacing = index == shown - 1 ? group : NSStackView.useDefaultSpacing
             if stack.customSpacing(after: view) != spacing { stack.setCustomSpacing(spacing, after: view) }
         }
+        return Fit(actions: actionsFit, card: cardFits, intro: introFits, hero: heroFits, starters: startersFit, agents: shown)
     }
 
     private func applySpacing() {
         stack.spacing = 6 * scale
-        stack.setCustomSpacing(14 * scale, after: pet)
+        stack.setCustomSpacing(14 * scale, after: terminal)
         stack.setCustomSpacing(14 * scale, after: starters)
         stack.setCustomSpacing(Self.heroGap * scale, after: hero)
         // Only while the intro is arranged: NSStackView throws for a view that is not in it.
@@ -223,29 +250,6 @@ final class HomeFirstRunView: NSView {
         if appearing { intro.animateIn() }
     }
 
-    /// Shows the memory row with `title` ("Bring your memory from Claude Code"), or removes it (nil).
-    func setMemoryOffer(_ title: String?) {
-        guard title != memoryOffer else { return }
-        memoryOffer = title
-        if let title {
-            memory.label.stringValue = title
-            memory.setAccessibilityLabel(title)
-            memory.applyScale(scale)
-        }
-        arrange()
-        applyStoredColors()
-        needsLayout = true
-    }
-
-    /// The pet row reads as the change it makes: Hide Chief Pet while the pet shows.
-    func setPetShown(_ shown: Bool) {
-        let title = shown ? HomeStrings.firstRunHidePet : HomeStrings.firstRunShowPet
-        guard pet.title != title else { return }
-        pet.label.stringValue = title
-        pet.setAccessibilityLabel(title)
-        pet.needsLayout = true
-    }
-
     /// Applies the live interface scale to this native empty state.
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
@@ -254,7 +258,7 @@ final class HomeFirstRunView: NSView {
         hero.applyScale(scale)
         intro.applyScale(scale)
         starters.applyScale(scale)
-        agentsHeader.font = .systemFont(ofSize: 12 * scale, weight: .medium)
+        agentsHeader.font = .systemFont(ofSize: TypeScale.Base.detail * scale, weight: TypeScale.emphasis)
         applySpacing()
         for row in rows { row.applyScale(scale) }
         invalidateIntrinsicContentSize()
@@ -268,6 +272,7 @@ final class HomeFirstRunView: NSView {
         self.terminal.shortcut = terminal
         self.agent.shortcut = agent
         switchCard.apply(switching)
+        measured = nil // `apply` shows a card with keys again, also with the same keys: the fit pass decides
         needsLayout = true
     }
 
@@ -302,9 +307,26 @@ final class HomeFirstRunView: NSView {
         }
     }
 
-    override func layout() {
+    override func layout() { // perf-hot: 1ms motion-frame (each frame of a key resize of the Home)
         super.layout()
+        guard !isHidden else { return }
         let width = max(0, min(Self.maxWidth * scale, bounds.width - 48 * scale))
+        let inputs = Measured(column: width, scale: scale, intro: introText,
+                              prompts: starters.prompts, startersLook: starters.look, switching: switchCard.keys, agents: agents)
+        if inputs == measured {
+            // Nothing the parts are measured from changed (a pane width change around a column that keeps its
+            // own, or a layout request with no change): the column moves, no part is measured.
+            if fitted?.height != bounds.height {
+                // A new height (a window drag up or down, each live-resize step): what fits may change, no part's size.
+                place(width: width, measuredAgain: false)
+                return
+            }
+            let x = (bounds.width - width) / 2
+            if stack.frame.minX != x { stack.setFrameOrigin(CGPoint(x: x, y: stack.frame.minY)) }
+            return
+        }
+        measured = inputs
+        measurePasses += 1
         for row in rows { row.width = width }
         if headerWidth.constant != width { headerWidth.constant = width }
         if cardWidth.constant != width { cardWidth.constant = width }
@@ -319,170 +341,22 @@ final class HomeFirstRunView: NSView {
         if introHeight.constant != introTall { introHeight.constant = introTall }
         let card = switchCard.height(for: width)
         if cardHeight.constant != card { cardHeight.constant = card }
-        fitAgentRows()
-        let size = stack.fittingSize
+        place(width: width, measuredAgain: true)
+    }
+
+    /// Fits the parts to the height and places the stack: its fitting size is asked again only after a measure or when
+    /// which parts fit changed.
+    private func place(width: CGFloat, measuredAgain: Bool) {
+        let fit = fitAgentRows()
+        let size: CGSize
+        if !measuredAgain, let fitted, fitted.fit == fit {
+            size = fitted.size
+        } else {
+            fittingSizePasses += 1
+            size = stack.fittingSize
+        }
+        fitted = (bounds.height, fit, size)
         stack.frame = CGRect(x: (bounds.width - width) / 2, y: max(0, (bounds.height - size.height) / 2),
                              width: width, height: size.height)
     }
-}
-
-/// One first-run row: a glyph, a label and the action's shortcut on a raised
-/// small-radius rect with a hairline (never a capsule), taking the hover
-/// fill under the pointer. A bezel NSButton draws gray when the window is
-/// not key and reads as disabled. Clicks, VoiceOver's press, and Return while it has keyboard
-/// focus run `onClick`; Space is printable input routed to the Home message box. Tab reaches it
-/// and Up and Down move between the rows.
-final class HomeFirstRunRow: NSView {
-    let surface = NSView()
-    let glyph = NSImageView()
-    let label: ChromeLabel
-    /// The row's cmux icon.
-    let icon: IconName
-    let shortcutLabel = ChromeLabel(labelWithString: "")
-    /// An agent row's state in the shared indicator, before its status word.
-    let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
-    var onClick: () -> Void = {}
-    var title: String { label.stringValue }
-    /// The row's width (the panel's column).
-    var width: CGFloat = 300 { didSet { if width != oldValue { invalidateIntrinsicContentSize() } } }
-    /// The action's shortcut, drawn at the trailing edge; nil draws none.
-    var shortcut: String? {
-        didSet {
-            shortcutLabel.stringValue = shortcut ?? ""
-            shortcutLabel.isHidden = shortcut == nil
-            setAccessibilityHelp(shortcut)
-            needsLayout = true
-        }
-    }
-
-    static let height: CGFloat = 28
-    static var cornerRadius: CGFloat { Metrics.controlCornerRadius }
-    private var scale: CGFloat = 1
-    private var fill = NSColor.clear
-    private var hoverFill = NSColor.clear
-    private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
-
-    init(title: String, icon: IconName) {
-        label = ChromeLabel(labelWithString: title)
-        self.icon = icon
-        super.init(frame: .zero)
-        surface.wantsLayer = true
-        surface.layer?.cornerRadius = Self.cornerRadius
-        surface.layer?.cornerCurve = .continuous
-        surface.layer?.borderWidth = 1
-        addSubview(surface)
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13))
-        glyph.imageScaling = .scaleProportionallyDown
-        label.font = .systemFont(ofSize: 13)
-        label.lineBreakMode = .byTruncatingTail
-        shortcutLabel.font = .systemFont(ofSize: 12)
-        shortcutLabel.alignment = .right
-        shortcutLabel.isHidden = true
-        for view in [glyph, label, activity, shortcutLabel] { addSubview(view) }
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(title)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    nonisolated override var isFlipped: Bool { true }
-
-    override var intrinsicContentSize: NSSize { NSSize(width: width, height: Self.height * scale) }
-
-    /// Applies the live interface scale to the row's type, icon and geometry.
-    func applyScale(_ scale: CGFloat) {
-        self.scale = scale
-        surface.layer?.cornerRadius = Self.cornerRadius * scale
-        glyph.image = NSImage.icon(icon, size: .iconRowSize(forLabelPointSize: 13 * scale))
-        label.font = .systemFont(ofSize: 13 * scale)
-        shortcutLabel.font = .systemFont(ofSize: 12 * scale)
-        invalidateIntrinsicContentSize()
-        needsLayout = true
-    }
-
-    /// Colours from the theme (caller runs inside `performWithTheme`).
-    func applyColors(text: NSColor, quiet: NSColor, fill: NSColor, hover: NSColor, border: NSColor) { // theme-scoped
-        label.textColor = text
-        glyph.contentTintColor = text
-        shortcutLabel.textColor = quiet
-        self.fill = fill
-        // The hover token is translucent: composite it over the raised fill.
-        hoverFill = fill.blended(withFraction: hover.alphaComponent, of: hover.withAlphaComponent(1)) ?? fill
-        surface.layer?.borderColor = border.cgColor
-        paint()
-    }
-
-    private func paint() {
-        surface.layer?.backgroundColor = (isHovered ? hoverFill : fill).cgColor
-    }
-
-    override func layout() {
-        super.layout()
-        surface.frame = bounds
-        let inset: CGFloat = 12 * scale
-        let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
-        glyph.frame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
-        let shortcutWidth = shortcutLabel.isHidden ? 0 : ceil(shortcutLabel.attributedStringValue.size().width) + 4
-        let shortcutHeight = ceil(shortcutLabel.intrinsicContentSize.height)
-        shortcutLabel.frame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,
-                                     width: shortcutWidth, height: shortcutHeight)
-        let indicator: CGFloat = 13 * scale
-        activity.frame = CGRect(x: shortcutLabel.frame.minX - indicator - 4 * scale, y: (bounds.height - indicator) / 2,
-                                width: indicator, height: indicator)
-        let trailing = activity.showsGlyph ? activity.frame.minX : shortcutLabel.frame.minX
-        let textX = glyph.frame.maxX + 10 * scale
-        let textHeight = ceil(label.intrinsicContentSize.height)
-        label.frame = CGRect(x: textX, y: (bounds.height - textHeight) / 2,
-                             width: max(0, trailing - 8 * scale - textX), height: textHeight)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
-
-    override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
-    }
-
-    // MARK: Keyboard
-
-    override var acceptsFirstResponder: Bool { true }
-    override var canBecomeKeyView: Bool { true }
-    override var focusRingMaskBounds: NSRect { bounds }
-
-    override func drawFocusRingMask() {
-        let radius = Self.cornerRadius * scale
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard !isHiddenOrHasHiddenAncestor else { return super.keyDown(with: event) }
-        // Return only: Home sends printable keys, Space included, to the message box first.
-        switch event.keyCode {
-        case 36, 76: if !event.isARepeat { onClick() } // Return, keypad Enter
-        case 125: focusSibling(by: 1) // Down
-        case 126: focusSibling(by: -1) // Up
-        default: super.keyDown(with: event)
-        }
-    }
-
-    /// Moves keyboard focus to the previous or next first-run row in the same column.
-    private func focusSibling(by step: Int) {
-        let rows = superview?.subviews.compactMap { $0 as? HomeFirstRunRow }.filter { !$0.isHiddenOrHasHiddenAncestor } ?? []
-        guard let index = rows.firstIndex(where: { $0 === self }), rows.indices.contains(index + step) else { return }
-        window?.makeFirstResponder(rows[index + step])
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onClick()
-        return true
-    }
-
-    func performClick(_ sender: Any?) { onClick() }
 }
