@@ -85,7 +85,7 @@ jobs:
 
   compile:
     name: tip compile (cmux-tui workspace)
-    needs: coalesce
+    needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
@@ -108,7 +108,6 @@ jobs:
       culprit: ${{ steps.watch.outputs.culprit }}
       good: ${{ steps.watch.outputs.good }}
       pr: ${{ steps.watch.outputs.pr }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the tip and the merges before it
         timeout-minutes: 8
