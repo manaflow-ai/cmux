@@ -29,8 +29,8 @@ class RepublishOffSigner(unittest.TestCase):
         self.assertIn("'cmux-need-xl'", runs_on)
         self.assertNotIn("glaeda-trusted-next-signing", runs_on)
 
-    def test_generate_runs_on_the_nightly_build_pool(self) -> None:
-        # The signer Macs only sign (#77761): generate-nightly-deltas moved to the nightly build pool.
+    def test_generate_takes_the_nightly_pool_not_the_signer(self) -> None:
+        # #78425 moved delta generation off the signer Macs to the shared Mac nightly pool.
         runs_on = re.search(r"^    runs-on: (.*)$", job_block("generate-nightly-deltas"), re.M).group(1)
         alias = re.fullmatch(r"\*([\w-]+)", runs_on.strip())
         if alias:  # nightly.yml shares repeated runs-on values as YAML anchors (#73944's size cut)
