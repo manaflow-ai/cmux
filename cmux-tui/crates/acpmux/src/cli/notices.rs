@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::cli::output::{page_events, print_json};
+use crate::output::{page_events, print_json};
 use crate::rpc::method;
 
 #[derive(Args)]

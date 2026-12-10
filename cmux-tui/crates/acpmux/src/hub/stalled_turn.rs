@@ -414,7 +414,11 @@ impl Hub {
             // at its next quiet gap (`idle.rs` `quiet_respawn`, every idle gate and the census),
             // and the turn goes on by itself once (`goal_watch.rs` `cut_cause`); nothing waits
             // for the person (no paused queue, `turns/finish.rs`).
-            if !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
+            // Antigravity waiting on its subagents is silent too: its main agent is stopped alone
+            // and, when agy takes that, it is not restarted, which would end them
+            // (`antigravity_stop.rs`). It restarts once quiet only when that stop was not taken.
+            let main_only = Self::may_stop_main_only(&session);
+            if !main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst) {
                 session.state_seq.fetch_add(1, Ordering::SeqCst);
                 self.events.row_changed(&session);
             }
@@ -441,8 +445,15 @@ impl Hub {
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
                         super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
-                        let _ =
-                            child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
+                        if !(main_only && Self::cancel_main_only(&session, &child, &sid).await) {
+                            if main_only && !session.respawn_when_quiet.swap(true, Ordering::SeqCst)
+                            {
+                                session.state_seq.fetch_add(1, Ordering::SeqCst);
+                            }
+                            let _ = child
+                                .notify(method::SESSION_CANCEL, json!({"sessionId": sid}))
+                                .await;
+                        }
                     }
                 })
                 .await;
