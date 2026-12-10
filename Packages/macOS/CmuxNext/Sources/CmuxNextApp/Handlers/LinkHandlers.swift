@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextAppInstallLink
 import CmuxNextDaemon
 import CmuxNextMacScreen
@@ -30,6 +31,9 @@ enum LinkHandlers {
             if let url = URL(string: trimmed), let record = MacScreenRecord(link: url, linkScheme: services.linkScheme) { return services.macScreenTabs.openAddress(record, in: nil, focus: !background) }
             if let url = URL(string: trimmed), let reference = DeepLink.agentReference(url, linkScheme: services.linkScheme) { // a footer's `cmux://agent?id=aid-…`
                 return try DeepLinkNavigator(services: services).openAgentLink(nil, bare: reference, background ? .bringForward : .raise, asking: true)
+            }
+            if let url = URL(string: trimmed), DeepLink.isShareFork(url, linkScheme: services.linkScheme) { // a guest's fork of a shared chat, landed by acpmux
+                return registry.trackOrRefuse(AcpmuxShareForkLanding.work(trimmed, environment: QuitAgents.environment(services), open: { [services] in try DeepLinkNavigator(services: services).openLanded($0) }, refused: RefusalStrings.shareForkNotLanded))
             }
             guard let url = URL(string: trimmed), let parsed = DeepLink.read(url, scheme: services.linkScheme) else {
                 throw ActionFailure(message: RefusalStrings.linkNotRecognized(text))
