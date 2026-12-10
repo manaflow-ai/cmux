@@ -57,6 +57,8 @@ VENDOR_BASELINE: dict[str, int] = {
     ".github/workflows/cmux-tui-artifacts.yml": 1,
     ".github/workflows/ci-cloud-overflow-probe.yml": 13,
     ".github/workflows/cloud-command-deadlines.yml": 2,
+    # A Blacksmith Testbox exists only on Blacksmith: both broker jobs name its vendor VM (#78644).
+    ".github/workflows/cmux-tui-testbox-warmup.yml": 2,
     ".github/workflows/fast-checks.yml": 3,
     ".github/workflows/ios-app-store.yml": 1,
     ".github/workflows/ios-e2e.yml": 2,

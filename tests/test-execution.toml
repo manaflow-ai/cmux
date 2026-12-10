@@ -2788,3 +2788,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_netem_route_owned.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_need_pins.py"
+lane = "linux-guard"
