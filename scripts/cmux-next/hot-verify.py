@@ -2103,7 +2103,39 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     missing_inputs(tree, named)
+    engine_github_refs_wasm(tree, head)
     return tree
+
+
+# The engine's own generator, which builds cmux-github-refs alone (a standalone manifest), where a head made before
+# that builds through the cmux-tui workspace a look's tree cannot load: --best-effort warned, githubRefs.wasm.ts was
+# never written, and the dev server drew Vite's resolve error instead of the change (cmux#77990, 2026-12-10).
+ENGINE_GITHUB_REFS_GEN = ROOT / "webviews" / "scripts" / "gen-github-refs-wasm.mjs"
+
+
+def engine_github_refs_wasm(tree: Path, head: str) -> None:
+    """Writes TREE's webviews/src/githubRefs.wasm.ts with the engine's generator before the head's postinstall runs.
+    The head's generator then skips it (same sources and profile) or, an old one, rebuilds, fails and keeps it
+    (--best-effort). A copy runs from the tree's webviews/scripts/, so its paths are the tree's; it is removed after.
+    Nothing here stops the look: the head's own postinstall still gets its try."""
+    gen = tree / "webviews" / "scripts" / "gen-github-refs-wasm.mjs"
+    crate = tree / "cmux-tui" / "crates" / "cmux-github-refs" / "Cargo.toml"
+    if not (gen.exists() and crate.exists() and ENGINE_GITHUB_REFS_GEN.exists()):
+        return
+    runner = shutil.which("node") or shutil.which("bun")
+    if runner is None:
+        log(f"no node or bun to build {head[:12]}'s githubRefs.wasm.ts; the head's postinstall builds it")
+        return
+    copy = gen.with_name(".hot-verify-gen-github-refs-wasm.mjs")
+    try:
+        shutil.copyfile(ENGINE_GITHUB_REFS_GEN, copy)
+        done = subprocess.run([runner, str(copy)], cwd=tree / "webviews", capture_output=True, text=True, timeout=900)
+        if done.returncode != 0:
+            log(f"githubRefs.wasm.ts for {head[:12]}: {why_exited(done)}; the head's postinstall builds it")
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"githubRefs.wasm.ts for {head[:12]}: {error}; the head's postinstall builds it")
+    finally:
+        copy.unlink(missing_ok=True)
 
 
 def missing_inputs(tree: Path, named: list[str]) -> None:
