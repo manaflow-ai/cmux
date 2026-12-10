@@ -92,7 +92,12 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   // fixed-wait: the stream's own cadence (deltas some tens of ms apart, as an agent sends them) is the input under test.
   const pause = (ms: number) => Bun.sleep(ms);
   const stream =
-    (make: (text: string) => Record<string, unknown>, kind: string, texts: string[], gap = 35): Play =>
+    (
+      make: (text: string) => Record<string, unknown>,
+      kind: string,
+      texts: string[],
+      gap = 35,
+    ): Play =>
     async (pane) => {
       for (const text of texts) {
         pane.record(kind, make(text), "in");
@@ -107,7 +112,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       await page.locator(COMPOSER_EDITOR).first().click();
       await page.keyboard.type(text);
       const before = pane.prompts.length;
-      const asked = pane.sent("session/prompt", pane.methods.filter((method) => method === "session/prompt").length);
+      const asked = pane.sent(
+        "session/prompt",
+        pane.methods.filter((method) => method === "session/prompt").length,
+      );
       await page.keyboard.press("Enter");
       await asked;
       const promptId = pane.prompts[before]?._meta?.acpmux?.promptId as string;
@@ -121,7 +129,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     async (pane, page) => {
       await page.locator(COMPOSER_EDITOR).first().click();
       const height = () =>
-        page.evaluate((selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0, COMPOSER);
+        page.evaluate(
+          (selector) => document.querySelector(selector)?.getBoundingClientRect().height ?? 0,
+          COMPOSER,
+        );
       const before = await height();
       await Promise.all([keys(page), during(pane, page)]);
       // The draft grew the composer by at least a line: a flow whose keys never reach the field would
@@ -189,7 +200,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         stream(
           chunk,
           "agent_message_chunk",
-          words("The queue keeps the closed socket. It now asks the link for the current one on every retry."),
+          words(
+            "The queue keeps the closed socket. It now asks the link for the current one on every retry.",
+          ),
         ),
       ],
       ["turn ends", ends],
@@ -253,7 +266,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           ),
       ],
       // Typed and sent while the compaction runs: it waits for the compaction's turn to end.
-      ["steer during compaction", send(`Now move the retry cap into one place. (${turn})`, `${turn}-next`)],
+      [
+        "steer during compaction",
+        send(`Now move the retry cap into one place. (${turn})`, `${turn}-next`),
+      ],
       [
         "compaction ends",
         async (pane) => {
@@ -291,7 +307,11 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
       ],
       [
         "next answer",
-        stream(chunk, "agent_message_chunk", words("The cap now lives in one place. The three callers read it.")),
+        stream(
+          chunk,
+          "agent_message_chunk",
+          words("The cap now lives in one place. The three callers read it."),
+        ),
       ],
       ["turn ends", ends],
     ],
@@ -393,7 +413,12 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
               await page.keyboard.type(line, { delay: 25 });
             }
           },
-          stream(chunk, "agent_message_chunk", words(" More on the cap follows once the change lands."), 60),
+          stream(
+            chunk,
+            "agent_message_chunk",
+            words(" More on the cap follows once the change lands."),
+            60,
+          ),
         ),
       ],
       [
@@ -416,7 +441,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           .getAnimations()
           .some(
             (animation) =>
-              animation.playState === "running" && Number.isFinite(animation.effect?.getComputedTiming().endTime),
+              animation.playState === "running" &&
+              Number.isFinite(animation.effect?.getComputedTiming().endTime),
           );
       let last = "";
       for (let held = 0, frames = 0; held < 12 && frames < 600; frames += 1) {
@@ -428,7 +454,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     });
   const composerBottom = (page: Page) =>
     page.evaluate(
-      (selector) => document.querySelector<HTMLElement>(selector)?.getBoundingClientRect().bottom ?? Number.NaN,
+      (selector) =>
+        document.querySelector<HTMLElement>(selector)?.getBoundingClientRect().bottom ?? Number.NaN,
       COMPOSER,
     );
   /// The newest row's top in the viewport, for the reload's return check.
@@ -476,7 +503,13 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   /// The planted shift: once a row is drawn and `frames` more frames painted, a rested row in view and
   /// the composer move SEED_PX, with nothing else moving (a stray the judge must name).
   /// With `once`, it runs as an init script: only on the document a reload made after arming it.
-  const SEED = (args: { px: number; frames: number; rowSelector: string; composer: string; once?: boolean }) => {
+  const SEED = (args: {
+    px: number;
+    frames: number;
+    rowSelector: string;
+    composer: string;
+    once?: boolean;
+  }) => {
     if (args.once) {
       if (sessionStorage.getItem("cmuxSeedShift") !== "1") return;
       sessionStorage.removeItem("cmuxSeedShift");
@@ -510,7 +543,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   let current: Browser | undefined;
   let serial = 0;
   beforeAll(async () => {
-    for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
+    for (const [name, engine] of engines)
+      browsers.set(name, await engine.launch({ headless: true }));
     const first = browsers.values().next().value!;
     // Ready on the newest row, not the seeded Answer 10: every flow before this one sent its turns to the
     // same chat, and past the transcript's mounted history (four windows) Answer 10 is not in the DOM at all,
@@ -557,21 +591,53 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   };
 
   /** Plays `flow` on a new page; with `seeded`, the planted jump lands in its second step (a reload's tenth frame). */
-  const runFlow = async (engine: string, flow: FlowName, seeded: boolean): Promise<StepReport[]> => {
+  const runFlow = async (
+    engine: string,
+    flow: FlowName,
+    seeded: boolean,
+  ): Promise<StepReport[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${flow}-${++serial}`;
-    const page = await pane!.open({ width: 900, height: 760 }, async (page) => {
-      await installClsRecorder(page);
-      if (flow === "reload") {
-        await installBoxTrackerOnLoad(page);
-        if (seeded)
-          await page.addInitScript(SEED, {
-            ...seedArgs,
-            frames: 10,
-            once: true,
-          });
-      }
-    });
+    // What the page said, printed when the flow fails (a page that never draws a row waits out 120 s).
+    const said: string[] = [];
+    let opening: Page | undefined;
+    const tell = async (why: unknown) => {
+      const dom = await opening
+        ?.evaluate(() => ({
+          rows: document.querySelectorAll("article.acpmux-row").length,
+          scroll: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((error: unknown) => String(error));
+      console.log(
+        `flow-shift ${engine} ${flow} failed: ${String(why).slice(0, 300)}\n  dom ${JSON.stringify(dom)}\n  ${said.slice(-20).join("\n  ")}`,
+      );
+    };
+    const page = await pane!
+      .open({ width: 900, height: 760 }, async (page) => {
+        opening = page;
+        page.on("pageerror", (error) => said.push(`pageerror ${error.message}`));
+        page.on("console", (message) => {
+          if (message.type() === "error" || message.type() === "warning")
+            said.push(`${message.type()} ${message.text()}`);
+        });
+        page.on("crash", () => said.push("crash"));
+        await installClsRecorder(page);
+        if (flow === "reload") {
+          await installBoxTrackerOnLoad(page);
+          if (seeded)
+            await page.addInitScript(SEED, {
+              ...seedArgs,
+              frames: 10,
+              once: true,
+            });
+        }
+      })
+      .catch(async (error: unknown) => {
+        await tell(error);
+        await opening?.close();
+        throw error;
+      });
     try {
       const report: StepReport[] = [];
       if (flow === "reload") {
@@ -589,7 +655,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         const shift: BoxShift = await page.evaluate(() => window.cmuxBoxTracker!.stop());
         const follow = shift.follow!;
         const back = Math.abs((await newestRowTop(page)) - rowBefore);
-        const composer = Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10;
+        const composer =
+          Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10;
         report.push({
           step: "reload",
           // A newest row that comes back elsewhere moved, whatever the frames between showed.
@@ -625,7 +692,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
-          if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
+          if (SHOWS[step])
+            expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
         // not find (by text: the transcript is virtual, so a count can fall as rows grow and older ones
@@ -648,6 +716,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
       return report;
+    } catch (error) {
+      await tell(error);
+      throw error;
     } finally {
       await page.close();
     }
