@@ -578,3 +578,77 @@ fn a_phones_name_holds_while_the_mac_app_reissues_it() {
         assert_eq!(lost, 0, "reads of the phone's name that found none");
     }
 }
+
+/// What a claimed run counts (`AppClaims`): `(claim's stop, how many times it ran)`.
+fn claimed_run() -> (AppClaimStop, Arc<std::sync::atomic::AtomicUsize>) {
+    let ran = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = ran.clone();
+    let stop: AppClaimStop = Arc::new(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    (stop, ran)
+}
+
+/// The phone another daemon serves as its app: its runs here end only on that daemon's word that
+/// this phone's Full access ended (its key, sent after the claim), never on another phone's, an
+/// earlier change's, or a run that ended already; one claimed before the end and come after it
+/// ends at once, and one claimed after it (the setting on again) runs.
+#[test]
+fn a_phones_claimed_runs_end_only_with_that_phone_after_they_were_sent() {
+    let claims = AppClaims::default();
+    let (run, stopped) = claimed_run();
+    claims.claim("key-x", 100, &run);
+    let n = |c: &Arc<std::sync::atomic::AtomicUsize>| c.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(claims.end("key-y", 200), 0, "another phone's notice ended it");
+    assert_eq!(claims.end("key-x", 50), 0, "a change before it was sent ended it");
+    assert_eq!(n(&stopped), 0);
+    assert_eq!(claims.end("key-x", 150), 1);
+    assert_eq!(n(&stopped), 1);
+    let (late, late_stopped) = claimed_run();
+    claims.claim("key-x", 120, &late);
+    assert_eq!(n(&late_stopped), 1, "a claim sent before the end, come after it, ran on");
+    let (again, again_stopped) = claimed_run();
+    claims.claim("key-x", 300, &again);
+    assert_eq!(n(&again_stopped), 0, "a claim sent after the setting came back was ended");
+    drop(again);
+    assert!(!claims.for_tests().iter().any(|(_, at)| *at == 300), "an ended run's claim stayed");
+}
+
+/// The key that names a phone to peers keeps across a restart (the origin is kept in
+/// `pairing.json`), names no record, and differs for another daemon's origin.
+#[test]
+fn a_phones_key_holds_across_a_restart_and_names_no_one() {
+    let dir = std::env::temp_dir().join(format!("pairing-origin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("pairing.json");
+    let first = Pairing::default();
+    first.persist_at(path.clone());
+    let key = first.app_phone_key("phone-iphone");
+    assert!(!key.contains("phone-iphone") && key.len() == 64, "{key}");
+    let again = Pairing::default();
+    again.persist_at(path);
+    assert_eq!(again.app_phone_key("phone-iphone"), key, "a restart named the phone anew");
+    assert_ne!(Pairing::default().app_phone_key("phone-iphone"), key, "another origin, one key");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a phone's forwarded prompt waits for on this daemon (`Pairing::app_ended`): its Full
+/// access off or its removal, never a new credential the Mac app issued it.
+#[tokio::test]
+async fn a_phones_app_run_ends_with_its_access_never_with_a_new_credential() {
+    for step in ["reissue", "off", "remove"] {
+        let pairing = Arc::new(Pairing::default());
+        let (phone, _) = pairing.issue_phone("phone-iphone").unwrap();
+        let ended = pairing.app_ended(&phone.id);
+        tokio::pin!(ended);
+        let (renewed, _) = pairing.issue_phone("phone-iphone").unwrap();
+        match step {
+            "off" => drop(pairing.set_full_access(&renewed.id, false).unwrap()),
+            "remove" => drop(pairing.revoke(&renewed.id).unwrap()),
+            _ => {}
+        }
+        let done = tokio::time::timeout(std::time::Duration::from_millis(200), &mut ended).await;
+        assert_eq!(done.is_ok(), step != "reissue", "{step}");
+    }
+}
