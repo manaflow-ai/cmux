@@ -37,8 +37,24 @@ echo "CMUX_CEF_CACHE_DIR=$job_root" >> "${GITHUB_ENV:?}"
 echo "CEF cache for this job: $job_root (seeded from $host_root)"
 python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine -- \
   bash -c 'set -e
-    scripts/cmux-next/ensure-cef.sh --optional
-    scripts/cmux-next/ensure-cef.sh --optional --arch x86_64
+    # A transient R2/GitHub failure (run 48419910609: curl 28 then 56, then the release fallback) made --optional
+    # print nothing and exit 0, the build embedded no engine, and the notices gate failed 20 minutes later. Retry
+    # each slice; with a source configured (the R2 key or a token) a slice still missing fails here, at once.
+    fetch_cef() {
+      local slice="$1" out="" n
+      shift
+      for n in 1 2 3 4; do
+        out="$(scripts/cmux-next/ensure-cef.sh --optional "$@")" && [[ -n "$out" ]] && return 0
+        echo "warning: CEF $slice fetch attempt $n gave no engine; retrying" >&2
+        sleep $((n * ${CMUX_CEF_RETRY_UNIT:-15}))
+      done
+      if [[ -n "${CMUX_CEF_R2_ACCESS_KEY_ID:-}${GH_TOKEN:-}" ]]; then
+        echo "error: CEF slice $slice is unavailable after 4 tries with a source configured; failing now, not at the notices check" >&2
+        return 1
+      fi
+    }
+    fetch_cef arm64
+    fetch_cef x86_64 --arch x86_64
     if [[ -x scripts/cmux-next/ensure-remote-browser-host.sh ]]; then
       CMUX_RB_HOST_NO_STORE=1 scripts/cmux-next/ensure-remote-browser-host.sh --optional >/dev/null
     fi
