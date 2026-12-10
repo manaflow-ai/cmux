@@ -76,7 +76,7 @@ if (!current) {
   try {
     build(key);
   } catch (error) {
-    const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : error} (needs cargo and \`rustup target add ${TARGET}\`)`;
+    const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : String(error)} (needs cargo and \`rustup target add ${TARGET}\`)`;
     if (!bestEffort) {
       console.error(message);
       process.exit(1);
