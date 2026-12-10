@@ -172,7 +172,7 @@ def main() -> int:
         f.append("human-gate-detector.yml: the lay step must cover detector/scripts/ci, the copy the detector runs")
     # The detector imports its scripts/ci neighbours (pr_author, job_deadline since #78511, ...). A file-by-file sparse
     # list missed job_deadline and run 48489353836 died on ModuleNotFoundError, so the checkout takes the whole folder.
-    det = re.search(r"path: detector\n\s+sparse-checkout: \|\n((?:\s{12}\S.*\n)+)", hg)
+    det = re.search(r"path: detector\n(?:\s+#.*\n)*\s+sparse-checkout: \|\n((?:\s{12}\S.*\n)+)", hg)
     if not det or [x.strip() for x in det.group(1).splitlines()] != ["scripts/ci/"]:
         f.append("human-gate-detector.yml: the detector checkout must sparse-check out all of scripts/ci/ (its imports "
                  "live there; a per-file list missed job_deadline.py, run 48489353836)")
