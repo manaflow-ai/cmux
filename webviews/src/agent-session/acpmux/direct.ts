@@ -7335,8 +7335,7 @@ export class AcpmuxDirectClient {
     const latestIsNew =
       latest !== undefined &&
       (latest.seq === undefined || typeof detail.lastSeq !== "number" || latest.seq >= detail.lastSeq);
-    if (latestIsNew)
-      this.summary = { ...this.summary, ...latest.session, capacityWait: latest.session.capacityWait };
+    if (latestIsNew) this.summary = { ...this.summary, ...latest.session };
     // The page may open a turn whose end it lacks, or miss a running turn's start: the summary
     // says (hostTurnState.ts).
     this.settleTurnWithHost();
