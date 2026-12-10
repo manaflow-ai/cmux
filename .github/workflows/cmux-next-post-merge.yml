@@ -123,6 +123,15 @@ jobs:
       reuse: ${{ steps.plan.outputs.reuse }}
       states: ${{ steps.plan.outputs.states }}
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -460,6 +469,15 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -614,6 +632,15 @@ jobs:
       pieces: ${{ steps.judge.outputs.pieces }}
       piece: ${{ steps.judge.outputs.piece }}
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -693,6 +720,9 @@ jobs:
           path: ${{ runner.temp }}/gallery-reds
       - name: Judge the run
         id: judge
+        # A rate-limit deferral is expected control flow: the marker and the next two steps keep it out of the
+        # flaky red/green check history while preserving real judge failures.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
@@ -738,13 +768,12 @@ jobs:
             --step "$STEP" --reuse "$REUSE" --states "$STATES" --reds-dir "$GALLERY_REDS_DIR" --skip-suites "$SKIP_SUITES"
       # post_merge_batch.py DEFER_STEP: a judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS (default 180) gives
       # its runner back instead of sleeping on it up to 65 min; this step names that, and the tick reruns the judge alone.
-      - name: Rerun this judge after the GitHub rate limit resets
-        if: ${{ failure() && steps.judge.outcome == 'failure' }}
-        run: |
-          if [ -f "$RUNNER_TEMP/post-merge-judge-deferred" ]; then
-            echo "::error title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
-            exit 1
-          fi
+      - name: Mark this judge for rerun after the GitHub rate limit resets
+        if: ${{ steps.judge.outcome == 'failure' && env.POST_MERGE_JUDGE_DEFERRED == '1' }}
+        run: echo "::warning title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
+      - name: Fail a non-deferred judge
+        if: ${{ steps.judge.outcome == 'failure' && env.POST_MERGE_JUDGE_DEFERRED != '1' }}
+        run: exit 1
       # The next batch starts as this one ends when the base has piled up NEXT_POST_MERGE_EVERY_MERGES merges since
       # this run's commit, so batches follow merges, not the 30-minute cron alone. It runs after a successful
       # judge only, and never fails it: a red here would make this batch read as untested.
@@ -776,6 +805,15 @@ jobs:
       contents: write
       pull-requests: write
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
