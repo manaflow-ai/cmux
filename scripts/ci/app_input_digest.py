@@ -211,7 +211,7 @@ def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
 # A walk digests 200 neighbouring commits (app_pointer_publisher.py): their product keeps, CI closure and per-path
 # decisions are each a function of a few blobs that rarely change between them, so each is computed once per
 # distinct input and reused (cmux-infra#4208's ci-stable copy; this workflow runs the in-repo one). Uncached, 200
-# commits took 170 s on cmux22 and ran the shadow pointer's 9-minute step out (run 48594447043).
+# commits took about three times as long and ran the shadow pointer's 9-minute step out (run 48594447043).
 KEEP_SOURCES = (fingerprint.GRAPH, fingerprint.TUI_TREE_INPUTS, fingerprint.PROJECT)
 _KEEPS: dict[tuple, frozenset[str]] = {}
 _CLOSURES: dict[frozenset, frozenset[str]] = {}
