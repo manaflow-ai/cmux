@@ -14139,6 +14139,7 @@ extension Workspace: BonsplitDelegate {
         defer {
             isApplyingTabSelection = false
             pendingTabSelection = nil
+            NotificationCenter.default.post(name: .customSidebarWorkspaceDataDidChange, object: self)
         }
 
         var iterations = 0

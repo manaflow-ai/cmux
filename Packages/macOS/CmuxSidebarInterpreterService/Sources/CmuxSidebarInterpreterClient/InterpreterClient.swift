@@ -60,6 +60,17 @@ public actor InterpreterClient {
     ///   produced no view, crashed, or timed out. Never throws and never
     ///   crashes the host regardless of what the source does.
     public func render(source: String, state: [String: SwiftValue]) async -> RenderNode? {
+        await renderWithDependencies(source: source, state: state).node
+    }
+
+    public func renderWithDependencies(source: String, state: [String: SwiftValue]) async -> SidebarRenderResult {
+        guard let response = await renderResponse(source: source, state: state) else {
+            return SidebarRenderResult(node: nil)
+        }
+        return SidebarRenderResult(node: response.node, readDataKeys: response.readDataKeys)
+    }
+
+    private func renderResponse(source: String, state: [String: SwiftValue]) async -> InterpreterResponse? {
         let id = nextID
         nextID &+= 1
         let request = InterpreterRequest(id: id, source: source, state: state)
@@ -95,7 +106,7 @@ public actor InterpreterClient {
             waiters[id] = continuation
         }
         guard let response, response.id == id else { return nil }
-        return response.node
+        return response
     }
 
     /// Terminates the worker and fails any in-flight renders. Call from the

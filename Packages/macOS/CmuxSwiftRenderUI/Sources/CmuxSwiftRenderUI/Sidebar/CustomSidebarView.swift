@@ -66,6 +66,12 @@ public struct CustomSidebarView: View {
         // tick's result is discarded rather than published stale.
         .task(id: SwiftRenderTrigger(sourceRevision: model.sourceRevision, dataContext: dataContext)) {
             await model.renderSwift(dataContext: dataContext)
+            while model.readsClock {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                await model.renderSwift(dataContext: dataContext, clockOnly: true)
+            }
         }
     }
 }

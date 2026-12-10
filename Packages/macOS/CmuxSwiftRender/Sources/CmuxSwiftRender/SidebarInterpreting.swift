@@ -17,4 +17,13 @@ public protocol SidebarInterpreting: Sendable {
     /// - Returns: the interpreted view tree, or `nil` when no view could be
     ///   produced (including isolated worker crash/timeout).
     func render(source: String, state: [String: SwiftValue]) async -> RenderNode?
+
+    /// Renders with dependencies measured by the interpreter, not source text.
+    func renderWithDependencies(source: String, state: [String: SwiftValue]) async -> SidebarRenderResult
+}
+
+extension SidebarInterpreting {
+    public func renderWithDependencies(source: String, state: [String: SwiftValue]) async -> SidebarRenderResult {
+        SidebarRenderResult(node: await render(source: source, state: state))
+    }
 }

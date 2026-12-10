@@ -63,6 +63,10 @@ final class RenderWorkerCoordinator {
     /// replace a working sidebar. Reset when the selected file changes.
     private var lastGoodState: CustomSidebarModel.State?
     private var lastGoodRender: RenderNode?
+    private var lastGoodReadDataKeys: Set<String>?
+    private var clockTask: Task<Void, Never>?
+
+    deinit { clockTask?.cancel() }
 
     /// Sends interpreted-button actions back to the host for dispatch.
     private lazy var dispatch = SidebarActionDispatch { [weak self] action in
@@ -162,6 +166,9 @@ final class RenderWorkerCoordinator {
             hasRendered = false
             lastGoodState = nil
             lastGoodRender = nil
+            lastGoodReadDataKeys = nil
+            clockTask?.cancel()
+            clockTask = nil
             displayedState = nil
             let model = CustomSidebarModel(fileURL: url)
             self.model = model
@@ -215,50 +222,74 @@ final class RenderWorkerCoordinator {
     /// atomic save's transient missing file — keep the previous working
     /// render. Error states still show when a file is broken from the start
     /// (no good version to fall back to).
-    private func refresh() {
+    private func refresh(clockOnly: Bool = false) {
         guard let model, let hosting else { return }
-        var displayState = model.state
-        switch model.state {
+        // A clock tick renders the displayed successful source. A rejected
+        // on-disk edit is retried only on real data changes or hot reload.
+        let candidateState = clockOnly ? (displayedState ?? model.state) : model.state
+        var displayState = candidateState
+        var renderState = dataState
+        renderState["clock"] = SidebarClock.value()
+        switch candidateState {
         case let .swiftSource(source):
-            let response = runner.run(InterpreterRequest(id: 0, source: source, state: dataState))
+            let response = runner.run(InterpreterRequest(id: 0, source: source, state: renderState))
             if let node = response.node {
                 swiftRender = node
                 hasRendered = true
-                lastGoodState = model.state
+                lastGoodState = candidateState
                 lastGoodRender = node
+                lastGoodReadDataKeys = response.readDataKeys
             } else if let lastGoodState {
                 displayState = lastGoodState
-                // Keep live data flowing while the on-disk file is broken:
-                // re-interpret the last GOOD source against the fresh data
-                // context (falling back to the cached render if even that
-                // stops producing a view).
-                if case let .swiftSource(goodSource) = lastGoodState,
-                   let liveNode = runner.run(InterpreterRequest(id: 0, source: goodSource, state: dataState)).node {
-                    swiftRender = liveNode
-                    lastGoodRender = liveNode
-                } else {
-                    swiftRender = lastGoodRender
-                }
+                renderLastGoodSwift(state: renderState)
             } else {
                 swiftRender = nil
                 hasRendered = true
             }
         case .json, .jsSource:
-            // Both render through the shared content view; the JS runtime
-            // lives inside this worker process and gets data via the
-            // dataContext the content view passes down.
-            lastGoodState = model.state
+            // JS owns its signal clock in JSSidebarEngine inside this worker.
+            lastGoodState = candidateState
             lastGoodRender = nil
+            lastGoodReadDataKeys = nil
         case .missing, .failed:
             if let lastGoodState {
                 displayState = lastGoodState
-                swiftRender = lastGoodRender
+                renderLastGoodSwift(state: renderState)
             }
         }
         displayedState = displayState
+        updateClockScheduling(state: displayState)
         hosting.rootView = currentContent(state: displayState)
         debugLog("rootView republished (scene refresh)")
-        pump(reason: "refresh")
+        pump(reason: clockOnly ? "clock" : "refresh")
+    }
+
+    private func renderLastGoodSwift(state: [String: SwiftValue]) {
+        if case let .swiftSource(source) = lastGoodState {
+            let response = runner.run(InterpreterRequest(id: 0, source: source, state: state))
+            if let node = response.node {
+                lastGoodRender = node
+                lastGoodReadDataKeys = response.readDataKeys
+            }
+        }
+        swiftRender = lastGoodRender
+    }
+
+    private func updateClockScheduling(state: CustomSidebarModel.State) {
+        guard case .swiftSource = state, lastGoodRender != nil,
+              lastGoodReadDataKeys?.contains("clock") ?? true else {
+            clockTask?.cancel()
+            clockTask = nil
+            return
+        }
+        guard clockTask == nil else { return }
+        clockTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) }
+                catch { return }
+                self?.refresh(clockOnly: true)
+            }
+        }
     }
 
     private func currentContent(state: CustomSidebarModel.State? = nil) -> RemoteWorkerRootView {
