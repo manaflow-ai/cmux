@@ -50,7 +50,7 @@ jobs:
     with:
       name: first-run-setup-check
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   walk-fleet:

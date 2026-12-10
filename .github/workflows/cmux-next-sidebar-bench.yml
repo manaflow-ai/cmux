@@ -40,7 +40,7 @@ jobs:
     with:
       name: cmux-next-sidebar-bench
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bench-fleet:
     name: sidebar benches with Chiefs (build fleet)
