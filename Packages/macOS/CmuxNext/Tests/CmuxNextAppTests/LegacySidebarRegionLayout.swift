@@ -3,9 +3,10 @@ import CmuxNextDesign
 @testable import CmuxNextSidebar
 import Foundation
 
-// A test-only copy of the Swift sidebar region layout as it stood before it moved to the Rust op
-// `sidebar_region_layout` (SidebarRegionLayout.make, SectionFlow.place and its helpers, at b87e6f339364), kept so
-// SidebarRegionLayoutRustParityTests can check the Rust-backed layout against it byte for byte.
+// A test-only Swift oracle for the Rust sidebar region layout. It started as a copy of
+// SidebarRegionLayout.make, SectionFlow.place and its helpers at b87e6f339364. Keep layout changes
+// in sync here and in schemas/sidebar-region-layout/vectors.json so the Rust and Swift suites
+// verify the same row geometry.
 
 nonisolated enum LegacySidebarRegion {
     static func make(sections: [LayoutSection], width: CGFloat, look: SectionsLookVariant,
@@ -67,11 +68,19 @@ nonisolated enum LegacySidebarRegion {
                     let lines = min(flow.lines, section.maxRows ?? flow.lines)
                     sectionCapped += CGFloat(lines) * flow.lineHeight + CGFloat(max(0, lines - 1)) * flow.gap
                 } else {
+                    let trim = SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m)
+                    let rowWidth = max(0, innerWidth - trim)
                     for (index, item) in section.items.enumerated() {
                         if index > 0 { y += m.rowGap }
-                        result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
-                                                            frame: CGRect(x: x, y: y, width: max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m)),
-                                                                          height: m.rowHeight)))
+                        if item.showsLabel {
+                            result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
+                                                                frame: CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)))
+                        } else {
+                            let side = m.rowHeight
+                            let shift = max(0, (m.glyphColumn ?? side / 2) - side / 2)
+                            let frame = CGRect(x: x + shift, y: y, width: min(side, max(0, rowWidth - shift)), height: side)
+                            result.rows.append(SidebarRegionRow(kind: .tile(item.id, section: section.id), frame: frame))
+                        }
                         y += m.rowHeight
                     }
                     let lines = min(section.items.count, section.maxRows ?? section.items.count)
