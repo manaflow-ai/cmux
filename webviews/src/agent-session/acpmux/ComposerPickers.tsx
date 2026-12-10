@@ -71,6 +71,7 @@ import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
 import { rememberPick, rememberHarnessPick, useLastModelLookup } from "./lastPick";
 import { chatStartPick, useChatStartPick } from "./chatStartPick";
+import { reasoningRuleLevel } from "./pickRule";
 import {
   cloudInference,
   includedEntryOf,
@@ -1671,6 +1672,26 @@ export function ComposerPickers({
     : effortChoice
       ? shortLevel(effortChoice, t)
       : effortLabel && shortLevelName(effortLabel, t);
+  const pickReasoning = (configId: string, value: string, landedPick?: (value: string) => void) => {
+    const current = {
+      harness: chipHarness,
+      family: chipFamily,
+      model: named.id ?? shown,
+      reasoning: effortValue,
+      place: "this-mac" as const,
+    };
+    if (!chatAccounts?.nextPick) {
+      landedPick?.(value);
+      return onEffort(configId, value);
+    }
+    void chatAccounts.nextPick(current, { kind: "reasoning", reasoning: value }).then((answer) => {
+      if (!answer) return onEffort(configId, value);
+      if (answer.reason) chatAccounts.notice?.(answer.reason);
+      const landed = reasoningRuleLevel(value, answer);
+      landedPick?.(landed);
+      if (landed !== effortValue) onEffort(configId, landed);
+    });
+  };
   // Compact menu Effort rows: reported levels (Ultracode last where offered), else the held ones
   // before the session reports, picked as their chips pick them.
   const quickEffort: QuickMenuExtras["effort"] =
@@ -1680,7 +1701,7 @@ export function ComposerPickers({
           current: ultracodeOn ? "ultracode" : effortValue,
           onPick: (value) => {
             pending.current = undefined;
-            onEffort(effort.id, value);
+            pickReasoning(effort.id, value);
           },
           ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
         }
@@ -1690,8 +1711,9 @@ export function ComposerPickers({
             current: heldValue,
             onPick: (value) => {
               pending.current = undefined;
-              setHeldPick({ harness: chipHarness, value });
-              onEffort(heldOption?.id ?? "effort", value);
+              pickReasoning(heldOption?.id ?? "effort", value, (landed) =>
+                setHeldPick({ harness: chipHarness, value: landed }),
+              );
             },
             ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
           }
@@ -1706,7 +1728,24 @@ export function ComposerPickers({
     !onCloud &&
     // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
     !isCloudV2Chat(summary)
-      ? { sessionId: summary.sessionId, accounts: chatAccounts }
+      ? {
+          sessionId: summary.sessionId,
+          accounts: chatAccounts,
+          current: {
+            harness: chipHarness,
+            family: chipFamily,
+            model: named.id ?? shown,
+            reasoning: effortValue,
+            place: "this-mac",
+          },
+          // acpmuxs answer lands whole: its model (with its level) through the chips own pick, else
+          // only its level. Another harnesss answer is not this chats to land here.
+          land: (pick) => {
+            const sameHarness = !pick.harness || pick.harness === chipHarness;
+            if (sameHarness && pick.model && pick.model !== (named.id ?? shown)) land(pick.model, pick.reasoning);
+            else if (pick.reasoning && pick.reasoning !== effortValue) quickEffort?.onPick(pick.reasoning);
+          },
+        }
       : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.

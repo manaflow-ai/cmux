@@ -57,6 +57,8 @@ export interface AgentRow {
   problem?: string | null;
   icon: HostImage | null;
   install?: AgentInstall;
+  /** acpmux's single detection verdict; absent with an older daemon. */
+  verdict?: "missing" | "installed-signed-out" | "needs-update" | "ready";
 }
 
 export interface AgentsState {
