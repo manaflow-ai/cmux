@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import {
   ClaudeMark,
   CopilotMark,
@@ -16,6 +16,7 @@ import {
   type ReasoningLevel,
 } from "./interactive-data";
 import { Search } from "./icons";
+import { showsComposerCaret } from "./typing-focus";
 
 type Props = {
   open: boolean;
@@ -24,6 +25,10 @@ type Props = {
   fastMode: boolean;
   placement?: "below" | "above";
   forcedProvider?: ProviderId | null;
+  /** The demo tour is playing: it opens the picker itself, so the picker leaves focus alone. */
+  tourPlaying?: boolean;
+  /** The button that opens the picker; it gets focus back when the picker closes with focus inside. */
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   onSelectModel: (model: ModelOption) => void;
   onSelectReasoning: (level: ReasoningLevel) => void;
   onToggleFast: () => void;
@@ -68,6 +73,8 @@ export function ModelPickerPopover({
   fastMode,
   placement = "below",
   forcedProvider = null,
+  tourPlaying = false,
+  triggerRef,
   onSelectModel,
   onSelectReasoning,
   onToggleFast,
@@ -75,6 +82,22 @@ export function ModelPickerPopover({
 }: Props) {
   const [localProvider, setLocalProvider] = useState<ProviderId>("claude");
   const [query, setQuery] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const tourDriven = tourPlaying || forcedProvider !== null;
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusInsideRef = useRef(false);
+  const wasOpenRef = useRef(open);
+
+  // Closing unmounts whatever had focus inside (the search, a model row), which drops focus to
+  // the page body; hand it back to the button that opened the picker.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (wasOpenRef.current && !open && focusInsideRef.current && (!active || active === document.body)) {
+      triggerRef?.current?.focus({ preventScroll: true });
+    }
+    if (!open) focusInsideRef.current = false;
+    wasOpenRef.current = open;
+  }, [open, triggerRef]);
   const provider = forcedProvider ?? localProvider;
 
   if (!open) return null;
@@ -139,6 +162,13 @@ export function ModelPickerPopover({
 
   return (
     <div
+      ref={rootRef}
+      onFocus={() => {
+        focusInsideRef.current = true;
+      }}
+      onBlur={(e) => {
+        if (!rootRef.current?.contains(e.relatedTarget as Node | null)) focusInsideRef.current = false;
+      }}
       className={`mp-popover mp-${placement}`}
       role="dialog"
       aria-label="Model picker"
@@ -171,10 +201,15 @@ export function ModelPickerPopover({
         <div className="mp-search">
           <Search size={14} strokeWidth={1.6} className="mp-search-ic" />
           <div className="mp-search-input-wrap">
-            {!query && <span className="nt-amber-caret mp-caret" aria-hidden="true" />}
+            {showsComposerCaret({ empty: !query, focused: searchFocused, tourDriven }) && (
+              <span className="nt-amber-caret mp-caret" aria-hidden="true" />
+            )}
             <input
               type="text"
               value={query}
+              autoFocus={!tourDriven}
+              onFocus={() => setSearchFocused(true)}
+              onBlur={() => setSearchFocused(false)}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Type to search models"
               className="mp-search-input"
