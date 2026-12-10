@@ -23,7 +23,7 @@
   "appearance.fontSmoothing": "antialiased",
 
   // Layout: flat panes with a hairline between the sidebar and the work, everything tight.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.density": "compact",

@@ -369,3 +369,45 @@ fn zig_env_global_cache_reads_zon_and_json() {
     assert_eq!(zig_env_global_cache(".{ .version = \"0.17.0\" }"), None);
     assert_eq!(zig_env_global_cache(".{ .global_cache_dir = \"\" }"), None);
 }
+
+#[test]
+fn vt_cache_root_follows_the_setting_then_home() {
+    assert_eq!(vt_cache_root(Some("off"), Some("/h")), None);
+    assert_eq!(vt_cache_root(Some(""), Some("/h")), None);
+    assert_eq!(vt_cache_root(Some("0"), Some("/h")), None);
+    assert_eq!(vt_cache_root(Some("/c"), Some("/h")), Some(PathBuf::from("/c")));
+    assert_eq!(vt_cache_root(None, Some("/h")), Some(PathBuf::from("/h/.cache/ghostty-vt-prefix")));
+    assert_eq!(vt_cache_root(None, None), None);
+}
+
+#[test]
+fn vt_cache_key_names_every_input_but_not_the_checkout_path() {
+    let args = |cpu: &str| {
+        vec!["build".to_string(), "-Doptimize=ReleaseFast".to_string(), cpu.to_string()]
+    };
+    let base = vt_cache_key("t1", "0.17.0", "x86_64-unknown-linux-gnu", &args("-Dcpu=baseline"));
+    assert_eq!(
+        base,
+        vt_cache_key("t1", "0.17.0", "x86_64-unknown-linux-gnu", &args("-Dcpu=baseline"))
+    );
+    for other in [
+        vt_cache_key("t2", "0.17.0", "x86_64-unknown-linux-gnu", &args("-Dcpu=baseline")),
+        vt_cache_key("t1", "0.16.0", "x86_64-unknown-linux-gnu", &args("-Dcpu=baseline")),
+        vt_cache_key("t1", "0.17.0", "aarch64-apple-darwin", &args("-Dcpu=baseline")),
+        vt_cache_key("t1", "0.17.0", "x86_64-unknown-linux-gnu", &args("-Dcpu=native")),
+    ] {
+        assert_ne!(base, other);
+        assert_ne!(vt_cache_dir_name(&base), vt_cache_dir_name(&other));
+    }
+    assert_eq!(vt_cache_dir_name(&base).len(), 16);
+}
+
+#[test]
+fn vt_shared_tool_is_off_or_named() {
+    assert_eq!(vt_shared_tool(Some("off")), None);
+    assert_eq!(vt_shared_tool(Some("0")), None);
+    assert_eq!(
+        vt_shared_tool(Some("/opt/x/cmux-artifact")).as_deref(),
+        Some("/opt/x/cmux-artifact")
+    );
+}

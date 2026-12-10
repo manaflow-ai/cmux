@@ -87,38 +87,19 @@ enum DebugMouse {
                                                       dy: params["dy"]?.doubleValue ?? 0, phase: params["phase"]?.stringValue, flags: flags) else {
                 return .object(["error": .string("could not synthesize events")])
             }
-            guard event.window == nil else {
-                events = [event]
-                break
-            }
-            // NSEvent(cgEvent:) leaves a synthesized scroll's window nil, so
-            // the app would hit-test the screen point as a window point and
-            // the wheel would reach no view. Deliver it to the view under
-            // the point instead; its responder chain finds the scroll view.
+            // The view the window's hit test gives the scroll when no monitor takes it (`delivered_to`).
             guard let frameView = window.contentView?.superview,
                   let target = frameView.hitTest(frameView.convert(baseLocation(point, in: window), from: nil)) else {
                 return .object(["error": .string("no view under the point")])
             }
-            // A real scroll first meets the layout's event monitor (strip and
-            // row scrolls); a windowless synthesized one skips monitors, so
-            // the layout under the point gets it first, then the view. Both run
-            // inside the app's input dispatch context, as sendEvent's do, so the
-            // scroll is timed to its frame the same way (`key.scroll_frame`).
-            let root = sequence(first: target, next: \.superview).lazy.compactMap { $0 as? LayoutRootView }.first
-            let movesPointer = params["hover"]?.boolValue != false
-            let layoutTook = services.inputDispatch.dispatching(event) { () -> Bool in
-                if let root, root.handleScroll(event, locationInWindow: baseLocation(point, in: window)) { return true }
-                target.scrollWheel(with: event)
-                return false
+            // Where a real scroll enters, before the reply: the application's `sendEvent` (the input dispatch context), every
+            // local event monitor (the layout's strip and row scrolls, the hover cards' dismissal), then the window and its view.
+            guard let layoutTook = DebugNativeInput.sendScroll(event, to: window, services: services) else {
+                return .object(["error": .string("could not address the scroll to its window")])
             }
-            if layoutTook {
-                if movesPointer { movePointer(baseLocation(point, in: window), controller: controller, window: window) }
-                return .object(["window": .string(controller.state.id), "x": .number(point.x), "y": .number(point.y),
-                                "delivered_to": .string("LayoutRootView")])
-            }
-            if movesPointer { movePointer(baseLocation(point, in: window), controller: controller, window: window) }
+            if params["hover"]?.boolValue != false { movePointer(baseLocation(point, in: window), controller: controller, window: window) }
             return .object(["window": .string(controller.state.id), "x": .number(point.x), "y": .number(point.y),
-                            "delivered_to": .string(String(describing: type(of: target)))])
+                            "delivered_to": .string(layoutTook ? "LayoutRootView" : String(describing: type(of: target)))])
         case "hover":
             // Hover: tracking-area owners get the events at once (DebugHover).
             let delivered = DebugHover.move(to: baseLocation(point, in: window), in: window)
@@ -133,9 +114,7 @@ enum DebugMouse {
         // The layout's hover reads the pointer, not events: the synthesized
         // pointer ends where the last event is (cx-ww20).
         let last = action == "drag" ? dragTarget(params, from: point, controller: controller, window: window) : point
-        if action != "scroll" || params["hover"]?.boolValue != false {
-            movePointer(baseLocation(last, in: window), controller: controller, window: window)
-        }
+        movePointer(baseLocation(last, in: window), controller: controller, window: window)
         // Agent input: never the user choosing the app (no-activate guard).
         SyntheticInput.register(posted)
         for event in posted { NSApp.postEvent(event, atStart: false) }

@@ -75,7 +75,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // The transcript does not scroll under the finger while it drags the selection out.
         selection.onChange = { [weak self] selecting in
             self?.exposeSelection(selecting)
-            guard selecting, let list = self?.enclosingCollectionView() else { return }
+            guard selecting else { return }
+            guard let list = self?.enclosingCollectionView() else {
+                self?.enclosingTGList()?.cancelPan()
+                return
+            }
             list.panGestureRecognizer.isEnabled = false
             list.panGestureRecognizer.isEnabled = true
         }
@@ -516,6 +520,13 @@ final class ChatNativeRowCell: UICollectionViewCell {
         if view.accessibilityIdentifier == InPlaceTextSelection.identifier { return view }
         for sub in view.subviews { if let found = standIn(in: sub) { return found } }
         return nil
+    }
+
+    /// The Telegram-style list the row is in (`chat.telegram`), which owns the scroll's pan there.
+    private func enclosingTGList() -> TGListView? {
+        var view = superview
+        while let current = view, !(current is TGListView) { view = current.superview }
+        return view as? TGListView
     }
 
     private func enclosingCollectionView() -> UICollectionView? {

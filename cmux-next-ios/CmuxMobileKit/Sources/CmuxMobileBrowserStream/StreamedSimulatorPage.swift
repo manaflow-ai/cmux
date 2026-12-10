@@ -49,6 +49,9 @@ public struct StreamedSimulatorPage: View {
         }
         .padding(.top, insets.top)
         .padding(.bottom, insets.bottom)
+        // Between the screen's side insets (iPhone Duo's vertical bar); the black runs under it.
+        .padding(.leading, insets.leading)
+        .padding(.trailing, insets.trailing)
         .background(Color.black)
         // The simulator page is black in both appearances: its status and Retry draw dark.
         .environment(\.colorScheme, .dark)

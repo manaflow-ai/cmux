@@ -76,7 +76,7 @@ def run_prepare(state_extra: dict[str, str]) -> subprocess.CompletedProcess[str]
         CHANNEL_RELEASE_TAG="nightly-next",
         NIGHTLY_BUILD="1",
     )
-    result = subprocess.run(["bash", "-c", script], cwd=temp, env=env, capture_output=True, text=True)
+    result = subprocess.run(["bash", "-c", script], cwd=temp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     result.manifest = temp / "cmux-nightly-notarization-recovery.json"  # type: ignore[attr-defined]
     return result
 

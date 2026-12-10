@@ -393,9 +393,13 @@ final class CEFInTreeHosting {
             focus()
             let route = FocusRoute(.person, "cmux grants an in-tree page the keyboard")
             if let view = calls.contentView(browser), view.isDescendant(of: container) {
-                return window.firstResponder === view || route.moveKeyboard(in: window, to: view)
+                // The move's own answer is not the outcome: a move made while AppKit adds the page's view (an attach's
+                // retry, inside `didAddSubview`) answers true and leaves the window its own first responder. Counted as a
+                // grant, it dropped the ask, and a popup's grant after its move found none (CEFInTreePopupFocusTests).
+                if !Self.keyboard(of: window, isIn: view) { _ = route.moveKeyboard(in: window, to: view) }
+                return Self.keyboard(of: window, isIn: view)
             }
-            if browser == self.browser, page.isDescendant(of: container), window.firstResponder !== page {
+            if browser == self.browser, page.isDescendant(of: container), !Self.keyboard(of: window, isIn: page) {
                 _ = route.moveKeyboard(in: window, to: page)
             }
             return false
@@ -411,9 +415,16 @@ final class CEFInTreeHosting {
         return InTreePages.shared.focus.granting(container) {
             focus()
             guard let target = contentView ?? page else { return false }
-            if window.firstResponder === target { return true }
-            return FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            if !Self.keyboard(of: window, isIn: target) {
+                _ = FocusRoute(.person, "cmux grants an in-tree page the keyboard").moveKeyboard(in: window, to: target)
+            }
+            return Self.keyboard(of: window, isIn: target)
         }
+    }
+
+    /// Whether `window`'s first responder is `view` or a view inside it.
+    private static func keyboard(of window: NSWindow, isIn view: NSView) -> Bool {
+        (window.firstResponder as? NSView)?.isDescendant(of: view) == true
     }
 }
 

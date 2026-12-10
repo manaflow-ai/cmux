@@ -85,6 +85,8 @@ def _lead(texts: list[str], lines: list[str], header: int, floor: int, window=No
 # base log went unplaced and every PR's red of that job was refused with "does not map one to one onto its steps".
 # The runner's own fixed text, never a test, an error or a header: _aligned_starts does not time a section by it.
 # Only these exact lines; any other line out of its step's times still places nothing.
+HOOK_STEPS = ("Set up runner", "Complete runner")
+HOOK_HEADER = re.compile(r"^##\[group\]Run '/[^'\n]+'$")
 RUNNER_HOOK_NOTICE = re.compile(r"^A job (?:started|completed) hook has been configured by the self-hosted runner "
                                 r"administrator$")
 
@@ -182,6 +184,8 @@ def step_owners(job: dict, log: str, *, step_names) -> list[tuple[str, int | Non
     starts = _one_to_one_starts(steps, lines, texts, windows, step_names)
     if starts is None:
         starts = _aligned_starts(steps, lines, texts, windows, step_names)
+    if starts is None:
+        starts = _ordered_starts(steps, lines, texts, windows, step_names)
     if not starts:  # None, or [] (a job of only "Set up job" and "Complete job": no header to place a section by)
         return unknown
     # Each section opens at its header's lead (_lead): the runner's download lines before a header are the opened step's,
@@ -235,7 +239,16 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
     starts = [n for n, text in enumerate(texts) if STEP_START.match(text)]
     if not starts or len(starts) != len(steps) - 2:  # no printing step (2 steps, 0 headers) proves nothing: not []
         return None
-    opened, closed = sorted(start for start, _ in windows[1:-1]), sorted(end for _, end in windows[1:-1])
+    # The runner's job hooks ("Set up runner", "Complete runner") open with `Run '/path/hook.sh'` and share a second
+    # with the step next to them (cmux-infra#417, #537, #566, 2026-12-06: fork-guard.sh at 11:55:13.38 in "Set up
+    # runner"'s and the checkout's seconds, job-completed.sh at 11:58:12.21 in the post step's and "Complete runner"'s):
+    # their windows never count toward another step's "exactly one window holds this stamp", and a hook is placed by
+    # its own window and its fixed header shape alone. Any other step still needs its stamp in exactly one window.
+    def is_hook(k: int) -> bool:
+        return (str(steps[k].get("name") or "") in HOOK_STEPS
+                and bool(HOOK_HEADER.match(texts[starts[k - 1]])))
+    counted = [k for k in range(1, len(steps) - 1) if not is_hook(k)]
+    opened, closed = sorted(windows[k][0] for k in counted), sorted(windows[k][1] for k in counted)
     for k, n in enumerate(starts, 1):
         name = str(steps[k].get("name") or "")  # step-name: validate
         header = texts[n].removeprefix("##[group]")
@@ -250,13 +263,36 @@ def _one_to_one_starts(steps: list[dict], lines: list[str], texts: list[str], wi
         if at is None or not windows[k][0] <= at < windows[k][1]:
             return None
         # The windows holding AT: those opened at or before it less those closed at or before it.
-        if bisect.bisect_right(opened, at) - bisect.bisect_right(closed, at) != 1:
+        if not is_hook(k) and bisect.bisect_right(opened, at) - bisect.bisect_right(closed, at) != 1:
             return None
     return starts
 
 
 # Past this many STEP_START lines a log is not aligned (_aligned_starts): each is tried against each step's times.
 ALIGN_MAX_STARTS = 20_000
+
+
+def _header_fits(head: str, text: str, exact: bool) -> bool:
+    """Whether the log's step header HEAD is the workflow's header TEXT (EXACT) or starts with it. The runner prints
+    a header with every secret's value masked as `***`, and a value can be a run of the script's own text:
+    cmux-infra#966's 'tests' (job 146258575090) printed `Run url=$(curl -fsSL -H "Authorization: ***" ...` for the
+    workflow's `"Authorization: Bearer $GH_TOKEN"`, no header fit, and its base reds were refused ("does not map one
+    to one onto its steps"). Each `***` of HEAD stands for one or more characters of TEXT, in order; a plain string
+    walk, no regex."""
+    if head == text or (not exact and head.startswith(text)):
+        return True
+    if not exact or "***" not in head:
+        return False
+    parts = head.split("***")
+    if not text.startswith(parts[0]):
+        return False
+    at = len(parts[0])
+    for part in parts[1:-1]:
+        found = text.find(part, at + 1)
+        if found < 0:
+            return False
+        at = found + len(part)
+    return len(text) - len(parts[-1]) > at and text.endswith(parts[-1])
 
 
 def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windows: list, step_names
@@ -283,6 +319,10 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
     expected = []
     for step in printing:
         want = headers.get(step.get("number"))
+        if want is None and str(step.get("name") or "") in HOOK_STEPS:
+            # The runner's job hooks are no workflow step, so the workflow gives them no header: theirs is always
+            # `Run '/path/hook.sh'`. Not cross-checked against the jobs API.
+            want = ("Run '/", False, False)
         if not (isinstance(want, tuple) and len(want) == 3 and isinstance(want[0], str) and want[0]):
             return None
         expected.append(want)
@@ -310,7 +350,7 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
 
     def fitting(i: int) -> list[bool]:
         text, exact, _ = expected[i]
-        return [head == text for head in heads] if exact else [head.startswith(text) for head in heads]
+        return [_header_fits(head, text, exact) for head in heads]
 
     def reach(i: int) -> list[int]:
         """For each segment s, the first segment u >= s outside step I's times (COUNT when none): step I's own
@@ -388,6 +428,64 @@ def _aligned_starts(steps: list[dict], lines: list[str], texts: list[str], windo
         elif _live_red(texts, edges[i], edges[i + 1], opened=True, red=RUNNER_EXIT_RED):
             return None
     return chosen
+
+
+def _ordered_starts(steps: list[dict], lines: list[str], texts: list[str], windows: list, step_names
+                    ) -> list[int] | None:
+    """step_owners' third reading, by step number: the K-th STEP_START line is the K-th printing step's header, for a
+    log with exactly one STEP_START line per printing step whose steps share seconds and whose workflow headers are
+    not read (STEP_NAMES_UNKNOWN, or a StepNames with no header for a step). 2026-12-09: cmux#76119's 'pr pipeline /
+    linux' (run 48215893003, job 148005309368) printed 13 headers for its 13 printing steps, but six steps ran in
+    02:51:59 and seven in 02:52:05-06, so no stamp was in one step's window alone (_one_to_one_starts) and, its
+    workflow unread, nothing was aligned: the log was refused ("does not map one to one onto its steps") and every
+    red of that job with it. The runner prints its steps in number order, each opening with its own header, so with
+    the counts equal the in-order choice is the only one in which every step has a header. It is placed only when
+    every check holds, else None (unplaced, as before):
+    - every header's stamp is within its own step's times, and the stamps never go back;
+    - each header fits its step as _one_to_one_starts reads it: `Post job cleanup.` for a `Post ...` step and no other,
+      a job hook's `Run '/...'` for "Set up runner"/"Complete runner" and for no other step, a step STEP_NAMES proves
+      unnamed (False) its name as its header. A step it does not prove is not held to its name: this job's step 8 is
+      named "Run the routed linux steps (ci/steps.toml)" and opens with `Run scope=()`, and _one_to_one_starts took
+      that "Run " name for an unnamed step's, so the log failed on its name alone. Here its place in the order, its
+      stamp and the jobs API's verdict place it;
+    - the sections agree with the jobs API (as _aligned_starts checks its one choice): a failed step's section has a
+      live `##[error]` line, a passing one has no runner exit line (RUNNER_EXIT_RED). A composite's inner `Run` line
+      standing in for a silent step's would hand the composite's failure to the wrong step and fail this."""
+    proven = {} if step_names is STEP_NAMES_UNKNOWN else step_names
+    printing = steps[1:-1]
+    starts = [n for n, text in enumerate(texts) if STEP_START.match(text)]
+    if not printing or len(starts) != len(printing):
+        return None
+    last = None
+    for k, n in enumerate(starts, 1):
+        name = str(steps[k].get("name") or "")  # step-name: validate
+        header = texts[n].removeprefix("##[group]")
+        named = proven.get(steps[k].get("number"))
+        if header == "Post job cleanup." or name.startswith("Post "):
+            if not (header == "Post job cleanup." and name.startswith("Post ")):
+                return None
+        elif name in HOOK_STEPS:
+            if not HOOK_HEADER.match(texts[n]):
+                return None
+        elif HOOK_HEADER.match(texts[n]):
+            return None
+        elif named is False and header != name:
+            return None
+        at = _line_time(lines[n])
+        if at is None or not windows[k][0] <= at < windows[k][1] or (last is not None and at < last):
+            return None
+        last = at
+    edges = [*starts, len(lines)]
+    for i, step in enumerate(printing):
+        if step.get("conclusion") == "failure":
+            if not _live_red(texts, edges[i], edges[i + 1], opened=True):
+                return None
+        elif step.get("conclusion") == "success":
+            if _live_red(texts, edges[i], edges[i + 1], opened=True, red=RUNNER_EXIT_RED):
+                return None
+        else:
+            return None
+    return starts
 
 
 def failed_steps_log(job: dict, log: str, *, step_names) -> str:

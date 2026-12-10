@@ -205,6 +205,7 @@
     "method:_acpmux/dispatch",
     "method:_acpmux/export",
     "method:_acpmux/felt_snapshot",
+    "method:_acpmux/fork_merge",
     "method:_acpmux/forum/ack",
     "method:_acpmux/forum/announce",
     "method:_acpmux/forum/post",
@@ -283,6 +284,7 @@
     "method:_acpmux/peers",
     "method:_acpmux/perf",
     "method:_acpmux/person_enroll",
+    "method:_acpmux/pick/next",
     "method:_acpmux/place",
     "method:_acpmux/place_cancel",
     "method:_acpmux/place_chat",
@@ -308,7 +310,6 @@
     "method:_acpmux/request_state",
     "method:_acpmux/resolve",
     "method:_acpmux/retention",
-    "method:_acpmux/review_brief",
     "method:_acpmux/review_queue",
     "method:_acpmux/review_verdict",
     "method:_acpmux/role",
@@ -398,6 +399,7 @@
     "method:session/request_permission",
     "method:session/signature",
     "notify:_acpmux/admission_waiting",
+    "notify:_acpmux/adopt_shown",
     "notify:_acpmux/cancel_refused",
     "notify:_acpmux/chat_changed",
     "notify:_acpmux/chats_lagged",
@@ -493,7 +495,9 @@
     "param:_acpmux/draft_set#text",
     "param:_acpmux/events#afterSeq",
     "param:_acpmux/events#beforeSeq",
+    "param:_acpmux/events#cursor",
     "param:_acpmux/events#inOrder",
+    "param:_acpmux/events#includeReplies",
     "param:_acpmux/events#kinds",
     "param:_acpmux/events#limit",
     "param:_acpmux/events#maxBytes",
@@ -501,6 +505,8 @@
     "param:_acpmux/events#sessionId",
     "param:_acpmux/events#sinceSeen",
     "param:_acpmux/events#subagent",
+    "param:_acpmux/events#turnOpener",
+    "param:_acpmux/events#turns",
     "param:_acpmux/follow#target",
     "param:_acpmux/handoff_discard#handoffId",
     "param:_acpmux/handoff_draft#capsule",
@@ -759,6 +765,7 @@
     "param:acp.trust.get#peer",
     "param:acp.trust.get#sessionId",
     "param:acp.trust.set#cwd",
+    "param:acp.trust.set#homeConfirmed",
     "param:acp.trust.set#level",
     "param:acp.trust.set#peer",
     "param:acp.trust.set#sessionId",
@@ -1222,6 +1229,12 @@
     "queue-text-v1": [
       "method:_acpmux/queue_text"
     ],
+    "read-grants-v1": [
+      "method:_acpmux/read_grant_answer",
+      "method:_acpmux/read_grant_revoke",
+      "method:_acpmux/read_grant_set",
+      "method:_acpmux/read_grants_get"
+    ],
     "read-through-v1": [
       "method:_acpmux/seen"
     ],
@@ -1394,6 +1407,9 @@
     ],
     "turn-shots-v1": [
       "method:_acpmux/turn_shots"
+    ],
+    "turn-window-v1": [
+      "method:_acpmux/events"
     ],
     "who-else-v1": [
       "method:_acpmux/who_else"

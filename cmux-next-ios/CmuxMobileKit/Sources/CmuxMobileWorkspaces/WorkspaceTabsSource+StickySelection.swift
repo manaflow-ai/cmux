@@ -50,8 +50,9 @@ extension WorkspaceTabsSource {
             return releaseHold(workspace)
         }
         if linked, heldGraceDone {
-            // Gone for good: its neighbour, as a closed tab's.
+            // Gone for good: its neighbour, as a closed tab's, and the toast says so.
             selectedTabID = Self.neighbour(at: held.index, in: workspace.tabs)?.id
+            heldTabGone(held.tab)
             return releaseHold(workspace)
         }
         if linked { startHoldClock() } else { stopHoldClock() }

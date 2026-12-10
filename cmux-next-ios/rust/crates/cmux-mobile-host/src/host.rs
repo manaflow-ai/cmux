@@ -784,15 +784,8 @@ async fn answer_session(
     let removable = connected.link.clone();
     let phone = peer.device_id.to_lowercase();
     let drop_watch = tokio::spawn(async move {
-        loop {
-            match drops.recv().await {
-                Ok(id) if id == phone => {
-                    removable.close("removed");
-                    return;
-                }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(_) => return,
-            }
+        if drop_watch_requires_reauthentication(&mut drops, &phone).await {
+            removable.close("removed");
         }
     });
     let mut first = true;
@@ -825,9 +818,32 @@ async fn answer_session(
     control::emit(&Event::PhoneDown { session_id, reason });
 }
 
+/// A missed removal may have been for this phone. Close the link so a new auth
+/// checks the current approved-device list before any more channels open.
+async fn drop_watch_requires_reauthentication(drops: &mut tokio::sync::broadcast::Receiver<String>, phone: &str) -> bool {
+    loop {
+        match drops.recv().await {
+            Ok(id) if id == phone => return true,
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return true,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_lagged_drop_watch_requires_reauthentication() {
+        let (sender, mut drops) = tokio::sync::broadcast::channel(2);
+        sender.send("removed-phone".to_owned()).unwrap();
+        sender.send("other-phone-1".to_owned()).unwrap();
+        sender.send("other-phone-2".to_owned()).unwrap();
+
+        assert!(drop_watch_requires_reauthentication(&mut drops, "removed-phone").await);
+    }
 
     #[test]
     fn a_4002_close_is_a_removal() {
