@@ -1581,9 +1581,13 @@ public final class WorkspaceSync {
         arrangementStale = false
         // As large as a whole list (1.9 MB on a Mac with a long history): its deadline counts
         // from the last bytes received.
+        // The two small reads go out together (one round trip, not two). `list-personal` goes after
+        // them, not with them: its reply can be megabytes, and theirs behind it on the channel
+        // would pass their 10 s deadline on a slow link.
+        async let layoutReply = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
+        async let documentReply = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        let (layout, document) = await (layoutReply, documentReply)
         let personal = try? await client.requestReceiving("list-personal").data
-        let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
