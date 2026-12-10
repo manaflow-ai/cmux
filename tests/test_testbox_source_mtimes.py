@@ -177,9 +177,9 @@ class NativeCpuOutputTests(unittest.TestCase):
         pathlib.Path(fingerprint_dir, "run-build-script-build-script-build.json").write_text(
             json.dumps({"rustc": 1, "local": local}), encoding="utf-8")
 
-    def unit(self, kind: str, hash_: str, cpu=None) -> tuple:
-        fingerprint = os.path.join(self.target, "debug", ".fingerprint", f"ghostty-vt-sys-{hash_}")
-        build = os.path.join(self.target, "debug", "build", f"ghostty-vt-sys-{hash_}")
+    def unit(self, kind: str, hash_: str, cpu=None, profile="debug") -> tuple:
+        fingerprint = os.path.join(self.target, profile, ".fingerprint", f"ghostty-vt-sys-{hash_}")
+        build = os.path.join(self.target, profile, "build", f"ghostty-vt-sys-{hash_}")
         os.makedirs(fingerprint)
         os.makedirs(build)
         if kind == "run":
@@ -210,6 +210,30 @@ class NativeCpuOutputTests(unittest.TestCase):
         for path in self.native:
             self.assertFalse(os.path.exists(path), path)
         self.assertTrue(os.path.isdir(self.portable))
+
+    def test_grouped_targets_drop_foreign_native_runs_and_keep_portable_units(self) -> None:
+        keep, drop = [], []
+        for profile in ("groups/2/debug", "groups/3/x86_64-unknown-linux-gnu/release"):
+            keep.extend(self.unit("run", "b0b0", "baseline", profile))
+            keep.extend(self.unit("compile", "c0c0", profile=profile))
+            drop.extend(self.unit("run", "d0d0", profile=profile))
+        self.run_with_cpu("record", "sse2 avx2 avx512f")
+        self.run_with_cpu("restore", "sse2 avx2")
+        for path in drop:
+            self.assertFalse(os.path.exists(path), path)
+        for path in keep:
+            self.assertTrue(os.path.isdir(path), path)
+
+    def test_grouped_target_links_are_never_followed(self) -> None:
+        outside = pathlib.Path(self.tmp.name, "outside")
+        native = outside / "debug/build/ghostty-vt-sys-abcd"
+        native.mkdir(parents=True)
+        groups = pathlib.Path(self.target, "groups")
+        groups.mkdir()
+        (groups / "2").symlink_to(outside, target_is_directory=True)
+        self.run_with_cpu("restore", "sse2")
+        self.assertTrue(native.is_dir())
+
 
 
 if __name__ == "__main__":
