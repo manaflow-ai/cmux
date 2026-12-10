@@ -110,6 +110,7 @@ jobs:
     # no verdict. 360 is the job ceiling.
     timeout-minutes: 360
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout the gh rate-limit wait
