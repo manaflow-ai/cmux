@@ -815,7 +815,11 @@ export class Control {
     const w = this.wakeBegin(machineId);
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
     const wake = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        started: () => {
+          if (w) this.wakeMark(machineId, "vm_started");
+        },
+      });
       if (w) this.wakeProviderAnswered(machineId, w);
     })().catch(async (e) => {
       if (w) this.wakeLost(machineId, w);
@@ -852,7 +856,11 @@ export class Control {
     const w = this.wakeBegin(machineId);
     const wake = (async () => {
       try {
-        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+          started: () => {
+            if (w) this.wakeMark(machineId, "vm_started");
+          },
+        });
         if (w) this.wakeProviderAnswered(machineId, w);
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
@@ -1179,7 +1187,11 @@ export class Control {
         this.log(`machine ${m.id} has no link and is asked for: waking it`);
         const w = this.wakeBegin(m.id);
         p = (async () => {
-          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
+          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+            started: () => {
+              if (w) this.wakeMark(m.id, "vm_started");
+            },
+          });
           if (w) this.wakeProviderAnswered(m.id, w);
         })();
         if (w) p.catch(() => this.wakeLost(m.id, w));
