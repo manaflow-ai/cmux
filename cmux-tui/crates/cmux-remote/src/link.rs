@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use cmux_remote_protocol::{Lane, MAX_WIRE_FRAME_BYTES, WireFrame};
+use cmux_remote_protocol::{FrameFlags, Lane, MAX_WIRE_FRAME_BYTES, WireFrame};
 use futures_util::future::join_all;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -54,6 +54,11 @@ pub trait FrameLink: Send + Sync {
     /// it moves while the application reads nothing. `None`: the link keeps no count.
     fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
         None
+    }
+    /// The peer's link reader answers `link-probe-v1` probes on this link (`crate::link_probe`):
+    /// every carrier's handshake negotiated it. `false` for a link that never negotiated it.
+    fn answers_probes(&self) -> bool {
+        false
     }
     async fn send(&self, frame: Bytes) -> Result<(), LinkError>;
     async fn receive(&self) -> Result<Option<Bytes>, LinkError>;
@@ -645,6 +650,16 @@ fn spawn_outbound_dispatcher(
     (routes, task)
 }
 
+/// Answers a link probe on the carrier it came in on, from the link reader itself
+/// (`crate::link_probe`). The answer waits for no queue: a full outbound queue means frames are
+/// already flowing on that carrier, and they tell the prober as much as the answer would.
+fn answer_probe(probe: &WireFrame, routes: &BTreeMap<Lane, OutboundSender>, version: u8) {
+    let Some(route) = routes.get(&probe.lane) else { return };
+    let Ok(encoded) = crate::link_probe::answer(probe).encode_at(version) else { return };
+    let (completion, _) = oneshot::channel();
+    let _ = route.frames.try_send(OutboundFrame { encoded: Bytes::from(encoded), completion });
+}
+
 #[derive(Clone, Debug)]
 enum LinkCloseState {
     Pending,
@@ -706,6 +721,8 @@ pub struct LaneMuxLink {
     closed: AtomicBool,
     close_state: watch::Sender<LinkCloseState>,
     inbound: Arc<watch::Sender<u64>>,
+    /// The peer answers link probes (`crate::link_probe`), as the handshake negotiated.
+    peer_probes: bool,
 }
 
 impl fmt::Debug for LaneMuxLink {
@@ -784,6 +801,8 @@ impl LaneMuxLink {
             }
             let (outbound, dispatcher) =
                 spawn_outbound_dispatcher(link.clone(), &allowed, lifecycle.clone());
+            // The reader answers a probe on the carrier it came in on (`crate::link_probe`).
+            let answers = outbound.clone();
             routes.extend(outbound);
             tasks.push(dispatcher);
             let lane_senders = allowed
@@ -807,7 +826,7 @@ impl LaneMuxLink {
                                 .map_err(|error| LinkError::Protocol(error.to_string()))
                                 .and_then(|frame| {
                                     if allowed.contains(&frame.lane) {
-                                        Ok(frame.lane)
+                                        Ok(frame)
                                     } else {
                                         Err(LinkError::Protocol(format!(
                                             "lane {} arrived on the wrong physical link",
@@ -816,7 +835,13 @@ impl LaneMuxLink {
                                     }
                                 });
                             match validity {
-                                Ok(lane) => {
+                                Ok(frame) if frame.flags == FrameFlags::LINK_PROBE => {
+                                    answer_probe(&frame, &answers, link.frame_version());
+                                }
+                                // Counted above; nothing above the link reads it.
+                                Ok(frame) if frame.flags == FrameFlags::LINK_PROBE_ANSWER => {}
+                                Ok(frame) => {
+                                    let lane = frame.lane;
                                     // Every allowed lane has an ingress queue.
                                     let Some(sender) = lane_senders.get(&lane) else {
                                         reader_lifecycle.terminate_after_ingress(
@@ -892,7 +917,15 @@ impl LaneMuxLink {
             closed: AtomicBool::new(false),
             close_state,
             inbound,
+            peer_probes: false,
         })
+    }
+
+    /// Marks that the peer answers link probes, as every carrier's handshake negotiated
+    /// (`crate::link_probe`).
+    pub(crate) fn with_peer_probes(mut self, answers: bool) -> Self {
+        self.peer_probes = answers;
+        self
     }
 
     fn take_tasks(&self) -> Vec<JoinHandle<()>> {
@@ -917,6 +950,10 @@ impl FrameLink for LaneMuxLink {
 
     fn inbound_frames(&self) -> Option<watch::Receiver<u64>> {
         Some(self.inbound.subscribe())
+    }
+
+    fn answers_probes(&self) -> bool {
+        self.peer_probes
     }
 
     /// Every physical link of one mux runs the same handshake config; the oldest is the safe one.

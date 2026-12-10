@@ -1105,6 +1105,7 @@ impl RemoteDaemon {
             accepted.generation,
             daemon_resume,
             tunnel,
+            crate::link_probe::granted(accepted.link_probe),
         )
         .await?;
 

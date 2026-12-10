@@ -484,6 +484,13 @@ impl ReliableSession {
                     actual: frame.generation,
                 });
             }
+            // A link that answers probes keeps them below the session (`crate::link_probe`);
+            // one that reached here carries no sequence or acknowledgement to apply.
+            if frame.flags.contains(FrameFlags::LINK_PROBE)
+                || frame.flags.contains(FrameFlags::LINK_PROBE_ANSWER)
+            {
+                continue;
+            }
 
             let _transition = self.shared.transition.read().await;
             let deliver = {
@@ -572,6 +579,22 @@ impl ReliableSession {
     /// ([`FrameLink::inbound_frames`]).
     pub(crate) fn inbound_frames(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         self.link.inbound_frames()
+    }
+
+    /// The peer's link reader answers link probes on this session's link (`crate::link_probe`).
+    pub(crate) fn answers_probes(&self) -> bool {
+        self.link.answers_probes()
+    }
+
+    /// Sends a link probe on `lane`'s carrier (`crate::link_probe`). It takes no sequence and
+    /// replays nowhere: the answer, or its absence, is about this carrier only.
+    pub(crate) async fn send_probe(&self, lane: Lane) -> Result<(), SessionError> {
+        let probe = crate::link_probe::probe(self.shared.session, self.generation, lane);
+        let encoded = probe.encode_at(self.link.frame_version()).map_err(SessionError::Frame)?;
+        self.scheduler
+            .send(lane, Bytes::from(encoded))
+            .await
+            .map_err(ScheduleError::into_session_error)
     }
 
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
