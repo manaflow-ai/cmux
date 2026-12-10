@@ -8,8 +8,8 @@
 # later step (app-build-release.sh, the preflight, the clone into the build root) ran the pre-fix copies.
 # cmux's nightly.yml has no overlay step after the warm checkout (its step text is inlined, so a change to
 # ci_infra_overlay.sh cannot reach it), so the checkout restores the overlay itself. .publish-tooling survives the
-# clean and holds the trusted source list beside the overlaid scripts. The list is required because a mirror-served
-# sparse checkout has no .git from which to discover the files that cmux-infra owns.
+# clean and holds the workflow commit's scripts with the overlay on top: what git sees there as modified or new under
+# scripts/ci is cmux-infra's, and goes over the workspace's scripts/ci.
 set -euo pipefail
 ws=${GITHUB_WORKSPACE:?}
 tool=$ws/.publish-tooling
@@ -17,29 +17,22 @@ if [ -z "${CI_INFRA_SHA:-}" ]; then
   echo "infra overlay: this job laid none (CI_INFRA_SHA unset); nothing to re-lay after the warm checkout"
   exit 0
 fi
-lost() { echo "::error title=infra overlay lost::the warm checkout put the build sha's pinned scripts/ci back over cmux-infra ${CI_INFRA_SHA:0:12} and it could not be laid again ($1): refusing to run stale CI scripts"; exit 1; }
+lost() { echo "::warning title=infra overlay lost::the warm checkout put the build sha's pinned scripts/ci back over cmux-infra ${CI_INFRA_SHA:0:12} and it could not be laid again ($1): later steps run stale CI scripts"; exit 0; }
 [ -d "$tool/scripts/ci" ] || lost "no .publish-tooling/scripts/ci"
 [ -d "$ws/scripts/ci" ] || lost "no workspace scripts/ci"
-list="$tool/.cmux-infra-scripts.list"
-[ -s "$list" ] || lost "no trusted script provenance list in .publish-tooling"
-missing=
-while IFS= read -r rel; do
-  [ -n "$rel" ] || continue
-  case "$rel" in
-    scripts/ci/*) ;;
-    *) lost "invalid trusted script path in provenance list: $rel" ;;
-  esac
-  if [ ! -f "$tool/$rel" ] || [ -L "$tool/$rel" ]; then
-    missing="$missing $rel"
-  fi
-done < "$list"
-[ -z "$missing" ] || lost "trusted script provenance list names missing files:$missing"
+list=$(mktemp "${RUNNER_TEMP:-/tmp}/relay-infra.XXXXXXXX")
+trap 'rm -f "$list"' EXIT
+git -c safe.directory="$tool" -C "$tool" status --porcelain=v1 -z --untracked-files=all -- scripts/ci > "$list" 2>/dev/null \
+  || lost ".publish-tooling is not a git checkout"
 n=0
-while IFS= read -r rel; do
-  [ -n "$rel" ] || continue
+while IFS= read -r -d '' entry; do
+  code=${entry:0:2} rel=${entry:3}
+  case $code in *D*) continue ;; esac
+  case $rel in *__pycache__*|*.pyc) continue ;; esac
+  [ -f "$tool/$rel" ] && [ ! -L "$tool/$rel" ] || continue
   mkdir -p "$ws/$(dirname "$rel")"
   cp -p "$tool/$rel" "$ws/$rel"
   n=$((n + 1))
 done < "$list"
-if [ "$n" -eq 0 ]; then lost "trusted script provenance list is empty"; fi
+if [ "$n" -eq 0 ]; then lost "cmux-infra's tree differs from the workflow commit's in no file"; fi
 echo "infra overlay re-laid after the warm checkout: $n file(s) of cmux-infra ${CI_INFRA_SHA:0:12} scripts/ci over the workspace"

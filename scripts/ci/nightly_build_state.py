@@ -43,7 +43,7 @@ starts clean (CLEAN_REASONS) when:
   Package.resolved); and the nightly bundles cmux-tui after the build (CMUX_NEXT_TUI_MODE=deferred). Three of the last five builder runs started clean on a
   cmux-tui Cargo.lock change alone;
 - a file that shapes modules or linking changed since the last built commit
-  (STRUCTURE_PATHS: *.pbxproj, *.xcconfig, *.modulemap, ...), or an
+  (STRUCTURE_PATHS: Package.swift, *.pbxproj, *.xcconfig, *.modulemap, ...), or an
   import or include line was added or removed in a source file. That is the case the
   2026-10-18 audit found: objects that were not recompiled after an import set changed
   kept stale autolink and force-load data;
@@ -103,10 +103,7 @@ IMPORT_SOURCES = ('*.swift', '*.h', '*.hh', '*.hpp', '*.hxx', '*.inc', '*.def', 
 IMPORT_LINE = re.compile(r'^[+-](?![+-]).*\bimport\s|^[+-]\s*#\s*(import|include|include_next)\b'
                          r'|^[+-]\s*@import\b'
                          r'|^[+-](?![+-])\s*#\s*(if|ifdef|ifndef|elif|elseif|else|endif)\b')
-# SwiftPM manifests are inputs to Xcode's package graph. Xcode invalidates the affected package targets when a
-# manifest changes, so treating every Package.swift as a whole-app structure change throws away unrelated targets.
-# Package.resolved remains in KEY_PATHS because changing the resolved graph can change any package binary.
-STRUCTURE_PATHS = re.compile(r'(^|/)([^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
+STRUCTURE_PATHS = re.compile(r'(^|/)(Package\.swift|[^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
                              r'|[^/]+\.xcscheme|[^/]+\.entitlements|[^/]+\.xcfilelist)$')
 # Top-level trees the Release app build never reads (no project or package in it references them), so
 # a change there leaves the kept DerivedData valid.
