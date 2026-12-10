@@ -212,7 +212,7 @@ impl ListSnapshot {
         let (mut reply, taken) = tree_json::workspaces_json_at(
             &self.state,
             &self.decorations,
-            &self.order[from..to],
+            self.order.get(from..to).unwrap_or_default(),
             total,
             LIST_WORKSPACES_PAGE_BYTES,
             shape,
