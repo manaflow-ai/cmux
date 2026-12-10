@@ -105,6 +105,20 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
     ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
   ].freeze,
+  # The cmux-need-gate successor of the lander-bot allowlist cla.yml
+  # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
+  # have proper ones now that are provider agnostic and can simply add them to
+  # the pool's mappings"): the same action, steps, comments and runner guard;
+  # only CLAAssistant.runs-on's fleet operand moves from
+  # cmux-gcp-gate-jit-x64 to cmux-need-gate, which the owned pool maps to the
+  # same one-job gate class. Moving main to these bytes still needs a trusted
+  # exact-head review. Listed before the owned one-job pin so the transition
+  # matrix keeps reading the last two entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    331a20a1d9e6a587e1484c1069c305b48624e8e1ecfbe461cf0d1e4ddcbb57f1
+  ].freeze,
   # The owned one-job successor of the variable-free gate cla.yml
   # (2026-12-04: GCP CI is at zero, so cmux-gcp-gate-jit-x64 has no one-job VM
   # left; owned elastic one-job runners (<box>-el-<n>) took the label and the
@@ -380,17 +394,18 @@ CLA_SIGNATURES_PATH_PATTERN = %r{\Asignatures/version[0-9]+(?:\.[0-9]+)?/cla\.js
 # script. Its candidate structure is checked as data, and every policy change
 # requires trusted review without a fragile follow-up hash bump.
 # The App-token guard (the GUARD_APP_TOKEN_STEP layout below) with the owned
-# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04). The
-# previous pins were 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
+# one-job runner triple (CLA_OWNED_GATE_RUNNER_GUARD_*, 2026-12-04), runs-on on the
+# provider-agnostic cmux-need-gate (2026-12-09). The previous pins were
+# e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4 (cmux-gcp-gate-jit-x64), 908bfe26aae86ef5a72615583d6f6c9f6fa2345ffaa4fdbcac403d5216c36d49
 # (the gate triple) and 9ffdce443e15c05f7771cd548686f913e2f3b78a59491da4d5004805c53f0a41
 # (the #13871 guard); any other bytes, earlier ones included, need a trusted
 # review. tests/test_cla_guard_metadata_routing.py keeps this equal to the
 # workflow's digest.
-EXPECTED_GUARD_WORKFLOW_DIGEST = "e6a3d555b4fafca58f7a20d592d9a67c96a29a0497eb6f36e4e293a53d412ad4"
+EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536bb7a5c6851608ecbcb"
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "cdac16d07dd772429b4d084bbe1ea3aace1b1767bb3db29587265418463bebbb"
+EXPECTED_GUARD_SCRIPT_DIGEST = "d835bbe1e57c366c4f65fb51bbe21b23103143268b5910c82be6181c9245f917"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
