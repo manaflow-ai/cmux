@@ -4,7 +4,7 @@
 #                        job left (its lease's holder is gone, or no lease and older than any signing job)
 #   one-job.sh inputs    after the build: the build number, the Ghostty helper and license trees for prepare
 #   one-job.sh signed    after notarization: the verify steps read the signed app restored from its tarball
-#   one-job.sh deltas-start   after notarization, with no key and no token: in the background, the keyless
+#   one-job.sh deltas-start   before notarization, with no key and no token: in the background, the keyless
 #                        nearest deltas (appcast-with-nearest-deltas.sh prebuild) and the git fetch of the span
 #                        the release notes cover, beside the verify steps, the launch smoke and the size budget
 # (Why the grace: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-deltas-with-the-feed.md)

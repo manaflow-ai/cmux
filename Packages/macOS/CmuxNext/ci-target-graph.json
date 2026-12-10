@@ -1061,7 +1061,9 @@
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "cmux-tui/crates/cmux-cloud-api/src/tests/account_routes.json"
+      ]
     },
     "CmuxNextCodeRouter": {
       "kind": "regular",
