@@ -244,6 +244,7 @@ pub async fn run_sampler() {
         TRAFFIC.sample(now);
         seconds += 1;
         if seconds.is_multiple_of(60) {
+            crate::chat_traffic::log_minute();
             let report = TRAFFIC.report(now);
             let number = |row: &Value, key: &str| row.get(key).and_then(Value::as_u64).unwrap_or(0);
             let busy: Vec<String> = report
