@@ -22,6 +22,8 @@ Then: "For the swift bit why can't we simply apply after switching the build?" S
           the build that ran before live mode).
   status  one line: which build runs, since when, the patches, what waits for the stop build.
   patch   compile edited Swift files against the running live code build (scripts/live-code/patch.py).
+  reload-patch (scripts/reload.sh, before building) patch a running tagged DEV live build when
+          every change since its build patches in: the reload is the patch. Exit 3: build.
   adopt   (scripts/reload.sh, after a tagged DEV launch) the DEV build is already the live code build:
           record it as the tag's live build and start the watcher. No build, no restart.
 
@@ -860,6 +862,11 @@ def snapshot(args):
     """What a DEV live build compiles (scripts/reload.sh writes it before xcodebuild runs): a file that
     differs from it later patches in."""
     save_sources(Path(args.out), swift_sources(args.tree))
+    # Every other input of the build: its commit, and whether nothing but CmuxNext Swift differed from it, so a
+    # later reload knows a Swift-only edit since needs no build (reload_patch).
+    head = git(args.tree, "rev-parse", "HEAD")
+    inputs = {"commit": head, "clean": bool(head) and only_app_swift_changed(args.tree, head)}
+    Path(args.out).with_name("inputs.next.json").write_text(json.dumps(inputs) + "\n")
     return 0
 
 
@@ -912,6 +919,56 @@ def adopt(args):
             save_sources(root / "watch-baseline.json", baseline)
     watcher = detach(["watch", "--tag", tag, "--tree", str(args.tree)], root, quiet=True)
     print(f"live mode: on for cmux DEV {tag}: each saved CmuxNext Swift file patches into it (watcher log {watcher})")
+    return 0
+
+
+def reload_patch(args):
+    """scripts/reload.sh of a tag whose DEV live code build runs: patch the edits in instead of building.
+
+    Leo (2026-12-08): "what even causes us to need to rebuild the whole app JUST for swift/its ui anyways.
+    shouldn't there be ways to just... not?" A tagged Debug build is the live code build, yet a second
+    `reload.sh --tag T` after a one-file edit rebuilt and relaunched the app (95 s warm). When that app runs
+    live, every Swift file that differs from what it compiled patches in (an existing file of a CmuxNext
+    module), and nothing else changed since its build (git: only CmuxNext Swift differs from its commit, no
+    untracked file), the reload is the patch: exit 0. Anything else (a new, deleted or other-module file, a
+    non-Swift change, a refused patch such as a layout change, no live app) exits 3 and reload.sh builds."""
+    tag = args.tag or ""
+    root = cache_root(slug(tag))
+    began = time.monotonic()
+
+    def build(reason):
+        print(f"live patch: {reason}: building tag {tag}", file=sys.stderr, flush=True)
+        return 3
+
+    state = read_state(root)
+    if state.get("mode") != "live" or state.get("kind") != "dev":
+        return build("no live code build of this tag runs")
+    try:
+        ident = identify(tagged_socket(slug(tag)))
+    except Refused as refusal:
+        return build(str(refusal))
+    if binary_id(ident["app_bundle_path"]) != state.get("binary"):
+        return build("the running app is not the tag's live code build")
+    tree = Path(args.tree).resolve()
+    if Path(state.get("tree") or "").resolve() != tree:
+        return build(f"the running build is of {state.get('tree')}")
+    entry = Path(state.get("entry") or "")
+    inputs = read_json(entry / "inputs.json")
+    if not inputs.get("clean") or not inputs.get("commit"):
+        return build("its build had uncommitted changes besides CmuxNext Swift")
+    if not only_app_swift_changed(tree, inputs["commit"]):
+        return build("something besides CmuxNext Swift changed since its build")
+    patchable, waiting = changed_sources(load_sources(entry / "sources.json"), swift_sources(tree))
+    if waiting:
+        return build(f"{len(waiting)} file(s) cannot patch in (new, deleted or another module): {', '.join(waiting[:3])}")
+    if not patchable:
+        return build("no Swift changed since its build")
+    applied = apply_edits(tree, entry, patchable, state_folder(state))
+    if applied["exit"]:
+        tail = applied["output"].splitlines()[-1:] or [""]
+        return build(f"the patch did not apply (exit {applied['exit']}: {tail[0]})")
+    print(f"live patch: {len(patchable)} file(s) patched into the running cmux DEV {tag} in "
+          f"{time.monotonic() - began:.1f} s, no build (--raw or CMUX_RELOAD_PATCH=0 builds)", flush=True)
     return 0
 
 
@@ -1308,7 +1365,7 @@ def detach(argv, root, quiet=False):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch", "adopt", "snapshot", "merge-log"])
+    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch", "adopt", "snapshot", "merge-log", "reload-patch"])
     parser.add_argument("files", nargs="*")
     parser.add_argument("--tag")
     parser.add_argument("--socket")
@@ -1330,6 +1387,8 @@ def main(argv=None):
     try:
         if args.verb == "adopt":
             return adopt(args)
+        if args.verb == "reload-patch":
+            return reload_patch(args)
         if args.verb == "snapshot":
             return snapshot(args)
         if args.verb == "merge-log":

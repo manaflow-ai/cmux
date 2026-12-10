@@ -1442,6 +1442,20 @@ reload_fast_path() {
   return 1
 }
 reload_fast_path || true
+
+# The patch path (Leo, 2026-12-08: "what even causes us to need to rebuild the whole app JUST for swift/its ui
+# anyways"): when this tag's DEV live code build runs and every change since its build is CmuxNext Swift that
+# patches in, the reload is that patch (about a second), not a rebuild and relaunch. live-mode.py reload-patch
+# decides and says why it builds otherwise; --raw, --build-only, --no-live-code or CMUX_RELOAD_PATCH=0 build.
+reload_live_patch_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && "${CMUX_RELOAD_PATCH:-1}" != 0 && "$BUILD_ONLY" -ne 1 && -z "$KEEP_APP" ]] || return 1
+  [[ "$BUILD_CONFIGURATION" == Debug && "${BENCH_HOOKS:-0}" == 0 && "$NO_LIVE_CODE" -ne 1 && -z "${CMUX_LIVE_CODE_BUILD+set}" ]] || return 1
+  [[ -z "${CMUX_LIVE_CODE_DEV_RELINK:-}" && -f "$SCRIPT_DIR/live-code/live-mode.py" ]] || return 1
+  local repo
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" reload-patch --tag "$TAG" --tree "$repo" && exit 0
+  return 1
+}
 # The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
 # passes every call through while this is set).
 export CMUX_FAST_PATH_DEPTH=1
@@ -1566,6 +1580,9 @@ if [[ -n "$TAG" ]]; then
     cleanup_stale_tag_state "$TAG_SLUG" || true
   fi
 fi
+
+# After the tag is validated: a tag reload.sh refuses never reaches the patch path.
+reload_live_patch_path || true
 
 # feat-cmux-next: the cmux scheme builds cmux-next.app, whose "Bundle cmux-tui"
 # phase (scripts/cmux-next/bundle-cmux-tui.sh) bundles the hosted cmux-tui
@@ -2517,6 +2534,7 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
     echo "warning: live code: the app exports no CmuxNext symbol; saves will not patch in (scripts/live-code/build.sh says why)" >&2
   fi
   [[ -f "$LIVE_CODE_DEV_DIR/sources.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/sources.next.json" "$LIVE_CODE_DEV_DIR/sources.json"
+  [[ -f "$LIVE_CODE_DEV_DIR/inputs.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/inputs.next.json" "$LIVE_CODE_DEV_DIR/inputs.json"
 fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then

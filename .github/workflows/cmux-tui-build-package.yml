@@ -155,6 +155,14 @@ on:
         required: false
         default: false
         type: boolean
+      reuse_by_tree:
+        description: >-
+          A test, check or tree-addressed caller (the machine channel): a leg may reuse the stored result of
+          another commit with the same cmux-tui source tree (scripts/ci/build_result.py); the binary keeps its
+          build commit as its identity. Off for npm, PyPI, attestations and the nightly and release builds.
+        required: false
+        default: false
+        type: boolean
       build_agent_plugin:
         description: "Build and upload the Unix userland agent screen-detection plugin"
         required: false
@@ -344,7 +352,7 @@ jobs:
         (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
          inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
       }}
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    runs-on: ${{ endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -500,7 +508,7 @@ jobs:
           RESULT_DIR: ${{ runner.temp }}/build-result
           RESULT_KEY: ${{ steps.stored-key.outputs.key }}
         shell: bash
-        run: python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
 
       # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
       - name: Reuse the stored build result

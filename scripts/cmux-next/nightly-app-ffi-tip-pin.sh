@@ -33,9 +33,9 @@
 # checksum-keyed store (app-build-release.sh seeds the build root's -packageCachePath cache from it; run 47487073551
 # read only the default cache and fetched the unpublished URL: 404), and rewrites the uncommitted
 # pin to that FFI-input commit and the zip's checksum. The zip and its checksum are also kept under
-# CMUX_APP_FFI_BUILT_INDEX/<FFI-input commit> (default ~/Library/Caches/cmux-app-ffi-built): that commit names the
-# FFI sources exactly (git diff checks it above), so a later nightly of the same sources on this host reuses the
-# zip and compiles nothing (BUILT_FFI_KEPT). The second --check-modified sees no FFI-input diff, and the
+# CMUX_APP_FFI_BUILT_INDEX/<FFI-input commit>-<architectures> (default ~/Library/Caches/cmux-app-ffi-built).
+# A later build can reuse those exact inputs and slices (BUILT_FFI_KEPT). New builds also seed the toolchain
+# store's existing promotion directory when it is writable. The second --check-modified sees no FFI-input diff, and the
 # binary SwiftPM links is the one just built. Nothing is committed. Exits 0 with the tree pinned, already pinned,
 # or pinned to that from-source build. Exits 1 when no release appears and the from-source path is off or this is
 # --check-only.
@@ -67,7 +67,7 @@ pin_file=Packages/macOS/CmuxNext/app-ffi-pin.json
 manifest=Packages/macOS/CmuxNext/Package.swift
 release_base="${CMUX_APP_FFI_RELEASE_BASE:-https://github.com/manaflow-ai/cmux/releases/download}"
 wait_s="${CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS:-0}"
-built_index="${CMUX_APP_FFI_BUILT_INDEX:-${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built}"
+built_index="${CMUX_APP_FFI_STORE:-${CMUX_APP_FFI_BUILT_INDEX:-${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built}}"
 (( check_only )) && wait_s=0
 poll_s="${CMUX_NIGHTLY_APP_FFI_POLL_SECONDS:-30}"
 remote=origin
@@ -98,23 +98,68 @@ compile_app_ffi_zip() {
   printf 'zip %s\nchecksum %s\n' "$zip_path" "$sum"
 }
 
+# Offer a complete entry to the toolchain store's promotion process. A sibling directory keeps partial entries
+# out of its scan. rename publishes the pair together and leaves another build's complete entry intact.
+offer_app_ffi_seed() {
+  local key="$1" zip_path="$2" checksum="$3" staged
+  local seed_root="${CMUX_SEED_SRC_ROOT:-/Users/Shared/cmux}"
+  [[ -d "$seed_root" && -w "$seed_root" ]] || return 0
+  local seeds="$seed_root/app-ffi-store"
+  [[ ! -e "$seeds/$key" ]] || return 0
+  mkdir -p "$seeds" 2>/dev/null || return 0
+  staged="$(mktemp -d "$seeds/.new.XXXXXX" 2>/dev/null)" || return 0
+  if ! { cp "$zip_path" "$staged/$asset" && printf '%s\n' "$checksum" >"$staged/checksum" \
+    && chmod a+rX "$staged" "$staged/$asset" "$staged/checksum" \
+    && python3 -I -c 'import os, sys; os.rename(*sys.argv[1:])' "$staged" "$seeds/$key" 2>/dev/null; }; then
+    rm -rf "$staged"
+  fi
+}
+
 # No published release: pin this checkout to the FFI it just built, under the canonical GitHub pin URL, with
 # SwiftPM's cache holding that zip so resolve does not download a release that does not exist yet.
 pin_built_from_source() {
-  local build_out zip_path checksum url
+  local build_out zip_path checksum url arch archs arch_key candidate candidate_sum
+  # The builder accepts comma-separated lists and aarch64 as an arm64 alias. A set has one cache key,
+  # regardless of its spelling, ordering or duplicate entries; different sets never share a binary.
+  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  archs="${archs//,/ }"
+  archs="$(
+    for arch in $archs; do
+      case "$arch" in
+        arm64|aarch64) printf 'arm64\n' ;;
+        x86_64) printf 'x86_64\n' ;;
+        *) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
+      esac
+    done | LC_ALL=C sort -u
+  )" || return 2
+  [[ -n "$archs" ]] || { echo "error: no FFI architectures requested" >&2; return 2; }
+  arch_key="$(printf '%s\n' "$archs" | paste -sd - -)"
   build_out="$(mktemp)"
-  echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
-  local kept="$built_index/$last" kept_sum=""
-  [[ -f "$kept/checksum" && -f "$kept/$asset" ]] && kept_sum="$(tr -d '[:space:]' < "$kept/checksum")"
-  if [[ "$kept_sum" =~ ^[0-9a-f]{64}$ && "$(shasum -a 256 "$kept/$asset" | awk '{print $1}')" == "$kept_sum" ]]; then
-    # BUILT_FFI_KEPT: the FFI inputs are those of $last, so an earlier from-source build of $last on this host is
-    # the same binary; reuse it instead of compiling again.
-    echo "app FFI tip pin: reusing this host's earlier from-source build of cmux-app-ffi-${last:0:12} ($kept_sum)" >&2
-    printf 'zip %s\nchecksum %s\n' "$kept/$asset" "$kept_sum" >"$build_out"
-  elif [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
-    bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+  local kept="$built_index/$last-$arch_key" kept_sum="" cached=""
+  for candidate in "${CMUX_TOOLCHAIN_STORE:-/Users/Shared/cmux-toolchain-store}/app-ffi-store/$last-$arch_key" "$kept"; do
+    [[ -f "$candidate/checksum" && -f "$candidate/$asset" ]] || continue
+    candidate_sum="$(tr -d '[:space:]' < "$candidate/checksum")"
+    if [[ "$candidate_sum" =~ ^[0-9a-f]{64}$ && "$(shasum -a 256 "$candidate/$asset" | awk '{print $1}')" == "$candidate_sum" ]]; then
+      kept_sum="$candidate_sum"
+      cached="$candidate/$asset"
+      break
+    fi
+  done
+  if [[ -n "$cached" ]]; then
+    # BUILT_FFI_KEPT: both the source inputs and architectures match. Shared entries are read only.
+    if [[ "$cached" == "$kept/$asset" ]]; then
+      echo "app FFI tip pin: reusing this host's earlier from-source build of cmux-app-ffi-${last:0:12} ($kept_sum)" >&2
+    else
+      echo "app FFI tip pin: reusing a shared from-source build of cmux-app-ffi-${last:0:12} ($kept_sum)" >&2
+    fi
+    printf 'zip %s\nchecksum %s\n' "$cached" "$kept_sum" >"$build_out"
   else
-    compile_app_ffi_zip >"$build_out"
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+    if [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
+      CMUX_NIGHTLY_APP_FFI_ARCHS="$archs" bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+    else
+      CMUX_NIGHTLY_APP_FFI_ARCHS="$archs" compile_app_ffi_zip >"$build_out"
+    fi
   fi
   zip_path="$(awk '$1 == "zip" { print $2 }' "$build_out")"
   checksum="$(awk '$1 == "checksum" { print $2 }' "$build_out")"
@@ -141,8 +186,11 @@ PY
   else
     python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --install-built "$url" "$zip_path" "$checksum" >&2
   fi
+  if [[ -z "$cached" ]]; then
+    offer_app_ffi_seed "$last-$arch_key" "$zip_path" "$checksum"
+  fi
   bash scripts/cmux-next/repin-app-ffi.sh "$last" "$checksum" "$pin_file" "$manifest"
-  echo "app FFI tip pin: no release of cmux-app-ffi-$last was published; this build compiles CCmuxAppFFI from that commit and links it ($checksum); nothing committed"
+  echo "app FFI tip pin: no release of cmux-app-ffi-$last was published; this build links CCmuxAppFFI from that commit ($checksum); nothing committed"
 }
 
 specs=()
