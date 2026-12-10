@@ -176,7 +176,7 @@ final class CustomSidebarDataContextStore {
         }
     }
 
-    private func refresh() {
+    func refresh() {
         rebindWorkspacesIfNeeded()
         rebindAgentServiceIfNeeded()
         let next = Self.buildContext(

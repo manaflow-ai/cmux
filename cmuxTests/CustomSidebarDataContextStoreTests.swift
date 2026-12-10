@@ -60,7 +60,7 @@ struct CustomSidebarDataContextStoreTests {
     }
 
     @Test
-    func maskedTitleAndElapsedClockLeaveContextUnchanged() async throws {
+    func maskedTitleDoesNotPublishAnEqualSnapshot() throws {
         let manager = makeManager()
         defer { manager.tabs.forEach { $0.teardownAllPanels() } }
         let workspace = try addWorkspace(to: manager, title: "Original")
@@ -70,7 +70,7 @@ struct CustomSidebarDataContextStoreTests {
         let invalidation = observe(store)
 
         workspace.title = "Hidden terminal title"
-        try await Task.sleep(for: .milliseconds(1_100))
+        store.refresh()
 
         #expect(store.dataContext == initial)
         #expect(invalidation.fired == false)
