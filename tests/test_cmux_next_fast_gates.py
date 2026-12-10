@@ -3283,10 +3283,10 @@ class MergedTreeCompile(unittest.TestCase):
             if not value.startswith("${{"):
                 return value
             match = re.fullmatch(
-                r"\$\{\{ startsWith\(runner.name, 'cmux-runner-pool-'\) && '([^']+)' \|\| '([^']+)' \}\}",
+                r"\$\{\{ startsWith\(runner.name, 'cmux-runner-pool-'\) && '([^']+)' \|\| '([^']+)' \}\}(.*)",
                 value)
             self.assertIsNotNone(match, value)
-            return match.group(1 if pool else 2)
+            return match.group(1 if pool else 2) + match.group(3)
 
         for pool in (False, True):
             with self.subTest(pool=pool), tempfile.TemporaryDirectory() as tmp:
