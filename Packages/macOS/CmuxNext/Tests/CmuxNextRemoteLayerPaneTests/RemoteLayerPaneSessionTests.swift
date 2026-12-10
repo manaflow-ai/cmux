@@ -88,6 +88,7 @@ struct RemoteLayerPaneSessionTests {
     static func host(_ session: RemoteLayerPaneSession) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.borderless],
                               backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false // ARC owns it; `close()` must not release it again
         session.view.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
         window.contentView?.addSubview(session.view)
         return window
