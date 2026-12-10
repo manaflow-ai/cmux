@@ -1428,6 +1428,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // closed chat's never comes.
             Task { @MainActor [weak self, weak store, weak surface] in
                 guard let self, let store, let surface, self.store === store else { return }
+                #if DEBUG
+                if Self.watchesAllChanges { self.watchForStaleFrames() }
+                #endif
                 self.observe()
                 // Held (the page is a card on the tab grid): no reload per token;
                 // the release or a held refresh reloads once with what arrived.
@@ -1440,6 +1443,56 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
         }
     }
+
+    #if DEBUG
+    /// Measurement only (the developer performance dashboard, `CMUX_MOBILE_PERF_DASHBOARD`), the same rule as the
+    /// hidden-page change's detector, for the build without it (`CMUX_MOBILE_STALE_WATCH=all`): from
+    /// the moment the page goes off screen until it is shown and current again, every frame
+    /// compares the store's revision (`AgentChatStore.revision`, bumped on every streamed change)
+    /// with the one this list last reloaded from, and checks whether any part of the list is on
+    /// screen as drawn (its presentation layer). `chat.staleFrames` must stay 0: a frame counted
+    /// there drew live rows from before the store's newest change.
+    private var staleWatch: CADisplayLink?
+    private var appliedRevision = 0
+    private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
+    /// `CMUX_MOBILE_STALE_WATCH=all`: the watch also runs after every change of a page on screen, so a run
+    /// of a build that never rests its list off screen (the control) is counted by the same rule.
+    private static let watchesAllChanges = watchesStaleFrames && ProcessInfo.processInfo.environment["CMUX_MOBILE_STALE_WATCH"] == "all"
+
+    private func watchForStaleFrames() {
+        guard Self.watchesStaleFrames, staleWatch == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(staleFrame))
+        link.add(to: .main, forMode: .common)
+        staleWatch = link
+    }
+
+    private var listIsDrawnOnScreen: Bool {
+        guard let window = collectionView.window, let drawn = collectionView.layer.presentation(),
+              let screen = window.layer.presentation() else { return false }
+        let seen = drawn.convert(drawn.bounds, to: screen).intersection(screen.bounds)
+        return !seen.isNull && seen.width > 1 && seen.height > 1
+    }
+
+    @objc private func staleFrame() {
+        let behind = appliedRevision != store.revision
+        if !behind {
+            staleWatch?.invalidate()
+            staleWatch = nil
+            return
+        }
+        ChatPerfSignal.count("chat.staleChecked")
+        if behind { ChatPerfSignal.count("chat.staleBehind") }
+        guard behind, listIsDrawnOnScreen else { return }
+        ChatPerfSignal.count("chat.staleOnScreen")
+        // A change the store took in this turn of the run loop reloads the list later in the same
+        // turn, before the frame is drawn: stale only if it is still behind after that.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.appliedRevision != self.store.revision, self.listIsDrawnOnScreen else { return }
+            ChatPerfSignal.count("chat.staleFrames")
+            ChatPerfSignal.event("chat.stale", "behind \(self.store.revision &- self.appliedRevision) offScreen false")
+        }
+    }
+    #endif
 
     /// Any file: reading whether it is viewed observes every viewed mark.
     private static let viewedProbe = DiffFile(path: "", status: .modified, lines: [], hasFullContext: false)
@@ -1494,6 +1547,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Jump to top is reading the chat's first page off disk: the rows the reader left stay
         // until it lands, so the page changes once and never shows empty.
         if source.pagesHistory, store.newerOnDisk > 0, store.isLoadingNewer, store.shownTurns.isEmpty { return }
+        #if DEBUG
+        appliedRevision = store.revision
+        #endif
         var turns = source.turns()
         // The running answer trails the stream at an even pace; anything not live shows in full.
         if let pace {
