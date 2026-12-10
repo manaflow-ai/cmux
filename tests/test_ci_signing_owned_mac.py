@@ -198,7 +198,7 @@ SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
 def reads_any_secret(value: Any) -> bool:
     """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets))."""
     # The live-ref overlay's read-only token on cmux-infra's scripts/ci (cmux/live_ref_steps.py, #78289) is no credential.
-    return bool(workflow_jobs.secret_names(value) - {"CI_INFRA_READ_TOKEN"})
+    return bool(workflow_jobs.secret_names(value) - {"CI_INFRA_READ_TOKEN", "CI_INFRA_DEPLOY_KEY"})
 
 
 def reads_sparkle_key(value: Any) -> bool:

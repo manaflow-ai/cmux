@@ -14,7 +14,6 @@ the jobs that consume it. main, feat-cmux-next and next-batch/* runs, pull
 request runs and dispatches are never superseded.
 """
 
-import datetime
 import http.server
 import json
 import os
@@ -197,10 +196,10 @@ def check_verdicts():
             ("a pin runs when the API fails", "push", pin, merge, dict(merge_commit, **{pulls_path: (502, {})}), "false"),
             ("a pin runs when its commit lookup fails", "push", pin, merge,
              {merge_path: (502, {}), pulls_path: (200, [pull(7, newer)])}, "false"),
-            # 2026-11-20 (ask-f0b851df7a): tree-preflight builds only the feat-cmux-next tip; the newer push's
-            # run publishes it, and a re-run (cmux-tui-tree-request.yml) builds any one commit on demand.
-            ("a feat-cmux-next push that is no longer the tip skips its builds", "push", "refs/heads/feat-cmux-next",
-             head, {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})}, "true"),
+            # RUN_TO_COMPLETION (cmux#76246, 2026-12-07): a feat-cmux-next push that got past the queue (coalesce)
+            # builds even once the tip moved; the queue, not tree-preflight, skips the pushes that land meanwhile.
+            ("a feat-cmux-next push that is no longer the tip still builds", "push", "refs/heads/feat-cmux-next",
+             head, {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})}, "false"),
             ("a feat-cmux-next push at the tip builds", "push", "refs/heads/feat-cmux-next", head,
              {"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": head}})}, "false"),
             ("a feat-cmux-next push builds when its head cannot be read", "push", "refs/heads/feat-cmux-next", head,
@@ -279,47 +278,11 @@ def check_verdicts():
             got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head, {"COALESCE_BASE": base_out})
             _check(got == "false", f"tree-preflight: a coalesce window's build of a moved feat-cmux-next push builds "
                    f"(base {base_out!r}: {got!r}, want 'false')")
-        # A window's one build skips when a feat-cmux-next dispatch (request-nightly-next.sh's backfill) started
-        # within CMUX_TUI_WINDOW_DISPATCH_GAP_MIN and has not failed: that run builds the tip (2026-11-30: 3 of 7
-        # window builds rebuilt it 3-27 min later). An old, failed or cancelled dispatch, gap 0 and a failed
-        # lookup keep the build.
-        runs_path = "actions/workflows/cmux-tui-artifacts.yml/runs"
-
-        def dispatch_run(minutes_ago, status="in_progress", conclusion=None):
-            created = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=minutes_ago)
-            return (200, {"workflow_runs": [{"id": 7, "head_sha": newer, "status": status, "conclusion": conclusion,
-                                             "created_at": created.strftime("%Y-%m-%dT%H:%M:%SZ")}]})
-
-        gap_cases = [
-            ("an in-flight dispatch 24 min old supersedes", dispatch_run(24), "40", "true"),
-            ("a successful dispatch 27 min old supersedes", dispatch_run(27, "completed", "success"), "40", "true"),
-            ("a dispatch 55 min old keeps", dispatch_run(55), "40", "false"),
-            ("a failed dispatch keeps", dispatch_run(10, "completed", "failure"), "40", "false"),
-            ("a cancelled dispatch keeps", dispatch_run(10, "completed", "cancelled"), "40", "false"),
-            ("no dispatch keeps", (200, {"workflow_runs": []}), "40", "false"),
-            ("a failed lookup keeps", (500, {"message": "boom"}), "40", "false"),
-            ("a rate-limited lookup keeps", (403, {"message": "rate limited"}), "40", "false"),
-            ("gap 0 keeps without a lookup", dispatch_run(5), "0", "false"),
-        ]
-        for why, runs, gap, want in gap_cases:
-            api.reset({runs_path: runs, "git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
-            got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head,
-                            {"COALESCE_BASE": newer, "CMUX_TUI_WINDOW_DISPATCH_GAP_MIN": gap})
-            _check(got == want, f"tree-preflight: window build, {why} ({got!r}, want {want!r})")
-            if gap == "0":
-                _check(api.requests == [], f"tree-preflight: gap 0 asks the API nothing ({api.requests})")
-        # A re-run (a requested build of this commit) never asks.
-        api.reset({runs_path: dispatch_run(5)})
-        got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head,
-                        {"COALESCE_BASE": newer, "CMUX_TUI_WINDOW_DISPATCH_GAP_MIN": "40", "RUN_ATTEMPT": "2"})
-        _check(got == "false" and api.requests == [],
-               f"tree-preflight: a re-run of a window build is kept without the dispatch lookup ({got!r})")
-        _check("vars.CMUX_TUI_WINDOW_DISPATCH_GAP_MIN || '40'" in str(preflight_step.get("env", {})
-                                                                       .get("CMUX_TUI_WINDOW_DISPATCH_GAP_MIN")),
-               "tree-preflight sets the window dispatch gap (default 40, '0' off)")
+        # The window-dispatch gap and the coalescing-off skip went with RUN_TO_COMPLETION (cmux#76246): the preflight
+        # step passes neither COALESCE_BASE nor CMUX_TUI_WINDOW_DISPATCH_GAP_MIN, so a moved feat-cmux-next push builds.
         api.reset({"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
         got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next", head, {"COALESCE_BASE": ""})
-        _check(got == "true", f"tree-preflight: with coalescing off, a moved feat-cmux-next push skips ({got!r})")
+        _check(got == "false", f"tree-preflight: a moved feat-cmux-next push runs to completion ({got!r})")
         # The daemon-test re-check keeps its rule: a feat-cmux-next push is never superseded there.
         api.reset({"git/ref/heads/feat-cmux-next": (200, {"object": {"sha": newer}})})
         got = run_check(api, repo, daemon_step["run"], "push", "refs/heads/feat-cmux-next", head,
@@ -588,7 +551,9 @@ def check_wiring():
     before = [s.get("id") or str(s.get("uses", "")).split("@")[0] for s in steps[:index]
               if s.get("name") != "Repair a reused self-hosted checkout"
               # The host-mirror serve (.github/actions/mirror-checkout) is local git only too.
-              and s.get("id") != "mirror-action" and s.get("uses") != "./.github/actions/mirror-checkout"]
+              and s.get("id") != "mirror-action" and s.get("uses") != "./.github/actions/mirror-checkout"
+              # The ci-stable scripts/ci lay (RFD 0284) is a local artifact download, no Actions quota either.
+              and not str(s.get("name", "")).startswith("Lay ci-stable ")]
     _check(before == ["actions/checkout"], "the daemon tests re-check immediately after checkout")
     current = steps[index]
     _check(str(current.get("if")) == "github.event_name == 'push'", "only push runs re-check")

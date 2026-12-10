@@ -8833,7 +8833,11 @@ RUNNER_HOOK_LOST = re.compile(r"##\[error\]\s*(cmux runner-hook: (?:worker lost:
                               r"the controller no longer knows this job's step channel|"
                               # prepare_job never got a machine (hq#53012, job 148802399556; its sibling
                               # 148836881817 also printed "the runner sent no session state"): no step ran.
-                              r"no machine took the job|the runner sent no session state)[^\n]*)")
+                              r"no machine took the job|the runner sent no session state|"
+                              # test_reds' RUNNER_HOOK_START and RUNNER_HOOK_INFRA words (cb08691b7, d0ce11748): each
+                              # is a red this hook names, so each keeps the setup words below, never Infra's.
+                              r"the controller refused the job's lease|cannot open a step channel|"
+                              r"the lease-holding step \S+ ended)[^\n]*)")
 
 
 def runner_hook_lost(log: str | None) -> str | None:
@@ -8860,11 +8864,14 @@ def lost_runner_log(repo: str, name: str, job: dict, github) -> str:
         if why := test_reds.lost_runner(job, notes, str(error)):
             raise infra(name, job, why) from None
         raise
-    if why := test_reds.lost_runner(job, (), text):
-        raise infra(name, job, why)
+    # The hook's own words first: test_reds.lost_runner reads them as infra too (cb08691b7, d0ce11748), but Infra's
+    # words stop the land own_red, and only "refused at setup by its runner" is the land queue's one rerun
+    # (land_judge/rules/base_red.py REFUSED_AT_SETUP).
     if said := runner_hook_lost(text):
         raise Refused(f"'{name}' was refused at setup by its runner (job {job.get('id')}: its pool machine was lost: "
                       f"{said}); it gets re-run, never excused")
+    if why := test_reds.lost_runner(job, (), text):
+        raise infra(name, job, why)
     return text
 
 

@@ -111,6 +111,17 @@ class PrepareJobRefused(unittest.TestCase):
             bre.lost_runner_log("manaflow-ai/cmuxterm-hq", "Polling guard", PREPARE_JOB, Github(line))
         self.assertIn("the runner sent no session state", str(got.exception))
 
+    def test_a_refused_lease_and_an_ended_lease_step_are_rerun_too(self):
+        # test_reds names both infra (RUNNER_HOOK_START, RUNNER_HOOK_INFRA); the land reruns only the setup words.
+        for line in ("##[error]cmux runner-hook: the controller refused the job's lease: controller answered 503; "
+                     "try again",
+                     "##[error]cmux runner-hook: the lease-holding step 1 ended before this step"):
+            with self.subTest(line=line), self.assertRaises(bre.Refused) as got:
+                bre.lost_runner_log("manaflow-ai/cmuxterm-hq", "Polling guard", PREPARE_JOB,
+                                    Github("2026-12-10T01:40:00.0000000Z " + line))
+            self.assertIn("was refused at setup by its runner", str(got.exception))
+            self.assertNotIsInstance(got.exception, bre.Infra)
+
     def test_a_failed_initialize_containers_step_is_a_refusal_at_setup_whatever_its_log_says(self):
         self.assertTrue(bre.refused_at_setup(PREPARE_JOB, PREPARE_LOG))
         self.assertTrue(bre.refused_at_setup(PREPARE_JOB))  # a base run read without its log is no verdict either
