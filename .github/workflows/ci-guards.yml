@@ -2567,6 +2567,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_acpmux_job_home.py
 
+      - name: Validate every App token that pushes a branch asks for workflows write
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_app_token_branch_push_scope.py
+
       - name: Validate acpmux full-ci own-path routing
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_acpmux_tests_full_ci_own_paths.py

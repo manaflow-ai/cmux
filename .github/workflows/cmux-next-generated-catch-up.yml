@@ -329,6 +329,9 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
+          # The merge brings feat-cmux-next's workflow files into the PR branch: GitHub refuses that push to a
+          # token without workflows write (tests/test_ci_app_token_branch_push_scope.py).
+          permission-workflows: write
 
       - name: Push the merge
         if: steps.merge.outputs.skip != 'true'

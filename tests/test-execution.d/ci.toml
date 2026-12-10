@@ -51,11 +51,6 @@ path = "tests/test_ci_api_call_log_bootstrap.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_app_token_branch_push_scope.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_app_token_branch_push_scope.py"
-
-[[test]]
 path = "tests/test_ci_api_workerd_infra_shards.py"
 lane = "linux-guard"
 
@@ -69,6 +64,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_app_store_shelf_cargo_cache.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_app_token_branch_push_scope.py"
 lane = "linux-guard"
 
 [[test]]

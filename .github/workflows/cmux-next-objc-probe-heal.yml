@@ -83,6 +83,10 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: write
           permission-pull-requests: write
+          # The table branch starts at feat-cmux-next, whose workflow files differ from main's: without workflows
+          # write GitHub refuses the push ("`workflows` scope may be required", runs 48511170390, 48560756030;
+          # tests/test_ci_app_token_branch_push_scope.py).
+          permission-workflows: write
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
