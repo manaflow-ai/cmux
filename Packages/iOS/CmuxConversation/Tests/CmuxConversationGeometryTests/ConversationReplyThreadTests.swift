@@ -211,6 +211,18 @@ import Testing
         expectPoints(parts[8].points, [(32, 636.67)])
     }
 
+    /// After the loop Messages ends the line 7 pt above their reply, which is
+    /// 3 pt under my reply's body and short of the row's bottom, where the
+    /// tail hangs (iOS 27.2: "Beta two" ends at 536.67 and its row at 543.50,
+    /// the line at 539.67, "Beta three theirs" starts its row at 546.67).
+    @Test func afterALoopTheLineEndsSevenPointsAboveTheirReply() {
+        let nextEnd = 0 - Thread.replyGap
+        let short = Thread.shortfall(beforeNextRowAfter: 546.67 - 543.50, nextEnd: nextEnd)
+        #expect(abs((543.50 - short) - 539.67) < 0.01)
+        // Their row with a name above its bubble carries the line on itself.
+        #expect(Thread.shortfall(beforeNextRowAfter: 3.17, nextEnd: 18 - Thread.replyGap) == 0)
+    }
+
     /// Under my quote the corner comes first and the loop after it (Messages,
     /// iOS 27.2: the arm at 370, the corner's end at 402.10, the loop beside
     /// "Beta two" from 454.67).

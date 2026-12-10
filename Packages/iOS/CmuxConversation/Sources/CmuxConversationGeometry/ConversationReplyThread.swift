@@ -159,6 +159,17 @@ public struct ConversationReplyThread: Equatable, Sendable {
         return span
     }
 
+    /// How far above its row's bottom a line that runs on below ends when
+    /// the next row, their reply, draws none of it: at that row's own end,
+    /// `replyGap` above their bubble (Messages, iOS 27.2: after the loop
+    /// beside "Beta two" the line ends 3 pt under it and 7 pt above "Beta
+    /// three theirs", short of where the tail hangs). `spacing` is the gap
+    /// between the rows and `nextEnd` the next row's line end in its own
+    /// coordinates; zero where that row carries the line on.
+    public static func shortfall(beforeNextRowAfter spacing: CGFloat, nextEnd: CGFloat) -> CGFloat {
+        max(0, -(spacing + nextEnd))
+    }
+
     /// A whole corner's reach down the line from its arm.
     public static var cornerReach: CGFloat { corner[corner.count - 1].to.1 * bracketRadius }
 

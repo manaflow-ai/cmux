@@ -2240,6 +2240,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             cell.safeSides = transcriptSafeSides
             cell.audioDelegate = self
             cell.threadLeadIn = threadLeadIn(at: indexPath.item, layout: cellLayout)
+            cell.threadStopsShort = threadStopsShort(at: indexPath.item, layout: cellLayout)
             cell.configure(model: model, layout: cellLayout, text: layoutCache.attributedText(for: model))
             cell.setFlightHidden(flyingRowIDs.contains(model.rowID))
             cell.timestampRevealDistance = timestampRevealDistance
@@ -2604,6 +2605,17 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             // 11 pt under their bubble: 1 pt under where this row's bubble starts (simulator Messages, iOS 27.2).
             return -spacing - overhang + ConversationTheme.ungroupedSpacing + 1
         }
+    }
+
+    /// A line that runs on below my reply ends above the next reply, theirs,
+    /// when that row draws none of it (its bubble starts the row): 7 pt above
+    /// their bubble, as Messages ends it. Where that row carries the line on
+    /// (a name or an avatar above its bubble), this one runs to its edge.
+    func threadStopsShort(at index: Int, layout: MessageCellLayout) -> CGFloat {
+        guard layout.threadRunsBelow, index + 1 < rows.count, case let .message(next) = rows[index + 1] else { return 0 }
+        let nextLayout = layoutCache.layout(for: next, width: collectionView.bounds.width, margins: transcriptMargins)
+        guard nextLayout.threadArrival == .line, case let .cap(nextEnd)? = nextLayout.thread?.bottom else { return 0 }
+        return ConversationReplyThread.shortfall(beforeNextRowAfter: transcriptSpacing(before: index + 1), nextEnd: nextEnd)
     }
 
     func transcriptSpacing(before index: Int) -> CGFloat {

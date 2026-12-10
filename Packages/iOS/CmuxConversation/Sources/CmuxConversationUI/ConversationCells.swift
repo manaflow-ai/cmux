@@ -90,6 +90,10 @@ final class MessageCell: UICollectionViewCell {
     /// it), for a reply that joins the thread block above; the transcript
     /// sets it from the row spacing before `configure`.
     var threadLeadIn: CGFloat = 0
+    /// How far above the row's bottom the line ends, with a round end, when
+    /// the next row draws none of it; the transcript sets it before
+    /// `configure`.
+    var threadStopsShort: CGFloat = 0
     /// Clips the line at a row edge it runs on across, so it does not
     /// overlap the neighbor's (the color is translucent).
     private let threadClip = CALayer()
@@ -700,16 +704,21 @@ final class MessageCell: UICollectionViewCell {
             }
             thread.top = .cap(y: threadLeadIn)
         }
+        var runsBelow = layout.threadRunsBelow
+        if threadStopsShort > 0, case let .cap(y) = thread.bottom {
+            thread.bottom = .cap(y: y - threadStopsShort)
+            runsBelow = false
+        }
         threadLine.path = thread.path
         threadLine.isHidden = false
         let clipsTop = layout.threadArrival == .line
-        guard clipsTop || layout.threadRunsBelow else {
+        guard clipsTop || runsBelow else {
             threadLine.mask = nil
             return
         }
         // Generous sideways: only the clipped edges matter.
         let top = clipsTop ? thread.top.y : -10_000
-        let bottom = layout.threadRunsBelow ? layout.height : layout.height + 10_000
+        let bottom = runsBelow ? layout.height : layout.height + 10_000
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         threadClip.backgroundColor = UIColor.black.cgColor
