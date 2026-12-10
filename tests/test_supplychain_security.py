@@ -132,11 +132,10 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
             )
     assert checked >= 50, "dispatchable credential consumers were not comprehensively inspected"
 
+    # ci-macos.yml admission-placement and late-placement left with cmux#75170 (RFD 0106 steps 8-9).
     secretless_pr_jobs = (
         ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "admission-placement", "ci-routing-agent", True),
         ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("ci-macos.yml", "late-placement", "ci-routing-agent", True),
         ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
         ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
         ("test-ios.yml", "runner", "ci-routing-agent", True),
