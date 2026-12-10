@@ -62,6 +62,11 @@ let package = Package(
             swiftSettings: swiftSettings
         ),
         .testTarget(
+            name: "CmuxConversationUIProbeTests",
+            dependencies: ["CmuxConversationUI"],
+            swiftSettings: swiftSettings
+        ),
+        .testTarget(
             name: "CmuxConversationGeometryTests",
             dependencies: ["CmuxConversationGeometry"],
             swiftSettings: swiftSettings
