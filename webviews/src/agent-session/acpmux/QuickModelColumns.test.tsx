@@ -262,6 +262,7 @@ function Harness({
           current: own,
           onPick(row) {
             calls.picks.push(row);
+            if (session.refusesPicks) return "refused";
             if (session.landsPicks) setLanded(row);
           },
           stars: { has: () => false, toggle() {} },
@@ -285,6 +286,8 @@ type Session = {
   accounts?: ChatAccountList;
   signIn?: string;
   landsPicks?: boolean;
+  /// Every pick takes no effect and the picker says why (ModelPicker `refuse`).
+  refusesPicks?: boolean;
   /// The pane runs a harness's own login in a terminal (ChatAccounts.logIn).
   terminalLogIn?: boolean;
   setup?: { text: string; detail?: string; busy: boolean; actions: { label: string; run(): void }[] };
@@ -819,7 +822,7 @@ const chip = () => document.querySelector<HTMLButtonElement>("button[data-menu='
 // outside of it... even as i adjust the model or the reasoning or the account... or fast". Every control
 // in the menu keeps it open; a press outside it or Escape closes it.
 test("a click on a model lands it and keeps the menu open", async () => {
-  const calls = await openMenu();
+  const calls = await openMenu(undefined, undefined, undefined, { landsPicks: true });
   await click(tab("Codex"));
   await click(row("Sol"));
   expect(calls.open).toBe(true);
@@ -829,6 +832,37 @@ test("a click on a model lands it and keeps the menu open", async () => {
   await click(chip());
   expect(calls.open).toBe(false);
   expect(calls.picks).toHaveLength(1);
+});
+
+// Leo Int 2026-12-08: after a refused Codex start, a pick of Antigravity's Gemini 4 Neon checked Gemini 4 Neon
+// while the chip still read GPT-6.2 Sol, and nothing had started (Leo: "often we're not reflecting the state?
+// ... i only expect changes to be atomic"). A pick of another harness checks its row once the chat switches.
+test("a pick of another harness's model that never switches leaves the check on the running model", async () => {
+  const calls = await openMenu();
+  const running = rows().find((node) => node.getAttribute("aria-selected") === "true");
+  const runningName = running?.querySelector(".acpmux-cols-name")?.textContent;
+  expect(runningName).toBeTruthy();
+  await click(tab("Codex"));
+  await click(row("Sol"));
+  expect(calls.picks.map((pick) => pick.id)).toEqual(["codex-Sol"]);
+  // Nothing switched: Sol is not what the chat runs, so it is not checked.
+  expect(row("Sol").getAttribute("aria-selected")).toBe("false");
+  await click(tab("Claude"));
+  expect(row(runningName!).getAttribute("aria-selected")).toBe("true");
+});
+
+// Leo's rule: a pick either takes effect or says why it didn't. A refused pick (the picker's toast says why)
+// checks nothing, even on the running harness, so the menu never shows a pick that did not happen.
+test("a refused pick checks nothing: the check stays on the running model", async () => {
+  const calls = await openMenu(undefined, undefined, undefined, { refusesPicks: true });
+  const runningName = rows()
+    .find((node) => node.getAttribute("aria-selected") === "true")
+    ?.querySelector(".acpmux-cols-name")?.textContent;
+  // Another model of the running harness: only the refusal keeps its check off.
+  await click(row("Haiku"));
+  expect(calls.picks.map((pick) => pick.id)).toEqual(["claude-Haiku"]);
+  expect(row("Haiku").getAttribute("aria-selected")).toBe("false");
+  expect(row(runningName!).getAttribute("aria-selected")).toBe("true");
 });
 
 test("a click on a level lands it and keeps the menu open", async () => {

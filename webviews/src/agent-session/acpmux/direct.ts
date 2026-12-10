@@ -17012,7 +17012,12 @@ export class AcpmuxDirectClient {
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
   /// another chat meanwhile (fork taken back), so the composer keeps the message.
-  async forkTo(target: { harness: string; model?: string }): Promise<string> {
+  /// `continued`: told the fork continues the shown chat just before the pane shows it, so the pane's
+  /// views keep their chat key (chatLineage.ts) through the new session id.
+  async forkTo(
+    target: { harness: string; model?: string },
+    continued?: (from: string, to: string) => void,
+  ): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: composer's promise only; never shown.
     if (!this.canFork || !sessionId) throw new Error("chat cannot fork");
@@ -17053,6 +17058,7 @@ export class AcpmuxDirectClient {
       this.forking = false;
       this.forkPendingFrom = undefined;
       this.forkCancelToken = undefined;
+      continued?.(sessionId, forked);
       await this.select(forked);
       // l10n-allow: as above.
       if (this.selectedSessionId !== forked) throw new Error("the fork did not open");

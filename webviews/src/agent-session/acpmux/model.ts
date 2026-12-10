@@ -1630,6 +1630,11 @@ export type AcpmuxSnapshot = {
   /// turn the tail can't draw.
   chatAttached?: true;
   sessionId?: string;
+  /// The chat the pane's views key on (chatLineage.ts, set by harnessSwitch.ts `applySwitch`): the
+  /// first session of the chat on screen, the same through a harness or account switch and a fork
+  /// on send, so a new session id flows in as data and never remounts the composer or transcript.
+  /// Key UI on it (or the pane), never on `sessionId` (lint: check-session-keys.ts).
+  chatKey?: string;
   isWorking: boolean;
   /// Current turn's daemon start time, session clock. Unset when no turn runs.
   turnStartedAtMs?: number;

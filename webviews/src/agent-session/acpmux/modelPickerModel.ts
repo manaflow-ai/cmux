@@ -30,6 +30,8 @@ export type HarnessChoice = {
     includedTitle?: string;
   }[];
   unavailable?: string;
+  /** `unavailable` is only a failed model probe (a timeout, a stale sign-in answer): the harness may still run. */
+  probeFailed?: boolean;
   acpmuxHarness?: string;
   login?: string;
   /** The catalog's launcher kind (`_acpmux/models` `kind`): acpmux's own Claude Code backend is
@@ -69,6 +71,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         return entry.models;
       },
       unavailable: entry.unavailable,
+      ...(entry.unavailable && entry.probeFailed ? { probeFailed: true } : {}),
       acpmuxHarness: entry.id,
       login: entry.auth?.login,
       ...(entry.kind ? { kind: entry.kind } : {}),
@@ -108,6 +111,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           return models;
         },
         unavailable: entry.unavailable,
+        ...(entry.unavailable && entry.probeFailed ? { probeFailed: true } : {}),
         acpmuxHarness: entry.id,
         login: entry.auth?.login,
         ...(entry.kind ? { kind: entry.kind } : {}),
@@ -124,7 +128,10 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
-    existing.choice.unavailable ??= entry.unavailable;
+    if (existing.choice.unavailable === undefined && entry.unavailable) {
+      existing.choice.unavailable = entry.unavailable;
+      if (entry.probeFailed) existing.choice.probeFailed = true;
+    }
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

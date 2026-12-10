@@ -58,7 +58,15 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, isAntigravityRoute, leadRoute } from "./quickModelMenuModel";
+import {
+  type PickResult,
+  type QuickFamily,
+  type QuickModel,
+  familyTabs,
+  isAntigravityRoute,
+  leadRoute,
+} from "./quickModelMenuModel";
+import { postNativePaneToast } from "./paneToasts";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -716,6 +724,7 @@ export function ModelPicker(given: ModelPickerProps) {
     reasoningMenu,
     fork,
     onSetUpPick,
+    onPickRefused,
     onAddAgent: addAgent,
   } = props;
   const quick = reasoningMenu ? undefined : props.quick;
@@ -1451,7 +1460,9 @@ export function ModelPicker(given: ModelPickerProps) {
         const effort = landedEffort(model, typed, index.offersMode(at, typed));
         const fast = landedFast(model, typed);
         // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
-        const tier = index.tier(at, words === typed.words ? typed : { ...typed, words }) + (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
+        const tier =
+          index.tier(at, words === typed.words ? typed : { ...typed, words }) +
+          (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
         const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
@@ -1703,12 +1714,31 @@ export function ModelPicker(given: ModelPickerProps) {
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
   /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
   /// harness up first (install, sign-in), which the menu shows.
-  const pickQuick = (model: QuickModel): boolean => {
+  /// A pick that takes no effect says why, as a toast by the composer (Leo's rule: a pick either takes effect or
+  /// says why it didn't). Leo Int 2026-12-08: Antigravity's Gemini 4 Neon, picked after a refused Codex start, sent
+  /// nothing and said nothing, and the menu checked it over a chip still reading GPT-6.2 Sol.
+  const refuse = (owner: HarnessChoice | undefined, model: QuickModel, reason: string): "refused" => {
+    void postNativePaneToast({
+      message: t("picker.pickNotTaken", { model: model.name, agent: owner?.name ?? model.family, reason }),
+      tone: "error",
+      group: "modelPick",
+    });
+    onPickRefused?.(reason);
+    return "refused";
+  };
+  const pickQuick = (model: QuickModel): PickResult => {
     const owner = harnesses.find((entry) => entry.id === model.family);
-    if (!owner || model.disabled || !owner.pickable) return false;
+    if (!owner || model.disabled || !owner.pickable) return refuse(owner, model, unavailableText);
     const here = owner.ids.includes(harness ?? "");
-    if (staleHere(owner) && !here) return false;
-    if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
+    // A failed model probe is a stale answer, not a refusal (Leo Int 2026-12-08: agy's probe said "Authentication
+    // required" while agy ran signed in): the pick starts the harness, and a start that fails says why itself.
+    if (staleHere(owner) && !here && !owner.probeFailed)
+      return refuse(owner, model, owner.unavailable || unavailableText);
+    if (needsSetup(owner))
+      return (
+        setUpPick(owner, model.id, model.effort, model.fast) ||
+        refuse(owner, model, owner.notInstalled ? notInstalledText : unavailableText)
+      );
     const harnessId = owner.acpmuxHarness ?? owner.id;
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
@@ -2698,7 +2728,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           combo={
                             searching && (parsed.effort || parsed.mode || parsed.fast)
                               ? [
-                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedEffort(
+                                    model,
+                                    parsed,
+                                    !!owner && harnessModes(owner).includes(parsed.mode ?? ""),
+                                  ),
                                   landedFast(model, parsed) ? fastText : undefined,
                                 ]
                                   .filter(Boolean)

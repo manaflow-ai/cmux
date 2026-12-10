@@ -79,6 +79,8 @@ export type ModelPickerProps = {
   addAgentLabel?: string;
   /// A pick of a model whose harness needs setup here (not installed or signed out): the composer installs, signs in, then starts the chat (harnessSetup.ts). With it, search finds those models too; without it their rows are inert and the tab offers Install… or Log In.
   onSetUpPick?(pick: SetupRequest): void;
+  /// A pick that took no effect, with the reason the picker showed for it (also its toast).
+  onPickRefused?(reason: string): void;
   setup?: QuickSetup;
   /// The chat has started, so its harness is fixed, as in Claude Code (Leo 2026-10-19): the menu lists `harness`'s models only, with search and More models, no rail, Starred tab or Add harness…. A New Tab or a chat with no message yet leaves it unset.
   harnessFixed?: boolean;
