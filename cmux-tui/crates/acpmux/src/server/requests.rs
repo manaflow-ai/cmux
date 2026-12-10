@@ -2347,7 +2347,7 @@ async fn dispatch_method(
             }
             // A `$/cancel_request` of this request stops its prompt, and the prompt runs on to
             // its turn's end, never dropped half way (`prompt_cancel.rs`).
-            let stop = super::prompt_cancel::PromptStop::new(hub, &s, reader);
+            let stop = super::prompt_cancel::PromptStop::new(hub, conn, &params, &s, reader);
             opts.on_accepted = stop.watch(opts.on_accepted.take());
             let hub = hub.clone();
             let run = async move {
