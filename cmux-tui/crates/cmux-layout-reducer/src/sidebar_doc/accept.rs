@@ -259,3 +259,7 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
     }
     table
 }
+
+#[cfg(test)]
+#[path = "accept_live_tests.rs"]
+mod live_tests;
