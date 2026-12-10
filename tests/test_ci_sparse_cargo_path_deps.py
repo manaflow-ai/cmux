@@ -44,6 +44,10 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "cmux-tui/Cargo.toml"
 CARGO = re.compile(r"(^|[\s;&|(`])cargo\s+(\+\S+\s+)?(build|check|clippy|test|nextest|run|doc|bench|metadata)\b")
+# Scripts that run cargo on the cmux-tui workspace themselves: a job that runs one is a cargo job, and its sparse list
+# must carry the workspace manifest too. build-web-bundles.sh runs webviews/scripts/gen-github-refs-wasm.mjs (#79065);
+# the web bundle publish's sparse push checkout had no cmux-tui/ and every push run failed (run 48623994795).
+CARGO_VIA = re.compile(r"scripts/cmux-next/build-web-bundles\.sh")
 
 
 @functools.cache
@@ -115,8 +119,8 @@ def needed_files(packages: list[str]) -> list[str]:
     return files
 
 
-def checkouts() -> list[tuple[str, str, list[str], bool]]:
-    """(file, job, sparse patterns, cone) for each sparse actions/checkout in a job that runs cargo."""
+def checkouts() -> list[tuple[str, str, list[str], bool, bool]]:
+    """(file, job, sparse patterns, cone, via a script) for each sparse actions/checkout in a job that runs cargo."""
     found = []
     docs = sorted(ROOT.glob(".github/workflows/*.yml")) + sorted(ROOT.glob(".github/actions/*/action.yml"))
     for doc in docs:
@@ -126,7 +130,9 @@ def checkouts() -> list[tuple[str, str, list[str], bool]]:
             jobs["(composite)"] = data["runs"]
         for name, job in jobs.items():
             steps = (job or {}).get("steps") or []
-            if not any(CARGO.search(str(s.get("run") or "")) for s in steps if isinstance(s, dict)):
+            runs = [str(s.get("run") or "") for s in steps if isinstance(s, dict)]
+            via = any(CARGO_VIA.search(r) for r in runs)
+            if not via and not any(CARGO.search(r) for r in runs):
                 continue
             for step in steps:
                 if not isinstance(step, dict) or not str(step.get("uses") or "").startswith("actions/checkout@"):
@@ -138,7 +144,7 @@ def checkouts() -> list[tuple[str, str, list[str], bool]]:
                 patterns = [line.strip() for line in str(sparse).splitlines()
                             if line.strip() and not line.strip().startswith("#")]
                 cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
-                found.append((str(doc.relative_to(ROOT)), name, patterns, cone))
+                found.append((str(doc.relative_to(ROOT)), name, patterns, cone, via))
     return found
 
 
@@ -173,12 +179,15 @@ class SparseCargoPathDepsTest(unittest.TestCase):
     def test_every_cargo_sparse_checkout_carries_the_workspace(self):
         files = needed_files(workspace_packages())
         misses, judged = [], {}
-        for doc, job, patterns, cone in checkouts():
+        for doc, job, patterns, cone, via in checkouts():
             key = (tuple(patterns), cone)
             if key not in judged:
                 judged[key] = left_out(patterns, cone, files)
             builds, missing = judged[key]
-            if builds and missing:
+            if via and not builds:
+                misses.append(f"{doc} job {job}: runs cargo through a script but its sparse-checkout leaves out "
+                              f"{WORKSPACE}")
+            elif builds and missing:
                 dirs = sorted({os.path.dirname(m).removesuffix("/src") for m in missing})
                 misses.append(f"{doc} job {job}: its sparse-checkout leaves out {', '.join(dirs)}")
         self.assertEqual(misses, [], "cargo loads every package of the cmux-tui workspace; add these folders:\n"
