@@ -763,9 +763,15 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-if [ "$STAPLED_APP_FALLBACK" != true ]; then
+if [ "$STAPLED_APP_FALLBACK" != true ] && [ "$STAPLE_APP_IN_DMG" = true ]; then
   # The shipped app has the ticket issued while scanning the final DMG.
   "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
+elif [ "$STAPLED_APP_FALLBACK" != true ] && ! "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"; then
+  # One-round mode builds the DMG before Apple's ticket exists, so an app built in this job ships inside it as
+  # signed, without the ticket stapled to the source app above (a prebuilt app arrives stapled). Run 48510828754
+  # of d7bd80c0d (2026-12-10) failed here with exit 65 after Apple accepted the DMG, and the feed stayed on
+  # 5357e4a7e. The DMG's own ticket covers the app's CDHash: spctl below checks the mounted app against it.
+  echo "::warning title=App in the DMG has no stapled ticket::one-round notarization (CMUX_STAPLE_APP_IN_DMG=false) made the DMG before the app's ticket existed; the stapled DMG's ticket covers it, and spctl checks the mounted app"
 fi
 "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
 launch_smokes "$MOUNTED_APP"
