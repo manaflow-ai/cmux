@@ -25,7 +25,26 @@ jobs:
     secrets:
       CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
+  # The release environment allows only main, rc/** and v* tags, so a run on any other ref (a dispatch on
+  # feat-cmux-next, 2026-12-08/09: runs 48149796284 .. 48278570557) could only fail, and each failure counted as a base
+  # red no one could fix. Every root job carries the release-ref `if:`, so such a run does nothing and reads skipped;
+  # this job says why. tests/test_ci_release_ref_guard.sh keeps every root job gated.
+  refuse-release-ref:
+    if: ${{ !(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Refuse a release on a non-release ref
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          msg="Release macOS app runs only on main, rc/** and v* tags; $REF is none of them, so nothing ran. Dispatch it on a release ref."
+          echo "::warning title=Release skipped::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
   generate-ios-screenshots:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     name: Generate iOS App Store screenshots
     # Runs alongside the macOS build so every stable tag still ships screenshot
     # artifacts captured at the exact release ref. It is deliberately not a
@@ -49,6 +68,7 @@ jobs:
       upload: false
 
   build-ghostty-cli-helper:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     permissions:
       contents: write
       attestations: write
@@ -123,6 +143,7 @@ jobs:
   # unpublished tree waits up to CMUX_TUI_TREE_WAIT_SECONDS, then fails with
   # the publish command; a release never ships another commit's daemon.
   resolve-release-cmux-tui-client:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     permissions:
       # actions: write requests an unpublished tree (cmux-tui-tree-request.yml) and reads its runs.
@@ -157,6 +178,7 @@ jobs:
   # no other branch's picker code ever holds it; actions: read is the queue janitor's pool snapshot. A failed pick reads as
   # success, and build-sign-notarize then falls back to Blacksmith 6 vCPU.
   pick-sign-runner:
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/tags/v')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       name: ci-routing-agent
@@ -595,6 +617,7 @@ jobs:
         env:
           # The App Store signing key (scripts/ci/store-signing-key.sh): a 0600 file for this step only.
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
+          CMUX_CLOUD_V2_BRIDGE_TARGET: universal
         run: |
           set -euo pipefail
           scripts/ci/store-signing-key.sh start
@@ -609,6 +632,9 @@ jobs:
             scripts/cmux-next/build-web-bundles.sh --force
           fi
           scripts/cmux-next/build-web-bundles.sh --verify
+          if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
+            scripts/cmux-next/build-cloud-v2-bridge.sh
+          fi
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper
