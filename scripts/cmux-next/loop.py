@@ -2176,6 +2176,14 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         return 0
     goal = cap * 0.8
     live = live_since(prof)
+    if live is None:
+        # No cargo build has marked its live units yet: a profile from before touch_live_units, or every build since
+        # skipped cargo because no Rust changed. Oldest-first then drops the dependency units the next build reuses
+        # (a warm Mac 2026-12-10, after the deploy of the live mark: 15.7 GiB dropped from an unmarked profile), so
+        # keep it until the next cargo build marks them; trim_cargo's whole-target cap and the disk floor still bound it.
+        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, but no build marked its live units yet; "
+            f"kept until the next cargo build does")
+        return 0
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
@@ -2183,7 +2191,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         for mtime, path, size in sorted(sized, key=lambda r: r[0]):
             if total - freed <= goal:
                 break
-            if live is not None and mtime >= live - 1:
+            if mtime >= live - 1:
                 continue
             try:
                 os.rename(path, aside / f"{path.parent.name}--{path.name}")
