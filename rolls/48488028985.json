@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48488028985",
+  "recorded_at": "2026-12-10T07:37:09Z",
+  "reason": "cmux-tui cde47fbd644f changes the image's cmux-tui (pinned 683c3dfdd12c)",
+  "dry_run": false,
+  "cmux_tui": "cde47fbd644fda24d3a5faf0a4afc152a08f59a7",
+  "fixes": [
+    {
+      "sha": "517c27adc53503753bd365f6270ba6eb31096e5b",
+      "mergedAt": "2026-12-10T05:29:09Z",
+      "subject": "acpmux: five new indexing_slicing hits written without a panic (panic ratchet 865 > 863 base red) (#79058)"
+    },
+    {
+      "sha": "34eedbfd08cf89db4a198aaab494419bc9e388b4",
+      "mergedAt": "2026-12-10T04:39:20Z",
+      "subject": "acpmux: cli items that base and hub use become base modules; the layer ratchet goes 378 -> 311 (RFD 0280) (#78569)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T07:37:09Z",
+    "snapshot_id": "sh-668f729f9d5049bba2e5d9c11f165151",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48488028985): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "de443f6260e015f82d4fdbc9f5c9358c32d7969e",
+    "image": "cloud-native-auto-cde47fbd-48488028985-1",
+    "revision": "ci-48488028985-1",
+    "at": "2026-12-10T07:37:09Z"
+  },
+  "rolled_back": false
+}
