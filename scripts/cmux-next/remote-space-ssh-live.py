@@ -41,8 +41,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             R8 R6 with Cmd-W at once before the Cmd-N: the close takes the Space's first workspace on its way, and the
             Cmd-N makes exactly one: one workspace in all at the end
             R9 a window waits in an empty Space while the host connects, and the CLI's `space.newWorkspace` for that
-            Space runs while a second window is the active one: the waiting window still gets its first workspace and
-            the CLI its own, two in all
+            Space runs while a second window is the active one (selectNextWindow): the waiting window still gets its
+            first workspace and the second window its own, two in all
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C7L, and judges
             C1-C7L and T8 only.
@@ -1100,14 +1100,38 @@ def empty_space_at_once():
     """R5 with no pause: Cmd-N right after the switch returns, while the Space's own first workspace may still be on
     its way (its create held by the link drop). With none listed at the press the person saw no workspace, so one
     workspace in all is right; with one listed, Cmd-N makes exactly one more."""
-    enter_empty_space_then("R6", "rs-proof-empty2", lambda space: {"newTab": act("newTab", {"focus": True})})
+    enter_empty_space_then("R6", "rs-proof-empty2", lambda space: {"newTab": act("newTab", {"focus": True})}, shown_before=shown_before_press)
 
 
 @owns("R7")
 def empty_space_cli_at_once():
     """R6 with one `space.newWorkspace` from the bundled CLI in place of Cmd-N: New Workspace in Space takes the same
     path, so the same count holds against what was listed at the call."""
-    enter_empty_space_then("R7", "rs-proof-empty3", lambda space: {"cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])})
+    enter_empty_space_then("R7", "rs-proof-empty3", lambda space: {"cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])},
+                           shown_before=shown_before_press)
+
+
+def press_made(got):
+    """The workspace ids the press's own reply names as created (the CLI's text, or the action's `created`)."""
+    text = (got.get("cli") or [0, ""])[1].split("idempotency_key")[0] + json.dumps((got.get("newTab") or {}).get("created") or [])
+    return set(re.findall(r"ws_[0-9a-f]{32}", text))
+
+
+def shown_before_press(on_host, got):
+    """Whether the window showed the Space's first workspace before the press reached the app: the list read at the
+    switch can be older than the press (the CLI starts as a process; an action waits for the app's turn). The app's log
+    orders the window's reveals: another new workspace revealed before the press's own workspace's claim was shown at
+    its press."""
+    made = press_made(got)
+    keys = {wid: (w or {}).get("key") for wid, w in on_host.items()}
+    own = next((keys[w] for w in made if keys.get(w)), None)
+    others = {k for w, k in keys.items() if k and w not in made}
+    try:
+        lines = open(os.path.join(opts.out, "app.log"), errors="replace").read().splitlines()
+    except OSError:
+        return None
+    claim = next((i for i, l in enumerate(lines) if own and f"-> {own} via claim" in l), None)
+    return None if claim is None else any(f"-> {k} " in l for l in lines[:claim] for k in others)
 
 
 @owns("R8")
@@ -1125,8 +1149,9 @@ def window_ids():
 @owns("R9")
 def two_windows_one_waits():
     """Window W enters an empty Space while the host's link is down (its wait for the host), and the bundled CLI's
-    `space.newWorkspace` for that Space runs while a second window, in the Default Space, is the active one. Once the
-    host is back W gets its first workspace and the CLI gets its own: two in all, none on this Mac."""
+    `space.newWorkspace` for that Space runs while a second window W2, in the Default Space, is the active one (made so
+    with selectNextWindow, read from debug.windows' recency). Once the host is back W gets its first workspace and W2
+    its own: two in all, none on this Mac. UNVERIFIED when W2 never became the active window."""
     session = (machine() or {}).get("session_id")
     name = f"rs-proof-empty5 {opts.tag} {RUN}"
     made = cli(["room", "create", "--name", name])
@@ -1138,12 +1163,22 @@ def two_windows_one_waits():
         return
     focus = rpc("debug.focus").get("windows") or []
     waiting = next((w.get("id") for w in focus if w.get("is_key")), first[0])  # the run's own window
-    act("newWindow")
-    second = wait(lambda: next(iter(set(window_ids()) - set(first)), None), "the second window", 20)
+    second = next((w for w in first if w != waiting), None)  # a second window an earlier run opened: reused
+    if not second:
+        act("newWindow")
+        second = wait(lambda: next(iter(set(window_ids()) - set(first)), None), "the second window", 20)
     if not second:
         record("reconnect", "R9", "UNVERIFIED", why="newWindow opened no window", windows=window_ids())
         return
     act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})
+    front = lambda: ((rpc("debug.windows").get("recency") or [None])[0])
+    for _ in range(len(window_ids()) + 1):
+        if front() == second:
+            break
+        act("selectNextWindow")
+    if front() != second:
+        record("reconnect", "R9", "UNVERIFIED", why="the second window never became the active one", recency=rpc("debug.windows").get("recency"))
+        return
     probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
     box = {}
@@ -1153,7 +1188,7 @@ def two_windows_one_waits():
         switched = act("space.switch", {"space": space}, target={"kind": "window", "id": waiting})
         keys = {w.get("id"): w.get("is_key") for w in rpc("debug.focus").get("windows") or []}
         return {"down": bool(down), "switch": switched, "is_key": keys, "listed_at_switch": sorted(set(workspaces()) - before),
-                "cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])}
+                "front": front(), "cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])}
     sample, _ = drop_carrier("R9", after=lambda: box.update(job=in_background(wait_then_enter_then_cli)))
     thread, reply = box["job"]
     thread.join(90)
@@ -1163,18 +1198,21 @@ def two_windows_one_waits():
     shows = {w.get("id"): w.get("workspace") for w in rpc("debug.focus").get("windows") or []}
     evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
-    if not got.get("down") or got.get("listed_at_switch"):
+    if got.get("front") != second:
+        record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one at the CLI's run", **evidence)
+    elif not got.get("down") or got.get("listed_at_switch"):
         record("reconnect", "R9", "UNVERIFIED", why="the window entered the Space while the link read live, or its first workspace listed at once", **evidence)
     else:
         shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
         check("reconnect", "R9", len(on_host) == 2 and not here and shown_here, **evidence)
-    act("closeWindow", target={"kind": "window", "id": second}, focus=False)
+    act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})  # kept for the next run (closeWindow closes the active one)
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": waiting})
 
 
-def enter_empty_space_then(check_id, prefix, press, exactly=None):
+def enter_empty_space_then(check_id, prefix, press, exactly=None, shown_before=None):
     """A new empty Space bound to the host, entered with its link's ssh ended by pid, and `press(space)` at once.
-    `exactly`: the count at the end, whatever was listed at the press."""
+    `exactly`: the count at the end, whatever was listed at the press. `shown_before(on_host, replies)`: whether the
+    window showed a workspace of the Space when the press reached the app (a later read than the list at the switch)."""
     session = (machine() or {}).get("session_id")
     name = f"{prefix} {opts.tag} {RUN}"
     made = cli(["room", "create", "--name", name])
@@ -1198,11 +1236,14 @@ def enter_empty_space_then(check_id, prefix, press, exactly=None):
     on_host, here = new_workspaces(before, remote_before)
     got = reply.get("reply") or {}
     listed = set(got.get("listed_at_press") or [])
+    shown = shown_before(on_host, got) if shown_before else None
+    if shown and not listed:  # the first workspace showed before the press reached the app: it counts as listed
+        listed = set(on_host) - press_made(got)
     # None listed at the press: the person saw no workspace, so one in all. One listed: the press makes exactly one more.
     counted = len(on_host) == exactly if exactly is not None else len(listed) <= 1 and len(set(on_host) - listed) == 1
     check("reconnect", check_id, counted and not here, count=len(on_host) + len(here),
           made_after_press=sorted(set(on_host) - listed), new_on_host=on_host,
-          new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), bound=bound[:1],
+          new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), shown_before_press=shown, bound=bound[:1],
           replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample)
     act("space.switch", {"space": S["space"]})
 
