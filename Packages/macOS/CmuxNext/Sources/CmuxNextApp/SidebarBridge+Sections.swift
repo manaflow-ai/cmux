@@ -3,7 +3,6 @@ import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextApps
 import CmuxNextBridge
-import CmuxNextChiefPetWiring
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -76,13 +75,10 @@ extension SidebarBridge {
         let store = services.machines.local.store
         let settings = services.settings
         let machines = services.machines // a fresh `WorkspaceLayoutRefs` per pass: its session map lives one pass
-        // The default Chief's worn upload is the Chief item's picture; none keeps the plain glyph (no pet picture, Lawrence 2026-10-31).
-        let chiefPicture = { [weak services] in services?.wornUpload(of: nil)?.still }
-        let uploads = services.chiefAvatarUploads, pictures = services.chiefSidebarPictures
         let home = services.home
         // A band item's page face (the list rows' own), read in the observation so a favicon that loads replaces the item's globe.
         let pageFace = { [weak services] (workspace: WorkspaceModel, tab: TabModel, work: TabModel?) in services?.sidebarPageFace(workspace, tab: tab, work: work) ?? .init() }, faces = faceBuffers
-        typealias Inputs = (SidebarLayoutDocument, Int, Int, [ActionID: String], [LayoutItemRef: SidebarItemInfo], URL?, Bool, Bool, Bool, [LayoutItem])
+        typealias Inputs = (SidebarLayoutDocument, Int, Int, [ActionID: String], [LayoutItemRef: SidebarItemInfo], Bool, Bool, Bool, [LayoutItem])
         let hold = SidebarLaunchOrderHold(home: store, document: { [weak services] in services?.sidebarDoc.store }).follow(model)
         // The first pass runs in this call, in the turn that makes the sidebar; the pass's task follows the later changes.
         // Also observed: Labs (the App Store item shows only with it on), `experiments.forum` and `experiments.feed` (the Forum and Feed items likewise), the apps client (installs, hides), the unread count, Home's unread conversations, the built-ins' shortcuts (tooltips) and
@@ -91,15 +87,15 @@ extension SidebarBridge {
         sectionsPass = SidebarSectionsPass(model: model, hold: hold, read: { () -> Inputs in
             _ = (apps.apps, ChiefSidebar.shared.status, DesignSettings.shared.appLanguage) // the language: titles are read below
             return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count,
-                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, showsUnread: DesignSettings.shared.attention.showsOnSidebar, faces: faces), chiefPicture(), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
+                    Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: WorkspaceLayoutRefs(machines: machines), autoNames: settings?.snapshot.sidebarSections.autoNamesWorkspaces ?? true, pageFace: pageFace, showsUnread: DesignSettings.shared.attention.showsOnSidebar, faces: faces), settings?.snapshot.showsAppStore == true, settings?.snapshot.showsForum == true, settings?.snapshot.showsFeed == true,
                     model.listedBuiltIns)
         }, values: { (inputs: Inputs) in
-            let (layout, unread, homeUnread, shortcuts, workspaces, picture, showsStore, showsForum, showsFeed, listed) = inputs
+            let (layout, unread, homeUnread, shortcuts, workspaces, showsStore, showsForum, showsFeed, listed) = inputs
             // `model.layout` is written with the rows it projects (SidebarBridge.show).
             let infos = Self.itemInfo(for: SidebarRows.visibleLayout(layout), registered: { registry.action(for: $0) != nil },
                                       unread: unread, homeUnread: homeUnread, showsStore: showsStore, showsForum: showsForum, showsFeed: showsFeed,
                                       app: SidebarAppItemInfo(client: apps, showsStore: showsStore).info, shortcut: { shortcuts[$0] },
-                                      workspace: { workspaces[$0] }, chiefFavicon: pictures.favicon(still: picture, image: picture.flatMap(uploads.image(at:))), listed: listed)
+                                      workspace: { workspaces[$0] }, listed: listed)
             return (infos, AppPresence(apps.apps).suppressed)
         })
     }
@@ -116,9 +112,9 @@ extension SidebarBridge {
     /// The band items' values (`SidebarBandItems.info`).
     static func itemInfo(for layout: SidebarLayoutDocument, registered: (ActionID) -> Bool, unread: Int = 0, homeUnread: Int = 0, showsStore: Bool = true, showsForum: Bool = false, showsFeed: Bool = false,
                          app: (String) -> SidebarItemInfo = { SidebarItemInfo.fallback(for: .app($0)) }, shortcut: (ActionID) -> String? = { _ in nil },
-                         workspace: (LayoutItemRef) -> SidebarItemInfo? = { _ in nil }, chiefFavicon: SidebarFavicon? = nil, listed: [LayoutItem] = []) -> [LayoutItemID: SidebarItemInfo] {
+                         workspace: (LayoutItemRef) -> SidebarItemInfo? = { _ in nil }, listed: [LayoutItem] = []) -> [LayoutItemID: SidebarItemInfo] {
         SidebarBandItems.info(for: layout, registered: registered, unread: unread, homeUnread: homeUnread, showsStore: showsStore, showsForum: showsForum, showsFeed: showsFeed, app: app,
-                              shortcut: shortcut, workspace: workspace, chiefFavicon: chiefFavicon, listed: listed)
+                              shortcut: shortcut, workspace: workspace, listed: listed)
     }
 
     /// A layout change from this sidebar (a drag, an inline edit): sent to

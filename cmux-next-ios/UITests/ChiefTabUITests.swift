@@ -149,13 +149,9 @@ final class ChiefTabUITests: XCTestCase {
         let teams = app.buttons["chief.teams"].firstMatch
         let more = app.buttons["conversation.header.trailing"].firstMatch
         XCTAssertTrue(teams.exists && more.exists, "the header's two circles\n\(app.debugDescription)")
-        // The plain circle is 44 pt with its glyph's button 2 pt in; a count beside the glyph widens
-        // the circle and moves the glyph.
-        guard let circle = teamsCircle(app) else { return XCTFail("the Teams circle\n\(app.debugDescription)") }
-        XCTAssertEqual(circle.width, 44, accuracy: 0.75, "the Teams circle is the plain one (\(circle), \(teams.frame))")
-        XCTAssertEqual(teams.frame.minX - circle.minX, 2, accuracy: 0.75,
-                       "the Teams glyph sits 2 pt in from its circle (\(circle), \(teams.frame))")
-        assertHeaderCirclesSitOnTheirMargins(app, leading: circle, trailing: more.frame)
+        // Both are the navigation bar's items (the system bar carries them, so a push morphs them), on
+        // the bar's side margins.
+        assertHeaderCirclesSitOnTheirMargins(app, leading: teams.frame, trailing: more.frame)
         assertMessageBoxClearsTheTabBar(app)
     }
 
@@ -384,10 +380,19 @@ final class ChiefTabUITests: XCTestCase {
             stack += node.children
         }
         let buttons = inside.sorted { $0.frame.minY < $1.frame.minY }.map { found -> XCUIElement in
-            let matches = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", found.label, found.identifier))
-            // The one in the bar, should the same label and identifier name another button too.
-            return matches.allElementsBoundByIndex.first { frame.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
-                ?? matches.firstMatch
+            // By label: the side bar laid out again (the device turned) gives its buttons their
+            // identifiers a moment later, so the identifier in `tree` may already be another one.
+            let matches = app.buttons.matching(NSPredicate(format: "label == %@", found.label))
+            // The one in the bar, should the label name another button too (the header's "Chief").
+            // `snapshot()` throws for a button gone since the count, where reading `frame` fails the test.
+            for index in 0..<matches.count {
+                let element = matches.element(boundBy: index)
+                guard let shot = try? element.snapshot(),
+                      frame.contains(CGPoint(x: shot.frame.midX, y: shot.frame.midY)) else { continue }
+                if shot.identifier.isEmpty { return element }
+                return app.buttons.matching(NSPredicate(format: "label == %@ AND identifier == %@", found.label, shot.identifier)).firstMatch
+            }
+            return matches.firstMatch
         }
         return RootTabBar(frame: frame, buttons: buttons)
     }
@@ -434,18 +439,6 @@ final class ChiefTabUITests: XCTestCase {
     }
 
     // MARK: The header's circles
-
-    /// The header's leading circle: the element that holds the Teams button.
-    @MainActor
-    private func teamsCircle(_ app: XCUIApplication) -> CGRect? {
-        guard let tree = try? app.snapshot() else { return nil }
-        var stack: [(node: any XCUIElementSnapshot, parent: CGRect?)] = [(tree, nil)]
-        while let entry = stack.popLast() {
-            if entry.node.elementType == .button, entry.node.identifier == "chief.teams" { return entry.parent }
-            for child in entry.node.children { stack.append((node: child, parent: entry.node.frame)) }
-        }
-        return nil
-    }
 
     /// The header's two circles sit on its side margins, as a navigation bar's items do: the side
     /// with the smaller safe inset shows the plain margin (16 pt or more), and the other side sits on

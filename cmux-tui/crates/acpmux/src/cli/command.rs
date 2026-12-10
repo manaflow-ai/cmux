@@ -697,7 +697,7 @@ pub enum Command {
     },
     /// List sessions on every host: by default only live, named lanes, one short line each;
     /// `--json` with no filter is every session's full record.
-    #[command(aliases = aliases::LS, after_help = crate::cli::ls_table::HELP)]
+    #[command(aliases = aliases::LS, after_help = crate::ls_table::HELP)]
     Ls(crate::cli::run::LsArgs),
     /// Archive chats: off the chat lists until unarchived; `ls --archived` lists them. One
     /// archived already keeps its archive.
@@ -916,8 +916,8 @@ pub enum Command {
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),
-    /// This machine as a hand of a Cloud Chief: pair, run, status.
-    #[command(subcommand)]
+    /// This machine as a hand of a Cloud Chief: pair, run, status. Internal for now (not in help).
+    #[command(subcommand, hide = true)]
     Hand(crate::hand::HandCmd),
     /// This Mac's share host: the daemon serves screen shares with no app running. status, on, off, link.
     #[command(subcommand)]
@@ -1070,7 +1070,7 @@ pub enum Command {
     #[command(hide = true)]
     Deleted,
     #[command(hide = true)]
-    RestartAgent { session: String },
+    RestartAgent { session: String, cwd: Option<std::path::PathBuf> },
     #[command(hide = true)]
     RouteDeath {
         session: Option<String>,
@@ -1330,7 +1330,7 @@ pub enum Command {
     #[command(hide = true)]
     DaemonService {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// App sign-out: clear peer tails without starting an agent or daemon.
     #[command(hide = true, name = "__clear-peer-snapshots")]
@@ -1533,7 +1533,7 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Undelete { session } => Command::Undelete { session },
             SessionCmd::Deleted => Command::Deleted,
-            SessionCmd::Restart { session } => Command::RestartAgent { session },
+            SessionCmd::Restart { session, cwd } => Command::RestartAgent { session, cwd },
             SessionCmd::Route { session, facts, show_facts } => {
                 Command::RouteDeath { session, facts, show_facts }
             }

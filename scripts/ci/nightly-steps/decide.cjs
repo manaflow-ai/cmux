@@ -122,14 +122,14 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // build instead of three, after Apple's queue held all three past the wait in
 // runs 37648507383 and 37667249069. Its x86_64, universal and legacy feeds keep
 // their last build, so an Intel Mac is never offered an arm64-only app.
-// The main-track NIGHTLY and RC are arm64 only too (Leo, 2026-11-25: "i thought we were already skipping
-// intel"; 2026-11-12: "Why do we keep building intel macs all the time"). On feat-cmux-next, bin/cmux and
-// CEF are arm64-only, so rc/v2.0.0 builds and publishes arm64 only (matching main's RC channel).
-// Intel and universal ship from the stable release workflow.
-const variants = ['arm64'];
+// The main-track NIGHTLY and nightly-next tracks are arm64 only (Leo, 2026-11-25: "i thought we were already
+// skipping intel"; 2026-11-12: "Why do we keep building intel macs all the time").
+// RC (`rc/*`) builds universal + thin arm64 + thin x86_64 so both Apple silicon and Intel Macs can test RCs
+// before stable release.yml ships universal.
+const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];
 // Compile only the slices these variants consume.
 const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
-const feeds = ['appcast-arm64.xml'];
+const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];
 core.setOutput('variants', JSON.stringify(variants));
 core.setOutput('compile_archs', compileArchs.join(' '));
 core.setOutput('feeds', feeds.join(' '));

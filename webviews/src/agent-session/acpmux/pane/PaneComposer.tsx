@@ -1561,13 +1561,14 @@ export function drawPaneComposer({
                 // While the pane reconnects, the start and prompt wait for the link: the prompt is already
                 // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
                 await untilLinked();
-                // Replying to a View Only chat takes it over first (`takeOver`); while the app running it
-                // still does, the pane asks how and the composer keeps the message. A Claude or Codex desktop
+                // Replying to a watched chat takes it over first (`takeOver`); while the app running it still
+                // does, acpmux holds the take over until it lets go (`waitWhileLive`, `hub/take_over_wait.rs`)
+                // and the composer keeps the message meanwhile, asking nothing. A Claude or Codex desktop
                 // session acpmux delivers into takes the reply where it runs (`bridgedWatch`).
                 if (
                   snapshot.summary?.watching &&
                   !snapshot.summary.bridged &&
-                  !(await directClient.current?.takeOver())
+                  !(await directClient.current?.takeOver(undefined, { waitWhileLive: true }))
                 ) {
                   throw new Error("watch.notTakenOver");
                 }
@@ -1621,7 +1622,11 @@ export function drawPaneComposer({
                 const sentTo = snapshot.sessionId;
                 const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
                 return deliver().catch(async (error: unknown) => {
-                  if (bridgeGone(error) && stillShown() && (await sender?.takeOver())) {
+                  if (
+                    bridgeGone(error) &&
+                    stillShown() &&
+                    (await sender?.takeOver(undefined, { waitWhileLive: true }))
+                  ) {
                     throw new Error("watch.notTakenOver");
                   }
                   throw error;

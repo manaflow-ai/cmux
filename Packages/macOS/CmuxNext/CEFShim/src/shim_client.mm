@@ -289,8 +289,17 @@ class Client : public CefClient,
   // MARK: Chromium commands
 
   // Chromium commands that open a window of Chromium's own never run: the
-  // host sees them as CHROME_COMMAND. Every other command runs normally.
+  // host sees them as CHROME_COMMAND. Chromium's own page zoom (its Cmd-+,
+  // Cmd-- and Cmd-0 accelerators for a key cmux let through) never runs
+  // either: it stored a level for the site in the profile that cmux never
+  // knew of, so the site opened zoomed in every tab while cmux showed 100%
+  // (https://github.com/manaflow-ai/cmux/issues/78889). cmux zooms a page
+  // itself (its zoom actions, cmux_shim_set_zoom_level). Every other
+  // command runs normally.
   bool OnChromeCommand(CefRefPtr<CefBrowser> browser, int command_id, cef_window_open_disposition_t) override {
+    if (IsPageZoomCommand(command_id)) {
+      return true;
+    }
     if (!IsWindowCommand(command_id)) {
       return false;
     }
@@ -336,7 +345,11 @@ class Client : public CefClient,
     if (RestrictedArtifactFrame(frame) ||
         ArtifactNavigationRefused(frame->IsMain(), frame->GetURL().ToString(),
                                   parent ? parent->GetURL().ToString() : "", request->GetURL().ToString())) return true;
-    if (!frame->IsMain()) return false;
+    if (!frame->IsMain()) {
+      CefRefPtr<CefFrame> main = browser->GetMainFrame();
+      if (main && AgentSubframeNavigationRefused(main->GetURL().ToString(), request->GetURL().ToString())) return true;
+      return false;
+    }
     int id = browser->GetIdentifier();
     std::string url = request->GetURL().ToString();
     // A sign-in tab's callback never loads: the session ends with its URL.

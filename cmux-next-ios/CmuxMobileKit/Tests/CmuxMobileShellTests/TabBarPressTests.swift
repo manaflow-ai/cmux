@@ -3,10 +3,10 @@ import CmuxMobileModel
 import Foundation
 import SwiftUI
 import Testing
-import UIKit
 @testable import CmuxMobileShell
 
 #if os(iOS)
+import UIKit
 /// The root tab bar stays while a finger is down on it and while the lift's release settles
 /// (``TabBarHold``, ``ShellModel/tabBarPressed``), so the shell never hides it under a press: iOS 26
 /// left the pressed item drawn 1.16x, clipped by its pill, when the bar hid under the finger (Aziz,
