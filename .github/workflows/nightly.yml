@@ -1,6 +1,5 @@
 name: Nightly macOS build
-# Size: tests/test_ci_workflow_file_size.py guards this file; new prose goes in docs/ci/nightly-workflow-notes/<date>-<slug>.md, not here.
-# Why: docs/ci/nightly-workflow-notes.md#note-34
+# Why: docs/ci/nightly-workflow-notes/name.md
 run-name: >-
   ${{ inputs.promote_nightly_next_sha && format('Promote nightly-next to {0}', inputs.promote_nightly_next_sha)
       || github.event_name == 'schedule' && format('Nightly macOS build · {0}', github.event.schedule)
@@ -168,11 +167,11 @@ concurrency:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  # Why: docs/ci/nightly-workflow-notes/bash-env-w-github-workspace-nonexistent-scripts-.md
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Main's promote guard reads this exact line (promote-nightly-next.mjs G5); see resolve-tree-pending.sh.
   NIGHTLY_NEXT_TREE_AT_INSTALL: v1
-  # The app and every bundled binary come from one commit's cmux-tui tree (resolve-tree-pending.sh, require-app-cmux-tui-tree.sh); off: the older-tree fallback.
+  # Why: docs/ci/nightly-workflow-notes/nightly-tree-match-vars-nightly-tree-match-on.md
   NIGHTLY_TREE_MATCH: ${{ vars.NIGHTLY_TREE_MATCH || 'on' }}
   CREATE_DMG_VERSION: 8.0.0
   # An optional read-only source cache checked before github.com (scripts/cmux-next/lib/rbh-source.sh); unset reads nothing.
@@ -290,10 +289,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - &ci-infra-scripts
         name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
-        # Leo, 2026-12-09: "man ok i want us to not need ot rely on this tho" (the pin bump). cmux-infra's scripts/ci,
-        # as publish_stable.py publishes them to this repo's public ci-infra/stable (RFD 0284), is laid over each cmux
-        # checkout, so a CI fix there reaches this workflow with no cmux PR. Read anonymously: no secret in any job.
-        # The ref is never a pull request's: ci-infra/stable, or vars.CI_INFRA_PIN (a full sha of it) to freeze it.
+        # Why: docs/ci/nightly-workflow-notes/timeout-minutes-3.md
         timeout-minutes: 3
         working-directory: ${{ github.workspace }}
         shell: bash
@@ -322,17 +318,36 @@ jobs:
           g() { git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
           git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
             && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
-          # Three tries, each cut at 50 s: one proxy reset killed nightly-next preflight (run 48300974528).
-          for try in 1 2 3; do
-            perl -e 'alarm 50; exec @ARGV' git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" && break
-            [ "$try" = 3 ] && fail "fetching cmux ci-infra $ref failed"
+          # Two git tries, each cut at 50 s (one proxy reset killed nightly-next preflight, run 48300974528), then
+          # GitHub's codeload tarball over curl, a second route: in run 48488239188 all three
+          # git tries stalled on one runner.
+          # Every miss names the ref and the credential; a ref GitHub says is not there fails at once, never retried.
+          what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
+          missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
+          got=
+          for try in 1 2; do
+            if perl -e 'alarm 50; exec @ARGV' git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
+              --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
+              got=git; break
+            fi
+            sed 's/^/  git: /' "$work/fetch.err" >&2 || true
+            grep -qiE "couldn't find remote ref|not our ref|unadvertised object" "$work/fetch.err" && fail "$missing"
             sleep 5
           done
-          g checkout -q --detach FETCH_HEAD && src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
+          if [ -z "$got" ]; then
+            echo "both git tries of $what failed; trying codeload.github.com"
+            code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
+            [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
+            [ "$code" = 200 ] || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code"
+            rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
+              || fail "codeload's tarball of $what did not unpack"
+            got=codeload
+          fi
+          src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
           sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
           echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how)" >> "$GITHUB_STEP_SUMMARY"
+          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
           n=0
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
           while IFS= read -r d; do
@@ -1758,8 +1773,7 @@ jobs:
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true'
         run: |
           ./scripts/install-rust-ci.sh
-          # ghostty-next's Zig for an in-tree acpmux build (app-build-in-tree-acpmux.sh), as refresh-compilation-cache,
-          # from the install kept on this Mac (install-zig-ci.sh ZIG_KEEP_DIR).
+          # Why: docs/ci/nightly-workflow-notes/export-zig-keep-dir-home-library-caches-cmux-ci-.md
           export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
@@ -1998,9 +2012,35 @@ jobs:
           python3 "$check" "${peers[@]}"
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-shadow-read-token.md
+      - name: Take a CI pool token over the routing App (golden-shadow-token)
+        id: golden-shadow-token-pool
+        if: ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Why: docs/ci/nightly-workflow-notes/pool-tokens-secrets-ci-pool-token-1-secrets-ci-p.md
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the golden shadow's read token
-        id: golden-shadow-token
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != ''
+        id: golden-shadow-token-mint
+        if: ${{ ((inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '') && steps.golden-shadow-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -2008,6 +2048,13 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
+      - name: App token (golden-shadow-token)
+        id: golden-shadow-token
+        if: ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
+        env:
+          POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
+          MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Build nightly app (Release)
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
@@ -2763,7 +2810,7 @@ jobs:
       - *github-token-for-git
       - *nightly-source-download
       - *nightly-source-unpack
-      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      # Why: docs/ci/nightly-workflow-notes/ci-infra-scripts.md
       - *ci-infra-scripts
       - name: Checkout build ref
         id: shelf-checkout
@@ -2802,12 +2849,7 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-      # Why: the R2 seed's key hashes the workspace path, and every elastic runner slot has its own, so this job
-      # missed the seed and compiled about 690 crates cold: 45 min and cut on a loaded runner (nightly runs
-      # 48096817891 and 48114731212, 2026-12-08). The runner's stable target dir (scripts/ci/fleet-rust-cache.sh,
-      # as reload-build.yml uses) and a CARGO_HOME beside it keep the last nightly's build on the runner, so the
-      # next build commit compiles only what changed. Before the seed restore: a warm target takes no R2 target,
-      # and the registry lands in the stable CARGO_HOME. Detector: tests/test_ci_nightly_shelf_warm_target.py.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-shelf-stable-target-dir.md
       - name: Keep the shelf build in the runner's stable target dir
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
@@ -4873,8 +4915,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-daily.md
-  # Leo, 2026-12-04: "we can just put those like in daily or so instead of e ery nightly run". The matrix runs on the
-  # first nightly-next publish run of each UTC day; this light job decides, and never holds a publish.
+  # Why: docs/ci/nightly-workflow-notes/macos-matrix-due.md
   macos-matrix-due:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
@@ -4918,9 +4959,7 @@ jobs:
         include: ${{ fromJSON(needs.runner-preflight.outputs.vm_route) }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-leg-s-pool-label-routed-by-runner-pr-l4933.md
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
-    # Each phase of the gate is bounded to about 20 min (NIGHTLY_MATRIX_* below); the step's 80 min is their sum, and
-    # past it the leg reports "hung at <phase>" (Leo, 2026-12-06: "HOW ARE YOU NOT GOING IN TO THESE JOBS AND LOOKING
-    # IN TO THE GRANULAR INDIVIDUAL FUCKING JOBS").
+    # Why: docs/ci/nightly-workflow-notes/2026-12-10-macos-matrix-leg-phase-bounds.md
     timeout-minutes: 90
     permissions:
       contents: read
@@ -5274,7 +5313,7 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           VARIANT_PATTERN: ${{ steps.source.outputs.variant_pattern }}
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --pattern "$VARIANT_PATTERN" --out nightly-out --connections 32
 
@@ -5780,8 +5819,7 @@ jobs:
             exit 0
           done
           echo "no ready host mirror holds $GITHUB_SHA"
-      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
-      # git mirror, else the checkout as before.
+      # Why: docs/ci/nightly-workflow-notes/pub-tooling-checkout-2.md
       - &pub-tooling-checkout
         name: Checkout publication tooling at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
@@ -5997,8 +6035,7 @@ jobs:
         env:
           SCRIPTS_DIR: .publish-tooling
         run: *nightly-scripts-mirror-run
-      # Leo's checkout-429 order: 0 github.com git fetches per nightly. This run's scripts pack, else the host's
-      # git mirror, else the checkout as before.
+      # Why: docs/ci/nightly-workflow-notes/pub-tooling-checkout.md
       - *pub-tooling-checkout
       - *ci-infra-scripts
 
@@ -6021,7 +6058,7 @@ jobs:
         timeout-minutes: 65
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "3600"
           DSYMS_ARTIFACT: ${{ steps.producer.outputs.artifact }}
           DSYMS_RUN: ${{ steps.producer.outputs.run }}
@@ -6083,7 +6120,7 @@ jobs:
         id: producer
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           DSYMS_NAMES: nightly-next-dsyms nightly-next-cmux-tui-dsyms
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-find-attempt.sh
 
@@ -6096,7 +6133,7 @@ jobs:
         timeout-minutes: 48
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "2700"
           DSYMS_ARTIFACTS: ${{ steps.producer.outputs.artifacts }}
           DSYMS_RUN: ${{ steps.producer.outputs.run }}
@@ -6311,7 +6348,7 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-delta/input --connections 32
 
@@ -6562,12 +6599,7 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           # How often a run waiting on another run's reservation asks whether this source is already in the appcasts.
           ADMIT_PUBLISHED_EVERY_S: "300"
-        # RFD 0021 (What a NEXT nightly waits on, Option 4: bounded queues). The reservation is per source, so the run it
-        # waits on is building this same commit, and once that run publishes, waiting has no purpose. Run 48146752548
-        # (2026-12-08) waited 72 min (19:54 to 21:06Z) on such a reservation, under the 6 h bound, and only then found its
-        # commit already published and skipped. So this checks the appcasts first, and again every ADMIT_PUBLISHED_EVERY_S
-        # while it waits, and stops the wait as soon as they carry this commit. The 6 h bound stays for an owner that
-        # fails, so that a retry still takes the source over. Detector: tests/test_nightly_admission_stops_when_published.py.
+        # Why (RFD 0021): docs/ci/nightly-workflow-notes/2026-12-10-admission-stops-once-published.md
         run: |
           set -euo pipefail
           same() { [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; }
@@ -7004,7 +7036,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7566,7 +7598,7 @@ jobs:
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
       - *x55
