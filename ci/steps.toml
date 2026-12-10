@@ -2980,7 +2980,6 @@ inputs = [
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-app-host/**",
   "cmux-tui/crates/cmux-apps/**",
-  "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-bounded/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-braid-session/**",
