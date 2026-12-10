@@ -73,6 +73,11 @@ def readers() -> set[str]:
     return {"scripts/ci"} | tests
 
 
+def scheduled(doc: dict) -> bool:
+    on = doc.get("on", doc.get(True)) or {}
+    return isinstance(on, dict) and "schedule" in on
+
+
 def only_called(doc: dict) -> bool:
     on = doc.get("on", doc.get(True)) or {}
     if not isinstance(on, dict) or "workflow_call" not in on:
@@ -103,12 +108,6 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                     todo.append(n)
         return seen
 
-    # A schedule runs main's copy of the file (cmux#79799, Leo: use checked-in scripts for scheduled workflows): a scheduled
-    # workflow with no overlay job reads scripts/ci as checked in at its own checkout, so it needs no ci-stable lay.
-    # One that does call the overlay is held to the lay rule like any other.
-    on = doc.get("on", doc.get(True)) or {}
-    checked_in = isinstance(on, dict) and "schedule" in on and JOB not in jobs
-
     for job_name, job in jobs.items():
         dumped = str(job)
         for secret in ("CI_INFRA_DEPLOY_KEY", "CI_INFRA_READ_TOKEN"):
@@ -119,7 +118,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if job_name == JOB:
             if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
-            elif job.get("if") != overlay_if(doc):
+            elif job.get("if") != overlay_if(doc) and not scheduled(doc):
                 out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
@@ -134,7 +133,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             if cmux_tree(step):
                 tree, laid = True, False
                 continue
-            if tree and not laid and not checked_in and any(r in str(step) for r in reads):
+            if tree and not laid and any(r in str(step) for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -182,7 +181,7 @@ def write_overlay_ifs() -> list[str]:
         doc = yaml.safe_load(text)
         job = (doc.get("jobs") or {}).get(JOB) if isinstance(doc, dict) else None
         m = head.search(text)
-        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc):
+        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc) or scheduled(doc):
             continue
         want = overlay_if(doc)
         body = re.sub(r"\A    if: .*\n", "", text[m.end():])
@@ -235,25 +234,24 @@ jobs:
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
 
 
-    def test_a_scheduled_file_reads_checked_in_scripts_without_the_overlay(self) -> None:
+    def test_a_scheduled_file_keeps_its_unconditional_overlay_but_still_needs_the_lay(self) -> None:
+        # A schedule runs main's copy of the file, so an overlay `if` written here never gates a scheduled run
+        # (cmux#79799 took the overlay out of main's copy). The overlay job stays unconditional; the lay rule holds.
         reader = """
   j:
+    needs: ci-infra-overlay
+    if: github.event_name == 'schedule'
     steps:
       - uses: actions/checkout@v6
-      - run: python3 scripts/ci/x.py
+%s      - run: python3 scripts/ci/x.py
 """
-        overlay = """
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-"""
-        scheduled = "on:\n  schedule:\n    - cron: '0 * * * *'\njobs:"
-        # main's copy: no overlay job, scripts/ci as checked in
-        self.assertEqual(findings("w.yml", scheduled + reader, {"scripts/ci"}), [])
-        # the same file reading scripts/ci through the overlay without the lay still fails
-        with_overlay = scheduled + overlay + reader.replace("  j:\n", "  j:\n    needs: ci-infra-overlay\n")
-        self.assertTrue(any("no lay step" in f for f in findings("w.yml", with_overlay, {"scripts/ci"})))
-        # an unscheduled file with no overlay job is not excused
-        self.assertTrue(any("no lay step" in f for f in findings("w.yml", "on: push\njobs:" + reader, {"scripts/ci"})))
+        lay = "      - name: Lay ci-stable scripts/ci (RFD 0284)\n        uses: actions/download-artifact@v7\n"
+        head = "on:\n  schedule:\n    - cron: '0 * * * *'\njobs:\n  ci-infra-overlay:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+        self.assertEqual(findings("w.yml", head + reader % lay, {"scripts/ci"}), [])
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", head + reader % "", {"scripts/ci"})))
+        # the same overlay job in an unscheduled file must still carry overlay_if()
+        unscheduled = head.replace("schedule:\n    - cron: '0 * * * *'", "push:")
+        self.assertTrue(any("overlay_if" in f for f in findings("w.yml", unscheduled + reader % lay, {"scripts/ci"})))
 
     def test_the_overlay_runs_only_when_a_dependent_can(self) -> None:
         wf = """on: pull_request
