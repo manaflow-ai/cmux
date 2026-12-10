@@ -2700,12 +2700,23 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
     # idle (hq#47805).
     bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
+    # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
+    # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
+    # controller queues it only on a measure worker that is idle, not lent to runners and wanted by no queued
+    # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
+    # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
+    # ran, and the memory-agents rows went stale.
+    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
+        host_whys.get(bench) in HOST_REFUSING_WHYS
+    if bench_refusing:
+        bench = None
     bench_only = bool(bench)
     if bench and not cur.get("host"):
         cur["bench_asked"] = bench  # note_host_refusal reads the host asked
     else:
         cur.pop("bench_asked", None)
-    if github_busy and fleet and not bench_only:
+    if github_busy and fleet and not bench_only and not bench_refusing:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -2720,10 +2731,12 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     waits = f"; {tree_wait}" if tree_wait else ""
     if github_busy and bench_only:
         waits = f"; only on {bench}, which runs no CI job: {github_busy}"
+    elif github_busy and bench_refusing:
+        waits = f"; on any idle measure host, the bench host refusing: {github_busy}"
     elif github_busy and linux:
         waits = f"; the Mac parts wait: {github_busy}"
     return {"action": "part", "sha": cur["sha"], "kind": cur["kind"], "part": fleet, "linux_parts": linux,
-            "worker": (bench if bench_only else cur.get("host") or "") if fleet else "",
+            "worker": (bench if bench_only else "" if bench_refusing else cur.get("host") or "") if fleet else "",
             "reason": f"{cur['kind']} measurement of {cur['sha'][:12]}: part {what} ({done})" + waits}
 
 

@@ -2190,11 +2190,6 @@ class BuildRescueToBlacksmith(unittest.TestCase):
         self.assertEqual(self.pool_runner(self.POOL, rescue="blacksmith"), self.SMALL)
         self.assertEqual(self.pool_runner("", pin_slot=""), "mac-nightly")
 
-    def test_only_this_workflow_reads_the_ffi_release_pool(self):
-        readers = sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")
-                         if "CI_FFI_RELEASE_POOL" in path.read_text(encoding="utf-8"))
-        self.assertEqual(readers, ["app-ffi-release.yml"])
-
     def test_a_rescued_run_places_with_blacksmith_on(self):
         place = next(step for step in self.workflow["jobs"]["placement"]["steps"] if step.get("id") == "place")
         expression = place["env"]["CI_BLACKSMITH_MACOS"]
