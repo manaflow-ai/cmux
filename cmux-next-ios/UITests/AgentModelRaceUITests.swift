@@ -1,7 +1,7 @@
 import XCTest
 
 /// The shipping sheet, store and navigation callbacks with DEBUG gallery race RPCs. These tests
-/// never start agents; their screenshots cover compose, running, reviewing and completed states.
+/// never start agents; their screenshots cover compose, running, reviewing, completed and failed states.
 final class AgentModelRaceUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -31,6 +31,7 @@ final class AgentModelRaceUITests: XCTestCase {
             let prompt = app.textViews["chat.race.prompt"]
             XCTAssertTrue(prompt.exists)
             prompt.tap()
+            dismissKeyboardIntro(app)
             prompt.typeText("Compare retry strategies.")
             XCTAssertFalse(start.isEnabled, "a prompt alone cannot start")
 
@@ -75,6 +76,17 @@ final class AgentModelRaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Use a bounded retry with jitter."].firstMatch.exists)
         capture(app, "model-race__reviewing__dark")
         cancel(app, look: "reviewing-dark")
+    }
+
+    @MainActor
+    func testFailedRaceCanBeCancelledToStopRetainedSessions() {
+        let app = launch("failed", look: "dark")
+        defer { app.terminate() }
+        openRecent(app)
+        XCTAssertTrue(app.staticTexts["Failed"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["The candidate could not finish."].firstMatch.exists)
+        capture(app, "model-race__failed__dark")
+        cancel(app, look: "failed-dark")
     }
 
     @MainActor
@@ -148,9 +160,36 @@ final class AgentModelRaceUITests: XCTestCase {
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, upward: Bool = true) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), app.debugDescription)
         for _ in 0..<6 where !element.isHittable {
-            if upward { app.swipeUp() } else { app.swipeDown() }
+            // Drag inside the visible Form, above the keyboard, so the keyboard cannot
+            // consume an app-wide swipe while composing the prompt.
+            let form = app.collectionViews.firstMatch
+            let frame = form.exists ? form.frame : app.frame.insetBy(dx: 0, dy: 100)
+            let keyboard = app.keyboards.firstMatch
+            let top = max(frame.minY + 24, app.frame.minY + 100)
+            let bottom = min(frame.maxY - 24, keyboard.exists ? keyboard.frame.minY - 24 : frame.maxY - 24)
+            guard bottom - top > 40 else {
+                XCTFail("the Form has no visible scrolling area\n\(app.debugDescription)")
+                return
+            }
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let high = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: top - app.frame.minY))
+            let low = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: bottom - app.frame.minY))
+            if upward { low.press(forDuration: 0.05, thenDragTo: high) }
+            else { high.press(forDuration: 0.05, thenDragTo: low) }
         }
         XCTAssertTrue(element.isHittable, app.debugDescription)
+    }
+
+    @MainActor
+    private func dismissKeyboardIntro(_ app: XCUIApplication) {
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        for owner in [app, XCUIApplication(bundleIdentifier: "com.apple.springboard")] {
+            let button = owner.buttons["Continue"].firstMatch
+            if button.waitForExistence(timeout: 1.5), button.isHittable {
+                button.tap()
+                return
+            }
+        }
     }
 
     @MainActor

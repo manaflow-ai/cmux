@@ -336,8 +336,10 @@ enum AgentChatGalleryFixtures {
         let finished = state == "completed" || state == "reviewing"
         let candidates = targets.enumerated().map { index, target in
             AgentRaceCandidate(id: "\(id)-candidate-\(index + 1)", target: target,
-                               sessionId: "\(id)-session-\(index + 1)", state: finished ? "completed" : "running",
-                               reply: finished ? (index == 0 ? "Use a bounded retry with jitter." : "Use exponential backoff with a fixed ceiling.") : nil)
+                               sessionId: "\(id)-session-\(index + 1)",
+                               state: state == "failed" && index == 0 ? "failed" : (finished ? "completed" : "running"),
+                               reply: finished ? (index == 0 ? "Use a bounded retry with jitter." : "Use exponential backoff with a fixed ceiling.") : nil,
+                               error: state == "failed" && index == 0 ? "The candidate could not finish." : nil)
         }
         return AgentModelRace(id: id, parent: parent, prompt: prompt, state: state, candidates: candidates,
                               reviewerSessionId: "\(id)-reviewer", winnerId: state == "completed" ? candidates.first?.id : nil,
@@ -355,7 +357,7 @@ enum AgentChatGalleryFixtures {
         let events = turn("race-parent", "Compare candidate answers before continuing.", [
             say("Choose two models and a reviewer from Model race in the chat title menu.", "race-parent-reply"),
         ]) + [.harnessChoices(catalog)]
-        return ["compose", "running", "reviewing", "completed"].map { state in
+        return ["compose", "running", "reviewing", "completed", "failed"].map { state in
             let id = "model-race-\(state)"
             return .init(id: id, group: "Model races", title: "Model race: \(state)", events: events,
                          modelRaces: state == "compose" ? [] : [modelRace(id: "gallery-race-\(state)", parent: "gallery-\(id)", state: state)],

@@ -207,7 +207,7 @@ enum GalleryOpen: Hashable {
     case worked
 }
 
-/// A step of a scenario's live part, played after its replay.
+/// The actual chat screen opened from a candidate or winner in the race fixture.
 private struct GalleryRaceDestination: Hashable, Identifiable {
     let id: String
     let harness: String
@@ -222,6 +222,7 @@ private struct GalleryRaceDestination: Hashable, Identifiable {
     }
 }
 
+/// A step of a scenario's live part, played after its replay.
 enum GalleryStep {
     case event(AgentSessionEvent)
     case wait(Int)
@@ -288,7 +289,7 @@ final class GallerySession: AgentSessionSource {
             throw AgentFeatureUnavailable("The gallery race does not exist.")
         }
         var race = raceRecords[index]
-        if race.isActive {
+        if race.canCancel {
             race.state = "cancelled"
             race.updatedAt += 1
             for candidate in race.candidates.indices where race.candidates[candidate].state == "running" {

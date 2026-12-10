@@ -1,6 +1,6 @@
 {
   "id": "agent-model-race",
-  "title": "Model races on iPhone: entry, start eligibility, running and reviewing cancellation, completed result, winning chat and candidate navigation",
+  "title": "Model races on iPhone: entry, start eligibility, running, reviewing and failed cancellation, completed result, winning chat and candidate navigation",
   "source": [
     "leo:ask-324fdf2cb3",
     "parity:34478"
