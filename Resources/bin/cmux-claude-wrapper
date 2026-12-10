@@ -340,11 +340,19 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
                 local launcher_text
                 launcher_text="$(cat "$target" 2>/dev/null || true)"
                 # A token-free launcher is that boundary only when it names the
-                # platform binary it resolves (`process.platform`). One whose
-                # spawn target is an env lookup (`process.env.AGENT`) resolves no
-                # binary and re-enters through PATH; a `spawn` match alone cannot
-                # separate the two, so it keeps the shim checks below.
-                [[ "$launcher_text" =~ $bare_claude || "$launcher_text" != *'process.platform'* ]] || return 1
+                # platform binary it resolves (`process.platform`) and no
+                # spawn/exec call takes an env lookup as its target. One whose
+                # target is `process.env.AGENT` resolves no binary and re-enters
+                # through PATH. The platform reference must belong to the
+                # spawn, so a bare `process.platform` mention elsewhere (a log
+                # line) is not the boundary. The platform binary form
+                # `spawnSync(binPath, { env: { ...process.env } })` has no
+                # `process.env` right after the call's opening parenthesis and
+                # stays non-shim.
+                local env_lookup_spawn=false
+                /usr/bin/grep -Eq '(spawn|exec).*\(process\.env' <<< "$launcher_text" && env_lookup_spawn=true
+                [[ "$launcher_text" =~ $bare_claude || "$env_lookup_spawn" == true ||
+                   "$launcher_text" != *'process.platform'* ]] || return 1
                 ;;
         esac
         local launcher_line
