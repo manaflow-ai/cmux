@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesign
+import CmuxNextIcons
 
 /// The empty Dock page (Austin 2026-12-10): what a dock with no tab shows, a fresh ⌥⌘B dock with nothing to restore
 /// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
@@ -22,8 +23,8 @@ public final class DockEmptyView: NSView {
     private let titleLabel = NSTextField(labelWithString: LayoutStrings.dockEmptyTitle)
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
-    private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, symbol: "bubble.left", action: #selector(newChat), target: self)
-    private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, symbol: "terminal", action: #selector(newTerminal), target: self)
+    private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChatNew, action: #selector(newChat), target: self)
+    private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .terminalNew, action: #selector(newTerminal), target: self)
 
     public init(onNew: ((_ terminal: Bool) -> Void)? = nil) {
         self.onNew = onNew
@@ -40,8 +41,7 @@ public final class DockEmptyView: NSView {
     override public var acceptsFirstResponder: Bool { true }
 
     private func build() {
-        iconView.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: nil)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 24, weight: .regular)
+        iconView.image = .icon(.panelRight, size: 24) // cmux's own icons, as the sidebar's New rows use
         titleLabel.font = Typography.bodyEmphasized
         titleLabel.alignment = .center
         subtitleLabel.font = Typography.body
@@ -74,9 +74,9 @@ public final class DockEmptyView: NSView {
         applyColors()
     }
 
-    private static func button(_ title: String, symbol: String, action: Selector, target: AnyObject) -> NSButton {
+    private static func button(_ title: String, icon: IconName, action: Selector, target: AnyObject) -> NSButton {
         let button = NSButton(title: title, target: target, action: action)
-        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        button.image = .icon(icon, size: 14)
         button.imagePosition = .imageLeading
         button.bezelStyle = .rounded
         button.controlSize = .large
