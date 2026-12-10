@@ -1,0 +1,10 @@
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State
+tcp        0      0 192.0.2.58:8797     0.0.0.0:*               LISTEN
+tcp        0      0 127.0.0.1:49855         0.0.0.0:*               LISTEN
+tcp        0      0 192.0.2.58:3900     0.0.0.0:*               LISTEN
+tcp        0      0 10.254.77.1:7076        0.0.0.0:*               LISTEN
+tcp        0      0 127.0.0.53:53           0.0.0.0:*               LISTEN
+tcp        0      0 2001:db8::aa36:883b:47959 :::*                    LISTEN
+tcp        0      0 :::22                   :::*                    LISTEN
+tcp        0      0 :::3306                 :::*                    LISTEN

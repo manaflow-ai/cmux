@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The TCP LISTEN sockets of macOS's net.inet.tcp.pcblist64 table, read without spawning a process"
+description = "TCP LISTEN sockets read without spawning a process (macOS pcblist64 and libproc), and the listening ports in ss, netstat and lsof tables"
 
 [lints]
 workspace = true
