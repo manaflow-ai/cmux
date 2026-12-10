@@ -70,10 +70,14 @@ NO_RETRY_NEEDED = {
         "--no-fetch with https disallowed: local objects only",
     ("scripts/ci/nightly-steps/warm-checkout.sh", 'fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA"'):
         "from_mirror(): the host's own mirror, called inside the warm checkout's 5-try backoff loop",
-    (".github/workflows/nightly.yml", "npm ci --prefix scripts/ci/attest-offline"):
+    ("scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh", "npm ci --prefix scripts/ci/attest-offline"):
         "npm retries each registry fetch itself (fetch-retries), and the step is continue-on-error",
     ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", '"$published" >/dev/null 2>&1 || true'):
         "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
+    ("scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh", "--filter=blob:none origin --stdin >/dev/null 2>&1 || true"):
+        "best effort, bounded at 60 s: a miss only skips the shadow digest comparison",
+    (".github/workflows/nightly.yml", 'fetch -q --no-tags --depth=1'):
+        "the CI-scripts overlay: two tries in a `while [ \"$try\" -lt 2 ]` loop, each cut at 50 s, then codeload with --retry 2",
     ("scripts/ci/nightly-steps/newer-push-waiting.sh", 'timeout.sh" 30 git -c protocol.version=2 ls-remote --heads --refs'):
         "one bounded read on purpose: an unknown answer keeps the job's tail, as before",
     ("scripts/ci/nightly-steps/resolve-leave-build-slot.sh", "cmux-ci-fleet-compile-result/1"):

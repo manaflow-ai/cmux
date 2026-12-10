@@ -370,7 +370,7 @@ jobs:
             fi
             [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
             { [ "$rc" = 0 ] && [ "$code" = 200 ]; } \
-              || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code, curl exit $rc, $bytes bytes in $secs s"
+              || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code, exit $rc, $bytes bytes in $secs s"
             rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
               || fail "codeload's tarball of $what did not unpack"
             got=codeload
