@@ -6934,7 +6934,15 @@ jobs:
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
-        run: bash scripts/ci/nightly-steps/prebuild-take.sh
+        # A JavaScript step, so the take has the job's runtime token: it asks the artifact service whether the
+        # prebuilt app is uploaded and downloads it there (nightly_prebuild.py service()), spending no REST quota.
+        # Run 48530621169 failed here after "the API stayed refused for 1503s (HTTP 403 rate limit exceeded for
+        # installation)" with the archive ready. The REST API is the fallback when the service cannot be asked.
+        uses: *a-github-script
+        with:
+          script: |
+            const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
