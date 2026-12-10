@@ -264,6 +264,8 @@ public final class ListScrollKnob: NSObject {
     private func hide(animated: Bool) {
         guard isShown else { return }
         isShown = false
+        bubble.isHidden = true
+        bubble.alpha = 0
         view.isUserInteractionEnabled = false
         guard animated else {
             view.alpha = 0

@@ -37,8 +37,12 @@ extension ChatTranscriptList {
         // place in one move once the finger rests or lets go.
         knob.scrubbed = { [weak self] place in self?.scrub(toPlace: place) }
         knob.settle = { [weak self] place in
-            self?.scrubWaits = false
-            self?.seek(toPlace: place)
+            guard let self else { return }
+            scrubWaits = false
+            // The landing is owed until the list is at the place, whether the finger is down or not:
+            // a reload in flight when it rests or lifts goes first (`placeApplied` asks again).
+            scrubOwes = 4
+            seek(toPlace: place)
         }
         knob.bubbleText = { [weak self] place in self?.scrubLabel(place) }
         knob.grabbed = { [weak self] in self?.placeGrabbed?() }
@@ -48,7 +52,8 @@ extension ChatTranscriptList {
             let scrubs = self.knob?.scrubs == true
             // A scrub's pages are read to the place the finger left it at, whether the finger is down or not.
             if self.placePursues, !scrubs { self.endPursuit() }
-            guard !self.placeSeeks, !(scrubs && self.placePursues) else { return }
+            self.scrubWaits = false
+            guard !self.placeSeeks, !(scrubs && (self.placePursues || self.scrubOwes > 0)) else { return }
             self.wantedPlace = nil
         }
         refreshIndicator()
@@ -83,7 +88,7 @@ extension ChatTranscriptList {
     /// A finger holds the place asked for: on the indicator, or the bench's on the list. A scrub's
     /// pages go on being read toward its place after the finger lets go.
     private var placeIsHeld: Bool {
-        knob?.isDragged == true || (knob?.scrubs == true && placePursues) || (wantedPlace != nil && collectionView.isTracking)
+        knob?.isDragged == true || (knob?.scrubs == true && (placePursues || scrubOwes > 0)) || (wantedPlace != nil && collectionView.isTracking)
     }
 
     private var placeOffsets: (lowest: CGFloat, highest: CGFloat) {
@@ -112,6 +117,7 @@ extension ChatTranscriptList {
             return seek(toPlace: place)
         }
         // Not among the turns held: remembered, and gone to when the finger rests.
+        scrubOwes = 0
         wantedPlace = place
         placeReached = false
         scrubWaits = !placeSeeks && !placePursues
@@ -251,7 +257,14 @@ extension ChatTranscriptList {
             wantedPlace = nil
             return
         }
-        if !placeReached { seek(toPlace: wanted) }
+        if !placeReached {
+            // A scrub's landing is asked for again a few times at most, so a place the list cannot
+            // reach does not hold it for ever.
+            if scrubOwes > 0 { scrubOwes -= 1 }
+            seek(toPlace: wanted)
+        } else {
+            scrubOwes = 0
+        }
     }
 }
 #endif

@@ -787,6 +787,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// A scrub's finger is on a place outside the turns held and has not rested yet: the list is
     /// left alone (`scrub(toPlace:)`).
     var scrubWaits = false
+    /// A scrub's landing is owed (the finger rested or lifted): how many more times it is asked
+    /// for after a reload (`placeApplied`).
+    var scrubOwes = 0
     /// A finger took the app's indicator (the transcript controller stops following).
     var placeGrabbed: (() -> Void)?
     /// Steady: the turns in the list, always the newest ones (a turn above them goes in once every
