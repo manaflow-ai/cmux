@@ -8,8 +8,8 @@ import { settleReact } from "../../../../test/support/domTeardown";
 import { importWithDom } from "../../../../test/support/importWithDom";
 import { useChatCloudEnvironment } from "../chatCloudEnvironment";
 import { routeCloudMachines, setCloudPlanForTest, setCloudTeamsForTest } from "../cloudMachines";
-import { cloudStartTeam, type CloudStart } from "../cloudRun";
-import type { CloudPlanHeld, CloudSendDeps } from "../pane/useCloudSend";
+import { cloudSendAfterCheck, cloudStartTeam, type CloudStart } from "../cloudRun";
+import type { CloudPlanHeld } from "../pane/useCloudSend";
 import { SandboxTab } from "../sandboxRun";
 import {
   MAX_REMEMBERED_PROJECTS,
@@ -140,6 +140,12 @@ function readyCloudSend() {
         cloudOfferable: true,
         sandbox,
         composerHandle: { current: null },
+        cloudAfterCheck: cloudSendAfterCheck(),
+        cloudHeldOnPage: { current: false },
+        sendToCloudLatest: { current: mock(() => false) },
+        setCloudHeld: mock(),
+        sendHeldForPlan: mock(),
+        cloudStart: undefined,
         cloudStartPending: { current: false },
         cloudPlanHeldTurn: { current: 0 },
         cloudPlanHeld,
@@ -150,8 +156,9 @@ function readyCloudSend() {
         cloudDraftMachineID: { current: undefined },
         cloudSwitchTeam,
         emptyLocalChat: false,
+        snapshot: {},
         beginCloudSend,
-      } as CloudSendDeps,
+      },
       "run the tests",
       [],
       start,

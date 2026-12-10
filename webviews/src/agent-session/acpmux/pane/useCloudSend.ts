@@ -140,7 +140,30 @@ export function sendHeldForPlanWith(deps: CloudSendDeps, held: CloudPlanHeld): v
 }
 
 export function sendToCloudWith(
-  deps: CloudSendDeps,
+  deps: Pick<
+    CloudSendDeps,
+    | "beginCloudSend"
+    | "cloudAfterCheck"
+    | "cloudDraftMachineID"
+    | "cloudEnvironment"
+    | "cloudHeldOnPage"
+    | "cloudOfferable"
+    | "cloudOptions"
+    | "cloudPlanHeld"
+    | "cloudPlanHeldTurn"
+    | "cloudStart"
+    | "cloudStartPending"
+    | "cloudSwitchTeam"
+    | "composerHandle"
+    | "emptyLocalChat"
+    | "lastCloudAttempt"
+    | "sandbox"
+    | "sendHeldForPlan"
+    | "sendToCloudLatest"
+    | "setCloudHeld"
+    | "setCloudStart"
+    | "snapshot"
+  >,
   text: string,
   attachments: ComposerAttachment[],
   start: Omit<CloudStart, "task" | "attachments">,
