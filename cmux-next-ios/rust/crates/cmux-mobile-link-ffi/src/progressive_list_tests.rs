@@ -286,7 +286,7 @@ impl Phone {
         }
         match verdict.action {
             ProgressiveAction::Apply => Self::apply(&mut self.rows, &event)?,
-            ProgressiveAction::Defer => {
+            ProgressiveAction::Keep => {
                 self.kept.insert(token, event);
             }
             ProgressiveAction::Drop => {}
@@ -769,8 +769,8 @@ fn a_held_row_applies_and_a_close_tombstones_it() {
 #[test]
 fn nested_events_for_a_row_not_held_wait_for_its_page() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
-    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Keep);
+    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Keep);
     assert_eq!(rule.stats().kept, 2);
     assert_eq!(rule.page(vec![7]), vec![page_row(7, true, &[1, 2])]);
     assert_eq!(rule.stats().kept, 0);
@@ -780,7 +780,7 @@ fn nested_events_for_a_row_not_held_wait_for_its_page() {
 #[test]
 fn a_whole_row_is_held_at_once_and_its_page_row_is_skipped() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(5, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(5, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Keep);
     let whole = rule.event(5, ProgressiveEvent::Whole { in_range: true }, 2);
     assert_eq!((whole.action, whole.freed), (ProgressiveAction::Apply, vec![1]));
     assert!(rule.holds(5));
@@ -790,7 +790,7 @@ fn a_whole_row_is_held_at_once_and_its_page_row_is_skipped() {
 #[test]
 fn a_row_closed_before_its_page_never_shows() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(9, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(9, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Keep);
     let closed = rule.event(9, ProgressiveEvent::Closed, 2);
     assert_eq!((closed.action, closed.freed), (ProgressiveAction::Drop, vec![1]));
     assert_eq!(rule.event(9, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Drop);
@@ -812,8 +812,8 @@ fn a_row_added_and_closed_before_any_page_leaves_nothing() {
 #[test]
 fn a_row_with_too_many_kept_events_is_tainted_until_a_whole_row_comes() {
     let rule = ProgressiveList::with_limits(100, 2);
-    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
-    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Keep);
+    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Keep);
     let over = rule.event(3, ProgressiveEvent::Nested, 3);
     assert_eq!((over.action, over.freed), (ProgressiveAction::Drop, vec![1, 2]));
     assert_eq!(rule.tainted(), vec![3]);
@@ -825,10 +825,10 @@ fn a_row_with_too_many_kept_events_is_tainted_until_a_whole_row_comes() {
 #[test]
 fn a_whole_row_out_of_range_waits_as_the_base_of_its_page_row() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Keep);
     let far = rule.event(8, ProgressiveEvent::Whole { in_range: false }, 2);
-    assert_eq!((far.action, far.freed), (ProgressiveAction::Defer, vec![1]));
-    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Defer);
+    assert_eq!((far.action, far.freed), (ProgressiveAction::Keep, vec![1]));
+    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Keep);
     assert!(!rule.holds(8));
     assert_eq!(rule.bases(), vec![8]);
     assert_eq!(
@@ -844,9 +844,9 @@ fn a_new_row_out_of_range_is_promoted_when_the_pages_reach_its_place() {
     // Added far down: no page of the snapshot will ever bring it.
     assert_eq!(
         rule.event(900, ProgressiveEvent::Whole { in_range: false }, 1).action,
-        ProgressiveAction::Defer
+        ProgressiveAction::Keep
     );
-    assert_eq!(rule.event(900, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(900, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Keep);
     assert_eq!(
         rule.promote(vec![900, 901]),
         vec![
@@ -858,7 +858,7 @@ fn a_new_row_out_of_range_is_promoted_when_the_pages_reach_its_place() {
     // Closed while it waited: nothing to promote.
     assert_eq!(
         rule.event(902, ProgressiveEvent::Whole { in_range: false }, 3).action,
-        ProgressiveAction::Defer
+        ProgressiveAction::Keep
     );
     assert_eq!(rule.event(902, ProgressiveEvent::Closed, 4).freed, vec![3]);
     assert_eq!(rule.promote(vec![902]), vec![page_row(902, false, &[])]);

@@ -19,8 +19,8 @@
 //! | --- | --- | --- |
 //! | held | any | `Apply` (a close also forgets `w` and tombstones it) |
 //! | not held | `Whole`, in range: it carries the whole row (added, moved, renamed, changed) and the row's place is among the rows the phone shows | `Apply`: the row comes into the list; `w` is held from here, and events kept for it are freed |
-//! | not held | `Whole`, out of range: its place is past the rows the phone shows | `Defer` as the row's *base*: it replaces the page's row when the pages reach it; events kept before it are freed |
-//! | not held | `Nested` (a tab, pane or screen changed; a title) | `Defer`: replayed, in order, over the row when it comes |
+//! | not held | `Whole`, out of range: its place is past the rows the phone shows | `Keep` as the row's *base*: it replaces the page's row when the pages reach it; events kept before it are freed |
+//! | not held | `Nested` (a tab, pane or screen changed; a title) | `Keep`: replayed, in order, over the row when it comes |
 //! | not held | `Closed` | `Drop`, and `w` is tombstoned: its page row is never taken |
 //!
 //! "In range" is Swift's to say (it knows the Mac's order and how far the pages reach). A row
@@ -70,7 +70,7 @@ pub enum ProgressiveAction {
     /// Apply it to the rows held, now.
     Apply,
     /// Keep it under its token: a later page's row will ask for it.
-    Defer,
+    Keep,
     /// Forget it.
     Drop,
 }
@@ -163,7 +163,7 @@ impl Rule {
     fn verdict(&mut self, action: ProgressiveAction, freed: Vec<u64>) -> ProgressiveVerdict {
         match action {
             ProgressiveAction::Apply => self.applied += 1,
-            ProgressiveAction::Defer => self.deferred += 1,
+            ProgressiveAction::Keep => self.deferred += 1,
             ProgressiveAction::Drop => self.dropped += 1,
         }
         ProgressiveVerdict { action, freed }
@@ -203,7 +203,7 @@ impl Rule {
                 }
                 self.kept.insert(workspace, Kept { base: Some(token), replay: Vec::new() });
                 self.kept_count += 1;
-                self.verdict(ProgressiveAction::Defer, freed)
+                self.verdict(ProgressiveAction::Keep, freed)
             }
             ProgressiveEvent::Nested => {
                 if self.closed.contains(&workspace) || self.tainted.contains(&workspace) {
@@ -217,7 +217,7 @@ impl Rule {
                 }
                 self.kept.entry(workspace).or_default().replay.push(token);
                 self.kept_count += 1;
-                self.verdict(ProgressiveAction::Defer, Vec::new())
+                self.verdict(ProgressiveAction::Keep, Vec::new())
             }
         }
     }
