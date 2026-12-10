@@ -75,7 +75,7 @@ import Testing
     /// Hidden and shown again while the release is still on its way (the link
     /// holds its write: a full send buffer, a relay): the claim waits for the
     /// release, or the Mac takes the release last and the terminal on screen
-    /// has no size there. Linux CI saw `resize, resize, release` in
+    /// has no size there. CI saw `resize, resize, release` in
     /// `aTerminalShownAgainClaimsTheSameSizeAgain`.
     @Test func aClaimWaitsForTheReleaseStillOnItsWay() async throws {
         let daemon = FakeTerminalDaemon()
