@@ -9,6 +9,9 @@ import Foundation
 /// toast as well when updating is happening"):
 /// - `updating-workspaces`: Workspaces; at the update's start every online Mac's rows become its
 ///   last-known rows while its link connects.
+/// - `updating-workspaces-unlinked`: the same, and no Mac can take a new workspace until the list
+///   answers (its link is connecting, as live): the list dimmed with New Workspace's + dimmed over
+///   its rows (WorkspaceComposeDimmedTapUITests).
 ///
 /// The update starts at `CMUX_MOBILE_DEMO_UPDATE_AT` (seconds since 1970, the wall clock the simulator
 /// shares with the UI test runner, so the test times the toast from it), else as soon as the page
@@ -18,7 +21,7 @@ import Foundation
 /// Workspaces at the same time (the one toast it shows). Only what the tree before the move had, so
 /// the same test shows the chip there.
 extension DemoDriver {
-    nonisolated static let updatingToastNames: Set<String> = ["updating-workspaces"]
+    nonisolated static let updatingToastNames: Set<String> = ["updating-workspaces", "updating-workspaces-unlinked"]
 
     /// How long the list takes to answer, from the update's start.
     nonisolated static var updateSeconds: Double {
@@ -50,10 +53,19 @@ extension DemoDriver {
             machine.handle(.connecting)
             store.macData[id] = machine
         }
+        let unlinked = name == "updating-workspaces-unlinked"
+        if unlinked {
+            for id in macIDs { store.macConnection[id] = .connecting }
+            shell.mockCreation.linkDown = Set(macIDs)
+        }
         store.tracksMacData = true
         await wait(until: start.addingTimeInterval(Self.updateSeconds))
         for id in macIDs {
             store.macData[id]?.handle(.received(count: store.workspaces.filter { $0.macID == id }.count))
+        }
+        if unlinked {
+            for id in macIDs { store.macConnection[id] = .connected }
+            shell.mockCreation.linkDown = []
         }
     }
 }

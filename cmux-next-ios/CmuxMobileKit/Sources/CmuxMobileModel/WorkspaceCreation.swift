@@ -1132,7 +1132,19 @@ public final class MockWorkspaceCreationBackend: WorkspaceCreationBackend {
         self.latency = latency
     }
 
-    public func canCreate(on macID: String) -> Bool { true }
+    public func canCreate(on macID: String) -> Bool { !links.down.contains(macID) }
+
+    /// Macs whose link is down, as a live Mac connecting again (the `updating-workspaces-unlinked`
+    /// demo): nothing is made on them. Observed, as a live link's phase is, so New Workspace follows.
+    public var linkDown: Set<String> {
+        get { links.down }
+        set { links.down = newValue }
+    }
+    private let links = MockLinks()
+
+    @Observable @MainActor final class MockLinks {
+        var down: Set<String> = []
+    }
 
     /// Agents can start from the phone (off: no agent entries, so no New Task).
     public var offersAgents = true
