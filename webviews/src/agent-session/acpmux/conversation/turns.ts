@@ -889,7 +889,7 @@ export function turnViewFrom(
     // Only the last turn can still be running.
     const last = at === starts.length - 1;
     const live = working && last;
-    // The model thought or called a tool (tap.rs `from_the_model`): each failure before this turn is history.
+    // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
     if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
     // A quiet background turn that draws work keeps its answer in sight (`foldedWithoutWork`).
@@ -1139,11 +1139,11 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 const wentOn = (row: AcpmuxRow) =>
   (row.kind === "turnSummary" && row.status === "completed") || (isAnswer(row) && Boolean(row.text?.trim()));
 
-/// Whether rows `from..to` hold a call or a thought with text: the model answering, as acpmux counts it.
+/// A call or a thought with text: the model answering (a late result held for an unseen call is not).
+const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
   for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some((item) => item.tool || /\S/.test(item.text ?? "")))
-      return true;
+    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
