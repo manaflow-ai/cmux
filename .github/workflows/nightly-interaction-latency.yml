@@ -28,19 +28,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: nightly-interaction-latency
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
-  # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
-  # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the
-  # controller"), so this job, which only drives the fleet client, runs on the gateway runner. That runner's
-  # job-started hook takes a job id ending in -fleet and refuses any other: the 2026-11-28 10:07Z run's `benches` was
-  # refused at "Set up runner" and measured nothing. tests/test_ci_gateway_jobs_on_linux.py fails a gateway job the
-  # hook would refuse.
   benches-fleet:
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
@@ -52,7 +39,6 @@ jobs:
     outputs:
       # Set only when this job published the state; `benches` below measures on Linux whenever it is empty.
       published: ${{ steps.publish.outputs.artifact-id }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -68,14 +54,6 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
@@ -178,14 +156,6 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
