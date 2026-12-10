@@ -220,6 +220,8 @@ impl SessionSlot {
     /// Attach the session and serve every parked connection (an answering
     /// thread hands its connection over within `ANSWER_READ_SLICE`).
     fn attach(&self, session: ServedSession) {
+        #[cfg(unix)]
+        super::takeover::trace::mark("attached");
         let parked = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match std::mem::replace(&mut *state, SlotState::Served(session.clone())) {
@@ -259,7 +261,7 @@ impl BoundSocket {
         let shutdown = Arc::new(AtomicBool::new(false));
         // A later owner may take this listener over (`takeover.rs`).
         #[cfg(unix)]
-        let handover = super::takeover::register(&path, &listener);
+        let handover = super::takeover::register(&path, &listener, slot.clone());
         if let Err(error) = spawn_accept_loop(
             listener,
             slot.clone(),
@@ -370,7 +372,10 @@ fn restoring_answer(session: &str, line: &[u8]) -> Option<Value> {
 
 /// `stream` for the protocol handler: the bytes read from it so far are
 /// replayed before the socket, and its reads block again.
-fn hand_over(stream: Box<dyn transport::Stream>, read: Vec<u8>) -> Box<dyn transport::Stream> {
+pub(super) fn hand_over(
+    stream: Box<dyn transport::Stream>,
+    read: Vec<u8>,
+) -> Box<dyn transport::Stream> {
     let _ = stream.set_read_timeout(None);
     if read.is_empty() {
         return stream;
