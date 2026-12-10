@@ -41,8 +41,10 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -67,6 +69,12 @@ ITEM_VERSION = re.compile(rb"<sparkle:version>\s*(\d+)\s*</sparkle:version>")
 SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CAS_TRIES = 6
+# Manifest reads in flight at once. One at a time, 200 commits' reads (each a new TLS connection, a stall waits out
+# its 20 s deadline) ran the step past its 9 minute bound (run 48594447043).
+FETCH_WORKERS = 16
+# Seconds the digest walk may take before the commits it has not reached are passed over ("out of time"), so the
+# row is written inside the workflow step's 9 minutes; the reads and writes after it take well under a minute.
+DIGEST_BUDGET = 330
 
 Fetch = Callable[[str], Optional[bytes]]
 
@@ -109,28 +117,55 @@ def read_commit_manifest(fetch: Fetch, commit: str) -> dict | None:
     return manifest if ok else None
 
 
-def pick(commits: list[str], digest_of: Callable[[str], Optional[str]], fetch: Fetch) -> tuple[dict | None, list]:
+def fetch_all(fetch: Fetch, urls, failed: list | None = None) -> Fetch:
+    """Read URLS FETCH_WORKERS at a time; the answer is a fetch over what was read. A read that raised (a stall past
+    its deadline, a 5xx) is a miss, listed in FAILED: one bad read passes a commit over, it never aborts the row."""
+    def one(url):
+        try:
+            return url, fetch(url), None
+        except Exception as error:  # noqa: BLE001 - any failed read is a miss
+            return url, None, f"{type(error).__name__}: {error}"
+    bodies = {}
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        for url, body, error in pool.map(one, list(dict.fromkeys(urls))):
+            bodies[url] = body
+            if error is not None and failed is not None:
+                failed.append({"url": url, "error": error})
+    return bodies.get
+
+
+def pick(commits: list[str], digest_of: Callable[[str], Optional[str]], fetch: Fetch, *,
+         failed: list | None = None, deadline: float | None = None) -> tuple[dict | None, list]:
     """The newest commit (commits newest first) whose digest has a usable build, and the commits passed over.
 
     A digest's build is its manifest in a digest store, else a per-commit build of any walked commit with that digest
-    (a landing that changed no app input reuses its parent's build)."""
-    digests = {commit: digest_of(commit) for commit in commits}
-    builds: dict[str, tuple[str, dict] | None] = {}
-    for commit in reversed(commits):  # oldest first: the first build of a digest is the one kept
+    (a landing that changed no app input reuses its parent's build). Digests are computed newest first until DEADLINE
+    (time.monotonic()); older commits are passed over "out of time". Reads run in parallel (fetch_all); FAILED gets
+    the reads that raised."""
+    digests: dict[str, str | None] = {}
+    late = set()
+    for commit in commits:
+        if deadline is not None and time.monotonic() >= deadline:
+            late.add(commit)
+            digests[commit] = None
+        else:
+            digests[commit] = digest_of(commit)
+    distinct = [d for d in dict.fromkeys(digests[c] for c in reversed(commits)) if d is not None]
+    stores = fetch_all(fetch, [url.format(digest=d) for d in distinct for url in STORES.values()], failed)
+    builds: dict[str, tuple[str, dict] | None] = {d: read_manifest(stores, d) for d in distinct}
+    unbuilt = [c for c in reversed(commits) if digests[c] is not None and builds[digests[c]] is None]
+    per_commit = fetch_all(fetch, [COMMIT_STORE.format(commit=c) for c in unbuilt], failed)
+    for commit in unbuilt:  # oldest first: the first build of a digest is the one kept
         digest = digests[commit]
-        if digest is None:
-            continue
-        if digest not in builds:
-            builds[digest] = read_manifest(fetch, digest)
         if builds[digest] is None:
-            built = read_commit_manifest(fetch, commit)
+            built = read_commit_manifest(per_commit, commit)
             if built is not None:
                 builds[digest] = ("commit", {**built, "app_input_digest": digest})
     passed = []
     for behind, commit in enumerate(commits):
         digest = digests[commit]
         if digest is None:
-            passed.append({"commit": commit, "why": "no digest"})
+            passed.append({"commit": commit, "why": "out of time" if commit in late else "no digest"})
             continue
         found = builds.get(digest)
         if found is None:
@@ -287,7 +322,12 @@ def record_day(store: Store, row: dict) -> None:
 def run(environ, dry_run: bool) -> dict:
     head = git("rev-parse", environ.get("POINTER_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("POINTER_DEPTH", "60")))
-    chosen, passed = pick(commits, digest_or_none, http_get)
+    started = time.monotonic()
+    failed: list = []
+    head_digest = digest_or_none(head)
+    chosen, passed = pick(commits, digest_or_none, http_get, failed=failed,
+                          deadline=started + float(environ.get("POINTER_DIGEST_BUDGET", DIGEST_BUDGET)))
+    log(f"picked in {time.monotonic() - started:.0f} s; {len(failed)} reads failed")
     real_feed = http_get(REAL_FEED)
     previous = None
     latest = http_get(PUBLIC + PREFIX + "latest.json")
@@ -295,8 +335,9 @@ def run(environ, dry_run: bool) -> dict:
         previous = json.loads(latest)
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     row = {"schema": 1, "at": now, "run_id": environ.get("RUN_ID", "") or "local", "head": head,
-           "head_digest": digest_or_none(head), "pick": chosen, "passed_over": len(passed),
-           "passed": passed[:10], "real_build": newest_build(real_feed),
+           "head_digest": head_digest, "pick": chosen, "passed_over": len(passed),
+           "passed": passed[:10], "failed_reads": len(failed), "failed": failed[:5],
+           "out_of_time": sum(p["why"] == "out of time" for p in passed), "real_build": newest_build(real_feed),
            "moved": moves(previous, chosen, is_ancestor)}
     log(json.dumps(row, sort_keys=True))
     if dry_run:
