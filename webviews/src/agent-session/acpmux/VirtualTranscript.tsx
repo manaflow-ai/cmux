@@ -1307,8 +1307,6 @@ function TranscriptView({
   const [idle] = useState(() => new IdleTracker());
   /// The same tracker for scroll handlers (a ref keeps them free of render values).
   const idleKept = useRef(idle);
-  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
-  idle.open(sessionId, jumpButton);
 
   const jumpBack = useRef<JumpBack | undefined>(undefined);
   const [jumpBackHeld, setJumpBackHeld] = useState(false);
@@ -1349,6 +1347,9 @@ function TranscriptView({
   /// Jump up's arm (jumpUp.experiment.ts), following its Settings switch so an open chat updates
   /// without a remount. `off` (default) draws no Jump up and keeps no place on scroll.
   const jumpUpOn = useExperimentArm(jumpUpButton) === "on";
+  const jumpUpEnabled = jumpButton && jumpUpOn;
+  // This chat's stretch (the last chat's is kept first, so coming straight back reads it).
+  idle.open(sessionId, jumpUpEnabled);
   const chasing = followArm !== "eased";
   /// The `send` arm (the product's): only a send's rise chases; a streaming reply, arriving row and
   /// turn end move rows at once, as Claude Code's transcript only appends (Leo, 2026-11-09: "these
@@ -6455,8 +6456,8 @@ function TranscriptView({
     renderRate.sent(performance.now());
     // The reader acted: the pinned Jump up mark goes, an idle stretch starts at the prompt's row once it
     // comes, and a Jump up way back goes with the ride to the latest (jumpUp.ts).
-    if (jumpButton) dropJumpBack();
-    if (jumpButton) idle.sent(promptScan.current.found);
+    if (jumpUpEnabled) dropJumpBack();
+    if (jumpUpEnabled) idle.sent(promptScan.current.found);
     const node = ref.current;
     if (!node) return;
     if (!didOpenAtLatest.current) {
@@ -6998,10 +6999,10 @@ function TranscriptView({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [jumpBackHeld]);
-  // Another chat: its own places (idle stretch loads with it); nothing held from this one.
+  // Another chat or a disabled setting: its own places load, and nothing stays held from this one.
   useLayoutEffect(() => {
     if (jumpBack.current || jumpBackHeldRef.current) dropJumpBack();
-  }, [sessionId, dropJumpBack]);
+  }, [sessionId, jumpUpEnabled, dropJumpBack]);
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -7831,7 +7832,7 @@ function TranscriptView({
     noteUnreadNews(sinceKey, sinceHasNews);
     noteUnreadCount(sinceKey, sinceMessages);
   }, [sinceKey, sinceRow, sinceHasNews, sinceMessages]);
-  const jumpUp = jumpButton && jumpUpOn;
+  const jumpUp = jumpUpEnabled;
   const ownPrompt = jumpUp ? lastOwnPrompt(rows, promptScan, promptAuthor) : undefined;
   // The stretch's place row is read each render: its hint keeps the lookup O(1) while rows append.
   const idleNow = idle.settle({

@@ -6,5 +6,8 @@ const transcript = readFileSync(join(import.meta.dir, "VirtualTranscript.tsx"), 
 
 test("an open transcript follows the Jump Up Settings switch", () => {
   expect(transcript).toContain('const jumpUpOn = useExperimentArm(jumpUpButton) === "on";');
+  expect(transcript).toContain("const jumpUpEnabled = jumpButton && jumpUpOn;");
+  expect(transcript).toContain("idle.open(sessionId, jumpUpEnabled);");
+  expect(transcript).toContain("if (jumpUpEnabled) idle.sent(promptScan.current.found);");
   expect(transcript).not.toContain('const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on")');
 });
