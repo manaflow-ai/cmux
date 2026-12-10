@@ -138,6 +138,47 @@ class CloudMoveMatrixTests(unittest.TestCase):
             scenario.move.assert_called_once_with("other-machine")
             self.assertEqual(scenario.row["fail_step"], "the Cloud agent edits README.md")
 
+    def test_both_edit_requires_conflict_then_checks_the_cloud_edit_and_mac_backup(self):
+        matrix = run_path(str(SCRIPT))
+        thread = "th_moved_chat"
+        backup_ref = "refs/cmux/move/before/20261210210000000"
+        for error_code, backed_up, fail_step in (
+            ("other_error", False, "bring back refuses to overwrite the Mac edit"),
+            ("conflict", False, "the returned backup holds the Mac edit"),
+            ("conflict", True, None),
+        ):
+            with self.subTest(error_code=error_code, backed_up=backed_up), tempfile.TemporaryDirectory() as directory:
+                folder = matrix["make_folder"](Path(directory), "both-edit", "clean")
+                readme = folder / "README.md"
+                original = readme.read_text()
+                git = matrix["git"]
+                observed = []
+
+                def move_cli(words, timeout, tag):
+                    observed.append(words)
+                    if tag == "move-cloud":
+                        return 0, {"moves": [{"answer": {"status": "moved", "threadId": thread}}]}, ""
+                    self.assertEqual(readme.read_text(), original + "mac side\n")
+                    if "--force" not in words:
+                        return 1, {}, json.dumps({"code": error_code, "message": "refusal"})
+                    self.assertEqual(error_code, "conflict")
+                    if backed_up:
+                        git(folder, "add", "README.md")
+                        tree = git(folder, "write-tree")
+                        backup = git(folder, "commit-tree", tree, "-p", "HEAD", "-m", "Mac edit")
+                        git(folder, "update-ref", backup_ref, backup)
+                    readme.write_text(original + "cloud side\n")
+                    return 0, {"moves": [{"answer": {"status": "moved", "backupRef": backup_ref}}]}, ""
+
+                cli = Mock(side_effect=move_cli)
+                cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": "m_machine", "sent": True,
+                                               "state": "ended", "timed_out": False, "reply": "ok"}, "")
+                scenario = matrix["Scenario"](cli, "claude", "both-edit", folder, folder, "unused-machine")
+                matrix["sc_both_edit"](scenario)
+
+                self.assertEqual(scenario.row.get("fail_step"), fail_step)
+                self.assertEqual(sum("--force" in words for words in observed), int(error_code == "conflict"))
+
     def test_cli_keeps_only_the_selected_copys_acpmux_home(self):
         cli_type = run_path(str(SCRIPT))["Cli"]
         bundle_id = "com.cmuxterm.app.nightly.side-t"
