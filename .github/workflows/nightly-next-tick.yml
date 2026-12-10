@@ -12,7 +12,7 @@ name: nightly-next tick
 # the next build behind it broke the 30-minute interval. Its wake-nightly-next-tick dispatch now starts the next
 # build at once. vars.NIGHTLY_NEXT_TICK_HOLD_WHOLE_RUN=on restores the whole-run hold.
 # A refusal by the promote job fails this tick; it is never reported as success. A dispatch with `sha` asks for
-# exactly that commit. The old chain (request-nightly-next.sh and its tree-ready walk, backfill, the tree-commit
+# exactly that commit. The old chain (the request-nightly-next script and its tree-ready walk, backfill, the tree-commit
 # marker window) no longer feeds this tick; Leo: "you always have my ok to remove it", so it is removed next.
 # GitHub runs `schedule` only from the default branch: this file must exist on main.
 on:
