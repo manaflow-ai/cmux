@@ -833,7 +833,7 @@ def build_env(p, state) -> dict:
 
 
 def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
-    if state is not None and state.get("_idle"):
+    if state is not None and (state.get("_idle") or state.get("_interactive")):
         return argv
     prefix = ["nice", "-n", "10"]
     if os.environ.get("LOOP_BACKGROUND") == "1":
@@ -1622,6 +1622,12 @@ def remote_apply(args) -> int:
         os.environ["LOOP_BACKGROUND"] = "1"
     state["_idle"] = host_idle(state)
     out["priority"] = "full" if state["_idle"] else "low"
+    if not state["_idle"] and lease and not args.background:
+        # Someone waits on a lease's build and on its holder's pushes: it runs at normal priority on the slot's own
+        # cores (the -j cap stays the slot's, RFD 0106), never niced under the host's CI. Niced at load 25-40 on a
+        # 14-core CI Mac, a lease took 24 min at p50 and 52 at p95 (aws-m4pro-7/8, 2026-12-09..10).
+        state["_interactive"] = True
+        out["priority"] = "slot-cores"
     # The lease's own holder waits for its lease's setup (or its own earlier push) to let go of the slot, never a
     # refusal (2026-12-09: a holder's push right after its lease built read "slot busy (lease NAME)"). The lease's
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
