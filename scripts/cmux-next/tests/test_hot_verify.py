@@ -2064,6 +2064,45 @@ class GoldenCopyTest(unittest.TestCase):
                 (tree / "webviews/page.ts").write_text("one\n")
                 self.assertIsNone(hv.head_web_key(tree))
 
+    def test_a_squash_merged_commit_with_no_head_pointer_reads_its_pr_layer(self):
+        """team-dev-build-swap 23:40Z 2026-12-09: 0a84d075c9db (#78374) landed before head/<sha>.json existed, so
+        its re-try hashed the tree (about 5 s of a 7.2 s apply). Its PR's merged layer, pr/78374/latest.json, names
+        it as head with its key: that is read instead. A layer naming another commit is not trusted."""
+        tree = self.root / "squashed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "squashed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                        "Update NEXT WebView esbuild (#78374)"], check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+        layer = {"head": head}
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith("/pr/78374/latest.json"):
+                return {"schema": 1, "head": layer["head"], "merge": layer["head"], "key": "d" * 64,
+                        "state": "merged"}
+            if "/head/" in url:
+                return None
+            return {"published": True}
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "d" * 64)
+            self.assertEqual(runs(), 0, "a squash-merged commit with a published PR layer was hashed")
+            self.assertEqual(sorted(asked), sorted([(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS),
+                                                    (f"{hv.WEB_BASE}/pr/78374/latest.json", hv.HEAD_KEY_SECONDS)]))
+            layer["head"] = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a PR layer naming another commit was trusted")
+
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
         (tree / "webviews").mkdir(parents=True)
@@ -2727,6 +2766,82 @@ class LookKitErrorTest(unittest.TestCase):
             written = json.loads((out / "receipt.json").read_text())
         self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
 
+
+class LookBeforeCopyTest(unittest.TestCase):
+    def test_a_nightly_copy_that_cannot_be_driven_does_not_end_a_built_look(self):
+        """cmux#78225's look (2026-12-10): NIGHTLY's copy never connected its settings writer, so the before
+        shots failed and the look ended with no record, though the head's own built app was never tried. The
+        before failure is recorded and the head's copy still makes the after shots."""
+        class FakeSide:
+            name = "look-test"
+            launches = 0
+
+            def exists(self):
+                return False
+
+            def run(self, *args, **kwargs):
+                if args[0] == "launch":
+                    FakeSide.launches += 1
+                    return f"look-test: pid {100 + FakeSide.launches}"
+                return ""
+
+            def env(self):
+                return {"CMUX_NEXT_CONFIG_FILE": "/nonexistent/config.json"}
+
+            def socket(self):
+                return "/tmp/look-test.sock"
+
+            def app(self):
+                return Path("/nonexistent/copy.app")
+
+            def remember(self, **fields):
+                pass
+
+            def stop(self):
+                return []
+
+        def shooter(kit):
+            def shoot(pid, dest):
+                Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                Path(dest).write_bytes(b"png")
+            return shoot
+
+        def theme(sock, mode, side=None, pid=None):
+            if pid == 101:
+                raise hv.LookError("settings.set appearance.theme: unavailable (after 56 tries, 60.6 s)")
+
+        args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x",
+                                 "prebuilt_fleet_app": "/nonexistent/head.app", "head_app": None})()
+        planned = {"layers": [], "head": "x"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            receipt = {"errors": [], "app": {}}
+            with unittest.mock.patch.object(hv, "prepare_kit_home",
+                                            return_value=({}, unittest.mock.Mock(notes={}))), \
+                    unittest.mock.patch.object(hv, "kit_launch_args", return_value=[]), \
+                    unittest.mock.patch.object(hv, "load_kit", return_value=unittest.mock.Mock(__file__="/kit/nightly_steps.py")), \
+                    unittest.mock.patch.object(hv, "load_steps", return_value=[]), \
+                    unittest.mock.patch.object(hv, "steps_engine", return_value="webkit"), \
+                    unittest.mock.patch.object(hv, "Shooter", side_effect=shooter), \
+                    unittest.mock.patch.object(hv, "Repaint"), \
+                    unittest.mock.patch.object(hv, "rules_for", return_value=None), \
+                    unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                    unittest.mock.patch.object(hv, "real_app", side_effect=lambda p: Path(p)), \
+                    unittest.mock.patch.object(hv, "commit_time", return_value=None), \
+                    unittest.mock.patch.object(hv, "run_kit_steps", return_value=[]), \
+                    unittest.mock.patch.object(hv, "set_browser_engine"), \
+                    unittest.mock.patch.object(hv, "set_theme", side_effect=theme), \
+                    unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/look-test.sock"), \
+                    unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/look-test.sock"), \
+                    unittest.mock.patch.object(hv.time, "sleep"):
+                code = hv.look(args, None, planned, FakeSide(), Path(tmp) / "app", out, receipt,
+                               hv.hot().Phases(), 0.0, built=True)
+            written = json.loads((out / "receipt.json").read_text())
+            self.assertEqual(code, hv.EXIT_LOOKED, written["errors"])
+            self.assertTrue((out / "after" / "dark.png").is_file())
+            self.assertFalse((out / "before" / "light.png").exists())
+        self.assertIn("settings.set appearance.theme", written["before_skipped"])
+        self.assertTrue(any(e.startswith("before (NIGHTLY's copy, not the change)") for e in written["errors"]))
 
 
 class IsolatedHarnessTest(unittest.TestCase):
