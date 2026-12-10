@@ -38,13 +38,17 @@ TOP = {"top-tap", "top-tap-again", "top-tap-waiting", "top-tap-waiting-again"}
 # is the answer to that action: a wait before anything moves, not a hitch in something moving. It
 # is held to its own bar (an open by `openMs`, the others by RESPONSE_BAR_MS) and left out of the
 # phase's lateness; every other frame of the phase counts as usual.
-RESPONSE = {"open-cold", "open-again", "open-kept", "return-newest", "keyboard-open"}
+RESPONSE = {"open-cold", "open-again", "open-kept", "return-newest", "keyboard-open", "keyboard-close"}
 
 # Targets. Shifts in points; times in ms; `late` in ms per second (Apple calls under 5 ms/s good).
 SHIFT_BAR = 0.5
 LATE_BAR = 5.0
 OPEN_BAR_MS = 400.0
 RESPONSE_BAR_MS = 100.0
+# Frames whose main-thread time went past a 60 Hz frame's budget, outside a RESPONSE phase's
+# response: none (Aziz, 2026-12-10: "0 hitches"). The lateness rate above stays as the measure
+# of how much; this is whether.
+LATE_FRAMES_BAR = 0
 FRAME_MS = 1000.0 / 60
 
 # Worst-of-runs metrics; the rest are medians.
@@ -52,7 +56,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames",
+    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
 }
 
 
@@ -144,6 +148,9 @@ def pool(results: list[dict]) -> dict:
                     samples[key].setdefault(name, []).append(float(value))
             # Per run, before pooling: the worst turn of one run is not taken from another's sum.
             samples[key].setdefault("cpuLateHeld", []).append(late(phase["name"], phase))
+            frames = late_frames(phase["name"], phase)
+            if frames is not None:
+                samples[key].setdefault("cpuLateFramesHeld", []).append(frames)
     pooled: dict[tuple[str, str], dict[str, float]] = {}
     for key in order:
         pooled[key] = {"runs": float(max(len(v) for v in samples[key].values()))}
@@ -158,6 +165,12 @@ def late(phase: str, m: dict) -> float:
     value = m.get("cpuLate60MsPerSecond", 0)
     if phase not in RESPONSE:
         return value
+    # The response as the recorder marks it (2026-12-10): the phase's frames up to the first
+    # one that shows something moved. It can be more than one turn (the keyboard's: the turn
+    # that takes focus, then the system's that builds the keyboard), and it is the phase's
+    # start, not its worst frame wherever that fell.
+    if "cpuLeadLate60Ms" in m and m.get("cpuSeconds", 0) > 0:
+        return max(0.0, m.get("cpuLate60Ms", 0) - m["cpuLeadLate60Ms"]) / m["cpuSeconds"]
     turn = max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)
     # The rate is over the frames' own span (`cpuSeconds`), not the phase's wall time (`seconds`,
     # which also holds the commands that begin and end the phase: 5.0 s against 3.7 s in an
@@ -173,6 +186,19 @@ def late(phase: str, m: dict) -> float:
     if seconds <= 0:
         return value
     return max(0.0, value * seconds - turn) / seconds
+
+
+def late_frames(phase: str, m: dict) -> float | None:
+    """Frames past a 60 Hz frame's budget, without those of a RESPONSE phase's response; None when unknown."""
+    if "cpuOver60Frames" not in m:
+        return None
+    frames = m["cpuOver60Frames"]
+    if phase not in RESPONSE:
+        return frames
+    if "cpuLeadOver60Frames" in m:
+        return max(0.0, frames - m["cpuLeadOver60Frames"])
+    # Results from before the recorder marked the response: its one turn.
+    return max(0.0, frames - 1)
 
 
 def check(pooled: dict) -> list[str]:
@@ -200,8 +226,15 @@ def check(pooled: dict) -> list[str]:
         if m.get("cpuLateHeld", 0) > LATE_BAR:
             apart = " after its response turn" if phase in RESPONSE else ""
             misses.append(f"{where}: main thread late {m['cpuLateHeld']:.1f} ms/s at 60 Hz{apart} (target {LATE_BAR})")
-        if phase in RESPONSE and "openMs" not in m and m.get("cpuMaxMs", 0) > RESPONSE_BAR_MS:
-            misses.append(f"{where}: the response turn took {m['cpuMaxMs']:.0f} ms of main thread (target {RESPONSE_BAR_MS:.0f})")
+        if m.get("cpuLateFramesHeld", 0) > LATE_FRAMES_BAR:
+            apart = " after its response" if phase in RESPONSE else ""
+            misses.append(f"{where}: {int(m['cpuLateFramesHeld'])} frames took more main-thread time than a 60 Hz frame has{apart} (target {LATE_FRAMES_BAR})")
+        if phase in RESPONSE and "openMs" not in m:
+            if "cpuLeadMs" in m:
+                if m["cpuLeadMs"] > RESPONSE_BAR_MS:
+                    misses.append(f"{where}: the response took {m['cpuLeadMs']:.0f} ms of main thread before anything moved (target {RESPONSE_BAR_MS:.0f})")
+            elif m.get("cpuMaxMs", 0) > RESPONSE_BAR_MS:
+                misses.append(f"{where}: the response turn took {m['cpuMaxMs']:.0f} ms of main thread (target {RESPONSE_BAR_MS:.0f})")
         if m.get("behindAtEnd", 0) > 0 and phase in STILL:
             misses.append(f"{where}: the transcript was {int(m['behindAtEnd'])} messages behind at rest")
         if "openMs" in m and m["openMs"] > OPEN_BAR_MS:
@@ -214,6 +247,9 @@ COLUMNS = [
     ("hitchMsPerSecond", "hitch ms/s", 1),
     ("cpuLate60MsPerSecond", "main late ms/s @60", 1),
     ("cpuLateHeld", "held to 5", 1),
+    ("cpuLateFramesHeld", "late frames", 0),
+    ("cpuLeadMs", "response ms", 0),
+    ("cpuHarnessMs", "harness ms", 0),
     ("cpuLate120MsPerSecond", "@120", 1),
     ("softwareDrawMsPerSecond", "sw draw ms/s", 1),
     ("cpuP95Ms", "main p95 ms", 1),

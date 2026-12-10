@@ -196,11 +196,20 @@ public final class ChiefSession {
                 self?.keepSeen()
             }
         }
+        // No longer the active app (the app switcher, a call, the lock button), or ending: what
+        // was seen in the open conversation is written down, since nothing writes it while the
+        // conversation stays open (``keepSeen()``). Swiping the app away passes through here.
+        seenObservers = [UIApplication.willResignActiveNotification, UIApplication.willTerminateNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keepSeen() }
+            }
+        }
         #endif
     }
 
     @ObservationIgnored private var foregroundObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var backgroundObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var seenObservers: [any NSObjectProtocol] = []
 
     /// The bench Chief drives itself in this launch (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`):
     /// it stays this session's Chief and the Chief tab's conversation, on a signed-in phone too.
@@ -735,10 +744,6 @@ public final class ChiefSession {
     /// The newest message seen in the open conversation, now; `seenMessageID` follows it.
     @ObservationIgnored private var seenNow: String?
     @ObservationIgnored private var listPublishTask: Task<Void, Never>?
-    @ObservationIgnored private var keepSeenTask: Task<Void, Never>?
-    /// How long after the newest message seen in the open conversation it is written down for
-    /// the next launch (``keepSeenSoon()``).
-    @ObservationIgnored var keepSeenDelay: Duration = .seconds(1)
     @ObservationIgnored private var listPublishedAt: ContinuousClock.Instant?
     /// While the conversation is on screen, the list hears of a new message this long after it
     /// arrived, so the list's update is not in the frame that shows the message.
@@ -770,28 +775,23 @@ public final class ChiefSession {
         }
     }
 
-    /// Writes the newest message seen in the open conversation down for the next launch, once
-    /// messages have stopped arriving for ``keepSeenDelay``; at once when the conversation leaves
-    /// the screen or the app the foreground (``keepSeen()``).
+    /// Writes the newest message seen in the open conversation down for the next launch: when
+    /// the conversation leaves the screen, when the app stops being the active one or leaves the
+    /// foreground, and when the session moves to another Chief. Never while the conversation
+    /// stays open.
     ///
-    /// It was written for every arriving message. A write to UserDefaults tells everything that
-    /// follows the defaults: the settings store and each `@AppStorage` under a dotted key (the
-    /// developer switches the root views read), so SwiftUI drew the whole app again under the
-    /// open conversation, about 18 ms of main thread for each burst of messages: 50 to 70% of the
-    /// busy time of every phase of the Chief bench in which messages arrive.
-    private func keepSeenSoon() {
-        keepSeenTask?.cancel()
-        let wait = keepSeenDelay
-        keepSeenTask = Task { [weak self] in
-            try? await Task.sleep(for: wait)
-            guard let self, !Task.isCancelled else { return }
-            self.keepSeen()
-        }
-    }
-
+    /// A write to UserDefaults tells everything that follows the defaults: the settings store and
+    /// each `@AppStorage` under a dotted key (the developer switches the root views read), so
+    /// SwiftUI draws the whole app again under the open conversation: the tab bar and its
+    /// badges, the root view, the Workspaces toolbar. It was written for every arriving message
+    /// (about 18 ms of main thread for each burst: 50 to 70% of the busy time of every Chief
+    /// bench phase in which messages arrive), then once, a second after the last message. That
+    /// one write was still a frame of 18 to 42 ms a second after every reply, with the reader
+    /// scrolling or the next reply streaming (the bench's late frame at the end of
+    /// `burst-reading`, `stream-one` and `keyboard-stream`, 2026-12-10). The marker only matters
+    /// to the next launch, and the app cannot end without passing one of the moments above,
+    /// short of a crash: a question seen in a conversation that crashed open asks again.
     private func keepSeen() {
-        keepSeenTask?.cancel()
-        keepSeenTask = nil
         guard let seen = seenNow, let id = conversationID, preferences.seenMessageID(id) != seen else { return }
         preferences.setSeenMessageID(seen, id)
     }
@@ -920,13 +920,11 @@ public final class ChiefSession {
             lastTurnFailure = failure
             lastTurnFailureID = failure == nil ? nil : newest?.id
         }
-        // Seen in the open conversation, and kept for the next launch at once. The list's own
-        // copy (`seenMessageID`) follows with `lastMessage`: changed here, it would draw the
-        // list again for every message, and for a moment call the message before it unseen.
-        if isVisible, seenNow != newest?.id {
-            seenNow = newest?.id
-            keepSeenSoon()
-        }
+        // Seen in the open conversation; written down for the next launch when the conversation
+        // or the app is left (``keepSeen()``). The list's own copy (`seenMessageID`) follows
+        // with `lastMessage`: changed here, it would draw the list again for every message, and
+        // for a moment call the message before it unseen.
+        if isVisible, seenNow != newest?.id { seenNow = newest?.id }
         publishListSoon()
         let showsTyping = store.typingParticipantIDs.contains(identity.chiefID)
         if !showsTyping { liveTypingLingers = false }

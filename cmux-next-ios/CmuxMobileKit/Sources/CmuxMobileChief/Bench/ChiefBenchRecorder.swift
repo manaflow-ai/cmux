@@ -46,6 +46,20 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var softwareDrawMsPerSecond = 0.0
     public var cpuOver60Frames = 0
     public var cpuOver120Frames = 0
+    /// Main-thread time (ms) that was the UI test harness's own and is in none of the `cpu*`
+    /// figures: the library a UI test loads into the app reads the screen before each touch
+    /// and follows every animation to its end on the main thread; a finger does neither
+    /// (`ChiefBenchStackSampler.takeHarnessShare()`).
+    public var cpuHarnessMs = 0.0
+    /// The phase's response: its frames up to the first one that shows something moved (rows,
+    /// the offset, the composer, an update; in a phase that opens the conversation, the first
+    /// frame that shows it), at most the phase's first second. Their main-thread time (ms),
+    /// the part of it past a 60 Hz frame's budget, and how many of them went past it. What
+    /// answers a tap can take more than one turn (the keyboard's: the turn that takes focus,
+    /// then the system's turn that builds the keyboard), and nothing moves until the last.
+    public var cpuLeadMs = 0.0
+    public var cpuLeadLate60Ms = 0.0
+    public var cpuLeadOver60Frames = 0
 
     // Transcript updates (`ConversationViewController.apply`).
     public var updates = 0
@@ -188,6 +202,11 @@ final class ChiefBenchRecorder {
         var cpu: [Double] = []
         var lastTimestamp: CFTimeInterval?
         var lastCPU: Double?
+        var lastTickAt = CACurrentMediaTime()
+        var harnessSeconds = 0.0
+        /// The response is still running: nothing has moved yet (`cpuLeadMs`).
+        var leadOpen = true
+        var previousComposer: CGFloat?
         var expected = 1.0 / 60
         var previous: [String: CGFloat] = [:]
         var previousOffset: CGFloat = 0
@@ -269,6 +288,9 @@ final class ChiefBenchRecorder {
         phase.cpuLate60MsPerSecond = Self.round(late60 / duration)
         phase.cpuLate60Ms = Self.round(late60)
         phase.cpuSeconds = Self.round(duration, 3)
+        phase.cpuHarnessMs = Self.round(open.harnessSeconds * 1000)
+        phase.cpuLeadMs = Self.round(phase.cpuLeadMs)
+        phase.cpuLeadLate60Ms = Self.round(phase.cpuLeadLate60Ms)
         phase.cpuLate120MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 120) } / duration)
         phase.softwareDrawMsPerSecond = Self.round(ChiefBenchStackSampler.milliseconds(in: stacks, under: "CGDrawingLayer") / duration)
         let updates = open.updateMs.sorted()
@@ -403,12 +425,26 @@ final class ChiefBenchRecorder {
         defer { self.open = open }
         if tick.nominal > 0.001 { open.expected = tick.nominal }
         let cpu = Self.mainThreadCPUSeconds()
+        let now = CACurrentMediaTime()
+        let harnessShare = sampler?.takeHarnessShare() ?? 0
         var interval = 0.0
+        var counted = false
+        var harnessMs = 0.0
         if let last = open.lastTimestamp {
             interval = tick.timestamp - last
             open.intervals.append(interval)
-            if let lastCPU = open.lastCPU { open.cpu.append(max(0, cpu - lastCPU)) }
+            if let lastCPU = open.lastCPU {
+                // The harness's part of this frame: its share of the samples since the last
+                // frame, of the time since then, and never more than the frame spent.
+                let spent = max(0, cpu - lastCPU)
+                let harness = min(spent, harnessShare * max(0, now - open.lastTickAt))
+                open.harnessSeconds += harness
+                open.cpu.append(spent - harness)
+                harnessMs = harness * 1000
+                counted = true
+            }
         }
+        open.lastTickAt = now
         open.lastTimestamp = tick.timestamp
         defer { open.lastCPU = Self.mainThreadCPUSeconds() }
         open.frameIndex += 1
@@ -421,8 +457,10 @@ final class ChiefBenchRecorder {
             // time still belongs to the phase, and the trace says when it was spent.
             if open.traced {
                 trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
-                    + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"screen\":false}")
+                    + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"xct\":\(String(format: "%.2f", harnessMs)),"
+                    + "\"lead\":\(open.leadOpen),\"screen\":false}")
             }
+            lead(&open, counted: counted, ended: tick.timestamp - open.started > Self.leadLimitSeconds)
             return
         }
         observe(controller)
@@ -430,6 +468,7 @@ final class ChiefBenchRecorder {
         if open.frameIndex % 15 == 0 { sample(frame, controller, into: &open.phase) }
         // On screen: the tab keeps the conversation it showed before, laid out, while another
         // tab is up, and that one is not open yet.
+        let opens = (openRequestedAt ?? 0) >= open.started
         if !open.openSeen, controller.viewIfLoaded?.window != nil, frame.hasPositioned, !frame.rows.isEmpty,
            let requested = openRequestedAt, requested >= open.started {
             open.openSeen = true
@@ -509,6 +548,17 @@ final class ChiefBenchRecorder {
             open.topRest = tops
         }
         open.previous = tops
+        // The response ends with the first frame that shows something moved: in a phase that
+        // opens the conversation, the first frame that shows it.
+        let wasLead = open.leadOpen
+        var moved = open.updatedThisFrame || abs(frame.offsetY - open.previousOffset) > 0.01
+        if !deltas.isEmpty, max(abs(low), abs(high)) > 0.01 { moved = true }
+        if let composer = open.previousComposer, abs(frame.composerTop - composer) > 0.01 { moved = true }
+        // The first frame that shows the conversation has nothing before it to have moved from.
+        if open.previousComposer == nil { moved = false }
+        lead(&open, counted: counted,
+             ended: (opens ? open.openSeen : moved) || tick.timestamp - open.started > Self.leadLimitSeconds)
+        open.previousComposer = frame.composerTop
         open.previousOffset = frame.offsetY
         open.previousVisible = frame.visibleFraction
 
@@ -516,7 +566,8 @@ final class ChiefBenchRecorder {
             let first = frame.rows.first, last = frame.rows.last
             func f(_ value: CGFloat) -> String { String(format: "%.2f", Double(value)) }
             trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
-                + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"y\":\(f(frame.offsetY)),\"gap\":\(f(frame.gapToBottom)),"
+                + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"xct\":\(String(format: "%.2f", harnessMs)),"
+                + "\"lead\":\(wasLead),\"y\":\(f(frame.offsetY)),\"gap\":\(f(frame.gapToBottom)),"
                 + "\"composer\":\(f(frame.composerTop)),\"pinned\":\(frame.isPinnedToBottom),\"track\":\(frame.isTracking),"
                 + "\"decel\":\(frame.isDecelerating),\"upd\":\(open.updatedThisFrame),\"n\":\(frame.rows.count),\"msgs\":\(frame.messageCount),"
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
@@ -525,6 +576,24 @@ final class ChiefBenchRecorder {
                 + "\"common\":\(common.map { f($0) } ?? "null"),\"quiet\":\(open.knobQuiet),\"knob\":\(controller.benchKnobTrace())}")
         }
         open.updatedThisFrame = false
+    }
+
+    /// A response that moved nothing within this long is over all the same.
+    static let leadLimitSeconds = 1.0
+
+    /// A frame of the phase's response (`cpuLeadMs`): counted while nothing has moved, the frame
+    /// that shows the first movement included (the work that moved it ran before it).
+    private func lead(_ open: inout Open, counted: Bool, ended: Bool) {
+        guard open.leadOpen else { return }
+        if counted, let spent = open.cpu.last {
+            let ms = spent * 1000
+            open.phase.cpuLeadMs += ms
+            if ms > 1000.0 / 60 {
+                open.phase.cpuLeadLate60Ms += ms - 1000.0 / 60
+                open.phase.cpuLeadOver60Frames += 1
+            }
+        }
+        if ended { open.leadOpen = false }
     }
 
     static func round(_ value: Double, _ places: Int = 2) -> Double {

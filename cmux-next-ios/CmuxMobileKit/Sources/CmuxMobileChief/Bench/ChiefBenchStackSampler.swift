@@ -1,6 +1,7 @@
 #if os(iOS) && DEBUG
 import Darwin
 import Foundation
+import MachO
 
 /// Samples the main thread's call stack while a bench phase records, so a phase can say where
 /// its main-thread time went beyond the sections the conversation times itself
@@ -14,6 +15,13 @@ import Foundation
 /// The result is folded stacks, one per line, outermost first: `a;b;c 42` (42 samples ended in
 /// `c` called from `b` called from `a`). Samples of a main thread waiting for work are left
 /// out. `chief-bench.py --stacks` sums them by function.
+///
+/// It also says how much of the main thread's time was the UI test harness's own
+/// (`takeHarnessShare()`): a UI test drives the app through a library loaded into it
+/// (XCTAutomationSupport), which reads the screen before each touch and follows every animation
+/// to its end on the main thread. A finger does neither. In the bench's flings that library was
+/// on the stack in 35 to 48% of the busy samples, and it was most of the one late frame at the
+/// end of the keyboard's dismissal (2026-12-10).
 ///
 /// arm64 only (every simulator host and phone the bench runs on); elsewhere it records nothing.
 final class ChiefBenchStackSampler: @unchecked Sendable {
@@ -34,6 +42,12 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     private var done: DispatchSemaphore?
     /// Samples end to end: a count, then that many addresses, innermost first.
     private var samples: [UInt] = []
+    /// The UI test harness's library in this process, as its code's address range; nil when
+    /// no UI test drives the app.
+    private let harness: Range<UInt>?
+    /// Samples since `takeHarnessShare()` was last asked, and those with the harness on the stack.
+    private var samplesSinceAsked = 0
+    private var harnessSamplesSinceAsked = 0
 
     /// Call on the main thread: it is the thread sampled.
     @MainActor
@@ -43,6 +57,32 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         let top = UInt(bitPattern: pthread_get_stackaddr_np(me))
         stackHigh = top
         stackLow = top - UInt(pthread_get_stacksize_np(me))
+        harness = Self.codeRange(ofImageNamed: "XCTAutomationSupport")
+    }
+
+    /// The address range of a loaded image's code (its `__TEXT` segment), by the image's file name.
+    static func codeRange(ofImageNamed name: String) -> Range<UInt>? {
+        for index in 0..<_dyld_image_count() {
+            guard let path = _dyld_get_image_name(index), let header = _dyld_get_image_header(index),
+                  (String(cString: path) as NSString).lastPathComponent == name else { continue }
+            var size: UInt = 0
+            let image = UnsafeRawPointer(header).assumingMemoryBound(to: mach_header_64.self)
+            guard let text = getsegmentdata(image, "__TEXT", &size), size > 0 else { continue }
+            let low = UInt(bitPattern: text)
+            return low..<(low + size)
+        }
+        return nil
+    }
+
+    /// The share of the samples since this was last asked that had the UI test harness on the
+    /// main thread's stack (0 when no UI test drives the app, or nothing was sampled).
+    func takeHarnessShare() -> Double {
+        lock.lock()
+        defer { lock.unlock() }
+        let share = samplesSinceAsked > 0 ? Double(harnessSamplesSinceAsked) / Double(samplesSinceAsked) : 0
+        samplesSinceAsked = 0
+        harnessSamplesSinceAsked = 0
+        return share
     }
 
     /// Starts sampling (a second start while one runs does nothing).
@@ -52,6 +92,8 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         guard !isRunning else { return }
         isRunning = true
         samples = []
+        samplesSinceAsked = 0
+        harnessSamplesSinceAsked = 0
         let done = DispatchSemaphore(value: 0)
         self.done = done
         let thread = Thread { [self] in
@@ -86,11 +128,20 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         local.reserveCapacity(Self.capacity * 24)
         var taken = 0
         while taken < Self.capacity {
+            let count = frames.withUnsafeMutableBufferPointer { capture(into: $0) }
+            var inHarness = false
+            if let harness {
+                for index in 0..<count where harness.contains(frames[index]) {
+                    inHarness = true
+                    break
+                }
+            }
             lock.lock()
             let go = isRunning
+            samplesSinceAsked += 1
+            if inHarness { harnessSamplesSinceAsked += 1 }
             lock.unlock()
             if !go { break }
-            let count = frames.withUnsafeMutableBufferPointer { capture(into: $0) }
             if count > 0 {
                 local.append(UInt(count))
                 local.append(contentsOf: frames[0..<count])

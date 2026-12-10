@@ -57,7 +57,59 @@ class ResponseTurn(unittest.TestCase):
     def test_any_other_phase_is_held_to_its_lateness_as_it_is(self):
         phase = {"cpuLate60MsPerSecond": 8.9, "cpuLate60Ms": 14.2, "cpuSeconds": 1.6, "seconds": 1.75,
                  "cpuMaxMs": 25.3, "cpuOver60Frames": 2}
-        self.assertEqual(bench.late("keyboard-close", phase), 8.9)
+        self.assertEqual(bench.late("stream-one", phase), 8.9)
+
+
+class Response(unittest.TestCase):
+    """A response is the phase's frames until something moved, however many turns that took."""
+
+    # The keyboard coming up on a simulator slot, 2026-12-10: the turn that takes focus
+    # (37.2 ms), then the system's that builds the keyboard (56.1 ms); the composer first
+    # moved in the second one's frame. Nothing was late after it.
+    KEYBOARD = {"cpuLate60MsPerSecond": 37.9, "cpuLate60Ms": (37.2 - FRAME) + (56.1 - FRAME), "cpuSeconds": 1.58,
+                "seconds": 2.2, "cpuMaxMs": 56.1, "cpuOver60Frames": 2,
+                "cpuLeadMs": 93.3, "cpuLeadLate60Ms": (37.2 - FRAME) + (56.1 - FRAME), "cpuLeadOver60Frames": 2}
+
+    def test_both_turns_of_a_response_are_left_out_of_what_is_late_after_it(self):
+        self.assertAlmostEqual(bench.late("keyboard-open", self.KEYBOARD), 0.0, places=6)
+        self.assertEqual(bench.late_frames("keyboard-open", self.KEYBOARD), 0)
+
+    def test_a_response_is_held_to_its_bar_as_a_whole(self):
+        metrics = dict(self.KEYBOARD, cpuLateHeld=0.0, cpuLateFramesHeld=0)
+        self.assertEqual(bench.check(pooled("keyboard", "keyboard-open", metrics)), [])
+        slow = dict(metrics, cpuLeadMs=131.0)
+        misses = bench.check(pooled("keyboard", "keyboard-open", slow))
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("131 ms of main thread before anything moved", misses[0])
+
+    def test_a_late_frame_after_the_response_still_counts(self):
+        # One more late frame, once the keyboard was moving.
+        phase = dict(self.KEYBOARD, cpuLate60Ms=self.KEYBOARD["cpuLate60Ms"] + 10.0, cpuOver60Frames=3)
+        self.assertAlmostEqual(bench.late("keyboard-open", phase), 10.0 / 1.58, places=6)
+        self.assertEqual(bench.late_frames("keyboard-open", phase), 1)
+
+    def test_a_phase_that_answers_nothing_has_no_response_to_leave_out(self):
+        phase = dict(self.KEYBOARD)
+        self.assertEqual(bench.late_frames("stream-one", phase), 2)
+        self.assertEqual(bench.late("stream-one", phase), 37.9)
+
+    def test_an_older_result_leaves_out_one_turn(self):
+        phase = {"cpuLate60MsPerSecond": 8.9, "seconds": 1.75, "cpuMaxMs": 25.3, "cpuOver60Frames": 2}
+        self.assertEqual(bench.late_frames("keyboard-close", phase), 1)
+        self.assertIsNone(bench.late_frames("keyboard-close", {"cpuMaxMs": 25.3}))
+
+
+class NoLateFrames(unittest.TestCase):
+    """No frame takes more main-thread time than a 60 Hz frame has, outside a response."""
+
+    def test_one_late_frame_misses_even_under_the_rate(self):
+        # A 45 s fling with one frame of 17.1 ms: 0.01 ms/s, far under the rate's bar.
+        misses = bench.check(pooled("history", "fling-older", {"cpuLateHeld": 0.01, "cpuLateFramesHeld": 1}))
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("1 frames took more main-thread time", misses[0])
+
+    def test_no_late_frame_passes(self):
+        self.assertEqual(bench.check(pooled("history", "fling-older", {"cpuLateHeld": 0.0, "cpuLateFramesHeld": 0})), [])
 
 
 class TopTap(unittest.TestCase):
