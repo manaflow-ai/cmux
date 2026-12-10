@@ -558,6 +558,27 @@ class LiveModeTests(unittest.TestCase):
         (root / ("f" * 12) / "reusable").write_text("f" * 40 + "\n")
         self.assertIsNone(live_mode.reusable_build(root, tree))
 
+    def test_dirty_submodule_cannot_be_hidden_from_live_build_reuse(self):
+        tree, source = self.app_tree()
+        sub = Path(self.dir) / "sub"
+        sub.mkdir()
+
+        def run(directory, *args):
+            subprocess.run(["git", "-C", str(directory), *args], check=True, capture_output=True)
+
+        run(sub, "init", "-q")
+        (sub / "lib.txt").write_text("original")
+        run(sub, "add", "-A")
+        run(sub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "sub")
+        run(tree, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "vendor/sub")
+        run(tree, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "submodule")
+        commit = self.commit_of(tree)
+        run(tree, "config", "diff.ignoreSubmodules", "all")
+        source.write_text("two")
+        self.assertTrue(live_mode.only_app_swift_changed(tree, commit))
+        (tree / "vendor/sub/lib.txt").write_text("changed build input")
+        self.assertFalse(live_mode.only_app_swift_changed(tree, commit))
+
     def test_a_change_that_cannot_patch_in_builds_instead(self):
         tree, _ = self.app_tree()
         root = live_mode.cache_root("t")

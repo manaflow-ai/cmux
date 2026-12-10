@@ -1012,7 +1012,7 @@ def reusable_build(root, tree):
 def only_app_swift_changed(tree, commit):
     """Whether every tracked file that differs from `commit` (committed since or edited) is a
     CmuxNextApp Swift file, and no untracked file is there. False when git cannot tell."""
-    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"],
+    diff = subprocess.run(["git", "-C", str(tree), "diff", "--ignore-submodules=none", "--no-renames", "--name-only", commit, "--"],
                           capture_output=True, text=True)
     untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"],
                                capture_output=True, text=True)
