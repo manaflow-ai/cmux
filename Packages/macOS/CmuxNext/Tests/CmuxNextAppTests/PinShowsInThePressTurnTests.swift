@@ -35,12 +35,14 @@ import Testing
     /// The member the test pins: the group's last, so its pin moves it.
     static let pinned = "zulu"
 
-    static func documentData() -> Data {
+    /// `sorted`: the group sorts by name (its rows list its pinned members first, then by name).
+    static func documentData(sorted: Bool = false) -> Data {
         let orders = ["a", "b", "c"]
         let items = stored.enumerated().map { index, key in
             #"{"id": "w_\#(key)", "section": "\#(section)", "parent": "g_pins", "order": "\#(orders[index])", "body": {"type": "workspace", "ref": {"session_id": "\#(session)", "workspace_id": "\#(key)"}}}"#
         }
-        let group = #"{"id": "g_pins", "section": "\#(section)", "order": "a", "body": {"type": "group", "name": "Pins"}}"#
+        let sort = sorted ? #", "extra": {"sort": "name"}"# : ""
+        let group = #"{"id": "g_pins", "section": "\#(section)", "order": "a", "body": {"type": "group", "name": "Pins"}\#(sort)}"#
         return Data(#"{"revision": "1", "sections": [{"id": "\#(section)", "kind": {"type": "machine", "session_id": "\#(session)"}}], "items": [\#(([group] + items).joined(separator: ","))]}"#.utf8)
     }
 
@@ -69,8 +71,17 @@ import Testing
         return []
     }
 
-    @Test(.timeLimit(.minutes(5)))
-    func pinAndUnpinOfAGroupMemberShowInTheTurnOfThePress() async throws {
+    /// The rows `projection` lists for the group: its members in order, or with `sorted`, its pinned members first and
+    /// then the rest by name (the keys are the names).
+    static func wanted(_ projection: SidebarDocProjection, sorted: Bool) -> [String] {
+        let placed = placed(projection)
+        guard sorted else { return placed }
+        let pins = Set(projection.pinnedInGroup.compactMap { id in projection.items.first { $0.value == id }?.key.workspaceID })
+        return placed.filter(pins.contains) + placed.filter { !pins.contains($0) }.sorted()
+    }
+
+    @Test(.timeLimit(.minutes(5)), arguments: [false, true])
+    func pinAndUnpinOfAGroupMemberShowInTheTurnOfThePress(sorted: Bool) async throws {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -90,7 +101,7 @@ import Testing
         })
         store.apply(snapshot: tree)
         // A daemon that never answers: every change stays pending for the whole test.
-        let document = SidebarDocStore(remote: SidebarGroupDragRailTests.Remote(document: Self.documentData()))
+        let document = SidebarDocStore(remote: SidebarGroupDragRailTests.Remote(document: Self.documentData(sorted: sorted)))
         services.sidebarDoc.store = document
         document.refresh()
         await RapidWorkspaceCreateTests.wait(within: .seconds(20)) { document.isActive }
@@ -112,7 +123,8 @@ import Testing
         try #require(windows.active === controller, "fixture: the window is not the active one")
         try #require(services.sidebarDoc.isActive && services.sidebarDoc.store === document && bridge.model.docDrag != nil,
                      "fixture: the window's rows are not on the sidebar document")
-        try #require(Self.shown(bridge) == Self.stored, "fixture: the group shows \(Self.shown(bridge))")
+        try #require(Set(Self.shown(bridge)) == Set(Self.stored) && Self.shown(bridge) == Self.stored.sorted(),
+                     "fixture: the group shows \(Self.shown(bridge))")
         try #require(Self.marked(bridge).isEmpty, "fixture: \(Self.marked(bridge)) draw a pin mark before any pin")
         let item = try #require(services.sidebarDoc.item(workspace: Self.pinned), "fixture: the document places no item for the member")
         let commands = PinCommands(context: AppActionContext(services: services))
@@ -127,10 +139,10 @@ import Testing
         // member pinned in its group and places it somewhere else than it stood.
         try #require(!document.records.isPinned(item: item), "fixture: the daemon answered the pin")
         let pinnedProjection = try #require(document.projection(live: live()), "fixture: the document gives no projection")
-        let pinnedOrder = Self.placed(pinnedProjection)
+        let pinnedOrder = Self.wanted(pinnedProjection, sorted: sorted)
         try #require(pinnedProjection.pinnedInGroup.contains(item),
                      "the path under test did not run: the store's mirror holds no pin for \(item), pinned in groups \(pinnedProjection.pinnedInGroup)")
-        try #require(pinnedOrder != Self.stored && Set(pinnedOrder) == Set(Self.stored),
+        try #require(Self.placed(pinnedProjection) != Self.stored && Set(pinnedOrder) == Set(Self.stored),
                      "fixture: the document's projection after the pin places \(pinnedOrder)")
         #expect(pinProjections == 0, "the Pin's turn made \(pinProjections) projections")
         #expect(pinMarks == [Self.pinned],
@@ -156,7 +168,7 @@ import Testing
         try commands.setWorkspacePinned(Self.pinned, pinned: false, origin: .user)
         let (unpinMarks, unpinRows, unpinProjections) = (Self.marked(bridge), Self.shown(bridge), Self.projections() - projections)
         let unpinnedProjection = try #require(document.projection(live: live()), "fixture: the document gives no projection")
-        let unpinnedOrder = Self.placed(unpinnedProjection)
+        let unpinnedOrder = Self.wanted(unpinnedProjection, sorted: sorted)
         try #require(!unpinnedProjection.pinnedInGroup.contains(item),
                      "the path under test did not run: the store's mirror still holds the pin for \(item)")
         try #require(Set(unpinnedOrder) == Set(Self.stored), "fixture: the document's projection after the unpin places \(unpinnedOrder)")
