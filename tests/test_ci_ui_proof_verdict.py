@@ -742,7 +742,11 @@ class InfraLookTest(unittest.TestCase):
                     'flow: flow share step 1 (shot): {"error": "screencapture -l9: could not create image from window"}',
                     "window screenshot exit 1: The window server gave no image of the window",
                     "computer-use: screen_capture denied",
-                    self.DOWN, "hot-verify: controller answered HTTP 503", "the controller is restarting"):
+                    # The controller's look_result when its 503s outlast the submit window (hot_verify_look.go keep).
+                    "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable",
+                    # NIGHTLY's own copy refused too (hot-verify.py's before entry of a prebuilt-app look).
+                    "before (NIGHTLY's copy, not the change): screencapture -l12: could not create image from window",
+                    self.DOWN, "the controller is restarting"):
             with self.subTest(why=why):
                 self.assertTrue(u.infra_reason(why))
         # A product step's own words that mention a controller, a timeout or Screen Recording are the change's.
@@ -757,7 +761,11 @@ class InfraLookTest(unittest.TestCase):
                     "step open: text 'controller returned HTTP 503' not found",
                     'flow: flow share step 2 (open): {"error": "text \'controller returned HTTP 503\' not found"}',
                     "text 'no Screen Recording grant' not found",
-                    "step toast: expected 'could not create image from window' in the toast"):
+                    "step toast: expected 'could not create image from window' in the toast",
+                    # The app's own RPC error, passed through by hot-verify's rpc(): no fleet producer writes it.
+                    'flow: flow share step 2 (open): {"error": "controller returned HTTP 503"}',
+                    "controller answered HTTP 503",
+                    "step 9f2 failed (exit 1): step share: text 'Agents' not found"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
 
@@ -826,6 +834,12 @@ class InfraLookTest(unittest.TestCase):
             with self.subTest(want=want), mock.patch.object(u.proof_record, "pr_comments", return_value=comments), \
                     mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True):
                 self.assertEqual(u.record_at("o/r", 7, HEAD, "t", []), want)
+
+    def test_capture_refused_on_both_copies_is_infra(self) -> None:
+        # A prebuilt-app look shoots NIGHTLY's copy first; a Mac without Screen Recording refuses both.
+        rec = self.look([f"before (NIGHTLY's copy, not the change): {self.SHOT}", self.SHOT])
+        self.assertEqual(rec["runs"][0]["result"], "error")
+        self.assertEqual(self.gate(rec)[0], "pending")
 
     def test_a_newer_infra_record_never_hides_an_earlier_answer(self) -> None:
         # A look that did not run answers nothing: the suite's earlier product failure (or pass) at this head stands.
@@ -905,7 +919,7 @@ class InfraLookTest(unittest.TestCase):
         self.assertEqual([p[0] for p in posts], ["failure"])
 
     def test_a_look_that_could_not_run_for_infra_stays_pending(self) -> None:
-        for why in (self.DOWN, "controller answered HTTP 503", self.SHOT):
+        for why in (self.DOWN, "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable", self.SHOT):
             with self.subTest(why=why):
                 state, desc = u.look_failed(why, 7)
                 self.assertEqual(state, "pending")
