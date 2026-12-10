@@ -98,19 +98,14 @@ extension WindowController {
         if panel != nil, let panelView = chiefPanelView { front.insert(ObjectIdentifier(panelView)) } // above every workspace
         host.stackFloatingDocks(front: front)
         let frame = docks
-        host.arrangeContent = { [weak self] bounds in
+        host.arrangeContent = { [weak self, weak host] bounds in
+            guard let dockHost = host else { return }
             // A docked Chief takes its edge first; a floating one leaves the stage the whole area.
             let area = panel.flatMap { self?.chiefPanelView?.place($0, in: bounds, gap: gap) } ?? CGRect(origin: .zero, size: bounds.size)
             let placement = geometry.place(frame, in: area)
-            var frames = placement.docks.map { (id: $0.workspace, frame: $0.frame) }
-            if let set {
-                frames += set.frames(in: placement.stage, gap: gap)
-            } else if let stage {
-                frames.append((stage, placement.stage))
-            }
-            for (id, frame) in frames {
-                // The host is not flipped: the frame's y runs down.
-                views[id]?.frame = CGRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height).integral
+            placement.arrange(views, stageID: stage, stageFrames: set?.frames(in: placement.stage, gap: gap), host: dockHost, gap: gap, availableWidth: area.width) { [weak self] id, extent in
+                guard let self, self.state.docks.resizeRight(id, extent: extent) else { return }
+                self.frameDidChange()
             }
         }
         setOnScreen(Set(views.keys))
@@ -248,6 +243,7 @@ extension WindowController {
     private func clearArrangement() {
         let host = root.contentHost
         guard host.arrangeContent != nil else { return }
+        WindowDockDivider.remove(from: host)
         host.arrangeContent = nil
         for (id, controller) in parked where controller.contentView.superview === host && id != state.workspaceID {
             controller.contentView.applyDockedWorkspaceChrome(floating: false)

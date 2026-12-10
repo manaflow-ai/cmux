@@ -95,6 +95,16 @@ public nonisolated struct WindowDocks: Hashable, Sendable {
         return all.count != before
     }
 
+    /// Changes just the width of the workspace whose divider was pressed.
+    public mutating func resizeRight(_ workspace: String, extent: Int) -> Bool {
+        guard let index = all.firstIndex(where: { $0.edge == .right && $0.workspace == workspace && !$0.hidden && $0.mode == .docked }) else { return false }
+        let maximum = visible.contains { $0.edge == .left } ? 400 : 500
+        let width = min(max(extent, Self.extentRange.lowerBound), maximum)
+        guard all[index].extentPermille != width else { return false }
+        all[index].extentPermille = width
+        return true
+    }
+
     /// Hides or shows the dock at `edge`.
     public mutating func toggle(_ edge: DockEdge) -> ToggleResult {
         guard let index = all.firstIndex(where: { $0.edge == edge }) else { return .empty }

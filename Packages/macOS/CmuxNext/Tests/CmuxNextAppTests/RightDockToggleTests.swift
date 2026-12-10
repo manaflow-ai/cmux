@@ -89,6 +89,25 @@ struct RightDockToggleTests {
             let stage = try #require(f.windowFrame("k1")), dock = try #require(f.windowFrame("k0"))
             #expect(stage.maxX <= dock.minX, "right dock should sit right of stage: \(stage) vs \(dock)")
 
+            let host = f.controller.root.contentHost
+            let seam = CGPoint(x: (stage.maxX + dock.minX) / 2, y: dock.midY)
+            let handle = try #require(host.hitTest(host.superview?.convert(seam, from: nil) ?? seam))
+            #expect(handle.identifier?.rawValue == "cmux.window.rightDock.divider")
+            func mouse(_ type: NSEvent.EventType, _ dx: CGFloat) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: CGPoint(x: seam.x + dx, y: seam.y), modifierFlags: [],
+                                                timestamp: 0, windowNumber: host.window?.windowNumber ?? 0, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: 1))
+            }
+            handle.mouseDown(with: try mouse(.leftMouseDown, 0))
+            handle.mouseDragged(with: try mouse(.leftMouseDragged, -40))
+            let grown = try #require(f.windowFrame("k0"))
+            #expect(abs(grown.minX - dock.minX + 40) <= 2)
+            handle.mouseDragged(with: try mouse(.leftMouseDragged, 20))
+            handle.mouseUp(with: try mouse(.leftMouseUp, 20))
+            let resized = try #require(f.windowFrame("k0"))
+            #expect(abs(resized.minX - dock.minX - 20) <= 2)
+            #expect(resized.maxX == dock.maxX)
+
             // Second Cmd-Opt-B closes it cleanly.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
@@ -96,9 +115,12 @@ struct RightDockToggleTests {
             #expect(f.shown == ["k1"])
             #expect(registry.action(for: "window.toggleDockRight")?.paletteState?() == false)
 
+            #expect(!host.subviews.contains { $0.identifier == handle.identifier })
+
             // Third Cmd-Opt-B opens it again.
             #expect(registry.perform("window.toggleDockRight", invocation: ActionInvocation(origin: .user)))
             f.frame()
+            #expect(f.windowFrame("k0") == resized)
             #expect(f.state.docks.dock(at: .right)?.hidden == false)
             #expect(f.shown == ["k0", "k1"])
         }
