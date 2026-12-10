@@ -282,7 +282,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(60))) as Record<string, any>;
       expect(seeded.error).toBeUndefined();
       await page.locator(".acpmux-scroll").waitFor();
-      expect(await page.evaluate(mountedTranscript), "mounted transcript implementation").toBe(renderer);
+      expect(await page.evaluate(mountedTranscript, undefined), "mounted transcript implementation").toBe(renderer);
       // The app's pane theme fades the agent chat's thumbs at rest (paneTheme.ts); the mock page may not.
       await page.evaluate(() => document.documentElement.setAttribute("data-cmux-scroller-fade", ""));
       await installPaintedFrames(page);
