@@ -18,6 +18,12 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+PairingLaunch.swift",
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
     "cmux-next-ios/rust/crates/cmux-mobile-host/src/pairing.rs",
-    "cmux-next-ios/UITests/PairingLaunchBannerUITests.swift"
+    "cmux-next-ios/UITests/PairingLaunchBannerUITests.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/control.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/link_socket.rs",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostLaunch.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostSupervisor.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService+Pairing.swift"
   ]
 }
