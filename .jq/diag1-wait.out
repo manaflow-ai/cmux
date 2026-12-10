@@ -1,0 +1,9 @@
+cmux-ci: waiting for job 0c696a9781f81c5be648cdac up to 7200 s (deadline 2026-12-10T08:13Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job 0c696a9781f81c5be648cdac deadline 2026-12-10T06:43Z: its placement SLO 2026-12-10T06:31:33Z + its class p90 run time 12m22s
+0c696a9781f81c5be648cdac state=failed worker=cmux-linux-pool-1210-055422-eb8dae3f total_seconds=682.92 queue_and_setup_seconds=66.05 execution_seconds=616.88 free_gib=152.31->148.76
+error=exit status 1
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=249.08 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=360.31 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 1"
+  phase=job_end_cleanup seconds=4.16 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown

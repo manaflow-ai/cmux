@@ -8,3 +8,12 @@ cmux-ci test (fleet): warning: the build controller gave no answer to the put of
 cmux-ci test (fleet): source d2d0ac6724e1e806107a1cc5748a3c88046c827a (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
 cmux-ci test (fleet): client source prep 3.1 s (the commit's objects past base 730 part(s)), upload 128.1 s; the worker's phases (input_restore): cmux-ci status JOB
 cmux-ci test (fleet): job 0c696a9781f81c5be648cdac (route fleet-linux-pool); log: cmux-ci log 0c696a9781f81c5be648cdac
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 0c696a9781f81c5be648cdac is leased on cmux-linux-pool-1210-055422-eb8dae3f after 61 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 2580 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test: NO VERDICT route=fleet-linux-pool source=d2d0ac6724e1e806107a1cc5748a3c88046c827a job=0c696a9781f81c5be648cdac exit=75: this client got SIGTERM (its caller's bound, e.g. reach --remote-timeout, or a ^C) before job 0c696a9781f81c5be648cdac ended; a job still queued is cancelled now, a running one goes on: cmux-ci status 0c696a9781f81c5be648cdac

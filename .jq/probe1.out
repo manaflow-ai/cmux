@@ -1,0 +1,59 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && bun test test/chat-flow-shift-budget-browser.test.ts -t "(chromium|webkit) > (send|compaction-steer|background):"'`
+cmux-ci test: no open PR in manaflow-ai/cmux has head lane/jq-flow-shift-rest; the fleet's Linux pool tests 23220315d5a8c788d20cb46a588ab870e8fa44f1 itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-23220315d5a8-32d875fd (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-t3a2c1249a76-607a3a790b42c5fe.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-23220315d5a8-32d875fd reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 23220315d5a8c788d20cb46a588ab870e8fa44f1 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 6.1 s (the commit's objects past base 730 part(s)), upload 30.8 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 0e972d82c638c9fdf13988a1 (route fleet-linux-pool); log: cmux-ci log 0e972d82c638c9fdf13988a1
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 0e972d82c638c9fdf13988a1 is leased on cmux-linux-pool-1210-060758-c5d2fc2b after 61 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 421 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+Setting up libmailtools-perl (2.21-2) ...
+Setting up libhttp-daemon-perl (6.16-1ubuntu0.24.04.1) ...
+Setting up liblwp-protocol-https-perl (6.13-1) ...
+Setting up libwww-perl (6.76-1ubuntu0.1) ...
+Setting up libxml-parser-perl (2.47-1ubuntu0.24.04.1) ...
+Setting up libxml-twig-perl (1:3.52-2) ...
+Setting up libnet-dbus-perl (1.2.0-2build3) ...
+Processing triggers for man-db (2.12.0-4build2) ...
+Processing triggers for hicolor-icon-theme (0.17-2) ...
+Processing triggers for libc-bin (2.39-0ubuntu8.13) ...
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+Running kernel seems to be up-to-date.
+Restarting services...
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart networkd-dispatcher.service
+No containers need to be restarted.
+No user sessions are running outdated binaries.
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
++ rm -rf ./google-chrome-stable_current_amd64.deb
++ cd -
+/srv/cmux-ci/work/jobs/0e972d82c638c9fdf13988a1/src/webviews/node_modules/playwright-core/bin
++ google-chrome --version
+Google Chrome 159.0.8154.58 
+system Chrome 159.0.8154.58 at /usr/bin/google-chrome-stable
+chrome-headless-shell 157.0.8103.78 at /home/cmux/.cache/fast-checks/cmux-ci/chrome-headless-shell-157.0.8103.78/chrome-headless-shell-linux64/chrome-headless-shell
+CMUX_CHROME_HEADLESS_SHELL=/home/cmux/.cache/fast-checks/cmux-ci/chrome-headless-shell-157.0.8103.78/chrome-headless-shell-linux64/chrome-headless-shell
+browser lane: on (CI=true CMUX_BROWSER_TESTS=1; Chromium and WebKit launched)
+cmux-ci test on the fleet Linux pool: source=23220315d5a8c788d20cb46a588ab870e8fa44f1
+bun test v1.4.4 (38afee6c8)
+test/chat-flow-shift-budget-browser.test.ts:
+error: regex "(chromium|webkit) > (send|compaction-steer|background):" matched 0 tests. Searched 1 file (skipping 21 tests) [1164.00ms]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "23220315d5a8c788d20cb46a588ab870e8fa44f1", "head_after": "23220315d5a8c788d20cb46a588ab870e8fa44f1", "exit_code": 1, "timed_out": false, "command_sha256": "45d99eb54faa633efce2b18645435c6d21fe07e5baf9a12a6546f209490e2a29", "tree_sha": "3a2c1249a76b3ab06ca32ccca77f8eb97d2c6055"}
+command failed: exit status 1
+job 0e972d82c638c9fdf13988a1 failed: exit status 1
+Full log: /Users/cmux/.cache/cmux-ci-fleet/0e972d82c638c9fdf13988a1.log (3572 lines)
+cmux-ci test: FAILURE route=fleet-linux-pool source=23220315d5a8c788d20cb46a588ab870e8fa44f1 job=0e972d82c638c9fdf13988a1 exit=1: the command exited 1
