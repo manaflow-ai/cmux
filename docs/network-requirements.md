@@ -25,6 +25,7 @@ Allow outbound connections to the hosts below. Where a host's addresses are not 
 | `cmux-device-hub.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | device hub: pairing and screen sharing between your devices |
 | `cmux-vnc-signal.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | screen sharing signaling between your devices |
 | `mobile-api.cmux.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | iPhone pairing API and signaling WebSocket; hands out the ICE (STUN and TURN) list |
+| `account-api.cmux.dev` | backend | `tcp/443` HTTPS (TLS) | not fixed: allow the host name | cmux account API: deleting a cmux account from the app |
 | `api.chatmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | chat relay API for chatmux sessions |
 | `chatmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | chat relay API for chatmux sessions |
 | `cloud-api.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud API: machines, accounts, sign-in |
@@ -48,6 +49,7 @@ Allow outbound connections to the hosts below. Where a host's addresses are not 
 | `cmux-device-hub-dev.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | device hub in development builds |
 | `cmux-mobile-api-dev.debussy.workers.dev` | signaling | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | iPhone pairing API and signaling in development builds |
 | `*.*.wdev.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | not fixed: allow the host name | a cmux developer's preview stack, only when the iPhone app's backend override names one |
+| `account-api-staging.cmux.dev` | backend | `tcp/443` HTTPS (TLS) | not fixed: allow the host name | cmux account API on staging: account deletion in staging builds |
 | `api-staging.chatmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | chat relay API on staging |
 | `api.*.wdev.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | not fixed: allow the host name | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one |
 | `cloud-api-staging.cmux.dev` | backend | `tcp/443` HTTPS and WSS (TLS) | Cloudflare's ranges (below) | cmux Cloud API on staging |

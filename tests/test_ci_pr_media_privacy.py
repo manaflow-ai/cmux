@@ -1267,7 +1267,12 @@ class FeatWorkflowTests(unittest.TestCase):
         self.assertIn("inputs.publish_run != ''", publish["if"])
         self.assertIn("github.event_name == 'pull_request'", hand_off["if"])
         self.assertEqual(hand_off["permissions"], {"actions": "write"})
-        self.assertNotIn("environment", hand_off)
+        # Its only environment is ci-routing-agent off pull requests (test_supplychain_security.py: a dispatchable job
+        # that reads an external credential names one); the hand-off runs only on pull_request, where that resolves to
+        # none, and ci-routing-agent never holds the pr-media publisher's terms list.
+        self.assertEqual(hand_off.get("environment", ""), "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), "
+                         "github.event_name) && 'ci-routing-agent' || '' }}")
+        self.assertNotIn("pr-media", str(hand_off.get("environment", "")))
         # Its only secrets are the dispatch's identities (#66375, tests/test_ci_pr_dispatch_pool.py): the CI pool's
         # tokens (contents: read, actions: write; cmux-next-hot-verify.yml) and the key cmux-bot's token is minted
         # from, asking for actions: write and nothing else. Never the terms list; a new secret fails here.

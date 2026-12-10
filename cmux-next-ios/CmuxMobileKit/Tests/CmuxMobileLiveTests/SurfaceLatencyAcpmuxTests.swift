@@ -15,10 +15,16 @@ import Testing
         private var queue: [Data] = []
         private var waiter: CheckedContinuation<Data?, Never>?
         private var ended = false
+        private var sent: [String] = []
+
+        /// Whether the connection has written a request for `method`: the event a test waits on before it
+        /// cancels, closes or ends under that request.
+        func hasSent(_ method: String) -> Bool { lock.withLock { sent.contains(method) } }
 
         func send(_ data: Data) async throws {
             guard let request = try? JSONDecoder().decode(JSONValue.self, from: data), let id = request["id"],
                   let method = request["method"]?.stringValue else { return }
+            lock.withLock { sent.append(method) }
             switch method {
             case "_acpmux/info", "session/prompt":
                 push(.object(["jsonrpc": .string("2.0"), "id": id, "result": .string("ok")]))
@@ -115,13 +121,14 @@ import Testing
 
     @Test func aCancelledRequestAndALocalCloseRecordNothing() async throws {
         let sink = LatencyTestSink()
-        let connection = AcpmuxConnection(channel: ScriptedChannel(), latency: sink.reporter)
+        let channel = ScriptedChannel()
+        let connection = AcpmuxConnection(channel: channel, latency: sink.reporter)
         let cancelled = Task { try await connection.request("_acpmux/watch", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil("the watch request on the wire") { channel.hasSent("_acpmux/watch") }
         cancelled.cancel()
         _ = try? await cancelled.value
         let waiting = Task { try await connection.request("_acpmux/events", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil("the events request on the wire") { channel.hasSent("_acpmux/events") }
         await connection.close()
         _ = try? await waiting.value
         #expect(sink.samples.isEmpty)
@@ -132,7 +139,7 @@ import Testing
         let channel = ScriptedChannel()
         let connection = AcpmuxConnection(channel: channel, latency: sink.reporter)
         let waiting = Task { try await connection.request("_acpmux/harnesses", .null, timeout: .seconds(30)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try await waitUntil("the harnesses request on the wire") { channel.hasSent("_acpmux/harnesses") }
         channel.end()
         _ = try? await waiting.value
         #expect(sink.samples.map(\.op) == ["acpmux_harnesses"])

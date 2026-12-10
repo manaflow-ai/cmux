@@ -52,6 +52,17 @@ def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
 
 
+# The one environment a secretless job may name: ci-routing-agent holds the cmux-bot App key (and the CI pool tokens),
+# never an App Store Connect or signing credential, and the job names it only off pull requests, so the read-only mint
+# gets its key (the key is in that environment, not the repository; test_supplychain_security.py asks every
+# dispatchable job that reads one to name an environment).
+BOT_KEY_ENVIRONMENT = "${{ !contains(fromJSON('[\"pull_request\",\"merge_group\"]'), github.event_name) && 'ci-routing-agent' || '' }}"
+
+
+def holds_only_the_bot_key(job: dict) -> bool:
+    return job.get("environment", BOT_KEY_ENVIRONMENT) == BOT_KEY_ENVIRONMENT
+
+
 def steps_text(job: dict) -> str:
     return "\n".join(str(step.get("run", "")) + str(step.get("with", "")) for step in job.get("steps", []))
 
@@ -89,7 +100,9 @@ class Workflows(unittest.TestCase):
             env = {k: v for step in guard["steps"] for k, v in (step.get("env") or {}).items()}
             self.assertEqual(env.get("ACTOR"), "${{ github.actor }}", path.name)
             self.assertEqual(env.get("TRIGGERING_ACTOR"), "${{ github.triggering_actor }}", path.name)
-            self.assertNotIn("environment", guard, f"{path.name}: the guard holds no secret")
+            self.assertTrue(holds_only_the_bot_key(guard), f"{path.name}: the guard holds no secret but the mint's key")
+            self.assertEqual([step for step in guard["steps"] if "secrets." in str(step) and not is_mint(step)], [],
+                             f"{path.name}: the guard holds no secret but the mint's key")
 
     def test_the_build_reaches_only_the_team(self):
         doc = load(BUILD_WORKFLOW)
@@ -118,8 +131,8 @@ class Workflows(unittest.TestCase):
             for name, job in load(path)["jobs"].items():
                 steps = job["steps"]
                 secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
-                if "environment" not in job:
-                    self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
+                if holds_only_the_bot_key(job):
+                    self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside the release environment")
                     continue
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
