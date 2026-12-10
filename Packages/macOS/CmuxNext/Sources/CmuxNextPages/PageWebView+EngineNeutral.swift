@@ -213,7 +213,7 @@ extension PageWebView {
     /// directly (with a 16 ms fallback for off-screen throttled views) instead of polling 50 ms ticks,
     /// and uses a 2 pt tolerance so whole-point CEF flooring never spins to the deadline.
     public func afterFrame(at size: CGSize, _ body: @escaping () -> Void) {
-        let wait = """
+        let wait = drawn.framePrelude + """
         const fits = () => Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2;
         if (!fits()) {
           await new Promise((done) => {
