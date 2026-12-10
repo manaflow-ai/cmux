@@ -1,5 +1,6 @@
-public import Foundation
+import CmuxNextActions
 import CmuxNextBrowser
+public import Foundation
 import os
 
 /// One log line per browser tab the app asks the daemon for, naming who asked: the call site, and the action
@@ -10,9 +11,9 @@ public nonisolated struct BrowserTabOpenLog {
     public nonisolated init() {}
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser-tab-open")
 
-    /// `run`: the action run's origin and whether it may change the view, or nil outside a run.
-    public static func log(url: String, activate: Bool, profile: String?, run: (origin: String, allowsViewChange: Bool)?,
-                           caller: String) {
+    /// The run is the action run in progress (``ActionRunScope/current``), nil outside one.
+    public static func log(url: String, activate: Bool, profile: String?, caller: String) {
+        let run = ActionRunScope.current.map { (origin: "\($0.origin)", allowsViewChange: $0.allowsViewChange) }
         let text = line(url: url, activate: activate, profile: profile, run: run, caller: caller)
         logger.notice("\(text, privacy: .public)")
     }

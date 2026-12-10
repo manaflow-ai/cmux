@@ -319,7 +319,7 @@ final class BrowserTabService {
     private func open(_ choice: BrowserEngineChoice, in pane: PaneID, on daemon: DaemonService, url: String, offTheRecord: Bool,
                       profile: String?, notice: String?, activate: Bool, after: SurfaceID?, split: ConversationTabSplit?, caller: StaticString, line: UInt) async throws -> SurfaceID {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
-        BrowserTabOpenLog.log(url: url, activate: activate, profile: profile, run: ActionRunScope.current.map { ("\($0.origin)", $0.allowsViewChange) }, caller: "\(caller):\(line)")
+        BrowserTabOpenLog.log(url: url, activate: activate, profile: profile, caller: "\(caller):\(line)")
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
         let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
