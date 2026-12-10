@@ -73,9 +73,9 @@ pub(crate) fn agent_chat_column_drop_growth(
             .flat_map(|screen| screen.layout_columns.iter())
             .find(|column| {
                 column.root.contains(*pane)
-                    && column.dock.is_some_and(|flag| {
-                        flag.role == Some(DockRole::AgentChat) && !flag.pinned
-                    })
+                    && column
+                        .dock
+                        .is_some_and(|flag| flag.role == Some(DockRole::AgentChat) && !flag.pinned)
             })
             .map(|column| (workspace.id, column.id))
     })

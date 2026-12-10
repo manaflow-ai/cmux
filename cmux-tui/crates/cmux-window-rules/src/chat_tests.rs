@@ -250,13 +250,13 @@ fn a_drop_outside_the_chat_dock_splits_and_a_workspace_drop_skips_the_dock() {
 /// dragged to the bottom of the docked chat was refused ("The agent chat can't be split.").
 #[test]
 fn a_drop_under_the_docked_chat_grows_the_dock_and_any_other_edge_opens_a_column_after_it() {
-    let dock = DropIntoDock {
+    let closed = DropIntoDock {
         into_chat_dock: true,
-        dock_open: true,
         below_chat_edge: true,
         drop_grows_dock: true,
         ..Default::default()
     };
+    let dock = DropIntoDock { dock_open: true, ..closed };
     assert_eq!(drop_split(true, dock), DropSplit::Split);
     assert_eq!(drop_split(false, dock), DropSplit::MeasureInDock);
     // Left, right, or above the chat: the chat stays the dock's top pane, so the tab goes beside the dock.
@@ -277,7 +277,10 @@ fn a_drop_into_homes_pinned_dock_or_a_zoomed_dock_is_still_refused() {
         ..Default::default()
     };
     assert_eq!(drop_split(true, pinned), DropSplit::RefusedChatDock);
-    assert_eq!(drop_split(false, DropIntoDock { below_chat_edge: false, ..pinned }), DropSplit::RefusedChatDock);
+    assert_eq!(
+        drop_split(false, DropIntoDock { below_chat_edge: false, ..pinned }),
+        DropSplit::RefusedChatDock
+    );
 }
 
 fn pane(id: &str, focused_at: u64) -> ChatPane {
