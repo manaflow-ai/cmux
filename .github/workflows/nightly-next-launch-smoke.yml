@@ -241,6 +241,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/nightly_next_artifact_check.py
             scripts/ci/release-signer/verify_appcast_item.py
