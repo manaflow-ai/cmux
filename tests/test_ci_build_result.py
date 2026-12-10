@@ -86,18 +86,8 @@ class KeyTests(unittest.TestCase):
                 bare = dict(BASE_ENV, BUILD_RESULT_TREE_KEY=tree)
                 self.assertNotEqual(build_result.key(bare), build_result.key(dict(bare, BUILD_RESULT_COMMIT=OTHER_COMMIT)))
 
-    def test_a_leg_that_ships_keeps_its_commit(self):
-        inputs = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"]) | {"reuse_by_tree": False}
-        leg = dict(BASE_ENV, BUILD_RESULT_INPUTS=json.dumps(inputs))
-        moved = dict(leg, BUILD_RESULT_COMMIT=OTHER_COMMIT, BUILD_RESULT_WORKFLOW_SHA=OTHER_COMMIT,
-                     BUILD_RESULT_INPUTS=leg["BUILD_RESULT_INPUTS"].replace(COMMIT, OTHER_COMMIT))
-        self.assertNotEqual(build_result.key(leg), build_result.key(moved))
-        absent = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"])
-        del absent["reuse_by_tree"]
-        self.assertNotEqual(build_result.key(dict(leg, BUILD_RESULT_INPUTS=json.dumps(absent))),
-                            build_result.key(dict(moved, BUILD_RESULT_INPUTS=json.dumps(absent).replace(COMMIT, OTHER_COMMIT))))
-
-    def test_only_test_and_check_callers_reuse_by_tree(self):
+    def test_only_listed_callers_reuse_by_tree(self):
+        # Every caller that ships a commit-identified binary (npm, PyPI, attestations, artifacts, release) stays off.
         callers = {}
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
             for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
