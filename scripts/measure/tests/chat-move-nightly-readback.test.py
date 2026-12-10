@@ -182,6 +182,16 @@ class StartChat(unittest.TestCase):
         self.assertLess(install, sh.index('"$side" launch "$name"'))
         self.assertEqual(sh.count('${harness:+--harness "$harness"}'), 2)
 
+    def test_signed_in_wrapper_imports_the_cloud_fixture_before_launch(self):
+        sh = (HERE.parent / "chat-move-nightly-readback.sh").read_text()
+        imported = sh.index('codex-stub-home.py cloud-login "$app"')
+        preflight = sh.index('if [[ -z "$local_only" ]] && ! prepare_cloud_codex; then')
+        launch = sh.index('"$side" launch "$name"')
+        self.assertLess(sh.rindex('eval "$("$side" cli-env "$name")"'), imported)
+        self.assertLess(imported, preflight)
+        self.assertLess(preflight, launch)
+        self.assertIn("archive_report\n  exit 3", sh[preflight:launch])
+
     def test_the_chat_new_answer_names_the_chat(self):
         sid, calls = self.start([CHAT_NEW])
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
