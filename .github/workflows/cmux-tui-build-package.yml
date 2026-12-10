@@ -157,9 +157,9 @@ on:
         type: boolean
       reuse_by_tree:
         description: >-
-          A test or check caller: a leg may reuse the stored result of another commit with the same cmux-tui
-          source tree (scripts/ci/build_result.py). Off for anything that ships (npm, PyPI, attestations, the
-          nightly, release and machine channel builds), whose binaries keep their own commit as their identity.
+          A test, check or tree-addressed caller (the machine channel): a leg may reuse the stored result of
+          another commit with the same cmux-tui source tree (scripts/ci/build_result.py); the binary keeps its
+          build commit as its identity. Off for npm, PyPI, attestations and the nightly and release builds.
         required: false
         default: false
         type: boolean
