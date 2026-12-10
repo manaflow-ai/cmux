@@ -124,4 +124,14 @@ struct RemoteLayerTrackingLoopTests {
         #expect(changes == [true, false])
         withExtendedLifetime(loops) {}
     }
+
+    @Test("a loop that ends into a modal panel (a button that runs an alert) ends there")
+    func endsIntoAModal() {
+        var changes: [Bool] = []
+        let loops = RemoteLayerTrackingLoops { changes.append($0) }
+        Self.pass(.eventTracking)
+        Self.pass(.modalPanel)
+        #expect(changes == [true, false])
+        withExtendedLifetime(loops) {}
+    }
 }

@@ -3,7 +3,7 @@ import Foundation
 
 /// AppKit's tracking loops (a menu, a control following the mouse) run the main run loop in its event-tracking mode,
 /// one pass per event; this tells `changed` once when a loop starts (true) and once when it ends (false): when the run
-/// loop is back in its default mode, not at every pass. It stops watching when released.
+/// loop is back in its default or modal-panel mode, not at every pass. It stops watching when released.
 @MainActor
 final class RemoteLayerTrackingLoops {
     private let observer: CFRunLoopObserver
@@ -31,11 +31,12 @@ final class RemoteLayerTrackingLoops {
         changed(true)
     }
 
-    /// A pass ended; the loop has ended only once the main run loop runs in its default mode again.
+    /// A pass ended; the loop has ended only once the main run loop runs in its default mode again, or in a modal
+    /// panel's (a button whose action runs an alert, a menu opened in a modal).
     private func exited() {
         guard tracking, !endCheckQueued else { return }
         endCheckQueued = true
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+        RunLoop.main.perform(inModes: [.default, .modalPanel]) { [weak self] in
             // main-proof: blocks performed on RunLoop.main run on the main thread
             MainActor.assumeIsolated {
                 guard let self else { return }

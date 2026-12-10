@@ -14,6 +14,8 @@ final class RemoteLayerPictureRequests {
     /// asks the helper at most four times a second, and a helper that gives none does not hold up every frame.
     private var last: CGImage??
     private let reuse: DemandTimer
+    /// Counts answers kept, so a reuse timer that fired for an older one leaves a newer one alone.
+    private var kept: UInt64 = 0
     static let reuseWindow: Duration = .milliseconds(250)
 
     init(clock: any Clock<Duration>) {
@@ -42,6 +44,7 @@ final class RemoteLayerPictureRequests {
     /// The pane's size changed: the last picture no longer fits it.
     func forget() {
         last = nil
+        kept += 1
         reuse.cancel()
     }
 
@@ -57,7 +60,11 @@ final class RemoteLayerPictureRequests {
         current.timer.cancel()
         if keep {
             last = .some(image)
-            reuse.schedule(after: Self.reuseWindow) { @MainActor [weak self] in self?.last = nil }
+            kept += 1
+            let generation = kept
+            reuse.schedule(after: Self.reuseWindow) { @MainActor [weak self] in
+                if self?.kept == generation { self?.last = nil }
+            }
         }
         current.waiters.forEach { $0.resume(returning: image) }
     }
