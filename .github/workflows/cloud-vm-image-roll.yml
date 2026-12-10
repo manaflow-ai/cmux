@@ -538,11 +538,14 @@ jobs:
   # tokens for repo-archive-store.yml), mints a token with Object Read and Write on that bucket only that expires
   # after 4 h, and hands the qcow2 job presigned URLs for exactly the five objects it writes or reads, never a key.
   # qcow2-revoke deletes the token when the export ends.
+  # Grant and revoke take the roll's deploy label like every other roll job: they sit inside the serial
+  # cloud-vm-image-roll group, so a wait for the shared cmux-linux pool held every later roll after promote had shipped
+  # (48576301446: 24 min; 48584356841: 13+ min with 66/66 cmux-linux runners busy and the deploy pool idle).
   qcow2-grant:
     needs: [plan, bake]
     if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != '' && github.ref == 'refs/heads/feat-cmux-next'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     environment: billing-e2e
     permissions:
@@ -594,7 +597,7 @@ jobs:
   qcow2-revoke:
     needs: [qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
     environment: billing-e2e
     permissions:
