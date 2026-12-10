@@ -70,7 +70,7 @@ struct AgentTabContent {
             AgentPaneNewTabFrame.shared.capture(view, in: pane.view.contentHost)
             BenchSpans.mark(view.superview is PageOffscreenParking ? "newTab.show.parked" : "newTab.show")
         }
-        if view.arrivesByMove(into: pane.view) { coverMove(of: view) }
+        if view.arrivesByMove(into: pane.view) { coverMove(of: view, key: key) }
         AgentReplySites(services: services).wire(view.model.replyLinks)
         return .agent(view)
     }
@@ -110,9 +110,9 @@ struct AgentTabContent {
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place
     /// (2-5 frames of an empty pane after Cmd-N, cx-21zkz): the New Tab frame shows under it, and
     /// the page stays clear, until its next frame there. Its own parked frame first, at the size it shows at.
-    private func coverMove(of view: AgentPaneView) {
+    private func coverMove(of view: AgentPaneView, key: String) { // from the stand-in's pane of its own tab: it keeps what it drew (`keepsDrawnFrame`)
         let paneView = pane.view
         let size = pane.services.newTabSpares.openingSize(of: view) ?? paneTargetTerminalContentSize(pane, addingTab: false) ?? paneView.contentHost.bounds.size
-        view.coverMove(in: paneView, size: size, limit: paneLaunchImageLimit, mark: { BenchSpans.mark($0) })
+        view.coverMove(in: paneView, size: size, limit: paneLaunchImageLimit, keepsDrawnFrame: !(view.superview is PageOffscreenParking) && pane.pane.tabs.first(where: { $0.id == key }).map { pane.daemon.store.creations.standIn(replacedBy: $0.surface) != nil } == true, mark: { BenchSpans.mark($0) })
     }
 }

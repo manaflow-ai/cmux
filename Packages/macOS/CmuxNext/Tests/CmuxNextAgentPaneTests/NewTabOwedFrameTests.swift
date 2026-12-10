@@ -330,6 +330,31 @@ struct NewTabOwedFrameTests {
         #expect(!view.movedPageWaits)
     }
 
+    /// The daemon's pane takes a create's stand-in pane over and the page of their one tab moves between them
+    /// (`keepsDrawnFrame`): a page that still owes its frame keeps showing what it drew, at the size it drew it, rather
+    /// than leave the new pane to its bare ground until it drew. Its debt stays until it drew.
+    @Test func aChromiumPageMovedFromItsStandInsPaneKeepsWhatItDrewWhileItOwesItsFrame() async throws {
+        let (view, chromium, frames) = try await makePage(chromium: true)
+        let fake = try #require(chromium)
+        #expect(view.prepareNewTab(Self.there))
+        try #require(view.owesNewTabFrame && frames.asked.count == 1)
+
+        let window = makeWindow(Self.size)
+        defer { window.close() }
+        let host = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(host)
+        var marks: [String] = []
+        view.coverMove(in: host, size: Self.size, limit: .seconds(3), keepsDrawnFrame: true) { marks.append($0) }
+        #expect(marks.contains("newTab.cover.owed"))
+        host.addSubview(view)
+        view.frame = host.bounds
+        #expect(!view.movedPageWaits, "the page from the stand-in's pane waits out of its new pane for the frame it owes")
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway, "the new pane shows its bare ground while the page it took over owes its frame")
+        #expect(sizeWaits(fake) == 0)
+        #expect(view.owesNewTabFrame, "the move paid a debt the page has not drawn")
+    }
+
     @Test func aChromiumPageThatDrewItsScreenShowsInItsPanesFirstLayout() async throws {
         let (view, chromium, frames) = try await makePage(chromium: true)
         let fake = try #require(chromium)
