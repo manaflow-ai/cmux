@@ -22,27 +22,6 @@ export type NextDemosCopy = {
   sessions: DemoCopy;
 };
 
-// Only what the agent chat and its Changes view do in cmux NEXT
-// (feat-cmux-next webviews/src/agent-session/acpmux: changes/, conversation/).
-const DIFF_VIEWER_POINTS: Point[] = [
-  {
-    title: "Last turn",
-    body: ": just what the latest turn changed, or switch to uncommitted, staged or the whole branch",
-  },
-  {
-    title: "Undo",
-    body: ": put back everything a turn edited, right from its card in the chat",
-  },
-  {
-    title: "Folded context",
-    body: ": unmodified lines fold away so you read only the change",
-  },
-  {
-    title: "Create PR",
-    body: ": open a pull request from the same view",
-  },
-];
-
 function ChapterPoints({
   points,
   columns = 1,
@@ -66,8 +45,7 @@ function ChapterPoints({
 /**
  * Five spaced, varied architectural chapters built from real cmux NEXT UI components:
  * 1. Centered flagship (Chief), first
- * 2. Asymmetric copy-left split (Tab groups, screens, and rings)
- * 3. Reversed asymmetric visual-left split (See what changed: the Changes view)
+ * 2-3. A pair of cropped cards (Tab groups, screens, and rings; See what changed)
  * 4. Interactive full-width switcher stage (Browser Use / Computer Use)
  * 5. Split-header wide closer (Linked chats)
  */
@@ -78,12 +56,6 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
   const GroupsScreensComponent = CMUX_SCENES["groups-screens"].Component;
   const DiffViewerComponent = CMUX_SCENES["diff-viewer"].Component;
   const LinkedChatsComponent = CMUX_SCENES["linked-chats"].Component;
-
-  const groupPoints = split
-    ? [split.points.splits, split.points.columns, split.points.rings, split.points.terminals].filter(
-        Boolean,
-      )
-    : [];
 
   return (
     <div className="next-chapters">
@@ -108,42 +80,39 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
         computerLabel={name(use.computerLabel)}
       />
 
-      {/* Chapter 2: Asymmetric split (copy left, oversized 3D macro right) */}
-      <section className="next-ch next-ch-split next-ch-divided">
-        <div className="next-ch-split-copy">
-          <h3 className="next-ch-title">{split ? "Tab groups, screens, and rings" : "Tab groups"}</h3>
-          <p className="next-ch-body">
-            Cluster tabs and workspaces by color, switch horizontal screens, and spot finished runs
-            with notification rings.
+      {/* Chapters 2 and 3: a pair of cards, each a close crop of its scene
+          over a one-line caption, so neither window fills the page. */}
+      <section className="next-ch next-ch-divided next-card-pair">
+        <article className="next-card">
+          <div className="next-card-media is-whole">
+            <div className="next-card-crop is-groups">
+              <GroupsScreensComponent
+                label={name(
+                  "cmux NEXT: a finished build rings its pane and its workspace moves to the top of the sidebar",
+                )}
+              />
+            </div>
+          </div>
+          <p className="next-card-caption">
+            <strong>Know which agent is done.</strong> The pane that finished lights up with a ring,
+            and its workspace gets a dot and moves to the top of the sidebar.
           </p>
-          <ChapterPoints points={groupPoints} columns={1} />
-        </div>
-        <div className="next-ch-split-media">
-          <GroupsScreensComponent
-            label={name(
-              "cmux NEXT colored tab groups, workspace groups, horizontal screens, and notification rings",
-            )}
-          />
-        </div>
-      </section>
-
-      {/* Chapter 3: Reversed asymmetric split (oversized 3D macro left, copy right) */}
-      <section className="next-ch next-ch-split is-reverse">
-        <div className="next-ch-split-media">
-          <DiffViewerComponent
-            label={name(
-              "cmux NEXT agent chat with an Edited files card beside Changes showing the last turn's diff",
-            )}
-          />
-        </div>
-        <div className="next-ch-split-copy">
-          <h3 className="next-ch-title">See what changed</h3>
-          <p className="next-ch-body">
-            Every turn ends with the files it edited. Open them in Changes beside the chat to read
-            the diff, undo the turn or open a PR.
+        </article>
+        <article className="next-card">
+          <div className="next-card-media">
+            <div className="next-card-crop is-diff">
+              <DiffViewerComponent
+                label={name(
+                  "cmux NEXT agent chat with an Edited files card beside Changes showing the last turn's diff",
+                )}
+              />
+            </div>
+          </div>
+          <p className="next-card-caption">
+            <strong>See what changed.</strong> Every turn ends with the files it edited. Read the
+            diff beside the chat, undo the turn or open a PR.
           </p>
-          <ChapterPoints points={DIFF_VIEWER_POINTS} columns={1} />
-        </div>
+        </article>
       </section>
 
       {/* Chapter 5: Split-header wide closer */}

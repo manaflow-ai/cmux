@@ -120,6 +120,88 @@
   }
 }
 
+/* Chapters 2 & 3: a pair of cards, each a close crop of its scene (the
+   stage is drawn wider than the card and clipped, so it reads at app size)
+   over a one-line caption. */
+.next-card-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+@media (min-width: 900px) {
+  .next-card-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.next-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--foreground) 3.5%, transparent);
+  box-shadow: inset 0 0 0 1px var(--next-ch-hair);
+  overflow: hidden;
+}
+
+.next-card-media {
+  position: relative;
+  aspect-ratio: 5 / 4;
+  overflow: hidden;
+  /* Fade the crop out toward the edges it is cut at. */
+  -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent 98%),
+    linear-gradient(180deg, #000 78%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, #000 72%, transparent 98%),
+    linear-gradient(180deg, #000 78%, transparent 100%);
+  mask-composite: intersect;
+}
+
+.next-card-crop {
+  position: absolute;
+  top: 12%;
+  left: 8%;
+  width: max(165%, 700px);
+}
+
+/* The rings scene is drawn card-sized: show the whole window, ring and
+   all, fading only at the bottom. */
+.next-card-crop.is-groups {
+  top: 7%;
+  left: 3%;
+  width: 97%;
+}
+
+.next-card-media.is-whole {
+  -webkit-mask-image: linear-gradient(180deg, #000 80%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 80%, transparent 100%);
+}
+
+/* Skip the sidebar: frame the Edited files card beside its diff. */
+.next-card-crop.is-diff {
+  left: -40%;
+}
+
+.next-card-crop .macro-viewport {
+  box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.55);
+}
+
+.next-card-caption {
+  margin: 0;
+  padding: 22px 28px 28px;
+  font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+  line-height: 1.45;
+  letter-spacing: -0.015em;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.next-card-caption strong {
+  font-weight: 500;
+  color: var(--foreground);
+}
+
 /* Chapter 4: Interactive full-width Browser Use / Computer Use switcher */
 .next-ch-switcher {
   gap: 28px;
@@ -1747,379 +1829,6 @@
   animation: mc-site-caret 1.2s ease-in-out infinite;
 }
 
-/* Tab groups, screens and rings (scene-groups-screens.tsx), measured off the
-   app captures public/next/groups-dark, screens-dark and rings-dark. */
-.mc-gs-win {
-  position: absolute;
-  left: 40px;
-  top: 20px;
-  display: flex;
-  width: 1100px;
-  height: 640px;
-  border-radius: 14px;
-  overflow: hidden;
-  background: #0d1116;
-  color: #d5d9df;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  font-size: 14px;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 40px 90px rgba(0, 0, 0, 0.7);
-}
-
-.mc-gs-sidebar {
-  position: relative;
-  display: flex;
-  flex: 0 0 229px;
-  flex-direction: column;
-  gap: 0;
-  padding: 0 8px 0 4px;
-  border-right: 1px solid #1d2126;
-  color: #b0b4bc;
-}
-
-.mc-gs-chrome {
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  height: 42px;
-  padding-left: 10px;
-  color: #8b9098;
-}
-
-.mc-gs-lights {
-  display: inline-flex;
-  gap: 12px;
-  margin-right: 10px;
-}
-
-.mc-gs-lights i {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  background: #373b41;
-}
-
-.mc-gs-chrome-plus {
-  margin-left: auto;
-  display: inline-flex;
-}
-
-.mc-gs-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  white-space: nowrap;
-}
-
-.mc-gs-row.mc-gs-chief {
-  color: #e4e7eb;
-  font-weight: 500;
-}
-
-.mc-gs-row.is-active {
-  background: #1e2329;
-  color: #e4e7eb;
-}
-
-.mc-gs-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 30px;
-  margin: 1px 0;
-  padding: 0 10px;
-  border-radius: 8px;
-  color: #fff;
-  font-weight: 600;
-}
-
-.mc-gs-head.is-launch {
-  background: #78411a;
-}
-
-.mc-gs-head.is-product {
-  background: #57457d;
-}
-
-.mc-gs-head svg {
-  opacity: 0.7;
-}
-
-/* A group's workspaces hang off a rule in the group's color. */
-.mc-gs-kids {
-  margin-left: 0;
-  padding-left: 4px;
-  border-left: 2px solid;
-}
-
-.mc-gs-kids.is-launch {
-  border-color: #d6875e;
-}
-
-.mc-gs-kids.is-product {
-  border-color: #ae8fd7;
-}
-
-.mc-gs-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  border-radius: 999px;
-  background: #3c89f7;
-  box-shadow: 0 0 10px rgba(60, 137, 247, 0.7);
-}
-
-.mc-gs-foot {
-  position: absolute;
-  left: 14px;
-  right: 16px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: #8b9098;
-}
-
-.mc-gs-avatar {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: #e4e7eb;
-  color: #0d1116;
-  font-size: 10px;
-  font-weight: 700;
-}
-
-.mc-gs-main {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-
-/* Screens sit side by side; switching slides the window to the next one. */
-.mc-gs-track {
-  display: flex;
-  height: calc(100% - 40px);
-  transition: transform 700ms cubic-bezier(0.65, 0, 0.25, 1);
-}
-
-.mc-gs-screen {
-  display: flex;
-  flex: 0 0 100%;
-  min-width: 0;
-}
-
-.mc-gs-pane {
-  position: relative;
-  display: flex;
-  flex: 0 0 290px;
-  flex-direction: column;
-  min-width: 0;
-  border-left: 1px solid #1d2126;
-}
-
-.mc-gs-pane.is-wide {
-  flex: 1;
-  border-left: 0;
-}
-
-/* The notification ring: a light border around the pane that finished. */
-.mc-gs-pane::after {
-  content: "";
-  position: absolute;
-  inset: 41px 2px 0 0;
-  border: 2px solid #adb1b7;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 260ms ease-out;
-}
-
-.mc-gs-pane.has-ring::after {
-  opacity: 1;
-}
-
-.mc-gs-tabbar {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 42px;
-  padding: 0 6px;
-  white-space: nowrap;
-}
-
-.mc-gs-group {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  margin-right: 6px;
-}
-
-/* The group's color runs under all of its tabs. */
-.mc-gs-group::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -6px;
-  height: 2px;
-  border-radius: 2px;
-}
-
-.mc-gs-group.is-dev::after {
-  background: #3dba70;
-}
-
-.mc-gs-group.is-review::after {
-  background: #6ea6e5;
-}
-
-.mc-gs-group-label {
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 5px;
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 20px;
-}
-
-.mc-gs-group.is-dev .mc-gs-group-label {
-  background: #0e6733;
-}
-
-.mc-gs-group.is-review .mc-gs-group-label {
-  background: #2d587c;
-}
-
-.mc-gs-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  min-width: 120px;
-  padding: 0 10px;
-  border-radius: 8px;
-  color: #8b9098;
-}
-
-.mc-gs-tab.is-active {
-  background: #13171c;
-  color: #e4e7eb;
-}
-
-.mc-gs-group.is-dev .mc-gs-tab.is-active {
-  background: #0e221d;
-}
-
-.mc-gs-group.is-review .mc-gs-tab.is-active {
-  background: #151e2d;
-}
-
-.mc-gs-tab-glyph {
-  font-family: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  letter-spacing: -0.04em;
-  opacity: 0.8;
-}
-
-.mc-gs-tab .mc-gs-dot {
-  margin-left: auto;
-}
-
-.mc-gs-tabbar-plus {
-  display: inline-flex;
-  margin-left: 8px;
-  color: #6d7279;
-}
-
-.mc-gs-term {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  padding: 4px 10px 0;
-  font-family: "Term Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  line-height: 17px;
-  white-space: pre;
-  color: #d5d9df;
-}
-
-.mc-gs-dim {
-  color: #8b9098;
-}
-
-/* The prompt holds the pane's last row; output scrolls up behind it. */
-.mc-gs-prompt {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 6px 10px 10px;
-  background: #0d1116;
-}
-
-.mc-gs-cursor {
-  display: inline-block;
-  width: 8px;
-  height: 16px;
-  vertical-align: -3px;
-  border: 1.5px solid #3c89f7;
-  border-radius: 1px;
-}
-
-.mc-gs-screens {
-  position: absolute;
-  left: 4px;
-  right: 4px;
-  bottom: 4px;
-  display: flex;
-  align-items: center;
-  height: 32px;
-}
-
-.mc-gs-screen-tab {
-  display: grid;
-  place-items: center;
-  flex: 0 0 200px;
-  height: 32px;
-  border-radius: 8px;
-  color: #8b9098;
-  transition: background-color 300ms ease-out, color 300ms ease-out;
-}
-
-.mc-gs-screen-tab + .mc-gs-screen-tab {
-  border-left: 1px solid #2a2e34;
-  border-radius: 0 8px 8px 0;
-}
-
-.mc-gs-screen-tab.is-active {
-  background: #181c22;
-  color: #e4e7eb;
-  border-radius: 8px;
-}
-
-.mc-gs-screens-plus {
-  display: inline-flex;
-  margin-left: 16px;
-  color: #6d7279;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .mc-gs-track {
-    transition: none;
-  }
-}
-
 /* Diff viewer scene (scene-diff-viewer.tsx), matched to the team's capture
    public/next/diff-dark.webp: agent chat with Edited file cards beside the
    diff viewer's Last Turn diff. */
@@ -2479,4 +2188,37 @@
 
 .cmux-demo.mc-linked-real-host .cm-window.mc-linked-real-win {
   width: 1283px;
+}
+
+/* Notification rings scene (scene-groups-screens.tsx): the real sidebar
+   beside a server pane over a build pane. */
+.cmux-demo.mc-gs-host {
+  left: 20px;
+  top: 20px;
+}
+
+.cmux-demo.mc-gs-host .cm-window.mc-gs-real-win {
+  width: 780px;
+  height: 600px;
+  overflow: hidden;
+}
+
+.cmux-demo .mc-gs-stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cmux-demo .mc-gs-stack .cm-pane {
+  flex: 1;
+  min-height: 0;
+}
+
+.cmux-demo .mc-gs-stack .cm-pane + .cm-pane {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.cmux-demo .mc-gs-stack .cm-pane-body {
+  position: relative;
 }
