@@ -403,6 +403,7 @@ const fn access(operation: Op) -> Access {
         | Op::ChiefProfileList
         | Op::ChiefProfileGet
         | Op::ChiefProfileCreate
+        | Op::ChiefProfileClone
         | Op::ChiefProfileUpdate
         | Op::ChiefProfileDelete
         | Op::ChiefProfileAvatarSet
@@ -556,7 +557,7 @@ pub(super) fn page_refusal(
 /// field (chief_registry.rs `GESTURE_FIELDS`). Create and delete are on the
 /// page's gesture list themselves (page-router.json).
 fn writes_chief_gesture_field(operation: Op, params: &Value) -> bool {
-    matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileUpdate)
+        matches!(operation, Op::ChiefProfileCreate | Op::ChiefProfileClone | Op::ChiefProfileUpdate)
         && params.as_object().is_some_and(crate::chief_registry::names_gesture_field)
 }
 
