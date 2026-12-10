@@ -893,6 +893,9 @@ def browser_event_proof(events: list[dict]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
     browser_result_seen = False
+    # What the browser call said, kept when it read no page: runs 48498004674 (staging) and its prod leg navigated
+    # and read nothing, and the evidence held no word of why.
+    browser_said = ""
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
@@ -914,6 +917,10 @@ def browser_event_proof(events: list[dict]) -> dict:
                 browser_call_ids.add(call_id)
             tied_to_browser = isinstance(call_id, str) and call_id in browser_call_ids
             status = str(update.get("status", "")).lower()
+            if tied_to_browser:
+                said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
+                if said:
+                    browser_said = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
             if tied_to_browser and status in {"completed", "complete", "success", "succeeded"}:
                 # A completed browser update carrying the page text is the readback proof. The
                 # final assistant marker alone is deliberately not accepted as this evidence.
@@ -924,6 +931,8 @@ def browser_event_proof(events: list[dict]) -> dict:
         "page_read_observed": browser_result_seen,
         "browser_tool_call": bool(browser_call_ids),
         "browser_tool_result": browser_result_seen,
+        **({"browser_said": "[left out: it looks like it holds a secret]" if EVIDENCE_SCAN.search(browser_said)
+            else clean(browser_said[-600:], 600)} if browser_said and not browser_result_seen else {}),
     }
 
 
@@ -1622,8 +1631,10 @@ if args.model_stub:
         v2_delete_titled(machine, args.tag)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
-    if claude_chat(args.agent) and stub_port:
-        k_code, k_said, k_err = v2_exec(machine, proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN), timeout=120)
+    if stub_port:
+        keep = (proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN) if claude_chat(args.agent)
+                else proof_model_stub.codex_keep_command(stub_port))
+        k_code, k_said, k_err = v2_exec(machine, keep, timeout=120)
         record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
                k_err if k_code else "")
 chat_started = time.monotonic()
