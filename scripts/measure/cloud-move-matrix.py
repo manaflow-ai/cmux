@@ -465,17 +465,23 @@ class Scenario:
                   pause_policy=observed.get("pause_policy"), why=failure)
         return machine if not failure else None
 
-    def send_on_paused_cloud_thread(self, thread: str, machine: str) -> None:
+    def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
+                             expect_reply: str = "ok", machine: str | None = None,
+                             label: str = "first reply on cloud", tag: str = "cloud-send") -> bool:
+        if not thread:
+            return self.step(label, False, why="the move returned no Cloud thread id")
         t0 = time.monotonic()
-        code, ans, text = self.cli.bridge(["cloud", "send", thread, PAUSED_PROMPT, "--wait", "--timeout",
-                                          str(SEND_S), "--json"], SEND_S + 60, "cloud-send-after-pause")
+        code, ans, text = self.cli.bridge(["cloud", "send", thread, prompt, "--wait", "--timeout",
+                                          str(SEND_S), "--json"], SEND_S + 60, tag)
+        actual_machine = ans.get("machine_id")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
-        ok = (code == 0 and ans.get("thread_id") == thread and ans.get("machine_id") == machine
+        ok = (code == 0 and ans.get("thread_id") == thread and isinstance(actual_machine, str)
+              and bool(actual_machine) and (machine is None or actual_machine == machine)
               and ans.get("sent") is True and ans.get("state") == "ended" and ans.get("timed_out") is False
-              and reply.strip() == PAUSED_REPLY)
-        self.step("first reply on cloud after pause", ok, round((time.monotonic() - t0) * 1000),
-                  thread=thread, machine=ans.get("machine_id"), state=ans.get("state"),
-                  reply=reply[:160], why="" if ok else why(ans, text))
+              and reply.strip() == expect_reply)
+        return self.step(label, ok, round((time.monotonic() - t0) * 1000),
+                         thread=thread, machine=actual_machine, state=ans.get("state"),
+                         reply=reply[:160], why="" if ok else why(ans, text))
 
     def probe_acpmux(self, machine: str) -> None:
         """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
@@ -595,8 +601,7 @@ def round_trip(s: Scenario, *flags: str) -> bool:
     went = s.move(s.machine, *flags)
     if not went["ok"]:
         return False
-    on = f"vm:{went['machine'] or s.machine}"
-    s.send(on)
+    s.send_on_cloud_thread(went["thread"])
     back = s.move("here")
     if back["ok"]:
         s.send("here")
@@ -716,7 +721,7 @@ def sc_mid_turn_interrupt(s):
     time.sleep(8)
     went = s.move(s.machine, "--interrupt", label="move --interrupt during a turn")
     if went["ok"]:
-        s.send(f"vm:{went['machine'] or s.machine}")
+        s.send_on_cloud_thread(went["thread"])
         s.move("here")
 
 
@@ -727,7 +732,8 @@ def sc_paused_vm(s):
     thread = went["thread"]
     machine = s.wait_for_cloud_thread_idle_pause(thread)
     if machine:
-        s.send_on_paused_cloud_thread(thread, machine)
+        s.send_on_cloud_thread(thread, PAUSED_PROMPT, expect_reply=PAUSED_REPLY, machine=machine,
+                               label="first reply on cloud after pause", tag="cloud-send-after-pause")
         s.move("here", label="bring back after sending on a paused machine")
 
 
@@ -746,7 +752,8 @@ def sc_net_drop(s):
     if not went["ok"]:
         return
     m = went["machine"] or s.machine
-    s.send(f"vm:{m}")
+    thread = went["thread"]
+    s.send_on_cloud_thread(thread)
     bin_, env = str(s.cli.bin), s.cli.env
     proc = subprocess.Popen([bin_, "--json", "move", s.session, "--to", "here", "--timings"], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
@@ -763,16 +770,19 @@ def sc_net_drop(s):
     where = s.where()
     s.step("bring back across a dropped link ends in one place", True, result=f"exit {proc.returncode}",
            now_on=where or "here", why=why(parsed(text), text) if proc.returncode else "")
-    s.send(f"vm:{where}" if where else "here", label="first reply after the drop")
+    if where:
+        s.send_on_cloud_thread(thread, label="first reply after the drop")
+    else:
+        s.send("here", label="first reply after the drop")
 
 
 def sc_both_edit(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    s.send(f"vm:{m}", "Append the line `cloud side` to README.md, then reply with exactly: ok",
-           label="the Cloud agent edits README.md")
+    if not s.send_on_cloud_thread(went["thread"], "Append the line `cloud side` to README.md, then reply with exactly: ok",
+                                  label="the Cloud agent edits README.md"):
+        return
     with open(s.folder / "README.md", "a") as fh:
         fh.write("mac side\n")
     back = s.move("here", label="bring back with edits on both sides")
@@ -871,17 +881,17 @@ def kill_machine(cli: Cli, made: str) -> bool:
 
 def table(rows: list, receipt: dict) -> str:
     lines = [f"# Cloud move matrix: app {receipt['build']} ({receipt['commit']}), {receipt.get('backend')}", "",
-             "| harness | scenario | result | failed at | move L->C | first reply Cloud | move C->L | error |",
+             "| harness | scenario | result | failed at | move L->C | Cloud send and reply | move C->L | error |",
              "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        def ms_of(prefix, key="ms"):
+        def ms_of(prefix):
             for st in r["steps"]:
-                if st["step"].startswith(prefix) and isinstance(st.get(key), int):
-                    return f"{st[key] / 1000:.1f} s"
+                if st["step"].startswith(prefix) and isinstance(st.get("ms"), int):
+                    return f"{st['ms'] / 1000:.1f} s"
             return "-"
         err = (r.get("why") or "").replace("|", "/").replace("\n", " ")[:160]
         lines.append(f"| {r['harness']} | {r['scenario']} | {r['result']} | {r.get('fail_step') or '-'} | "
-                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud', 'first_output_ms')} | "
+                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud')} | "
                      f"{ms_of('bring back')} | {err or '-'} |")
     return "\n".join(lines) + "\n" + timings(rows)
 
