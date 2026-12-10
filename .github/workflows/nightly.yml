@@ -6857,8 +6857,26 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
+      # No checkout has run yet on a self-hosted Mac, and the runner hook empties a reused workspace whose tracked
+      # files differ from HEAD (the warm checkout below rebuilds it), so the claim script can be missing here:
+      # read it from the host's git mirror at the workflow commit then, as the mirror-checkout step does.
       - name: Claim the whole Mac for signing
-        run: bash scripts/ci/signing-runner-claim.sh
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          claim=scripts/ci/signing-runner-claim.sh
+          if [ -f "$claim" ]; then
+            exec bash "$claim"
+          fi
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            if body=$(git -c safe.directory="$c" --git-dir="$c" show "$SHA:$claim" 2>/dev/null) && [ -n "$body" ]; then
+              echo "Signing runner: $claim is not in the workspace yet; running it from the git mirror $c at $SHA."
+              exec bash -c "$body" "$claim"
+            fi
+          done
+          echo "::error title=Signing runner::$claim is neither in the workspace nor in a host git mirror at $SHA."
+          exit 1
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
