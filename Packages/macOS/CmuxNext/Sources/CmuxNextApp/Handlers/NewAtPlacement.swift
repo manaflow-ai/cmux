@@ -7,7 +7,6 @@ import CmuxNextLayout
 import CmuxNextWakeups
 import Foundation
 import Observation
-
 /// New ▸ Kind ▸ Placement (`new.<kind>.<place>`): one function opens a Terminal, a Browser, an
 /// Agent Chat or a New Tab Page at any of Fork To's ten places, from the pane's New menu, its •••
 /// menu, the palette and `cmux pane new-…`. The plan is the layout reducer's (``NewPlacementPlan``):
