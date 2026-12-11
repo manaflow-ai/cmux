@@ -320,6 +320,9 @@ jobs:
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
           [ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
           src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
+          if [[ -n "$pin" && ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
+          fi
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra"
           if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
             if [ -f "$cache/$pin/.complete" ] && [ -d "$cache/$pin/scripts/ci" ]; then
@@ -702,7 +705,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-promote-nightly-next-comments.md
     environment: nightly-next-promote
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-promote-nightly-next-1.md
-    runs-on: &s-runs-on-2 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}
+    runs-on: &promotion-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 10 }}
     permissions:
       contents: read
@@ -941,7 +944,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-promote-nightly-next-acked-4.md
     environment: nightly-next-promote
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-promote-nightly-next-acked-comments.md
-    runs-on: *s-runs-on-2
+    runs-on: *promotion-runner
     timeout-minutes: ${{ 10 }}
     permissions:
       contents: read
@@ -3582,9 +3585,9 @@ jobs:
           NIGHTLY_SPARKLE_KEY: &same-nightly-sparkle-key-73 ${{ vars.NIGHTLY_SPARKLE_KEY }}
           CHANNEL: *s-channel-6
           TRACK: *same-decide-track-4
-          SHARED_SPARKLE_PRIVATE_KEY: &s-shared-sparkle-16 ${{ needs.decide.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
-          NIGHTLY_SPARKLE_PRIVATE_KEY: &s-nightly-sparkl-13 ${{ needs.decide.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
-          NEXT_SPARKLE_PRIVATE_KEY: &s-next-sparkle-p-15 ${{ needs.decide.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
+          SHARED_SPARKLE_PRIVATE_KEY: &shared-sparkle-key ${{ needs.decide.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
+          NIGHTLY_SPARKLE_PRIVATE_KEY: &legacy-sparkle-key ${{ needs.decide.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
+          NEXT_SPARKLE_PRIVATE_KEY: &next-sparkle-key ${{ needs.decide.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
         run: s=scripts/ci/nightly-steps/derive-sparkle-public-key.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash "$s"
 
 
@@ -3906,9 +3909,9 @@ jobs:
           NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
           CHANNEL: *s-channel-6
           TRACK: *same-decide-track-4
-          SHARED_SPARKLE_PRIVATE_KEY: *s-shared-sparkle-16
-          NIGHTLY_SPARKLE_PRIVATE_KEY: *s-nightly-sparkl-13
-          NEXT_SPARKLE_PRIVATE_KEY: *s-next-sparkle-p-15
+          SHARED_SPARKLE_PRIVATE_KEY: *shared-sparkle-key
+          NIGHTLY_SPARKLE_PRIVATE_KEY: *legacy-sparkle-key
+          NEXT_SPARKLE_PRIVATE_KEY: *next-sparkle-key
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-5.md
           SPARKLE_CHANNEL: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
           NIGHTLY_NEXT_DELTAS_AFTER_FEED: &same-nightly-next-deltas-after-feed-58 ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
@@ -4039,7 +4042,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-signed-nightly-2.md
-    runs-on: &s-runs-on-3 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
+    runs-on: &rc-verify-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 40 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
@@ -4151,8 +4154,8 @@ jobs:
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-final-dmg-nightly-comments.md
       smoked_in_job: ${{ steps.own-smoke.outcome == 'success' }}
-    runs-on: *s-runs-on-3
-    # Give the RC ranged downloader its full size-scaled budget and keep time for fallback and verification.
+    runs-on: *rc-verify-runner
+    # Preserve the RC ranged downloader budget and fallback/verification time.
     timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 50 || 30 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
@@ -7053,7 +7056,7 @@ jobs:
           CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
           CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
-          NIGHTLY_NEXT_PREBUILD: &s-nightly-next-p-17 ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
+          NIGHTLY_NEXT_PREBUILD: &off-signer-prebuild ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         # Why: docs/ci/nightly-workflow-notes/2026-12-11-take-on-the-runtime-token.md
         uses: *a-github-script
         with:
@@ -7680,7 +7683,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           # Producer and hedge jobs do not call prebuild-take.sh's take path, so they have no producer needs to read.
-          NIGHTLY_NEXT_PREBUILD: *s-nightly-next-p-17
+          NIGHTLY_NEXT_PREBUILD: *off-signer-prebuild
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - *x15
@@ -7734,16 +7737,6 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-build-clean-env.md
           CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
-      # Why: docs/ci/nightly-workflow-notes/2026-12-11-prebuild-publishes-r2.md
-      - name: Publish the prebuilt app to R2
-        id: prebuild-publish
-        if: ${{ !env.LEFT_SLOT }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID) }}
-          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
-        run: python3 scripts/ci/nightly_prebuild.py publish
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
