@@ -62,6 +62,7 @@ jobs:
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -69,6 +70,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Each harness raw and through acpmux on a quiet fleet Mac
+        id: parity
         env:
           N: ${{ inputs.n || '12' }}
           HARNESS: ${{ inputs.harness || 'claude,codex,opencode,gemini,pi,antigravity' }}
@@ -139,6 +141,14 @@ jobs:
             echo "::error::the fleet took no step (client exit $status); the rig could not run it"
             exit 3
           fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out/step.log")"; then
+            echo "acpmux harness parity: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$status" in
             0) ;;
             # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
@@ -153,6 +163,14 @@ jobs:
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.parity.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.parity.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::acpmux harness parity: $FAULT"
+          exit 3
 
       - name: Upload the step log
         if: always()
