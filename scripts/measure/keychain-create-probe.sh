@@ -51,8 +51,8 @@ cleanup() {
   for k in ${made[@]+"${made[@]}"}; do
     security delete-keychain "$k" >/dev/null 2>&1 || true
   done
-  if [ "${#saved[@]}" -gt 0 ]; then
-    security list-keychains -d user -s "${saved[@]}" >/dev/null 2>&1 || true
+  if [ "${saved[0]+x}" = x ]; then
+    security list-keychains -d user -s ${saved[@]+"${saved[@]}"} >/dev/null 2>&1 || true
   fi
   rm -rf "$tmp"
 }
