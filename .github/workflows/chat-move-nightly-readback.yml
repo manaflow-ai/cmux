@@ -26,11 +26,11 @@ on:
         default: ""
         type: string
       check:
-        description: "chat-move: every CLI move (chat-move-nightly-readback.sh); autocloud-toggle: a chat's own AutoCloud switch by pointer (autocloud-toggle-look.sh); move-entry-routes: every Move to Cloud / Bring Back Local route timed (move-entry-routes.sh)"
+        description: "chat-move: every CLI move (chat-move-nightly-readback.sh); cloud-mvp: signed-in Auto/Cloud setup and first reply (cloud-mvp-nightly-readback.sh); autocloud-toggle: a chat's own AutoCloud switch by pointer (autocloud-toggle-look.sh); move-entry-routes: every Move to Cloud / Bring Back Local route timed (move-entry-routes.sh)"
         required: false
         default: chat-move
         type: choice
-        options: [chat-move, autocloud-toggle, cloud-api-idle-spawns, move-entry-routes]
+        options: [chat-move, cloud-mvp, autocloud-toggle, cloud-api-idle-spawns, move-entry-routes]
       seed:
         description: "cloud-api-idle-spawns only: seed=handoffs:N before launch (empty = none)"
         required: false
@@ -117,6 +117,8 @@ jobs:
           # The same signed-in display step runs either driver; only this job holds the agent account.
           case "$CHECK" in
             chat-move) script=scripts/measure/chat-move-nightly-readback.sh; report=.build/chat-move-nightly-readback/report.tgz ;;
+            # Leo, ask-cee71c05c5: measure the signed-in Cloud workspace setup and first visible response.
+            cloud-mvp) script=scripts/measure/cloud-mvp-nightly-readback.sh; report=.build/cloud-mvp-nightly-readback/report.tgz ;;
             autocloud-toggle) script=scripts/measure/autocloud-toggle-look.sh; report=.build/autocloud-toggle-look/report.tgz ;;
             # How many `cmux cloud api` children an idle signed-in NIGHTLY starts (Leo's did ~13/s; lane
             # cloud-api-spawn-churn). No fleet Mac and no lane holds the agent account, so this job is its route.
@@ -157,7 +159,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK |CAS |CLOUD_API_IDLE_SPAWNS |MER |MOVE_ENTRY_ROUTES |\| )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMR |CMV |CHAT_MOVE_READBACK |CLOUD_MVP_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK |CAS |CLOUD_API_IDLE_SPAWNS |MER |MOVE_ENTRY_ROUTES |\| )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then
