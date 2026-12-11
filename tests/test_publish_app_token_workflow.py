@@ -31,9 +31,12 @@ APP_JOBS = {
     # Mints the read token before its download of the published variant (#54859).
     "nightly-next-pkg": "read",
 }
+# The retry dispatch needs actions: write instead of a release upload token.
+# Its exact mint and handoff are guarded separately below.
+RETRY_DISPATCH_JOBS = {"retry-nightly-next"}
 # The permission each job mints is a choice, so APP_JOBS stays hand-kept, but every nightly.yml
 # job that can run under a release environment or reads the release App's credentials must be
-# classified: in APP_JOBS, or here with why it does not mint through the wrapper.
+# classified: in APP_JOBS, RETRY_DISPATCH_JOBS, or here with why it has a separate path.
 # test_every_release_app_job_is_classified fails on a new one.
 APP_TOKEN_EXEMPT = {
     "build-sign-notarize-nightly": (
@@ -100,7 +103,7 @@ def release_app_jobs(jobs: dict) -> set[str]:
 
 
 def unclassified_app_jobs(jobs: dict) -> set[str]:
-    return release_app_jobs(jobs) - set(APP_JOBS) - set(APP_TOKEN_EXEMPT)
+    return release_app_jobs(jobs) - set(APP_JOBS) - RETRY_DISPATCH_JOBS - set(APP_TOKEN_EXEMPT)
 
 
 APP_INSTALL = re.compile(r"bash (\.publish-tooling/)?scripts/ci/gh_app_token\.sh --install")
@@ -114,14 +117,16 @@ class WorkflowTests(unittest.TestCase):
 
     def test_every_release_app_job_is_classified(self) -> None:
         classified = release_app_jobs(self.jobs)
-        declared = set(APP_JOBS) | set(APP_TOKEN_EXEMPT)
+        declared = set(APP_JOBS) | RETRY_DISPATCH_JOBS | set(APP_TOKEN_EXEMPT)
         self.assertLessEqual({"publish-nightly", "promote-nightly-next"}, classified)
         self.assertEqual(set(APP_JOBS) & set(APP_TOKEN_EXEMPT), set())
+        self.assertFalse(RETRY_DISPATCH_JOBS & (set(APP_JOBS) | set(APP_TOKEN_EXEMPT)))
         self.assertEqual(classified - declared, set())
         # A classified name that no longer holds the credentials is stale.
         self.assertEqual(declared - classified, set())
 
     def test_retry_dispatch_mints_only_its_required_permissions(self) -> None:
+        self.assertEqual(RETRY_DISPATCH_JOBS, {"retry-nightly-next"})
         steps = self.jobs["retry-nightly-next"]["steps"]
         mint = [i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"]
         install = [i for i, step in enumerate(steps) if APP_INSTALL.search(str(step.get("run", "")))]
