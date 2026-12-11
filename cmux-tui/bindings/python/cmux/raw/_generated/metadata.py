@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '7f6d9b6c0fae8f9423af1937831da6cf74843f587194c4165f9645e980746e77'
+IR_SHA256 = '7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b'
 
 
 @dataclass(frozen=True)
@@ -2027,6 +2027,7 @@ COMMANDS = {
             'known': CommandFieldMetadata(12, 'list-workspaces-known-v1'),
             'limit': CommandFieldMetadata(12, 'list-workspaces-limit-v1'),
             'since': CommandFieldMetadata(None, 'workspace-list-delta-v1'),
+            'snapshot': CommandFieldMetadata(None, 'list-workspaces-snapshot-v1'),
         },
     ),
     'live-auto': CommandMetadata(
@@ -2307,6 +2308,7 @@ COMMANDS = {
             'edge': CommandFieldMetadata(None, None),
             'keep_focus': CommandFieldMetadata(12, 'tab-split-keep-focus-v1'),
             'pane': CommandFieldMetadata(None, None),
+            'pane_id': CommandFieldMetadata(12, 'tab-split-client-pane-v1'),
             'ratio': CommandFieldMetadata(None, None),
             'respawn': CommandFieldMetadata(12, 'tab-split-respawn-v1'),
             'sizing': CommandFieldMetadata(None, 'split-sizing-policy-v1'),

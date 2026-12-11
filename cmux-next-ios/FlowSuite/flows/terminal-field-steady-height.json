@@ -1,0 +1,24 @@
+{
+  "id": "terminal-field-steady-height",
+  "title": "The terminal composer's field looks the same at every line count from one to its tallest (every line read, light and dark, the largest text size): iOS 26's glass no longer changes its rim and fill with the field's height",
+  "source": [
+    "regression:terminal-field-steady-height"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/ComposerFieldLookTests"
+  ],
+  "ui": [
+    "ComposerTallRimUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldPress.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerTouchLight.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerFieldSurface.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/KeyBar/KeyBarClipping.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/ComposerFieldLookTests.swift",
+    "cmux-next-ios/UITests/ComposerTallRimUITests.swift"
+  ]
+}

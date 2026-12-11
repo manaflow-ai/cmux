@@ -338,10 +338,11 @@ fn only_a_retyped_error_reads_as_an_ended_login() {
     assert!(!is_login_session_ended(&e), "no other typing claims it");
     login_session_ended(&mut e, 100024, Some(103876));
     assert!(is_login_session_ended(&e));
-    // The fix it names starts a new process: a restart execs in place, still in the ended login.
+    // The fix it names starts a new daemon in the login at the screen and ends no agent for good:
+    // a restart from an ended login exits instead of exec'ing in place (`restart_leaves_login`).
     let recovery = login_session_ended_recovery();
-    assert!(recovery.contains("daemon shutdown --end-agents"), "{recovery}");
-    assert!(!recovery.contains("daemon restart"), "{recovery}");
+    assert!(recovery.contains("daemon restart"), "{recovery}");
+    assert!(!recovery.contains("--end-agents"), "{recovery}");
 }
 
 /// A start refused for a sign-in was typed `agent.sign_in_required`, which shows Sign in: the
@@ -363,18 +364,15 @@ fn an_ended_login_drops_a_starts_sign_in_reason() {
 fn the_shutdown_command_names_a_builds_own_home_and_binary() {
     let default = Path::new("/Users/me/.acpmux");
     let exe = Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux");
-    assert_eq!(
-        shutdown_command(default, default, Some(exe)),
-        "acpmux daemon shutdown --end-agents"
-    );
+    assert_eq!(shutdown_command(default, default, Some(exe)), "acpmux daemon restart");
     assert_eq!(
         shutdown_command(Path::new("/Users/me/.acpmux/builds/nightly"), default, Some(exe)),
         "ACPMUX_HOME=/Users/me/.acpmux/builds/nightly \
-         '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux' daemon shutdown --end-agents"
+         '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux' daemon restart"
     );
     assert_eq!(
         shutdown_command(Path::new("/tmp/it's"), default, None),
-        "acpmux daemon shutdown --end-agents",
+        "acpmux daemon restart",
         "no binary to name: the plain command"
     );
     assert_eq!(shell_quote("/tmp/it's"), "'/tmp/it'\\''s'");

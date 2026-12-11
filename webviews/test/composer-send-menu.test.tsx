@@ -199,8 +199,8 @@ test("a right-click on Send while a turn runs lists Send, Queue for later and Se
   await rightClick(send());
   expect(rows()).toEqual([
     { label: "Send", key: "↩" },
-    { label: "Queue for later", key: "⌘↩" },
-    { label: "Send in side chat", key: undefined },
+    { label: "Queue for Later", key: "⌘↩" },
+    { label: "Send in Side Chat", key: undefined },
   ]);
   expect(sent).toEqual([]);
 });
@@ -208,13 +208,13 @@ test("a right-click on Send while a turn runs lists Send, Queue for later and Se
 test("an idle chat has no Queue for later: Send already sends at once", async () => {
   const { send } = await composer(idle(), "Add retries");
   await rightClick(send());
-  expect(rows().map((each) => each.label)).toEqual(["Send", "Send in side chat"]);
+  expect(rows().map((each) => each.label)).toEqual(["Send", "Send in Side Chat"]);
 });
 
 test("a chat that cannot fork has no Send in side chat row, never a disabled one", async () => {
   const { send } = await composer(working(), "Also cover the timeout path", false);
   await rightClick(send());
-  expect(rows().map((each) => each.label)).toEqual(["Send", "Queue for later"]);
+  expect(rows().map((each) => each.label)).toEqual(["Send", "Queue for Later"]);
   expect(menu()?.querySelector("[disabled]")).toBeNull();
 });
 
@@ -248,7 +248,7 @@ test("the menu draws no element around Send or after it: Send stays the send cel
 test("Queue for later queues the prompt behind the turn, as ⌘Return does", async () => {
   const { send, sent } = await composer(working(), "Also cover the timeout path");
   await rightClick(send());
-  await act(async () => row("Queue for later").click());
+  await act(async () => row("Queue for Later").click());
   expect(sent).toEqual([{ text: "Also cover the timeout path", steer: false }]);
   expect(menu()).toBeNull();
 });
@@ -256,7 +256,7 @@ test("Queue for later queues the prompt behind the turn, as ⌘Return does", asy
 test("Send in side chat runs /side with the draft as its prompt and sends nothing here", async () => {
   const { send, sent, commands } = await composer(working(), "Try the other parser");
   await rightClick(send());
-  await act(async () => row("Send in side chat").click());
+  await act(async () => row("Send in Side Chat").click());
   expect(commands).toEqual([{ command: "side", args: "Try the other parser" }]);
   expect(sent).toEqual([]);
 });
@@ -275,7 +275,7 @@ test("a long press on Send opens the menu and its release does not send", async 
   } finally {
     jest.useRealTimers();
   }
-  expect(rows().map((each) => each.label)).toEqual(["Send", "Queue for later", "Send in side chat"]);
+  expect(rows().map((each) => each.label)).toEqual(["Send", "Queue for Later", "Send in Side Chat"]);
   await act(async () => {
     button.dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0 }));
     button.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0, detail: 1 }));

@@ -108,6 +108,17 @@ class FakeApi:
         raise AssertionError(f"unexpected api {path}")
 
 
+class FetchHistory(unittest.TestCase):
+    def test_unshallow_fallback_fetches_both_commits_explicitly(self) -> None:
+        base, tip = "a" * 40, "b" * 40
+        missing = subprocess.CompletedProcess([], 1)
+        with unittest.mock.patch.object(train, "git", side_effect=["true", "", "", ""]) as git:
+            with unittest.mock.patch.object(train.subprocess, "run", return_value=missing):
+                train.ensure_history(base, tip)
+
+        git.assert_called_with("fetch", "--no-tags", "--filter=blob:none", "--unshallow", "origin", base, tip, check=False)
+
+
 class History(unittest.TestCase):
     """base -> pr-1 (a.txt) -> push (b.txt, 2 commits) -> pr-3 (a.txt, on
     pr-1's line) -> pr-4 (c.txt)."""
