@@ -75,10 +75,53 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
+# (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
+# environment variable still wins. A lean slot is for a Mac with a small disk: it shares the fleet mirror's objects,
+# caps the CAS and cargo target small, keeps no DerivedData snapshot, and lets keep-warm build down to a 20 GiB floor.
+# It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
+# a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
+HOST_ENV = Path.home() / ".config/cmux-loop/env"
+SIZES = {
+    "full": {},
+    "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+             "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
+}
+
+
+def read_host_env(path: Path = HOST_ENV) -> dict[str, str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip().startswith("LOOP_"):
+            out[key.strip()] = value.strip()
+    return out
+
+
+def write_host_env(size: str, path: Path = HOST_ENV) -> None:
+    """Record SIZE's knobs for every later loop run on this Mac (none for full: the file goes)."""
+    knobs = SIZES[size]
+    if not knobs:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# loop setup --size {size}\n" + "".join(f"{k}={v}\n" for k, v in sorted(knobs.items())),
+                    encoding="utf-8")
+
+
+for _key, _value in read_host_env().items():
+    os.environ.setdefault(_key, _value)
+
 REMOTE_SCRIPT = "~/.cache/cmux-loop/loop.py"
 # The fleet toolchain store holds the node and bun the webviews build needs; launchd and ssh shells lack it, so a
 # slot build failed "the webviews app build needs node 22.18 or newer on PATH (found: none)" (2026-12-08).
@@ -493,6 +536,7 @@ def cmd_pick(args) -> int:
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
           "--placement", args.placement, "--build", args.build] + (["--track", args.track] if args.track else [])
+    op += ["--size", args.size] if args.size else []
     if args.branch:
         op += ["--branch", args.branch]
     remember_host(args.host)
@@ -834,11 +878,13 @@ def build_env(p, state) -> dict:
     if state.get("daemons") == "local":
         env["CMUX_NEXT_TUI_BIN"] = str(cargo_out(p) / "cmux-tui")
         env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
+        if state.get("_cargo_job"):
+            env["CMUX_NEXT_TUI_BIN_READY"] = str(state["_cargo_job"].ready)
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
     # (machine_build_slots), a slot build counted machine_build_slots' 2 of that same pool: two fleet-worker
-    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on aws-m4pro-8
+    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on a warm Mac
     # (2026-12-10, "==> queued: this machine runs 2 tagged build(s) at once"). Past CI's slots, one per warm slot.
     env.setdefault("CMUX_XCODEBUILD_LOCK_CONCURRENCY", str(RELOAD_CI_LOCK_SLOTS + slot_count()))
     return env
@@ -1000,15 +1046,19 @@ def ensure_checkout(p, branch: str | None) -> None:
     co = p["checkout"]
     if not (co / ".git").exists():
         co.parent.mkdir(parents=True, exist_ok=True)
+        lean = os.environ.get("LOOP_CLONE") == "shared"
         if Path(FLEET_MIRROR).is_dir():
-            log(f"clone from the fleet mirror {FLEET_MIRROR}")
-            run(["git", "clone", "--reference", FLEET_MIRROR, "--dissociate", "--no-checkout",
+            # A lean slot keeps the mirror as its alternate (no copy of the 7 GB of objects); a full one dissociates.
+            log(f"clone from the fleet mirror {FLEET_MIRROR}" + (", sharing its objects" if lean else ""))
+            run(["git", "clone", "--reference", FLEET_MIRROR, *([] if lean else ["--dissociate"]), "--no-checkout",
                  "--branch", "feat-cmux-next", FLEET_MIRROR, str(co)], timeout=1800)
             git(p, "remote", "set-url", "origin", ORIGIN)
         else:
             log("no fleet mirror here: a blobless clone from GitHub")
-            run(["git", "clone", "--filter=blob:none", "--no-checkout", "--branch", "feat-cmux-next", ORIGIN, str(co)],
-                timeout=3600)
+            # HTTP/1.1: an HTTP/2 stream cancelled mid-pack ("curl 92 ... CANCEL") failed the clone and the checkout's
+            # blob fetch alike; kept in the clone's config.
+            run(["git", "-c", "http.version=HTTP/1.1", "clone", "--filter=blob:none", "--no-checkout",
+                 "--config", "http.version=HTTP/1.1", "--branch", "feat-cmux-next", ORIGIN, str(co)], timeout=3600)
         git(p, "config", "receive.denyCurrentBranch", "ignore")
     if branch:
         run(["git", "-C", str(co), "fetch", "--no-recurse-submodules", "origin", f"+{branch}:refs/remotes/origin/{branch}"],
@@ -1028,8 +1078,15 @@ def sync_submodules(p) -> None:
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
         if mirror.is_dir():
             git(p, "config", f"submodule.{name}.url", str(mirror), check=False)
-    run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
-        check=False, timeout=1200)
+    done = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
+               check=False, timeout=1200)
+    if done.returncode != 0:
+        # A Mac's fleet submodule mirror can lag the pinned commit ("not our ref"): the slot's ghostty-next stayed
+        # empty and its cargo build failed on a missing build.zig. Fall back to the URLs in .gitmodules.
+        log(f"submodules from the fleet mirror failed ({(done.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
+        git(p, "submodule", "sync", "--quiet", check=False)
+        run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
+            check=False, timeout=1800)
 
 
 def changed_files(p, old: str, new: str) -> list[tuple[str, str]]:
@@ -1064,7 +1121,7 @@ def classify(rows: list[tuple[str, str]]) -> str:
     return "rebuild"
 
 
-def resolve_daemons(p, state) -> str:
+def resolve_daemons(p, state, overlap: bool = False) -> str:
     """cmux-tui and acpmux for the checked-out tree: the cmux-tui artifacts workflow's published build when
     the tree has one (the audit, hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: 56 of 100 Debug
     compiles rebuilt acpmux from source, 12 min a job), else this slot's own incremental cargo build: a lane's
@@ -1088,8 +1145,64 @@ def resolve_daemons(p, state) -> str:
         state["daemons"] = "artifact"
     else:
         state["daemons"] = "local"
-        cargo_build(p, state)
+        if overlap and overlap_supported(p):
+            state["_cargo_job"] = CargoJob(p, state)
+        else:
+            cargo_build(p, state)
     return state["daemons"]
+
+
+class CargoJob:
+    """The daemons' cargo build running beside the app's xcodebuild instead of before it. A slot that tracks the
+    tip has no published cmux-tui for a fresh tip (the artifacts run lags it by 20 or more commits), so every tip move
+    with Rust in it built cmux-tui and acpmux here first, and only then the app: the daemons phase was 537-632 s ahead
+    of a 488-554 s build on a warm Mac (2026-12-10, 6 keep-warm refreshes), the biggest cost of a clean refresh.
+    The app build needs only the finished binary, in its Bundle cmux-tui phase near the end, and
+    bundle-cmux-tui.sh waits for CMUX_NEXT_TUI_BIN_READY (this job's marker: "ok" or the error) before it copies
+    CMUX_NEXT_TUI_BIN. LOOP_CARGO_OVERLAP=0 builds the daemons first, as before."""
+
+    def __init__(self, p, state):
+        self.ready = p["cache"] / "cargo-ready"
+        self.ready.unlink(missing_ok=True)
+        self.error: str | None = None
+        self.seconds: float | None = None
+        self.t = time.monotonic()
+        self.thread = threading.Thread(target=self._run, args=(p, state), daemon=True)
+        self.thread.start()
+
+    def _run(self, p, state) -> None:
+        try:
+            cargo_build(p, state)
+        except Exception as e:  # noqa: BLE001 - the app build's bundle phase and join() report it
+            self.error = str(e)[-2000:] or type(e).__name__
+        self.seconds = round(time.monotonic() - self.t, 2)
+        self.ready.write_text("ok\n" if self.error is None else f"error: {self.error}\n")
+
+    def join(self, timeout: float = 3700) -> float:
+        self.thread.join(timeout)
+        if self.thread.is_alive():
+            raise RuntimeError(f"cargo build of the daemons still running after {timeout:g} s")
+        if self.error:
+            raise RuntimeError(self.error)
+        return self.seconds or 0.0
+
+
+CARGO_OVERLAP = os.environ.get("LOOP_CARGO_OVERLAP", "1") != "0"
+
+
+def overlap_supported(p) -> bool:
+    """Whether the checked-out tree's Bundle cmux-tui phase waits for CMUX_NEXT_TUI_BIN_READY: an older tree's would
+    copy the previous binary while cargo still builds, so it gets the daemons-first order."""
+    try:
+        return "CMUX_NEXT_TUI_BIN_READY" in (p["checkout"] / "scripts/cmux-next/bundle-cmux-tui.sh").read_text()
+    except OSError:
+        return False
+
+
+def join_cargo(state, phases) -> None:
+    """Wait for an overlapped daemons build (see CargoJob) and record its own seconds as phases["cargo"]."""
+    if job := state.pop("_cargo_job", None):
+        phases["cargo"] = job.join()
 
 
 RUST_INPUT = ("cmux-tui/",)
@@ -1143,15 +1256,21 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
-# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+# touch_live_units' times, one line per marked build, newest last: budget_profile never drops an entry written at or
+# after the oldest kept line, so the units of the last LIVE_BUILDS cargo builds survive, not only the last one's. A
+# slot alternates trees (keep-warm's tip, then a pushed PR on an older base, then the tip again): with one mark, the
+# push's build left the tip's units unmarked and the next build's budget dropped them (a warm Mac 2026-12-10:
+# 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
+# bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
     """Mark every unit the last cargo build used as just written, fresh ones included, so budget_profile's
     least-recently-written order drops stale units (an old PR's crates), never the dependency crates every build
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
-    entry and went first, and the next build recompiled the whole dependency tree (aws-m4pro-8 2026-12-10:
+    entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
     239-1085 s a push). Returns the entries touched."""
     hashes: set[str] = set()
@@ -1181,7 +1300,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                 except OSError:
                     pass
     try:
-        (prof / LIVE_STAMP).write_text(f"{now}\n")
+        marks = [*live_marks(prof), now][-LIVE_BUILDS:]
+        (prof / LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
     except OSError:
         pass
     return touched
@@ -1233,12 +1353,26 @@ def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[
     return res, marks
 
 
-def live_since(prof: Path) -> float | None:
-    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+def live_marks(prof: Path) -> list[float]:
+    """touch_live_units' kept marks, oldest first (a one-line stamp from before LIVE_BUILDS reads as one mark)."""
     try:
-        return float((prof / LIVE_STAMP).read_text().strip())
-    except (OSError, ValueError):
-        return None
+        text = (prof / LIVE_STAMP).read_text()
+    except OSError:
+        return []
+    marks = []
+    for line in text.split():
+        try:
+            marks.append(float(line))
+        except ValueError:
+            continue
+    return sorted(marks)[-LIVE_BUILDS:]
+
+
+def live_since(prof: Path) -> float | None:
+    """The oldest kept mark of the last LIVE_BUILDS marked builds: every unit one of them used was written at or
+    after it. None before the first marked build."""
+    marks = live_marks(prof)
+    return marks[0] if marks else None
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
@@ -1662,6 +1796,13 @@ def descendants(root: int) -> list[int]:
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
+    if getattr(args, "size", None):
+        write_host_env(args.size)
+        os.environ.update(SIZES[args.size])
+        apply_size_bounds()
+        state["size"] = args.size
+        if args.size == "lean":
+            args.build = "live"  # one DerivedData seat: the one Swift edits patch
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
                  checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
                  track=getattr(args, "track", None) or state.get("track") or "latest-ish")
@@ -1699,16 +1840,19 @@ def remote_setup(args) -> int:
         state["sha"] = git(p, "rev-parse", "HEAD")
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        resolve_daemons(p, state)
+        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
-            phases["restore_base"] = restore_base(p, state)
-        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
-        if need_build:
-            state["app"] = app_build(p, state)
-            state["built_sha"] = state["sha"]
-            state["patched"] = []
+        try:
+            if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
+                phases["restore_base"] = restore_base(p, state)
+            if need_build:
+                state["app"] = app_build(p, state)
+                state["built_sha"] = state["sha"]
+                state["patched"] = []
+        finally:
+            join_cargo(state, phases)
         phases["build"] = round(time.monotonic() - t, 2)
         snapshot_base(p, state)
         t = time.monotonic()
@@ -1821,8 +1965,14 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    # A person's push outranks keep-warm's background rewarm, as a lease does: stop that build (its incremental
+    # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
+    # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
-    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else 0, slot=args.slot):
+    if not args.background and owner != KEEP_WARM_OWNER:
+        out["preempted"] = preempt_keep_warm(p)
+    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
+              slot=args.slot):
         try:
             # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
             # lease's own build showed no phase at all, only its total.
@@ -1913,10 +2063,13 @@ def remote_apply(args) -> int:
                     state["web_sha"] = sha
             if rung == "rebuild":
                 t = time.monotonic()
-                resolve_daemons(p, state)
+                resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
                 t = time.monotonic()
-                app = app_build(p, state)
+                try:
+                    app = app_build(p, state)
+                finally:
+                    join_cargo(state, phases)
                 phases["build"] = round(time.monotonic() - t, 2)
                 out["cas"] = state.get("cas")
                 t = time.monotonic()
@@ -2017,6 +2170,17 @@ TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+
+
+def apply_size_bounds() -> None:
+    """Re-read the disk bounds after setup --size changed the environment in this same run."""
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
+    DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+    CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
+    CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+    SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
 def free_gb(path: Path | None = None) -> float:
@@ -2150,7 +2314,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    app execs) are never touched, nor any unit the last LIVE_BUILDS builds used (touch_live_units' LIVE_STAMP): one build's live
     set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
     units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
@@ -2207,7 +2371,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
@@ -2296,6 +2460,69 @@ def trim_disk(slots: list) -> dict:
     return {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB, "trimmed": report}
 
 
+WS_STATE = Path.home() / "Library/Caches/cmux-warm/windowserver.json"
+WS_ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/windowserver-alarm.jsonl"
+WS_PROBE_S = float(os.environ.get("LOOP_WS_PROBE_S", "10"))
+# The cheapest WindowServer round trip a new GUI client makes: CGMainDisplayID opens the CoreGraphics connection
+# (SLSMainConnection, CGSDisplayInitialize), where a wedged WindowServer leaves every new client in mach_msg forever.
+_WS_PROBE = ("import ctypes;cg=ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics');"
+             "cg.CGMainDisplayID.restype=ctypes.c_uint32;print(cg.CGMainDisplayID())")
+
+
+def windowserver_probe(timeout: float = WS_PROBE_S, argv: list | None = None) -> dict:
+    """Whether a new GUI client gets an answer from WindowServer within `timeout` seconds. A hung WindowServer
+    took every relaunch on a warm Mac down after the whole build (2026-12-10: three pushes of 303-821 s, each
+    ok:false at relaunch, the side app's park-display helper stuck in NSApplication init); the probe finds it in
+    seconds. Any exit is an answer (no display, no permission); only a hang past the bound is unhealthy."""
+    if sys.platform != "darwin" and argv is None:
+        return {"ok": True, "ts": time.time(), "seconds": 0.0, "detail": "not macOS"}
+    argv = argv or ["/usr/bin/python3", "-I", "-c", _WS_PROBE]
+    t = time.monotonic()
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+        ok, detail = True, f"answered, exit {proc.returncode}: {(out or '').strip()[-120:]}"
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass  # a client stuck in the kernel; its pid stays killed and the probe still answers
+        ok, detail = False, f"no answer in {timeout:g} s: WindowServer hangs new GUI clients"
+    return {"ok": ok, "ts": time.time(), "seconds": round(time.monotonic() - t, 2), "detail": detail}
+
+
+def windowserver_check(state_path: Path | None = None, alarm_log: Path | None = None, probe=None) -> dict:
+    """Probe, keep the verdict in windowserver.json (slot_unmet reads it), and on a hang append one row to
+    windowserver-alarm.jsonl and log WINDOWSERVER ALARM in the keep-warm log."""
+    state_path = state_path or WS_STATE
+    alarm_log = alarm_log or WS_ALARM_LOG
+    res = (probe or windowserver_probe)()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(res) + "\n")
+    if not res["ok"]:
+        with alarm_log.open("a") as fh:
+            fh.write(json.dumps({**res, "host": os.uname().nodename}) + "\n")
+        log(f"WINDOWSERVER ALARM: {res['detail']}; no slot leases or builds here until it answers "
+            f"(restart WindowServer or reboot the Mac)")
+    return res
+
+
+def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None:
+    """The lease gate's reason while the last probe hung. It probes again before refusing, so the Mac comes back
+    the moment WindowServer answers (after a reboot), not at the next keep-warm run; a healthy or absent verdict
+    costs only the read."""
+    state_path = state_path or WS_STATE
+    try:
+        last = json.loads(state_path.read_text())
+    except (OSError, ValueError):
+        return None
+    if last.get("ok", True):
+        return None
+    res = windowserver_check(state_path=state_path, probe=probe)
+    return None if res["ok"] else f"WindowServer: {res['detail']}"
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -2307,6 +2534,7 @@ def remote_keep_warm(args) -> int:
     root = Path.home() / "Library/Caches/cmux-warm"
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
+    ws = windowserver_check()
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2328,6 +2556,9 @@ def remote_keep_warm(args) -> int:
         if forced:
             web_off(p, state)
             save_state(p, state)
+        if not ws["ok"]:
+            report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
+            continue
         if disk["low"]:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
@@ -2341,7 +2572,7 @@ def remote_keep_warm(args) -> int:
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
         report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
-    print(json.dumps({"ts": time.time(), "disk": disk, "slots": report}))
+    print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
 
@@ -2477,6 +2708,9 @@ def slot_unmet(p, state: dict) -> list[str]:
         capture_refusal()
     except Exception as e:  # noqa: BLE001 - any failure of the gate is the reason the lease would die later
         unmet.append(f"the capture gate does not load ({type(e).__name__}: {e})"[:300])
+    hung = windowserver_unmet()
+    if hung:
+        unmet.append(hung)
     return unmet
 
 
@@ -2526,7 +2760,7 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     """A PR head merged onto the slot's built feat-cmux-next commit, as a commit object (git merge-tree, no
     checkout), when it merges cleanly: the slot then compiles the PR's own files. Built at the bare head, a PR whose
     base is hours behind the slot's tip recompiled every Swift module and Rust crate those hours touched, and
-    keep-warm compiled them all again to go back (aws-m4pro-8 2026-12-10: PR 79237, 1319 s of build, 679 s of
+    keep-warm compiled them all again to go back (a warm Mac, 2026-12-10: PR 79237, 1319 s of build, 679 s of
     cargo). The head itself when the slot is not on feat-cmux-next, the PR already contains its base, the merge
     conflicts, or LOOP_PR_ONTO_BASE=0."""
     base = str(state.get("built_sha") or "")
@@ -2852,6 +3086,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
     s.add_argument("--track", choices=["latest-ish", "tip"], default=None,
                    help="what keep-warm moves an idle slot to: latest-ish (default, published daemons) or the tip itself")
+    s.add_argument("--size", choices=sorted(SIZES), default=None,
+                   help="lean: a small-disk Mac (shared-object clone, small caps, the 20 GiB floor), kept for every later "
+                        "loop run there; full: the default bounds (default: what the Mac already has)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -2931,6 +3168,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--placement", default="parked")
     s.add_argument("--build", default="debug")
     s.add_argument("--track", default=None)
+    s.add_argument("--size", choices=sorted(SIZES), default=None)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
