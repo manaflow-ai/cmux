@@ -344,11 +344,15 @@ exe_suffix() { [[ "$TARGET" == *-windows-* ]] && echo .exe || true; }
 tree_asset() { echo "cmux-tui-$TARGET$(exe_suffix)"; }
 tree_binary_file() { echo "cmux-tui$(exe_suffix)"; }
 
+# CMUX_TUI_TREE_STORE=DIR keeps the fetched trees in DIR/<key> instead of this checkout's target dir: one copy per
+# Mac, shared by every checkout on it (the warm slots set it, scripts/cmux-next/loop.py TREE_STORE). A tree key is
+# the hash of the cmux-tui source, so a key fetched once is never fetched again on that Mac.
 tree_dir() {
+  local root="${CMUX_TUI_TREE_STORE:-$repo_root/cmux-tui/target/hosted/tree}"
   if [[ "$TARGET" == "$GATE_TARGET" ]]; then
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1"
+    echo "$root/$1"
   else
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1/$TARGET"
+    echo "$root/$1/$TARGET"
   fi
 }
 
