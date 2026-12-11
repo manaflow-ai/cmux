@@ -617,6 +617,9 @@
         "Check out exact nightly inputs from the host mirror": {
           "plumbing": true
         },
+        "Record exact nightly inputs mirror hit": {
+          "plumbing": true
+        },
         "Drop the nightly inputs mirror-borrowing git store": {
           "plumbing": true
         },
