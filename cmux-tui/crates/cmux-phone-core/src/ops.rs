@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use crate::devices::{PhoneDevice, PhoneDeviceId, PhoneMode};
 use crate::recording::{PhoneInput, Recorder, Recording};
 use crate::{
-    android, devices, feedback, input, iphone_use, keys, log_tail, recording, replica, service,
-    uiautomator,
+    android, bluetooth_hid, devices, feedback, input, iphone_use, keys, log_tail, recording,
+    replica, service, uiautomator,
 };
 
 #[derive(Deserialize)]
@@ -69,6 +69,26 @@ enum Request {
         input: android::AndroidInput,
         emulator: bool,
         scale: f64,
+    },
+    /// The bluetooth driver's HID service record, in bluetoothd's form (hex).
+    BluetoothHidRecord {
+        name: String,
+    },
+    /// The timed HID reports (hex) that perform one input on a real phone's screen (points).
+    BluetoothHidPlan {
+        input: Value,
+        screen: (f64, f64),
+        #[serde(default)]
+        pointer: bluetooth_hid::PointerMode,
+    },
+    /// `devicectl device info displays --json-output` output; answers the screen in points.
+    BluetoothDisplayPoints {
+        output: String,
+    },
+    /// The measured pointer mapping from (commanded, landed) point pairs per axis.
+    BluetoothHidFit {
+        x: Vec<(f64, f64)>,
+        y: Vec<(f64, f64)>,
     },
     KeyStrokes {
         text: String,
@@ -307,6 +327,10 @@ fn one() -> u32 {
     1
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 fn log_limit() -> usize {
     8
 }
@@ -362,6 +386,40 @@ fn answer(request: Request) -> Value {
                 }
             }
         }
+        Request::BluetoothHidRecord { name } => {
+            json!({ "record": hex(&bluetooth_hid::sdp_record(&name)) })
+        }
+        Request::BluetoothHidPlan { input, screen, pointer } => {
+            let Ok(input) = serde_json::from_value::<bluetooth_hid::HidInput>(input) else {
+                return json!({ "error": "unsupported", "what": "that input" });
+            };
+            match bluetooth_hid::plan(&input, screen, pointer) {
+                Ok(steps) => json!({
+                    "steps": steps
+                        .iter()
+                        .map(|step| json!({ "report": hex(&step.report), "after_ms": step.after_ms }))
+                        .collect::<Vec<_>>()
+                }),
+                Err(bluetooth_hid::PlanError::OutsideScreen) => {
+                    json!({ "error": "outside_screen" })
+                }
+                Err(bluetooth_hid::PlanError::Unsupported(what)) => {
+                    json!({ "error": "unsupported", "what": what })
+                }
+            }
+        }
+        Request::BluetoothDisplayPoints { output } => match bluetooth_hid::lit_display(&output) {
+            Some(display) => {
+                json!({ "width": display.width, "height": display.height, "display": display.id })
+            }
+            None => unreadable("devicectl's display list"),
+        },
+        Request::BluetoothHidFit { x, y } => json!({
+            "pointer": bluetooth_hid::PointerMode {
+                x: bluetooth_hid::fit_axis(&x),
+                y: bluetooth_hid::fit_axis(&y),
+            }
+        }),
         Request::KeyStrokes { text } => json!({ "strokes": input::strokes(&text) }),
         Request::MacKeyUsage { code } => json!({ "usage": input::usage_for_mac_key_code(code) }),
         Request::Tap { screen, point } => touches(input::tap(screen, point)),

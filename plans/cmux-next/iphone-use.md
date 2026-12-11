@@ -80,3 +80,55 @@ booted one), `observe` (an acting tool returns a screenshot after it settles; de
   `mkdir /tmp/iphone-use-foldable.lock` while you drive it, remove it after; never touch other phones.
 - No sending messages, purchases, or account changes on the real phone; test inside Settings, Notes drafts,
   Safari, and cmux's own app.
+
+## bluetooth driver: what was measured (2026-12-10, macOS 27.0.1, iOS 27.2 iPhone 16 Plus)
+
+Code: `cmux-tui/crates/cmux-phone-core/src/bluetooth_hid.rs` (report map, SDP record, input plans, calibration fit,
+display size; ops `bluetooth_hid_record`, `bluetooth_hid_plan`, `bluetooth_hid_fit`, `bluetooth_display_points`)
+and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift glue only).
+
+- **HID over GATT is refused**: `CBPeripheralManager.add` of service 0x1812 (also 0x180F, 0x180A) fails with
+  CBErrorDomain 8, "The specified UUID is not allowed for this operation".
+- **Classic HID works through CoreBluetooth's private `CBClassicManager`**: `addServiceWithData:` publishes an SDP
+  record in bluetoothd's own element form (type u8, size u16 LE, integers/UUIDs as 4 LE bytes, sequences carry
+  their child count; read back from a paired keyboard's `CBClassicPeer.sdpRecordData`). It answers 0 (and logs
+  "Failed to parse attributeID") for standard big-endian SDP bytes. The client-side `tccApproved` flag must be set
+  (bluetoothd already approved the session). bluetoothd then publishes PSM 0x11 and 0x13 for the session.
+- **Connect**: `retrievePeerWithAddress:` + `connectPeer:options:@{}` (nil options throws) to the phone's
+  Bluetooth address (lockdown `BluetoothAddress` over USB), then `openL2CAPChannel:` 0x11 and 0x13 at once: an ACL
+  link that opens no profile is dropped by the phone after about 1.1 s. No prompt on the phone for a phone already
+  paired with this Mac. Connect to both channels open: 1.2 s.
+- **Keyboard**: works with nothing enabled on the phone (typing, Escape, arrows, Command shortcuts such as
+  Command-[ back, Command-F search). 20 characters typed in 0.69 s, all correct. Command-H does not go Home on an
+  iPhone.
+- **Pointer**: needs AssistiveTouch on. iOS keeps the HID report map it read at the first HID connection from a
+  Mac's Bluetooth address: this phone had cached another app's map (pointer = report 2, 32 button bits, X/Y
+  absolute 0...32767), so cmux uses that exact layout. AssistiveTouch follows the absolute pointer one to one:
+  9 targets across the screen landed 0.24 pt from target (the cursor's centroid; `/tmp/iphone-use/bt/calibration.json`).
+  A tap is press 50 ms and release; Home is a pointer drag up from the bottom edge.
+- **Screen**: the CoreMediaIO screen capture device appears (`kCMIOHardwarePropertyAllowScreenCaptureDevices`, an
+  external muxed `AVCaptureDevice` named like the phone's lockdown `DeviceName`) but on this macOS/iOS pair it
+  delivers no frames: Apple's `iOSScreenCaptureAssistant` logs "StartStream throwing valeria connection not seen".
+  The driver falls back to `devicectl device capture screenshot`: 0.65 to 0.83 s per screenshot, 1290x2796.
+  `devicectl device capture screen-record` is refused for this phone ("Screen Recording is not supported").
+- **Setup steps (readiness)**: (1) the phone is wired and trusted (lockdown), (2) Bluetooth-paired with this Mac
+  once (the phone's Bluetooth settings; a human tap), (3) AssistiveTouch on for the pointer (Settings >
+  Accessibility > Touch > AssistiveTouch; the keyboard can drive this with VoiceOver on, which `devicectl device
+  settings voiceover --enable` turns on). A phone that never met a HID app on this Mac reads cmux's own map.
+
+## bluetooth driver: the helper hook (not wired yet)
+
+The driver core (`BluetoothIPhoneDriver`, `ClassicHIDDevice`, `IPhoneScreenCapture`, `LockdownValues`) has no
+AppKit or app dependency, so the Computer Use helper can host it unchanged. Remaining wiring, in the order it
+lands:
+
+1. Move `Drivers/Bluetooth/` into a small package both hosts link (or link `CmuxNextPhone` from `CmuxRemote`'s
+   `CmuxRemoteComputerUse` target in DEV and from `cmux-screen-sharing` in release).
+2. Add worker control lines beside `WorkerControl` (`CmuxRemoteWire`): `phone_readiness {udid}`, `phone_screenshot
+   {udid, path}`, `phone_send {udid, input: PhoneInput.wire}`, answered with `RemoteWire.answer`/`failure` like
+   `raiseWindow`; the helper runs the driver.
+3. In the app, an `IPhoneDeviceDriver` named `.bluetooth` whose methods send those lines the way the app reaches
+   Computer Use today (`remote-host-call` through the daemon, `computer_use_host.rs`), and joins
+   `IPhoneDrivers` in `PhoneService`.
+4. Bluetooth and Camera join `PermissionKind` and the Computer Use setup, asked by the helper
+   (`NSBluetoothAlwaysUsageDescription`, `NSCameraUsageDescription` in the helper's Info.plist).

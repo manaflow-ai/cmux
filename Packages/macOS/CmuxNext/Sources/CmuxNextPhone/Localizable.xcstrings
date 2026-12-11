@@ -6438,6 +6438,399 @@
           }
         }
       }
+    },
+    "phone.bluetooth.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يمكن لبلوتوث هذا الـMac أن يعمل كلوحة مفاتيح ومؤشر لجهاز iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth ovog Maca ne može raditi kao tastatura i pokazivač za iPhone."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Denne Macs Bluetooth kan ikke fungere som tastatur og markør til en iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Das Bluetooth dieses Mac kann nicht als Tastatur und Zeiger für ein iPhone dienen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac's Bluetooth can't act as a keyboard and pointer for an iPhone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "El Bluetooth de este Mac no puede funcionar como teclado y puntero para un iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Le Bluetooth de ce Mac ne peut pas servir de clavier et de pointeur pour un iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Il Bluetooth di questo Mac non può fungere da tastiera e puntatore per un iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac の Bluetooth は iPhone のキーボードとポインタとして使えません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth របស់ Mac នេះ មិនអាចដើរតួជាក្ដារចុច និងព្រួញសម្រាប់ iPhone បានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac의 Bluetooth는 iPhone용 키보드와 포인터로 사용할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth på denne Macen kan ikke fungere som tastatur og peker for en iPhone."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth tego Maca nie może działać jako klawiatura i wskaźnik dla iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Bluetooth deste Mac não pode funcionar como teclado e ponteiro para um iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth этого Mac не может работать как клавиатура и указатель для iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth ของ Mac เครื่องนี้ใช้เป็นแป้นพิมพ์และตัวชี้สำหรับ iPhone ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac'in Bluetooth'u bir iPhone için klavye ve işaretçi olarak çalışamıyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth цього Mac не може працювати як клавіатура й вказівник для iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth của máy Mac này không thể làm bàn phím và con trỏ cho iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "这台 Mac 的蓝牙无法作为 iPhone 的键盘和指针。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "這台 Mac 的藍牙無法作為 iPhone 的鍵盤和指標。"
+          }
+        }
+      }
+    },
+    "phone.bluetooth.connectCable": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "صِل جهاز iPhone هذا بالـMac بكابل وافتح قفله."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Povežite ovaj iPhone s Macom kablom i otključajte ga."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slut denne iPhone til Mac'en med et kabel, og lås den op."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Verbinde dieses iPhone per Kabel mit dem Mac und entsperre es."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect this iPhone to the Mac with a cable and unlock it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Conecta este iPhone al Mac con un cable y desbloquéalo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Branchez cet iPhone au Mac avec un câble et déverrouillez-le."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Collega questo iPhone al Mac con un cavo e sbloccalo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone をケーブルで Mac に接続し、ロックを解除してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ភ្ជាប់ iPhone នេះទៅ Mac ដោយខ្សែ ហើយដោះសោវា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone을 케이블로 Mac에 연결하고 잠금을 해제하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Koble denne iPhonen til Macen med en kabel og lås den opp."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podłącz tego iPhone’a do Maca kablem i odblokuj go."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Conecte este iPhone ao Mac com um cabo e desbloqueie-o."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подключите этот iPhone к Mac кабелем и разблокируйте его."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เชื่อมต่อ iPhone เครื่องนี้กับ Mac ด้วยสายแล้วปลดล็อก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'u Mac'e kabloyla bağlayın ve kilidini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Під’єднайте цей iPhone до Mac кабелем і розблокуйте його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kết nối iPhone này với Mac bằng cáp và mở khóa."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用数据线将这台 iPhone 连接到 Mac 并解锁。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用傳輸線將這台 iPhone 連接到 Mac 並解鎖。"
+          }
+        }
+      }
+    },
+    "phone.bluetooth.pair": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شغّل البلوتوث على iPhone والـMac، واقرن بينهما في إعدادات البلوتوث على iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključite Bluetooth na iPhoneu i Macu i uparite ih u Bluetooth postavkama iPhonea."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå Bluetooth til på iPhonen og Mac'en, og par dem i iPhonens Bluetooth-indstillinger."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schalte Bluetooth auf iPhone und Mac ein und kopple sie in den Bluetooth-Einstellungen des iPhone."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Bluetooth on the iPhone and the Mac, and pair them in the iPhone's Bluetooth settings."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activa el Bluetooth en el iPhone y el Mac, y enlázalos en los ajustes de Bluetooth del iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activez le Bluetooth sur l’iPhone et le Mac, puis jumelez-les dans les réglages Bluetooth de l’iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attiva il Bluetooth su iPhone e Mac e abbinali nelle impostazioni Bluetooth dell’iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone と Mac の Bluetooth をオンにし、iPhone の Bluetooth 設定でペアリングしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើក Bluetooth នៅលើ iPhone និង Mac ហើយផ្គូផ្គងពួកវានៅក្នុងការកំណត់ Bluetooth របស់ iPhone។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone과 Mac에서 Bluetooth를 켜고 iPhone의 Bluetooth 설정에서 페어링하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå på Bluetooth på iPhonen og Macen, og par dem i Bluetooth-innstillingene på iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włącz Bluetooth na iPhonie i Macu, a następnie sparuj je w ustawieniach Bluetooth iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ative o Bluetooth no iPhone e no Mac e emparelhe-os nos ajustes de Bluetooth do iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включите Bluetooth на iPhone и Mac и создайте пару в настройках Bluetooth на iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิด Bluetooth บน iPhone และ Mac แล้วจับคู่ในการตั้งค่า Bluetooth ของ iPhone"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone'da ve Mac'te Bluetooth'u açın ve iPhone'un Bluetooth ayarlarında eşleştirin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкніть Bluetooth на iPhone і Mac та створіть пару в налаштуваннях Bluetooth на iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật Bluetooth trên iPhone và Mac, rồi ghép đôi chúng trong cài đặt Bluetooth của iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iPhone 和 Mac 上打开蓝牙，并在 iPhone 的蓝牙设置中配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 iPhone 和 Mac 上開啟藍牙，並在 iPhone 的藍牙設定中配對。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
