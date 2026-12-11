@@ -2451,6 +2451,7 @@ jobs:
           python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
+          python3 tests/test_nightly_next_retry_guard.py
           python3 tests/test_nightly_next_supersede_queued.py
           python3 tests/test_nightly_one_ci_infra_ref.py
           python3 tests/test_nightly_overlay_after_warm_checkout.py
