@@ -79,6 +79,7 @@ jobs:
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -167,6 +168,14 @@ jobs:
             echo "::error::Chat move readback: the fleet took no step (client exit $status); the rig could not run it"
             exit 3
           fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out/step.log")"; then
+            echo "Chat move readback: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$status" in
             0) echo "Chat move readback passed (build ${BUILD:-newest})" >> "$GITHUB_STEP_SUMMARY" ;;
             1) echo "::error::Chat move readback: a product step failed (exit 1)" ;;
@@ -174,6 +183,14 @@ jobs:
             *) echo "::error::Chat move readback: the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.readback.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.readback.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::Chat move readback: $FAULT"
+          exit 3
 
       - name: Upload the report (result.json and every answer)
         if: always()
