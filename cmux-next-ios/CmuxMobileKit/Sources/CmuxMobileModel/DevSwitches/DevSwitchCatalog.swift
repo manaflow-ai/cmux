@@ -88,5 +88,6 @@ extension DevSwitches {
         .tabsPageInsets,
         .chatOpenArrival,
         .chatOpenEmpty,
+        .tabsPageBuild,
     ]
 }
