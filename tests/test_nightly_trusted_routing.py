@@ -105,6 +105,8 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
 # runners. Leo, 2026-11-21 00:14Z: "the ci must flow": GitHub-hosted runners start nothing in manaflow-ai, so every
 # attempt (re-runs too) takes the JIT label, and publish-nightly-reel with them; only a fork's branch names hosted.
 JIT_LABEL = 'cmux-need-secret-nightly'
+# These release-App controls moved off signing Macs to the isolated one-job VM.
+ISOLATED_RELEASE_CONTROLS = frozenset({'publish-nightly', 'retry-nightly-next'})
 # The retired attempt-1-only arm (re-runs went back to hosted Ubuntu): no nightly route may name it now.
 JIT_ARM = f"github.run_attempt == 1 && '{JIT_LABEL}' || "
 JIT_ARM_JOBS = frozenset({'sentry-dsyms-nightly', 'sign-release-notes', 'publish-release-notes',
@@ -129,7 +131,7 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
 OWNED_SECRET_JOBS = {
-    "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the owned nightly-only control pool",
+    "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the isolated one-job VM",
     "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
     "nightly-next-deltas": "signs and uploads post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
@@ -163,7 +165,7 @@ OWNED_SECRET_JOBS = {
     'build-sign-notarize-nightly': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'recover-nightly-next-notarization': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
-    'publish-nightly': "release and feed credentials in the push run; the signer's label",
+    'publish-nightly': "release and feed credentials in the push run; the isolated one-job VM",
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
     'shadow-release-publisher': "the nightly-next R2 keys for the shadow feed (RFD 0217 part 6, #75046); nightly-next "
                                 "only, on the NIGHTLY's own Linux label cmux-need-secret-nightly",
@@ -339,11 +341,22 @@ def select(field='runs-on', **changes):
     return evaluate(parse_expression(source), context)
 
 
+def tail_control_route(job, name):
+    # The issue closer became a reusable workflow. Audit both the caller's
+    # placement input and the callee's consumption of that exact input.
+    if name == 'close-nightly-failure-issue':
+        assert job['uses'] == './.github/workflows/nightly-close-failure-issue.yml'
+        callee = workflow_jobs.document((ROOT / '.github/workflows/nightly-close-failure-issue.yml').read_text())
+        assert callee['jobs'][name]['runs-on'] == '${{ inputs.runner_label }}'
+        return job['with']['runner_label']
+    return runs_on_text(job, name)
+
+
 class NightlyTrustedRouting(unittest.TestCase):
     def test_tail_controls_ignore_stale_prebuild_placement(self):
         prefix = 'needs.pick-nightly-build-runner.outputs.'
         for name in TAIL_CONTROL_JOBS:
-            source = runs_on_text(DOC['jobs'][name], name).removeprefix('${{').removesuffix('}}')
+            source = tail_control_route(DOC['jobs'][name], name).removeprefix('${{').removesuffix('}}')
             expr = parse_expression(source)
             for helper in ('', 'glaeda-side-std-xcode-26.6', 'glaeda-trusted-next-nightly',
                            'blacksmith-6vcpu-macos-26'):
@@ -368,7 +381,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         for name in TAIL_CONTROL_JOBS:
             job = DOC['jobs'][name]
             self.assertIn('decide', job['needs'])
-            expr = parse_expression(runs_on_text(job, name).removeprefix('${{').removesuffix('}}'))
+            expr = parse_expression(tail_control_route(job, name).removeprefix('${{').removesuffix('}}'))
             for owner, repository in (('manaflow-ai', 'manaflow-ai/cmux'),
                                       ('manaflow-ai', 'manaflow-ai/other'), ('fork', 'fork/cmux')):
                 for track in ('nightly-next', 'nightly', ''):
@@ -626,8 +639,8 @@ class NightlyTrustedRouting(unittest.TestCase):
 
 
     def test_publication_controls_reject_unavailable_dedicated_m4pro(self):
-        # Publication cannot use the dedicated label: glaeda-nightly-only-admit refuses every signing-class job,
-        # since those minis have no exclusive-claim capacity. It takes the signer's label, never Blacksmith.
+        # Publication holds release credentials and stays on the isolated one-job Linux VM,
+        # never the shared nightly-only Mac pool or a Blacksmith runner.
         jobs = DOC["jobs"]
         dedicated = {
             "github.repository_owner": "manaflow-ai",
@@ -645,7 +658,7 @@ class NightlyTrustedRouting(unittest.TestCase):
             expr = parse_expression(source)
             with self.subTest(job=name):
                 self.assertNotEqual(evaluate(expr, dedicated), "glaeda-nightly-only-m4pro")
-                self.assertEqual(evaluate(expr, dedicated), SIGNING_SLOT)
+                self.assertEqual(evaluate(expr, dedicated), JIT_LABEL)
                 self.assertNotEqual(evaluate(expr, {**dedicated, "github.repository": "someone/cmux",
                                                    "github.repository_owner": "someone"}),
                                     "glaeda-nightly-only-m4pro")
@@ -690,7 +703,8 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    # #69145 keeps republish-nightly-deltas off the signer unless this is on; the
                                    # default (JIT) route is test_nightly_next_republish_off_signer.py's.
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
-                        allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
+                        allowed = ({JIT_LABEL} if name in ISOLATED_RELEASE_CONTROLS
+                                   else {hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
@@ -1551,7 +1565,8 @@ def control_route_failures(doc):
             refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
             for ref in refs:
                 reserved = job == 'decide' and ref == 'refs/heads/nightly-next'
-                expected = RESERVED_LINUX if reserved else NIGHTLY_ONLY
+                expected = (JIT_LABEL if job in ISOLATED_RELEASE_CONTROLS
+                            else RESERVED_LINUX if reserved else NIGHTLY_ONLY)
                 for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                     for attempt in (1, 2, 3):
                         for variable in ('', NIGHTLY_ONLY):
@@ -1618,7 +1633,7 @@ class CredentialedControls(unittest.TestCase):
         doc = copy.deepcopy(DOC)
         doc['jobs']['matrix-pool-control-fixture-nightly'] = {
             'runs-on': '${{ matrix.runner }}',
-            'strategy': {'matrix': {'runner': [runs_on_text(DOC['jobs']['retry-nightly-next'], 'retry-nightly-next')]}},
+            'strategy': {'matrix': {'runner': [("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-nightly-only-m4pro' }}")]}},
             'permissions': {'issues': 'write'}, 'steps': [{'run': 'true'}]}
         self.assertIn('matrix-pool-control-fixture-nightly', credentialed_control_jobs(doc))
         self.assertEqual(control_route_failures(doc), {})
@@ -1627,7 +1642,7 @@ class CredentialedControls(unittest.TestCase):
         """The positive half: a bracket-secret control on the nightly-only pool passes."""
         doc = copy.deepcopy(DOC)
         doc['jobs']['bracket-control-fixture-nightly'] = {
-            'runs-on': runs_on_text(DOC['jobs']['retry-nightly-next'], 'retry-nightly-next'), 'steps': [{'run': 'true'}],
+            'runs-on': ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-nightly-only-m4pro' }}"), 'steps': [{'run': 'true'}],
             'env': {'K': "${{ secrets['GLAEDA_ROUTE_APP_KEY'] }}"}}
         self.assertIn('bracket-control-fixture-nightly', credentialed_control_jobs(doc))
         self.assertEqual(control_route_failures(doc), {})
