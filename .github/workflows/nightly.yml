@@ -6903,7 +6903,9 @@ jobs:
         name: Point the signing steps at the build products
         if: ${{ !env.LEFT_SLOT }}
         env:
-          VARIANTS: ${{ needs.decide.outputs.variants }}
+          # nightly-next-one and its prebuild/hedge copies are the single arm64 producer. The decide output is the
+          # multi-variant JSON used by the split matrix and is rejected by one-job.sh.
+          VARIANTS: '["arm64"]'
           APP_NAME: ${{ needs.decide.outputs.app_name }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
       # The parse reads no build output: it runs beside the compile and is joined before the first signing secret.
