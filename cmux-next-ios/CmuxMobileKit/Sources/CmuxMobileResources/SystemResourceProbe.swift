@@ -12,19 +12,30 @@ import os
 /// telemetry, so App Store builds leave it out (docs/OBSERVABILITY.md, "Resources").
 @MainActor
 public final class SystemResourceProbe {
-    private static let mebibyte = 1_048_576.0
+    private nonisolated static let mebibyte = 1_048_576.0
     /// Free space is read at most this often: it is the dearest reading, and it changes slowly.
     private static let diskInterval: Double = 300
 
     private let origin = ContinuousClock.now
     private let memoryWarnings: @MainActor () -> Int
     private let includesDiskSpace: Bool
+    private let readDiskFreeMB: @Sendable () -> Double?
     private var lastDiskRead: Double?
     private var diskFreeMB: Double?
+    /// The free-space reading under way or last made; `diskFreeMB` has its value once it ends.
+    private(set) var diskRead: Task<Void, Never>?
 
-    public init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool) {
+    public convenience init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool) {
+        self.init(memoryWarnings: memoryWarnings, includesDiskSpace: includesDiskSpace,
+                  readDiskFreeMB: { SystemResourceProbe.systemDiskFreeMB() })
+    }
+
+    /// - Parameter readDiskFreeMB: the free-space reading, in MiB (the system's; a test passes its own to see where it runs).
+    init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool,
+         readDiskFreeMB: @escaping @Sendable () -> Double?) {
         self.memoryWarnings = memoryWarnings
         self.includesDiskSpace = includesDiskSpace
+        self.readDiskFreeMB = readDiskFreeMB
     }
 
     public func sample() -> ResourceSample {
@@ -45,11 +56,17 @@ public final class SystemResourceProbe {
     private func diskFree(at uptime: Double) -> Double? {
         if let lastDiskRead, uptime - lastDiskRead < Self.diskInterval { return diskFreeMB }
         lastDiskRead = uptime
+        diskFreeMB = readDiskFreeMB()
+        return diskFreeMB
+    }
+
+    /// The home volume's capacity for important usage, in MiB. File-system work: the system asks its
+    /// cache-delete service how much it could free.
+    nonisolated static func systemDiskFreeMB() -> Double? {
         let home = URL(fileURLWithPath: NSHomeDirectory())
         let bytes = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        diskFreeMB = bytes.map { Double($0) / Self.mebibyte }
-        return diskFreeMB
+        return bytes.map { Double($0) / mebibyte }
     }
 
     private static func seconds(_ duration: Duration) -> Double {
