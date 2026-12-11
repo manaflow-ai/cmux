@@ -4257,10 +4257,15 @@ function steeredLiveTurn(
   // still supplies an in-flight call or compaction, then relocate only rows that began after
   // the send below the steer.
   const before = rows.slice(0, at);
+  const liveItem = (item: NonNullable<AcpmuxRow["items"]>[number]) =>
+    item.tool ? isRunning(item.tool) : item.kind === "thought" && item.endedAt === undefined;
   const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
   const activeBefore = before.filter(
     (row) =>
-      (row.kind === "activity" && (row.items ?? []).some((item) => goingAt(item, sentAt))) ||
+      (row.kind === "activity" &&
+        (row.items ?? []).some(
+          (item) => goingAt(item, sentAt) && (item.tool?.startedAt ?? item.startedAt ?? row.at) <= sentAt,
+        )) ||
       (row.kind === "compaction" && row.compaction?.state === "running"),
   );
   const compactionAfter = rows.slice(at + 1, resumes);
@@ -4291,7 +4296,7 @@ function steeredLiveTurn(
       user,
       [...before, provisional],
       expanded,
-      foldOpen,
+      foldOpen || experimentArm(liveTurnWork) === "open",
       true,
       last,
       false,
@@ -4308,11 +4313,12 @@ function steeredLiveTurn(
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
     if (header >= 0 && user.kind === "user")
       ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
-    ended = ended.filter(
-      (row) =>
-        !movedIds.has(row.id) &&
-        !(row.kind === "compaction" && row.compaction?.state === "running"),
-    );
+    ended = ended.flatMap((row) => {
+      if (movedIds.has(row.id) || (row.kind === "compaction" && row.compaction?.state === "running")) return [];
+      if (!contextIds.has(row.id) || row.kind !== "activity") return [row];
+      const items = (row.items ?? []).filter((item) => !liveItem(item));
+      return items.length ? [{ ...row, items, version: mixVersion(row.version, items.length) }] : [];
+    });
     if (sentSteer(steer)) {
       ended = ended.flatMap((row) => {
         if (row.kind !== "activity") return [row];
@@ -4323,7 +4329,7 @@ function steeredLiveTurn(
     }
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
-  const going = [
+  let going = [
     ...shapedLiveTurn(
       steer,
       [...afterSend, ...rows.slice(resumes), ...contextRows],
@@ -4335,6 +4341,13 @@ function steeredLiveTurn(
         !(sentSteer(steer) && row.id === turnHeaderId(steer.id)),
     ),
   ];
+  const liveBefore = liveTurn(user, before, clockOffset, trayAgents, turnStartedAtMs, false, foldOpen).filter(
+    (row) => row.id !== LIVE_THINKING,
+  );
+  const liveById = new Map(liveBefore.map((row) => [row.id, row]));
+  ended = ended.map((row) => liveById.get(row.id) ?? row);
+  if (afterSend.length === 0 && rows.slice(resumes).length === 0)
+    going = going.filter((row) => row.id !== turnHeaderId(steer.id));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.
   const card = going.findIndex((row) => row.kind === NEXT_STEP);

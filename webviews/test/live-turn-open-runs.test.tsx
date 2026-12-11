@@ -101,7 +101,6 @@ test("a running turn folds no run, before a steer, after it and after more calls
   pin("open");
   for (const rows of [beforeSteer, steered, going]) {
     const shaped = live(rows);
-    console.log("TRACE open", rows.map((entry) => entry.id), shaped.map((entry) => [entry.id, entry.kind, entry.foldRun, entry.items?.length]));
     expect(runsOf(shaped).length).toBeGreaterThan(0);
     for (const entry of runsOf(shaped)) expect(entry.foldRun).not.toBe(true);
     expect(shaped.some((entry) => entry.kind === MESSAGE_RUN)).toBe(false);
