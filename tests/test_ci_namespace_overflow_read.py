@@ -34,10 +34,18 @@ this for both switches.
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+# A re-run's Namespace label behind owned_linux_spill.rung() (`github.run_attempt == 1 && 'OWNED' || 'nscloud-...'`)
+# keeps our own pool first: attempt 1 always asks for the owned label, and only a re-run of a job stalled there (the
+# backlog rescue) reaches Namespace. Leo, 2026-12-08: "ok and why aren't they just falling back to
+# namespace/blacksmith?" and, on the secret ones, "yes, pls do so for blacksmith/namespace". This guard reads the
+# runs-on as attempt 1 sees it (unrung); tests/test_ci_owned_linux_spill.py judges the re-run label.
+from owned_linux_spill import unrung  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 # A Namespace runner label written into a runs-on: it would put the vendor ahead of our own pool.
@@ -48,9 +56,32 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_L
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
+    "ci-infra-overlay.yml": ("fetch-public",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),
+}
+
+# Gate and status jobs that hold a CI secret (the App key, pool tokens, a statuses write) read the same switch, with the
+# gate label as the fleet's last resort on attempt 1 and Namespace on a re-run. Leo, 2026-12-08: "I think it's fine to
+# go to blacksmith or namespace at the least" (tests/test_ci_overflow_holds_no_secret.py keeps other vendors out).
+NS_GATE_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*github\.run_attempt == 1 "
+                            r"&& 'cmux-need-gate' \|\| 'nscloud-ubuntu-24\.04-amd64-\d+x\d+'\s*}}\s*$")
+NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
+    "cmux-next-fast-gates.yml": ("resolve", "post"),
+    "pr-router.yml": ("route", "land-tier-status", "ios-fast-status", "ui-proof-status"),
+}
+
+
+# Credential-free lane-host jobs re-run on the vendor gate (cmux#78052): attempt 1 asks the owned lane hosts, a later
+# attempt reads the gate switch, else the 4-core overflow pool. Same switch, read only where listed.
+NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
+                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
+NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
+    "ci-guards.yml": ("workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints", "guard-status"),
+    "ci-web.yml": ("web-subarea-scope", "react-apps-check", "webviews-test-durations", "web-status"),
+    "cmux-next-guards.yml": ("fast-check-route",),
+    "cmux-next-hot-verify.yml": ("rust", "request"),
 }
 
 
@@ -73,8 +104,28 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     self.assertRegex(runs_on, NS_SWITCH, f"{name}: job {job} must end its runs-on on "
                                      "`|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`")
 
+    def test_listed_rerun_jobs_read_the_rerun_rung(self) -> None:
+        for name, jobs in NS_RERUN_JOBS.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    runs_on = job_runs_on(text, job)
+                    self.assertIsNotNone(runs_on, f"{name}: job {job} or its runs-on is gone; update NS_RERUN_JOBS")
+                    self.assertRegex(runs_on, NS_RERUN_SWITCH, f"{name}: job {job} must end its runs-on on the "
+                                     "re-run rung (cmux#78052)")
+
+    def test_listed_gate_jobs_read_the_gate_switch(self) -> None:
+        for name, jobs in NS_GATE_JOBS.items():
+            text = (WORKFLOWS / name).read_text(encoding="utf-8")
+            for job in jobs:
+                with self.subTest(workflow=name, job=job):
+                    runs_on = job_runs_on(text, job)
+                    self.assertIsNotNone(runs_on, f"{name}: job {job} or its runs-on is gone; update NS_GATE_JOBS")
+                    self.assertRegex(runs_on, NS_GATE_SWITCH, f"{name}: job {job} must end its runs-on on the "
+                                     "gate switch tail")
+
     def test_namespace_switch_is_read_only_where_listed(self) -> None:
-        listed = {(name, job) for name, jobs in NS_JOBS.items() for job in jobs}
+        listed = {(name, job) for table in (NS_JOBS, NS_GATE_JOBS, NS_RERUN_JOBS) for name, jobs in table.items() for job in jobs}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
             if "CI_GATE_LINUX" not in text:
@@ -93,6 +144,8 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
             for number, line in enumerate(lines, 1):
                 if not re.match(r"^\s*runs-on:", line):
                     continue
+                if "# frozen-label:" in line:  # a credentialed job frozen to one label, said on the line
+                    continue
                 # A block-list runs-on continues on deeper-indented `- label` lines.
                 block = [line.split(" #", 1)[0]]
                 indent = len(line) - len(line.lstrip())
@@ -100,12 +153,17 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                     if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
                         break
                     block.append(nxt.split(" #", 1)[0])
-                hit = NS_LITERAL.search(" ".join(block))
+                hit = NS_LITERAL.search(unrung(" ".join(block)))
                 with self.subTest(workflow=path.name, line=number):
                     self.assertIsNone(hit, f"{path.name}:{number} names the Namespace label "
                                       f"{hit.group(0) if hit else ''} in runs-on: our own pool comes first; reach "
                                       "Namespace only through the overflow switch (vars.CI_GATE_LINUX, gate "
                                       "and routing jobs in NS_JOBS)")
+
+    def test_a_re_run_rung_keeps_the_owned_label_first(self) -> None:
+        rung = "runs-on: ${{ github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
+        self.assertIsNone(NS_LITERAL.search(unrung(rung)))
+        self.assertIsNotNone(NS_LITERAL.search(unrung("runs-on: ${{ 'nscloud-ubuntu-24.04-amd64-2x4' || 'x' }}")))
 
     def test_the_rule_sees_what_it_claims(self) -> None:
         self.assertIsNotNone(NS_LITERAL.search("runs-on: nscloud-ubuntu-24.04-amd64-4x8"))

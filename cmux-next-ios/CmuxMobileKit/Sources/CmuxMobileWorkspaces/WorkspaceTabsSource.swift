@@ -150,8 +150,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
     var neighbourWebViewsBuilt = 0
     /// When the last neighbour's web view was built, to space them apart.
     @ObservationIgnored var lastNeighbourWebView: ContinuousClock.Instant?
-    /// The chrome insets the pages were last laid out with, for cards.
-    @ObservationIgnored private var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
+    /// The chrome insets the pages were last laid out with, for cards. Observed, as the page size
+    /// is: a card (and the dock's still of it, `TabsKitStillWatch`) reads them in its own body and is
+    /// drawn again when they settle or change (a cold launch's first pass, a rotation, iPhone Duo
+    /// folded or unfolded, its Workspaces list shown or hidden). A still drawn before the page's
+    /// first insets kept the terminal's rows at the page's leading edge, under the list, for good.
+    private(set) var lastInsets = EdgeInsets(top: 62, leading: 0, bottom: 98, trailing: 0)
     /// The page's top inset (the status bar and the page's top bar): the page notice sits under it.
     private(set) var pageTopInset: CGFloat = 62
     /// The page size (`rememberPageSize`): observed, so the cards follow a rotation.
@@ -636,6 +640,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
+            // A streamed page's own background (`rb.page` `background`, one steady color).
+            let streamedColor = (model as? StreamedBrowserModel)?.topColor
             return TabsKitTab(
                 id: tab.id, kind: .web, title: Self.browserTitle(model?.title, fallback: tab.title, url: url, label: host),
                 subtitle: host, systemImage: tab.isPinned ? "pin.fill" : "globe",
@@ -646,10 +652,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
                                                    canGoBackInPage: model?.canGoBack ?? false),
                 // With the horizontal tabs the bottom row (`BrowserBottomRow`) has the page's ‹ ›.
                 features: [.web, .accessoryHistory],
+                // The status bar sits over a streamed page's background: its clock reads over it.
+                statusBarStyle: streamedColor.map { TabsKitStatusBarStyle(over: UIColor(cgColor: $0)) },
                 // The page's own top color runs up under the horizontal tabs' bar.
                 pageColor: (model as? BrowserTabModel)?.topColor.map { Color(uiColor: $0) }
-                    // A streamed page's, sampled from its frames.
-                    ?? (model as? StreamedBrowserModel)?.topColor.map { Color(cgColor: $0) }
+                    // A streamed page's background, as the Mac reads it from the page.
+                    ?? streamedColor.map { Color(cgColor: $0) }
             )
         case .simulator:
             // A Mac phone tab: no address or page history; Back leaves the workspace.
@@ -980,12 +988,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// (`TabNotice`). `WorkspaceScreen` draws it as a `cmuxMobileDismissibleToast` above the
     /// bottom chrome; it clears after `ToastDismissal.lifetime(for:)`, on a swipe or on a tap.
     public private(set) var toastText: String?
+    /// The symbol before ``toastText``: the warning triangle for a tab that could not be opened,
+    /// closed or moved (most of what it says), a checkmark or an info circle for a line that
+    /// reports what was done ("Moved “zsh” to “cmux”.") or a plain fact (T64).
+    public private(set) var toastSymbol = ToastSymbol.warning
     /// TabsKit's own toast is never used: it draws at the top, over the title and Back
     /// (upstream request U6), so the kit always sees no notice.
     public var notice: String? { nil }
     public func clearNotice() { toastText = nil }
 
-    func show(_ text: String) {
+    /// `symbol`: ``ToastSymbol/warning`` unless the line reports something done or a plain fact.
+    func show(_ text: String, symbol: String = ToastSymbol.warning) {
+        toastSymbol = symbol
         toastText = text
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: ToastDismissal.lifetime(for: text))
@@ -997,6 +1011,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// `-cmux-mobile-toast-demo`: a workspace toast that stays until dismissed (placement and
     /// gesture captures). Never a refusal: a refused tab shows no toast (I37).
     func showDemoToast() {
+        toastSymbol = ToastSymbol.done
         toastText = "Opened in a new tab."
     }
     #endif
@@ -1132,7 +1147,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let tab: WorkspaceTab
         let asked = Self.uptime
         do {
-            tab = try await creator.backend.createTab(kind, in: workspace)
+            // A chat the Mac refused for its folder's trust asks the person first (T45).
+            tab = try await creator.askingTrust { try await creator.backend.createTab(kind, in: workspace) }
             #if DEBUG
             // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
             if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
@@ -1334,7 +1350,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
-                show("Opened in a new tab.")
+                show("Opened in a new tab.", symbol: ToastSymbol.done)
             } else {
                 activate(opened.id)
                 openedTab = opened.id
@@ -1407,7 +1423,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     public func card(for kit: TabsKitTab) -> some View {
-        WorkspaceTabCard(source: self, tabID: kit.id, insets: lastInsets)
+        WorkspaceTabCard(source: self, tabID: kit.id)
     }
 
     public func accessory(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
@@ -1819,6 +1835,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The tab whose name the person is editing (the screen shows the field).
     public var renamingTab: WorkspaceTab?
+    /// The titles tabs had before this phone named them (Rename Tab…), by tab: what Clear Tab Name
+    /// shows again until the Mac's list arrives.
+    @ObservationIgnored private var titlesBeforeNaming: [String: String] = [:]
 
     public func startRename(_ id: TabsKitTab.ID) {
         renamingTab = workspaceTab(id)
@@ -1830,11 +1849,18 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let workspace, let creator, let tab = workspaceTab(id), title != tab.title,
               let old = store.renameTab(id, in: workspaceID, to: title) else { return }
+        // Named at once, as the title is: the tab's menu lists Clear Tab Name before the Mac's
+        // list says the tab has a name, and Clear Tab Name has the title to go back to.
+        let wasNamed = tab.hasCustomName == true
+        store.updateTab(id, in: workspaceID) { $0.hasCustomName = true }
+        if !wasNamed { titlesBeforeNaming[id] = old }
         refreshTabs()
         do {
             try await creator.backend.renameTab(tab, in: workspace, to: title)
         } catch {
             store.renameTab(id, in: workspaceID, to: old)
+            store.updateTab(id, in: workspaceID) { $0.hasCustomName = tab.hasCustomName }
+            if !wasNamed { titlesBeforeNaming[id] = nil }
             refreshTabs()
             show(TabNotice(action: .rename(title: old), macName: macName, reason: Self.message(error)))
             CmuxMobileTheme.standard.haptics.error()
@@ -1892,7 +1918,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         pendingTabTitle = position.title
         defer { pendingTabTitle = nil }
         do {
-            let created = try await creator.backend.newTab(besides: tab, at: position, in: workspace)
+            let created = try await creator.askingTrust { try await creator.backend.newTab(besides: tab, at: position, in: workspace) }
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
@@ -1912,6 +1938,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             try await creator.backend.clearTabName(tab, in: workspace)
+            // Unnamed at once, under the title it had before this phone named it; the Mac's list
+            // then brings the title its program or page gives it.
+            let before = titlesBeforeNaming.removeValue(forKey: id)
+            store.updateTab(id, in: workspaceID) {
+                $0.hasCustomName = false
+                if let before { $0.title = before }
+            }
             refreshTabs()
         } catch {
             show(TabNotice(action: .rename(title: tab.title), macName: macName, reason: Self.message(error)))
@@ -2098,7 +2131,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             surfaces[id] = nil
             if selectedTabID == id { selectedTabID = next?.id }
-            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").")
+            show("Moved \(tab.title) to \(landed?.title ?? destination?.title ?? "a new workspace").", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
             if self.workspace?.tabs.isEmpty ?? true { exitOnce() }
         } catch let error as WorkspaceCreationError where error.isForPerson {
@@ -2150,11 +2183,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
             }
             if case .moveToWorkspace(let destination) = edit, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").")
+                show("Moved \(group.displayName) to \(store.workspace(id: destination)?.title ?? "the workspace").", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             } else if edit == .moveToNewWorkspace, let group = tab.group {
                 route = nil
-                show("Moved \(group.displayName) to a new workspace.")
+                show("Moved \(group.displayName) to a new workspace.", symbol: ToastSymbol.done)
                 CmuxMobileTheme.standard.haptics.success()
             }
         } catch {

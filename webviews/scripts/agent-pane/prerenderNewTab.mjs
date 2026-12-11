@@ -30,6 +30,7 @@ export function criticalNewTabCss() {
     "#nt-boot-input{flex:1;width:100%;min-width:0;box-sizing:border-box;field-sizing:content;margin:0;border:0;outline:0;resize:none;background:transparent;padding:calc(15px*var(--d)) 0 calc(8px*var(--d));min-height:calc(21px + 23px*var(--d));max-height:40vh;overflow-y:auto;font:inherit;font-size:calc(var(--text-content,14px)*14.5/14);line-height:calc(var(--text-content,14px)*1.5);letter-spacing:-.006em;color:inherit;caret-color:var(--cmux-caret,currentColor);user-select:text}",
     "#nt-boot-input::placeholder{color:var(--cmux-text-tertiary,color-mix(in srgb,currentColor 45%,transparent));opacity:1}",
     "#nt-boot .nt-foot{grid-area:c;min-height:34px;height:var(--acpmux-composer-control,28px);margin-top:4px}",
+    "#nt-boot[data-bare] .nt-box{opacity:0}",
   ].join("");
 }
 

@@ -87,6 +87,7 @@ on:
       - "scripts/cmux-next/bench-tab-switch.sh"
       - "scripts/cmux-next/bench_tab_switch.py"
       - "scripts/cmux-next/tab-switch-stages.py"
+      - "scripts/cmux-next/bench_debug_rpc.py"
       - "scripts/cmux-next/tab_switch_gate.py"
       - "scripts/measure/tab-switch.sh"
       - "tests/test_cmux_next_tab_switch_gate.py"

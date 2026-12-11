@@ -28,10 +28,10 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 400
+        "operations": 401
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:2abbf03ad043a4b1",
+      "digest": "fnv1a64:21f0b62117ac6158",
       "gap": "only settings.schema is served; operations are not",
       "id": "resource-api-v2",
       "lists": {
@@ -45,10 +45,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 544
+        "methods": 549
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:b167b2bd11db1524",
+      "digest": "fnv1a64:780b03b7d04a491e",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"
@@ -60,10 +60,10 @@
     {
       "compat": "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.compat.json",
       "counts": {
-        "methods": 301
+        "methods": 300
       },
       "daemon": "hostd, the Mac's phone host (cmux-mobile-host)",
-      "digest": "fnv1a64:323d4b22b26c6c8e",
+      "digest": "fnv1a64:d6f42154f8c0480f",
       "id": "hostd-phone",
       "lists": {
         "methods": "/methods"

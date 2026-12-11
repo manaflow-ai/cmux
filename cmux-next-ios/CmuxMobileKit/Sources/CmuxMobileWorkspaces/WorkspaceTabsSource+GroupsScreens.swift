@@ -192,7 +192,7 @@ struct PageToast: View {
         ZStack {
             if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(CmuxMobileTheme.standard.type.meta.weight(.semibold))
