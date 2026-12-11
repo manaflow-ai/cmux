@@ -91,7 +91,6 @@ case "$cmd" in
   start)
     [[ -n "$port" ]] || port="$(pick_port)"
     echo "$port" >"$state/port"
-    current_source_key="$(source_key)"
     # One start at a time per tree (two tags of one checkout reloading together): a later one waits.
     lock="$state/start.lock"
     for _ in $(seq 1 300); do
@@ -101,6 +100,7 @@ case "$cmd" in
       sleep 1
     done
     trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+    current_source_key="$(source_key)"
     recorded_source_key="$(cat "$source_key_file" 2>/dev/null || true)"
     if ours "$port" && answers "$port" && [[ "$recorded_source_key" == "$current_source_key" ]]; then
       echo "dev-live-web: http://127.0.0.1:$port/ from $tree (already running)"
