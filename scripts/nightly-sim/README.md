@@ -77,5 +77,8 @@ gates every workflow change in `workflow-file-lint.yml`; `--actionlint` shows it
 
 ## Limits
 
-The simulator does not run builds, signing or the publish steps' scripts; a scenario names their result. A step's
+The simulator does not run builds, signing or the publish steps' scripts; a scenario names their result. It runs the real
+scripts of the steps in `sim.py` `DRIVEN_SCRIPTS` (the slot leave, and one-job.sh `paths`, which reads decide's
+variants); cmux-infra's guards run `tests/test_nightly_sim_scenarios.py` with a candidate scripts/ci laid over this
+tree, so a step-script change meets nightly.yml before it reaches ci-stable. A step's
 outputs that come from a script it does not run are the baseline's. Job timing is the scenario's `durations`.
