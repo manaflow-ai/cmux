@@ -29,6 +29,16 @@
 //!    command makes that call itself (`status`, whose closed connection the client retries on
 //!    the new worker) and reports the worker's pid before and after.
 //!
+//! **A signed app is never changed.** Swapping one bundle inside a sealed app breaks the app's
+//! code seal: `codesign --verify --deep --strict` then fails with "a sealed resource is missing
+//! or invalid", every exec of its `bin/cmux` stalls in Gatekeeper, and GUI CI steps
+//! broke (2026-12-10). RFD 0224 ("One update system for every place cmux runs")
+//! updates a signed Mac app only as a whole, through the signed channel. So when the app has a
+//! seal (`Contents/_CodeSignature/CodeResources`), the upgrade refuses before it fetches
+//! anything and names that updater ([`SIGNED_APP`]); steps 3 to 5 run only on an unsealed app.
+//! The handbook page is cmuxterm-hq `docs/handbook/signed-app-bundle-mutated-in-place.md`; its
+//! detector here is `computer_use_upgrade_never_writes_into_a_signed_app`.
+//!
 //! `--undo` puts the one kept bundle back the same way and restages it, once: the receipt is
 //! renamed to `computer-use-upgrade.undone.json`. A helper that changed since the upgrade (an
 //! app update replaced it) is left as it is.
@@ -48,6 +58,14 @@ pub(super) const RECEIPT: &str = "computer-use-upgrade.json";
 pub(super) const UNDONE: &str = "computer-use-upgrade.undone.json";
 /// The refusal for `--machine`: the upgrade changes the helper of the app on this Mac only.
 pub(in crate::cli) const NOT_REMOTE: &str = "cmux computer-use upgrade changes only this Mac's Computer Use engine; run it on that machine itself (it takes no --machine)";
+
+/// The refusal for an app with a code seal: it updates only as a whole (RFD 0224).
+pub(in crate::cli) const SIGNED_APP: &str = "cmux computer-use upgrade never changes a signed app: replacing its Computer Use helper in place breaks the app's code seal (codesign: \"a sealed resource is missing or invalid\"). A signed cmux updates as a whole through its signed updater (RFD 0224): run `cmux nightly install latest`, or Check for Updates in the app. Nothing changed";
+
+/// Whether `app` carries a code seal, which any write inside its bundle breaks.
+pub(in crate::cli) fn is_sealed(app: &Path) -> bool {
+    app.join("Contents/_CodeSignature/CodeResources").exists()
+}
 
 /// Which build's engine to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +201,9 @@ pub(super) fn upgrade_with(
     dry_run: bool,
     build: Value,
 ) -> Result<Value, String> {
+    if is_sealed(app) {
+        return Err(format!("{SIGNED_APP}: {}", app.display()));
+    }
     let _lock = store.lock()?;
     let mut receipt = Map::new();
     receipt.insert("action".into(), json!("computer-use-upgrade"));
@@ -198,6 +219,22 @@ pub(super) fn upgrade_with(
         }
         Prepared::Swap(swap) => swap,
     };
+    // `--from nightly` only ever moves the engine forward. 2026-12-10 07:32Z, two fleet Macs:
+    // the fleet worker's hourly upgrade ran right after NIGHTLY 4848082832201 installed, while the
+    // channel still named 5623e96 (published 04:25Z, before that build), and swapped the older
+    // helper into the new app. That broke the bundle's seal (`codesign --verify --deep --strict`:
+    // "a sealed resource is missing or invalid") and every exec of its `cmux` then stalled in
+    // Gatekeeper. A named PR or SHA may still go back on purpose.
+    if receipt.get("from").and_then(Value::as_str) == Some("nightly")
+        && swap.staged_is_older() == Some(true)
+    {
+        receipt.insert("did".into(), json!("untouched"));
+        receipt.insert(
+            "why".into(),
+            json!("the installed helper is newer than the nightly channel's build; it is never downgraded"),
+        );
+        return Ok(Value::Object(receipt));
+    }
     receipt.insert("bundle".into(), json!(swap.installed.to_string_lossy()));
     receipt.insert("from_digest".into(), json!(swap.from));
     receipt.insert("to_digest".into(), json!(swap.to));
@@ -401,6 +438,10 @@ pub(in crate::cli) fn run(global: &GlobalArgs, request: &Request, host: &dyn Hos
     };
     if request.undo {
         return print(global, undo_with(&store, host, request.dry_run));
+    }
+    // Before any lookup or download: a signed app is never changed (RFD 0224).
+    if is_sealed(&app) {
+        return print(global, Err(format!("{SIGNED_APP}: {}", app.display())));
     }
     let result = commit_of(&request.source).and_then(|(commit, build)| {
         let wanted = wanted_of(&commit)?;

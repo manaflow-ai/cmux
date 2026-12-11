@@ -98,6 +98,7 @@ PRODUCTION_FEED_FRAGMENTS = (
 DEFAULT_LAB_DIR = Path.home() / "Library" / "Application Support" / "cmux-classic-upgrade-lab"
 DEFAULT_FEED_PORT = 17412
 SPARKLE_CACHE_DIR = Path.home() / "Library" / "Caches" / STABLE_BUNDLE_ID / "org.sparkle-project.Sparkle"
+SEEDED_WORKSPACE_KEYS = {"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"}
 
 
 def classic_support_dir(home: Path | None = None) -> Path:
@@ -1093,11 +1094,51 @@ def clear_v2_onboarding_defaults(bundle_id: str = STABLE_BUNDLE_ID) -> dict[str,
     return prior
 
 
+def is_seeded_classic_session(path: Path) -> bool:
+    """True when ``path`` holds the lab's own 3-workspace fixture, not a person's session."""
+    try:
+        exp = extract_expected_from_classic_session(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return False
+    return {w.get("key") for w in exp} == SEEDED_WORKSPACE_KEYS
+
+
+def refresh_stale_session_backup(backup_dir: Path, manifest: dict[str, Any]) -> bool:
+    """Re-back-up the real Classic session and prefs when they changed since the last lab run.
+
+    The backup must always be the person's newest real state: restoring an old backup after
+    they used Classic for days would overwrite everything they did since. The lab's own
+    seeded fixture is never taken as the real session.
+    """
+    sess = classic_session_path()
+    if not sess.is_file() or is_seeded_classic_session(sess):
+        return False
+    backup = Path(manifest.get("classic_session_backup") or "")
+    if manifest.get("had_classic_session") and backup.is_file() and sha256_file(backup) == sha256_file(sess):
+        return False
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    dst = backup_dir / sess.name
+    shutil.copy2(sess, dst)
+    manifest["had_classic_session"] = True
+    manifest["classic_session_backup"] = str(dst)
+    prefs = Path.home() / "Library" / "Preferences" / f"{STABLE_BUNDLE_ID}.plist"
+    if prefs.is_file():
+        shutil.copy2(prefs, backup_dir / prefs.name)
+        manifest["had_prefs_plist"] = True
+        manifest["prefs_plist_backup"] = str(backup_dir / prefs.name)
+    manifest["refreshed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return True
+
+
 def backup_real_state(lab_dir: Path, *, backup_session: bool, backup_migration: bool) -> dict[str, Any]:
     backup_dir = lab_dir / "backup"
     meta_path = backup_dir / "manifest.json"
     if meta_path.is_file():
-        return json.loads(meta_path.read_text(encoding="utf-8"))
+        manifest = json.loads(meta_path.read_text(encoding="utf-8"))
+        if backup_session and refresh_stale_session_backup(backup_dir, manifest):
+            meta_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            print(f"Refreshed real Classic session backup: {manifest['classic_session_backup']}", flush=True)
+        return manifest
     backup_dir.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, Any] = {"created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
 
@@ -1537,7 +1578,7 @@ def gather_status(lab_dir: Path) -> dict[str, Any]:
             raw_sess = json.loads(sess_path.read_text(encoding="utf-8"))
             exp = extract_expected_from_classic_session(raw_sess)
             keys = {w.get("key") for w in exp}
-            is_seeded = keys == {"classic-lab-ws-terminals", "classic-lab-ws-browsers", "classic-lab-ws-mixed"}
+            is_seeded = keys == SEEDED_WORKSPACE_KEYS
             classic_sess = {
                 "path": str(sess_path),
                 "workspaces": len(exp),

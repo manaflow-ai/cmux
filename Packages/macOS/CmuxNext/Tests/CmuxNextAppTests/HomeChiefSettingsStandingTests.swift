@@ -97,7 +97,7 @@ import Testing
     /// A brain still starting lists no models: the rows take this Mac's catalog for the harness, so they name
     /// Opus 5.5 and Medium, not "Default", in the seconds before the brain answers.
     @Test func aStartingBrainShowsThisMacsCatalog() throws {
-        let catalog = try JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: Data(#"""
+        let catalog = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"""
         {"harnesses": [{"harness": "claude", "models": [
           {"id": "default", "name": "Default", "resolvedModel": "claude-opus-5-5"},
           {"id": "claude-fable-5-2", "name": "Claude Fable 5.2", "family": "Fable", "shortName": "Fable 5.2", "efforts": ["low", "medium", "high"]},
@@ -111,6 +111,9 @@ import Testing
         // The brain's own lists win once it answers.
         #expect(HomeChiefSettingsView.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
         #expect(HomeChiefSettingsView.listing(starting, catalog: nil).models.isEmpty)
+        // The app's catalog comes as the settings JSON type: the same value, case by case.
+        let settings: CmuxNextSettings.JSONValue = ["a": [1, "b", true, nil]]
+        #expect(HomeChiefSettingsView.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
         let titles = HomeChiefEngineTitles(listed)
         guard titles.standingModel != nil else { return }
         #expect(titles.standingModel == "claude-opus-5-5", "the default's resolved model, not the first row")
