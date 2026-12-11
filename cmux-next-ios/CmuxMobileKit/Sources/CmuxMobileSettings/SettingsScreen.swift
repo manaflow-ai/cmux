@@ -26,7 +26,15 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     let directory: (any SettingsDeviceDirectory)?
     /// The Macs' terminal sizing policies (nil in mock mode).
     let sizing: (any TerminalSizingService)?
-    @Binding var path: [SettingsRoute]
+    /// The stack's path. Not an `@Binding`: SwiftUI counted a binding into the shell model as
+    /// changed whenever the tab view above updated (every tab bar badge change), and ran this
+    /// whole list again each time, twice per update, while the person scrolled it. ``body`` reads
+    /// the path itself, so a change of the path still updates the stack.
+    private let pathAccess: PathAccess
+    private var path: [SettingsRoute] {
+        get { pathAccess.binding.wrappedValue }
+        nonmutating set { pathAccess.binding.wrappedValue = newValue }
+    }
     let scrollRequest: String?
     /// Starts a live Chief call (Settings → Chief Calls' Call Chief); nil where calls can't start.
     let callChief: (() -> Void)?
@@ -60,7 +68,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
         self.auth = auth
         self.store = store
         self.settings = settings
-        _path = path
+        pathAccess = PathAccess(binding: path)
         self.inviteToTeam = inviteToTeam
         self.saveAppearance = saveAppearance
         self.leading = leading
@@ -68,7 +76,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
 
     public var body: some View {
         @Bindable var settings = settings
-        NavigationStack(path: $path) {
+        #if DEBUG
+        let _ = SettingsScrollProbe.noteBody()
+        #endif
+        let _ = path
+        NavigationStack(path: pathAccess.binding) {
             ScrollViewReader { proxy in
             List {
                 accountSection.id("top")
@@ -249,6 +261,9 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                 guard let target else { return }
                 withAnimation(theme.motion.gentle.animation.unlessReduceMotion) { proxy.scrollTo(target, anchor: target == "bottom" ? .bottom : .top) }
             }
+            #if DEBUG
+            .background { SettingsScrollProbe.Attach() }
+            #endif
             .listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
@@ -375,6 +390,12 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             if let page = SettingsFeatureRows.page(id)?.destination { page(rowContext) }
         }
     }
+}
+
+/// ``SettingsScreen``'s path binding, wrapped so SwiftUI doesn't treat it as one of the view's
+/// dynamic properties (see `pathAccess`).
+private struct PathAccess {
+    let binding: Binding<[SettingsRoute]>
 }
 
 /// Pushed settings pages.
