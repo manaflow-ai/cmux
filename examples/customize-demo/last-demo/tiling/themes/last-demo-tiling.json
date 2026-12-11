@@ -25,7 +25,7 @@
   "appearance.backgroundBlur": "glass",
   "appearance.glassTransparency": 0.3,
 
-  "appearance.chromeStyle": "blocks",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
 
   "appearance.sidebarSurface": "separate",

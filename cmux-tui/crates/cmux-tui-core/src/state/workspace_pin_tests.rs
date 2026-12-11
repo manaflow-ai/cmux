@@ -7,15 +7,24 @@ use super::tests::{Session, empty_workspace, error_code, mutate, read, send};
 use crate::mux::*;
 use crate::surface::SurfaceOptions;
 
+/// The workspace's item in the document, and whether it is pinned there: a row of
+/// the Pinned band, or a member pinned inside its group.
 fn item(mux: &Arc<Mux>, workspace: &str) -> (String, bool) {
     mux.read_registry_state(|connection| {
         let local = super::values::local_registry_id(connection)?;
         super::sidebar_doc_store::with_doc(connection, |doc| {
             let item = doc.workspace_item(&WorkspaceRef::new(&local, workspace)).unwrap();
-            Ok((item.id.clone(), item.section == PINNED_SECTION_ID && item.parent.is_none()))
+            let band = item.section == PINNED_SECTION_ID && item.parent.is_none();
+            Ok((item.id.clone(), band || item.pinned_in_group()))
         })
     })
     .unwrap()
+}
+
+/// The stored document: its sections and items as `sidebar.get` reads them.
+fn document(mux: &Arc<Mux>) -> Value {
+    let doc = read(mux, "sidebar.get", json!({}));
+    json!({"sections": doc["sections"], "items": doc["items"]})
 }
 
 fn row(mux: &Arc<Mux>, workspace: &str) -> Value {
@@ -41,11 +50,12 @@ fn workspace_pin_reads_sidebar_action_and_unpin_changes_the_document() {
     assert_eq!(row(&mux, &workspace)["group_name"], "Work");
 
     // The palette uses sidebar.pin; its legacy flag mirror is a separate write.
+    // A member is pinned inside its group: it stays a member (pinning-DESIGN.md rule 3).
     let sidebar_item = item(&mux, &workspace).0;
     mutate(&mux, "sidebar.pin", json!({"items": [sidebar_item]}), "palette-pin");
     assert_eq!(row(&mux, &workspace)["pinned"], true);
-    assert_eq!(row(&mux, &workspace)["group_id"], Value::Null);
-    assert_eq!(row(&mux, &workspace)["sidebar_position"], 0);
+    assert_eq!(row(&mux, &workspace)["group_id"], group);
+    assert_eq!(row(&mux, &workspace)["group_name"], "Work");
     let filtered = read(&mux, "workspace.list", json!({"pinned": true}));
     assert_eq!(filtered.as_array().unwrap().len(), 1);
 
@@ -98,6 +108,9 @@ fn workspace_pin_reads_sidebar_action_and_unpin_changes_the_document() {
     drop(mux);
     let mux = session.open();
     assert_eq!(row(&mux, &workspace)["pinned"], true);
+    assert_eq!(row(&mux, &workspace)["group_id"], group, "pinned inside its group after a reopen");
+    assert_eq!(row(&mux, &first)["pinned"], true);
+    assert_eq!(row(&mux, &first)["group_id"], Value::Null);
     mux.shutdown();
 }
 
@@ -128,8 +141,8 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
     let listed = read(&mux, "workspace.list", json!({}));
     let row = listed.as_array().unwrap().iter().find(|value| value["id"] == workspace).unwrap();
     assert_eq!(row["pinned"], true, "workspace list must expose the pin: {row}");
-    assert_eq!(row["group_id"], Value::Null);
-    assert_eq!(row["group_name"], Value::Null);
+    assert_eq!(row["group_id"], group_id, "a pinned member stays in its group: {row}");
+    assert_eq!(row["group_name"], "Work");
     assert!(row.get("sidebar_position").is_some());
     assert!(row.get("group_id").is_some());
     assert!(row.get("group_name").is_some());
@@ -162,4 +175,55 @@ fn workspace_pin_is_read_back_by_workspace_list_and_its_filter() {
         Some("pin-workspace"),
     );
     assert_eq!(error_code(conflict), "idempotency.conflict");
+}
+
+/// A pin inside a group is stored on the member (`extra.pinned`), and the daemon
+/// opens the document as it was written. Every open used to clear that mark, so a
+/// pin inside a group could not outlive a relaunch. A document written under the
+/// rule of 2026-11-23 holds no marked member, only band rows that left their
+/// group: it opens unchanged too.
+#[test]
+fn a_stored_pin_inside_a_group_is_kept_when_the_daemon_opens_again() {
+    let session = Session::new("pin-in-group-reopen");
+    let mux = session.open();
+    let loose = empty_workspace(&mux, "loose");
+    let member = empty_workspace(&mux, "member");
+    let left = empty_workspace(&mux, "left the group");
+    let group =
+        mutate(&mux, "workspace_group.create", json!({"name": "Work"}), "group")["id"].clone();
+    for (workspace, key) in [(&member, "place-member"), (&left, "place-left")] {
+        mutate(&mux, "workspace.place", json!({"workspace": workspace, "group": group}), key);
+    }
+    // The band, and in it a row that left the group (what Pin on a member wrote before).
+    mutate(&mux, "sidebar.pin", json!({"items": [item(&mux, &loose).0]}), "pin-loose");
+    mutate(
+        &mux,
+        "sidebar.move",
+        json!({"items": [item(&mux, &left).0], "to": {"section": PINNED_SECTION_ID}}),
+        "to-band",
+    );
+    // The pin inside the group, as the document stores it.
+    let id = item(&mux, &member).0;
+    let mut stored = document(&mux)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    stored["extra"]["pinned"] = json!(true);
+    mutate(&mux, "sidebar.apply", json!({"ops": [{"op": "item.put", "item": stored}]}), "store");
+    assert_eq!(row(&mux, &member)["pinned"], true);
+    assert_eq!(row(&mux, &member)["group_id"], group);
+    let before = document(&mux);
+
+    mux.shutdown();
+    drop(mux);
+    let mux = session.open();
+    assert_eq!(document(&mux), before, "the document opens as it was written");
+    assert_eq!(row(&mux, &member)["pinned"], true, "the pin inside the group is still there");
+    assert_eq!(row(&mux, &member)["group_id"], group, "and the row is still in its group");
+    assert_eq!(row(&mux, &left)["pinned"], true, "a band row that left its group stays a band row");
+    assert_eq!(row(&mux, &left)["group_id"], Value::Null);
+    mux.shutdown();
 }

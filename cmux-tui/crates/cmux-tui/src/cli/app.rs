@@ -67,6 +67,7 @@ mod settings;
 mod skew;
 mod space;
 mod try_cmd;
+mod ui_goto;
 mod version;
 pub(super) mod wait;
 mod web_cas;
@@ -254,6 +255,8 @@ pub(super) enum AppCommand {
     WebPieces(web_pieces::Command),
     /// `cmux app web-cas fetch`: a web update by cas/1 Range GETs (app/web_cas.rs).
     WebCas(web_cas::Command),
+    /// `cmux ui goto <route>`, `cmux ui routes`, `cmux ui where` (app/ui_goto.rs).
+    Ui(ui_goto::Command),
 }
 
 /// Classic `cmux identify`, answered by the pane (pane_identify.rs).
@@ -304,6 +307,8 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
     match scope.as_str() {
         "nightly" => return nightly::parse(tail).map(|command| Some(AppCommand::Nightly(command))),
         "live" => return live::parse(tail).map(|command| Some(AppCommand::Live(command))),
+        // `cmux ui goto|routes|where`: put the app on one screen and state, and shoot it (app/ui_goto.rs).
+        "ui" => return ui_goto::parse(tail).map(|command| Some(AppCommand::Ui(command))),
         _ => {}
     }
     if let Some(command) = machine_ports::parse(args) {
@@ -1019,6 +1024,7 @@ fn run_command(global: &GlobalArgs, command: AppCommand) -> Ran {
             return Ran::Done(phone::run(global, device.as_deref(), then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, command)),
         _ => {}
     }
     let mut stream = match connect_command(global) {
@@ -1197,6 +1203,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
             return Ran::Done(phone::run(global, device.as_deref(), &then));
         }
         AppCommand::WebCas(command) => return Ran::Done(web_cas::run(global, &command)),
+        AppCommand::Ui(command) => return Ran::Done(ui_goto::run(global, &command)),
         AppCommand::Open { requests, stop_on_failure } => {
             let mut status = 0;
             for request in requests {
@@ -1625,9 +1632,16 @@ fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStre
 
 /// Adds the read barrier (`after: "sync"`, one daemon round trip) so the
 /// app sees earlier `cmux` daemon writes (plans/cmux-next/state-ownership.md 4).
-/// Skipped for [`NO_DAEMON_STATE`]; a caller's own `after` wins (app_focus.rs).
+/// Skipped for [`NO_DAEMON_STATE`] and a `system.identify` with no caller (it reads
+/// the daemon's state only to place a caller); a caller's own `after` wins (app_focus.rs).
 fn with_read_barrier(method: &str, mut params: Value) -> Value {
     if NO_DAEMON_STATE.contains(&method) {
+        return params;
+    }
+    // Without `caller` the app answers identify from its own identity alone: the
+    // barrier there only waited on the daemon's start (signed canary, 2026-12-10:
+    // `app identify` killed at 20 s while `app ping` answered).
+    if method == "system.identify" && params.get("caller").is_none_or(Value::is_null) {
         return params;
     }
     if let Some(object) = params.as_object_mut() {

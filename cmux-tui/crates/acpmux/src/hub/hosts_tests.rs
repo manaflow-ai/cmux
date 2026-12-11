@@ -242,6 +242,110 @@ async fn a_withdrawal_after_the_recovery_snapshot_is_not_lost() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A chat whose host asked permission 7 and is still waiting on it.
+fn asking_log() -> Log {
+    let mut log = Log { records: Vec::new(), host_seq: 0 };
+    log.push("mux", "host_started", json!({"incarnation": "inc"}), false);
+    log.ask(7, false);
+    log
+}
+
+/// The recovery's fold of the log runs with the chat's permissions lock free, and a withdrawal
+/// that lands during it is applied when its request is admitted, as when it waited for the lock.
+#[tokio::test]
+async fn a_withdrawal_during_the_recovery_fold_is_not_lost() {
+    let log = asking_log();
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let (h, s) = (hub.clone(), session.clone());
+    super::journal::AFTER_RECOVERY_FOLD.with(|hook| {
+        hook.set(Some(Box::new(move || {
+            assert!(s.permissions.try_lock().is_ok(), "the fold held the permissions lock");
+            h.withdraw_permission(&s, Some("inc"), &json!(7));
+        })))
+    });
+    let work = hub.recovery_work(&session, "inc", log.host_seq);
+    assert_eq!(work.requests.len(), 1);
+    let key = super::super::permission_groups::AgentRequestKey::new(Some("inc"), &json!(7));
+    {
+        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.active_requests.contains(&key), "the recovered request was not admitted");
+        assert!(
+            state.cancelled_requests.contains(&key),
+            "the withdrawal during the fold vanished before recovery admitted its request"
+        );
+        assert_eq!(state.recovering, 0);
+        assert!(state.unseen_withdrawn.is_empty() && state.unseen_finished.is_empty());
+    }
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A cancel of every pending ask during the fold leaves none of its requests active, as when it
+/// waited for the lock and cleared them after they were admitted.
+#[tokio::test]
+async fn a_cancel_during_the_recovery_fold_leaves_no_request_active() {
+    let log = asking_log();
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    let (h, s) = (hub.clone(), session.clone());
+    super::journal::AFTER_RECOVERY_FOLD
+        .with(|hook| hook.set(Some(Box::new(move || h.cancel_pending_permissions(&s)))));
+    let work = hub.recovery_work(&session, "inc", log.host_seq);
+    assert_eq!(work.requests.len(), 1);
+    {
+        let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(state.active_requests.is_empty(), "a request cleared during the fold came back");
+    }
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The bench: how long a row's read of a chat's pending asks (`Session::pending_permissions`,
+/// which every delivery's row takes, `waiting_cut`) waits while a restart's recovery folds the
+/// chat's log, for a short log and one 8x as long. It waited the whole fold: after a restart all
+/// 15 runtime workers of a daemon with ~45 chats parked there (2026-12-07). Now it waits for
+/// no read of the log at any length.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rows_read_pending_asks_while_recovery_folds_a_long_log() {
+    let mut failures = Vec::new();
+    for turns in [25, 200] {
+        let log = hosted_log_of(turns, UPDATES);
+        let (hub, root) = hub_with(1, &log).await;
+        let session = hub.resolve("chat0").unwrap();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (h, s, d) = (hub.clone(), session.clone(), done.clone());
+        let fold = tokio::task::spawn_blocking(move || {
+            let started = std::time::Instant::now();
+            let work = h.recovery_work(&s, "inc", log.host_seq);
+            d.store(true, Ordering::SeqCst);
+            (work.requests.len(), started.elapsed())
+        });
+        let (mut longest, mut reads) = (std::time::Duration::ZERO, 0u64);
+        while !done.load(Ordering::SeqCst) {
+            let started = std::time::Instant::now();
+            drop(session.pending_permissions());
+            longest = longest.max(started.elapsed());
+            reads += 1;
+            std::thread::yield_now();
+        }
+        let (requests, took) = fold.await.unwrap();
+        eprintln!(
+            "recovery fold: {} records: fold {} ms; pending-asks reads {reads}, longest wait {} us",
+            turns * (UPDATES + 4),
+            took.as_millis(),
+            longest.as_micros()
+        );
+        assert_eq!(requests, 1);
+        if longest * 4 >= took {
+            failures.push((turns, took, longest));
+        }
+        hub.shutdown_all().await;
+        let _ = std::fs::remove_dir_all(root);
+    }
+    assert!(failures.is_empty(), "a row's read waited for the recovery's fold: {failures:?}");
+}
+
 #[tokio::test]
 async fn adoption_recovers_a_main_compaction_in_progress() {
     let mut log = hosted_log();
@@ -259,13 +363,13 @@ async fn adoption_recovers_a_main_compaction_in_progress() {
 fn work_fields(w: &OpenWork) -> String {
     let permissions: std::collections::BTreeMap<_, _> = w.permissions.iter().collect();
     format!(
-        "{:?} {:?} {} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {:?}",
+        "{:?} {:?} {} {:?} {} {:?} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {} {} {:?} {:?} {:?} {:?} {:?} {:?}",
         w.turn.as_ref().map(|t| (t.0, &t.1, &t.2, &t.3, &t.4, t.5)),
         w.turn_line,
         w.turn_carried,
         w.carry_next,
         w.turn_at,
-        w.heard_at,
+        w.turn_activity,
         w.open_tools.iter().collect::<std::collections::BTreeSet<_>>(),
         w.prompt_request,
         w.prompt_response,
@@ -303,15 +407,15 @@ async fn adoption_finds_a_carried_turn_whose_prompt_had_not_gone_out() {
         json!({"turnId": "t1", "status": "completed", "carriedTo": to}),
         false,
     );
+    let result_at = log.records.last().map(|r| r.at);
     // A Web steer raised the carried turn before its start was logged.
     log.push("mux", "turn_control", json!({"turnId": "t2", "control": "web"}), false);
     let (hub, root) = hub_with(1, &log).await;
-    let session = hub.resolve("chat0").unwrap();
-    let work = hub.open_work(&session, "inc");
+    let work = hub.open_work(&hub.resolve("chat0").unwrap(), "inc");
     assert!(work.turn.is_none());
-    let (from, record) = work.carry_next.clone().expect("the carried turn is named");
-    assert_eq!(from, "t1");
-    let next = super::super::carried_turn::NextTurn::from_record(&record).unwrap();
+    let (from, record, at) = work.carry_next.clone().expect("the carried turn is named");
+    assert_eq!((from.as_str(), Some(at)), ("t1", result_at), "its sender as of its turn_result");
+    let next = super::super::carried_turn::NextTurn::from_record(&record, &hub, 0).unwrap();
     assert_eq!((next.next.turn_id.as_str(), next.next.prompt_id.as_str()), ("t2", "p-late"));
     assert_eq!(next.next.control, Control::Web, "raised before its start");
     assert!(next.continues.trust_gate, "its trust gate");
@@ -1236,29 +1340,53 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
 /// ended "no sign of work for 15m" 5 s after an exe swap. A retry with no answer is no sign.
 #[tokio::test]
 async fn adoption_counts_the_hubs_own_signs_of_work() {
-    for (kind, msg, counts) in [
-        ("turn_alive", json!({"turnId": format!("t{TURNS}")}), true),
-        ("turn_heard", json!({"turnId": format!("t{TURNS}")}), true),
+    use super::stalled_turn::TurnProgress;
+
+    let turn_id = format!("t{TURNS}");
+    for (kind, msg, progress) in [
+        ("turn_alive", json!({"turnId": turn_id}), Some(TurnProgress::RequestStarted)),
+        (
+            "turn_alive",
+            json!({"turnId": turn_id, "progress": "modelAnswered"}),
+            Some(TurnProgress::ModelAnswered),
+        ),
+        ("turn_heard", json!({"turnId": turn_id}), Some(TurnProgress::ModelAnswered)),
         (
             "turn_retrying",
-            json!({"turnId": format!("t{TURNS}"), "attempt": 2, "errorStatus": 429}),
-            true,
+            json!({"turnId": turn_id, "attempt": 2, "errorStatus": 429}),
+            Some(TurnProgress::RequestStarted),
         ),
-        ("turn_retrying", json!({"turnId": format!("t{TURNS}"), "attempt": 2}), false),
+        ("turn_retrying", json!({"turnId": turn_id, "attempt": 2}), None),
+        ("turn_retrying", json!({"turnId": "previous", "errorStatus": 429}), None),
     ] {
-        let mut log = hosted_log();
+        let mut log = hosted_log_of(TURNS, 1);
+        let prompt = log
+            .records
+            .iter()
+            .position(|entry| {
+                entry.kind == "session/prompt"
+                    && entry.msg.get("id").and_then(Value::as_u64) == Some(TURNS)
+            })
+            .unwrap();
+        log.records.truncate(prompt + 1);
+        log.host_seq = log.records[prompt].host_seq.unwrap();
         log.push("mux", kind, msg.clone(), false);
         let sign_at = log.records.last().unwrap().at;
+        if progress == Some(TurnProgress::ModelAnswered) {
+            // A later API retry advances the clock without undoing the model answer.
+            log.push("mux", "turn_retrying", json!({"turnId": turn_id, "errorStatus": 429}), false);
+        }
         let (hub, root) = hub_with(1, &log).await;
         let session = hub.resolve("chat0").unwrap();
         let heads = hub.open_work(&session, "inc");
         let all = hub.open_work_reading(&session, "inc", |_, _, _| true);
         assert_eq!(work_fields(&heads), work_fields(&all), "{kind} {msg}");
-        if counts {
-            assert_eq!(heads.heard_at, sign_at, "{kind} {msg}");
-        } else {
-            assert!(heads.heard_at < sign_at, "{kind} {msg}: {}", heads.heard_at);
-        }
+        assert_eq!(heads.turn_activity.progress, progress.unwrap_or_default(), "{kind} {msg}");
+        assert_eq!(
+            heads.turn_activity.at,
+            progress.map_or(0, |_| log.records.last().unwrap().at),
+            "{kind} {msg} at {sign_at}",
+        );
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);
     }

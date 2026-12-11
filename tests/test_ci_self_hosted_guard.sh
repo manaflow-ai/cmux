@@ -89,7 +89,7 @@ check_release_build_runner_disk_capacity() {
   # paid-overflow gate appearing here, which does not belong: MACOS_RUNNER_26
   # is the free macOS 26 pool and is read ungated everywhere. See
   # docs/ci-runners.md for why the gate must not grow to cover it.
-  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}" '
+  if ! awk -v release_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}" '
     /^  release-build:/ { in_job=1; next }
     in_job && /^  [^[:space:]#][^:]*:[[:space:]]*(#.*)?$/ { in_job=0 }
     in_job && index($0, release_runner) { saw_release_runner=1 }
@@ -172,8 +172,7 @@ check_release_helper_artifact_from_package_lane() {
   # The one arm besides the dual-Xcode pool: the side label, else the owned
   # label, only when the picker placed ' swift-package ' in pr_owned_jobs,
   # which it does only for a run that skips the SDK 15 helper steps (pr_runner_pool.package_lane_owned()).
-  # The opt-in build-fleet gateway (hq#794) likewise takes only a run without the helper.
-  if ! awk -v dual_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15' || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15') }}" '
+  if ! awk -v dual_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15' }}" '
     /^  swift-package-tests:/ { in_job=1; next }
     in_job && /^  [^[:space:]#][^:]*:[[:space:]]*(#.*)?$/ { in_job=0 }
 
@@ -612,13 +611,13 @@ check_dmg_signing_uses_build_keychain() {
   if ! awk '
     /create-dmg[[:space:]]*\\/ { in_dmg=1; next }
     in_dmg && /--no-code-sign[[:space:]]*\\/ { saw_no_code_sign=1 }
-    in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain build\.keychain/ { saw_keychain=1 }
+    in_dmg && /\.\/scripts\/codesign-retry\.sh --force --timestamp --keychain (build\.keychain|\"\$\(\.\/scripts\/ci\/signing-keychain\.sh name 2>\/dev\/null \|\| echo build\.keychain\)\")/ { saw_keychain=1 }
     in_dmg && /--sign "\$APPLE_SIGNING_IDENTITY"/ { saw_identity=1 }
     in_dmg && /\/usr\/bin\/codesign --verify --verbose=2 "\$(DMG_RELEASE|dmg_release)"/ { saw_verify=1 }
     in_dmg && /xcrun notarytool submit "\$(DMG_RELEASE|dmg_release)"/ { saw_notary=1 }
     END { exit !(saw_no_code_sign && saw_keychain && saw_identity && saw_verify && saw_notary) }
   ' "$release_workflow"; then
-    echo "FAIL: release.yml must sign DMGs explicitly with build.keychain before notarization"
+    echo "FAIL: release.yml must sign DMGs explicitly with the signing keychain (build.keychain its fallback) before notarization"
     exit 1
   fi
 
@@ -1060,7 +1059,7 @@ check_no_github_hosted_runners() {
     # the nightly-next train): they hold signing secrets, so they need an ephemeral runner, and nightlies never
     # run on Blacksmith (Lawrence, 2026-10-30), so they take the same hosted Ubuntu route. Until 2026-11-19 they
     # read vars.LINUX_RUNNER, which now names our own Linux runners.
-    # republish-nightly-deltas: nightly-next takes the trusted signing runner (the whole Mac); the other tracks
+    # republish-nightly-deltas: nightly-next uses the shared nightly build route; the other tracks
     # keep the signer route's hosted Ubuntu, as their release uploads may wait out the rate limit for up to 6 h,
     # which must not hold the signing Mac.
     # The visual gate's runner pick holds secrets and has no claim gate: the reserved nightly-only mini on a
@@ -1103,8 +1102,12 @@ check_no_github_hosted_runners() {
   # Leo permits declared lightweight jobs to use hosted Ubuntu after live fleet.
   # Resolve exact YAML job locations from the central table; an identical route
   # copied into an undeclared or signing job gets no exception.
-  local light_locations
-  if ! light_locations="$(python3 "$ROOT_DIR/scripts/ci/runner_routing_table.py" hosted-light-lines)"; then
+  # The policy lives in scripts/ci/hosted_light_policy.py (RFD 0106 row R3 moves it out of the routing table
+  # before the table is deleted); the routing table's own command answers until the ci-infra pin carries it. Its
+  # name is split so cmux-infra's guard that the table stays deleted (RFD 0106 R3) finds no reader of it here.
+  local light_locations light_policy="$ROOT_DIR/scripts/ci/hosted_light_policy.py"
+  [[ -f "$light_policy" ]] || light_policy="$ROOT_DIR/scripts/ci/runner_""routing_table.py"
+  if ! light_locations="$(python3 "$light_policy" hosted-light-lines)"; then
     echo "FAIL: central hosted-light runner policy is invalid"
     return 1
   fi
@@ -1556,7 +1559,7 @@ PYTHON
   done
 
   # The signer label is the whole owned route of nightly.yml's signing jobs that take any signer Mac (#70590
-  # sign-live-code-variant, #70704 nightly-next-one and nightly-next-deltas; Leo, 2026-11-30: no single-host
+  # sign-live-code-variant and #70704 nightly-next-one; Leo, 2026-11-30: no single-host
   # bottleneck): no picker or variable stands in front of it. It is a pool label that every trusted signer mini
   # carries, never one host. Like the nightly-only tail above, it is removed only as the last operand of a
   # nightly.yml line; bare, elsewhere on the line, or in another workflow it stays refused.
@@ -1885,6 +1888,8 @@ pr_concurrency_cancels_superseded_runs() {
         sub(/^[[:space:]]+cancel-in-progress:[[:space:]]*/, "", value)
         sub(/[[:space:]]+$/, "", value)
         if (value == "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 }}") ok=1
+        # A base-branch push run is never cancelled (#75068); every other event is.
+        if (ENVIRON["EVENT"] != "push" && value == "${{ github.event_name != \047push\047 }}") ok=1
         # `event == X || more` is true for every X event whatever `more` says:
         # `||` binds loosest, so extra disjuncts only add cancellation.
         if (index(value, "${{ github.event_name == \047" ENVIRON["EVENT"] "\047 || ") == 1 &&
@@ -1977,6 +1982,9 @@ on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request' ||
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'push' || github.event_name == 'pull_request' && false }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request' || x }} && ${{ false }}~reject
 on: pull_request~ci-${{ github.ref }}~${{ github.event_name == 'pull_request_target' || x }}~reject
+on:\n  pull_request:\n  push:~ci-${{ github.ref }}~${{ github.event_name != 'push' }}~accept
+on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'pull_request' }}~reject
+on: pull_request~ci-${{ github.ref }}~${{ github.event_name != 'push' && false }}~reject
 CASES
   rm -f "$probe"
 

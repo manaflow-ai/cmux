@@ -1,0 +1,5987 @@
+{
+ "$comment": "Measured by scripts/ci/runner_vocabulary.py measure from cmux-ci owned_elastic_runners rows (oer-sizes/<host>.json on HQ's reconciler-state/now-census branch). Regenerate; never edit.",
+ "demand": {
+  "2xl": {
+   "cores_p95": 0.0,
+   "disk_gib_p95": 0.0,
+   "jobs": 0,
+   "mem_gib_p95": 0.0,
+   "minutes_share": 0.0,
+   "wall_p50_s": 0
+  },
+  "l": {
+   "cores_p95": 7.4,
+   "disk_gib_p95": 29.2,
+   "jobs": 71,
+   "mem_gib_p95": 30.9,
+   "minutes_share": 0.341,
+   "wall_p50_s": 1686
+  },
+  "m": {
+   "cores_p95": 3.9,
+   "disk_gib_p95": 23.3,
+   "jobs": 78,
+   "mem_gib_p95": 15.1,
+   "minutes_share": 0.159,
+   "wall_p50_s": 373
+  },
+  "s": {
+   "cores_p95": 1.2,
+   "disk_gib_p95": 8.9,
+   "jobs": 435,
+   "mem_gib_p95": 1.1,
+   "minutes_share": 0.404,
+   "wall_p50_s": 68
+  },
+  "xl": {
+   "cores_p95": 11.0,
+   "disk_gib_p95": 35.6,
+   "jobs": 16,
+   "mem_gib_p95": 46.5,
+   "minutes_share": 0.096,
+   "wall_p50_s": 1551
+  }
+ },
+ "jobs": {
+  ".github/workflows/agent-pane-acpmux-cache.yml|Save the acpmux cargo build": {
+   "class": "m",
+   "cores": 3.51,
+   "disk_gib": 7.41,
+   "mem_gib": 13.86,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 2059
+  },
+  ".github/workflows/app-ffi-release.yml|app FFI unit tests (Linux)": {
+   "class": "m",
+   "cores": 2.94,
+   "disk_gib": 8.15,
+   "mem_gib": 4.66,
+   "minutes": 221,
+   "oom": 0,
+   "runs": 42,
+   "wall_p50_s": 256
+  },
+  ".github/workflows/app-ffi-release.yml|macOS cross-compile shadow (Linux, compare only)": {
+   "class": "m",
+   "cores": 2.34,
+   "disk_gib": 5.72,
+   "mem_gib": 13.38,
+   "minutes": 439,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 2562
+  },
+  ".github/workflows/app-ffi-release.yml|open the re-pin pull request": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.5,
+   "mem_gib": 1.0,
+   "minutes": 57,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 128
+  },
+  ".github/workflows/app-ffi-release.yml|place the build": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.36,
+   "mem_gib": 1.0,
+   "minutes": 48,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 68
+  },
+  ".github/workflows/app-ffi-release.yml|publish release": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.63,
+   "mem_gib": 1.0,
+   "minutes": 35,
+   "oom": 0,
+   "runs": 25,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/app-ffi-release.yml|rescue a build no runner took": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.11,
+   "mem_gib": 1.0,
+   "minutes": 427,
+   "oom": 0,
+   "runs": 42,
+   "wall_p50_s": 391
+  },
+  ".github/workflows/app-ffi-repin.yml|open the re-pin pull request": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.9,
+   "mem_gib": 1.0,
+   "minutes": 80,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 210
+  },
+  ".github/workflows/auto-resume-nightly-notarization.yml|poll": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.36,
+   "mem_gib": 1.0,
+   "minutes": 49,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/auto-resume-nightly-notarization.yml|preflight": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.36,
+   "mem_gib": 1.0,
+   "minutes": 114,
+   "oom": 0,
+   "runs": 109,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/auto-resume-nightly-notarization.yml|publish": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.15,
+   "mem_gib": 1.0,
+   "minutes": 312,
+   "oom": 0,
+   "runs": 25,
+   "wall_p50_s": 700
+  },
+  ".github/workflows/auto-resume-nightly-notarization.yml|republish-deltas": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.95,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/auto-triage.yml|triage": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.74,
+   "mem_gib": 1.0,
+   "minutes": 198,
+   "oom": 0,
+   "runs": 95,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/backend-migrations.yml|backend migrations applied": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.07,
+   "mem_gib": 1.0,
+   "minutes": 59,
+   "oom": 0,
+   "runs": 61,
+   "wall_p50_s": 43
+  },
+  ".github/workflows/backend-migrations.yml|plan": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.51,
+   "mem_gib": 1.0,
+   "minutes": 70,
+   "oom": 0,
+   "runs": 73,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/backend.yml|api-workerd (11/12)": {
+   "class": "m",
+   "cores": 2.1,
+   "disk_gib": 5.12,
+   "mem_gib": 3.13,
+   "minutes": 56,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 251
+  },
+  ".github/workflows/backend.yml|api-workerd (3/12)": {
+   "class": "m",
+   "cores": 2.07,
+   "disk_gib": 0.0,
+   "mem_gib": 2.86,
+   "minutes": 115,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 430
+  },
+  ".github/workflows/backend.yml|api-workerd (6/12)": {
+   "class": "m",
+   "cores": 2.07,
+   "disk_gib": 0.0,
+   "mem_gib": 3.2,
+   "minutes": 27,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 203
+  },
+  ".github/workflows/backend.yml|api-workerd (7/12)": {
+   "class": "s",
+   "cores": 1.9,
+   "disk_gib": 4.7,
+   "mem_gib": 3.27,
+   "minutes": 50,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 268
+  },
+  ".github/workflows/backend.yml|api-workerd (9/12)": {
+   "class": "s",
+   "cores": 1.82,
+   "disk_gib": 0.0,
+   "mem_gib": 3.17,
+   "minutes": 62,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 284
+  },
+  ".github/workflows/backend.yml|deploy-development": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.32,
+   "mem_gib": 1.62,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 74
+  },
+  ".github/workflows/backend.yml|workerd-changes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/bench-baselines-nightly.yml|Record per-area bench baselines": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.32,
+   "mem_gib": 1.0,
+   "minutes": 87,
+   "oom": 1,
+   "runs": 109,
+   "wall_p50_s": 36
+  },
+  ".github/workflows/billing-nightly.yml|alert": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.29,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/billing-nightly.yml|apple-api": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.33,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/billing-nightly.yml|apple-delivery (Production)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.42,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 155
+  },
+  ".github/workflows/billing-nightly.yml|apple-delivery (Sandbox)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.03,
+   "mem_gib": 1.13,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 103
+  },
+  ".github/workflows/billing.yml|billing": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.74,
+   "mem_gib": 1.0,
+   "minutes": 42,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 79
+  },
+  ".github/workflows/billing.yml|web-billing": {
+   "class": "s",
+   "cores": 1.24,
+   "disk_gib": 4.44,
+   "mem_gib": 3.65,
+   "minutes": 35,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 264
+  },
+  ".github/workflows/cas-replay.yml|Build cas-replay once": {
+   "class": "s",
+   "cores": 1.7,
+   "disk_gib": 3.84,
+   "mem_gib": 1.0,
+   "minutes": 136,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 292
+  },
+  ".github/workflows/cas-replay.yml|cas/1 replay, row A1 (acpmux update bytes per published build)": {
+   "class": "m",
+   "cores": 2.33,
+   "disk_gib": 5.17,
+   "mem_gib": 1.0,
+   "minutes": 772,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 1677
+  },
+  ".github/workflows/cas-replay.yml|cas/1 replay, row B1 (DerivedData seed restore bytes)": {
+   "class": "m",
+   "cores": 1.25,
+   "disk_gib": 8.09,
+   "mem_gib": 10.62,
+   "minutes": 630,
+   "oom": 2,
+   "runs": 31,
+   "wall_p50_s": 810
+  },
+  ".github/workflows/cas-replay.yml|cas/1 replay, row U2 (Mac update bytes, 20 NIGHTLYs behind)": {
+   "class": "s",
+   "cores": 1.12,
+   "disk_gib": 6.9,
+   "mem_gib": 1.09,
+   "minutes": 239,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 598
+  },
+  ".github/workflows/cas-replay.yml|cas/1 replay, row W1 (web update bytes per merge)": {
+   "class": "s",
+   "cores": 1.64,
+   "disk_gib": 5.73,
+   "mem_gib": 1.0,
+   "minutes": 281,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 481
+  },
+  ".github/workflows/changed-tests.yml|Changed test files run": {
+   "class": "s",
+   "cores": 1.25,
+   "disk_gib": 4.73,
+   "mem_gib": 1.0,
+   "minutes": 240,
+   "oom": 0,
+   "runs": 88,
+   "wall_p50_s": 89
+  },
+  ".github/workflows/chat-open-perf-report.yml|chat-open p50/p95 (report only)": {
+   "class": "m",
+   "cores": 1.82,
+   "disk_gib": 0.0,
+   "mem_gib": 5.87,
+   "minutes": 314,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 598
+  },
+  ".github/workflows/ci-cache-receipts.yml|receipt-contract": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 167
+  },
+  ".github/workflows/ci-cla-quota-rerun.yml|Re-run CLA checks the spent budget failed": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.71,
+   "mem_gib": 1.0,
+   "minutes": 597,
+   "oom": 0,
+   "runs": 131,
+   "wall_p50_s": 87
+  },
+  ".github/workflows/ci-failure-attribution.yml|Attribute": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.9,
+   "mem_gib": 1.0,
+   "minutes": 129,
+   "oom": 0,
+   "runs": 131,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/ci-failure-attribution.yml|Could a report change": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 14.37,
+   "mem_gib": 1.0,
+   "minutes": 117,
+   "oom": 0,
+   "runs": 108,
+   "wall_p50_s": 46
+  },
+  ".github/workflows/ci-guard-attribution.yml|Analyze": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.15,
+   "mem_gib": 1.0,
+   "minutes": 226,
+   "oom": 0,
+   "runs": 135,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red since #76242 by @teamleaderleo, merged by @cmux-agents-lander[bot]": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.21,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red since #76242 by @teamleaderleo, merged by @cmux-agents-lander[bot]; #76499 by @teamleaderleo (self-merged)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.03,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red since #76751 by @lawrencecchen (self-merged)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.48,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red since #76751 by @lawrencecchen (self-merged); #75723 by @teamleaderleo, merged by @cmux-agents-lander[bot]": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.58,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red since #76751 by @lawrencecchen (self-merged); #76242 by @teamleaderleo, merged by @cmux-agents-lander[bot]": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.28,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI fast guards red, unattributed": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.73,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI repository variables red, changed CI_LIGHT_LANE_RUNNER, CI_NIGHTLY_NEXT_TRUSTED_POOL, CI_OVERFLOW_LINUX": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.18,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI repository variables red, changed CI_LIGHT_LANE_RUNNER, CI_NIGHTLY_NEXT_TRUSTED_POOL, CI_OWNED_POOL_SLOTS": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.14,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI repository variables red, changed CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_OVERFLOW_LINUX, CMUX_TUI_FAT_RUNNER": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.19,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI repository variables red, changed CI_NIGHTLY_NEXT_BUILD_RUNNER, CMUX_TUI_FAT_RUNNER": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.03,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 40
+  },
+  ".github/workflows/ci-guard-attribution.yml|culprit: CI repository variables red, changed CI_OVERFLOW_LINUX": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.6,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 50
+  },
+  ".github/workflows/ci-guard-attribution.yml|report": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.48,
+   "mem_gib": 1.0,
+   "minutes": 65,
+   "oom": 0,
+   "runs": 60,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/ci-health-report.yml|Report CI health": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.25,
+   "mem_gib": 1.0,
+   "minutes": 149,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 679
+  },
+  ".github/workflows/ci-hosted-backlog-rescue.yml|backlog": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.56,
+   "mem_gib": 1.0,
+   "minutes": 290,
+   "oom": 0,
+   "runs": 119,
+   "wall_p50_s": 92
+  },
+  ".github/workflows/ci-hosted-light-rescue.yml|rescue": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.4,
+   "mem_gib": 1.0,
+   "minutes": 213,
+   "oom": 0,
+   "runs": 123,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/ci-main-full-suite.yml|Dispatch full-suite CI on main": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.59,
+   "mem_gib": 1.0,
+   "minutes": 710,
+   "oom": 0,
+   "runs": 116,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/ci-main-full-suite.yml|Sync the main full-suite failure issue": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.64,
+   "mem_gib": 1.0,
+   "minutes": 67,
+   "oom": 0,
+   "runs": 53,
+   "wall_p50_s": 72
+  },
+  ".github/workflows/ci-manual-dispatch-guard.yml|guard": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.03,
+   "mem_gib": 1.0,
+   "minutes": 22,
+   "oom": 0,
+   "runs": 24,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/ci-pr-superseded-cancel.yml|Cancel runs on older heads": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.54,
+   "mem_gib": 1.0,
+   "minutes": 81,
+   "oom": 0,
+   "runs": 86,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/ci-queue-janitor-watchdog.yml|Alert when the janitor sweep stops publishing": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.9,
+   "mem_gib": 1.0,
+   "minutes": 51,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 100
+  },
+  ".github/workflows/ci-shed-superseded-runs.yml|Shed queued runs on superseded heads": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.13,
+   "mem_gib": 1.0,
+   "minutes": 228,
+   "oom": 0,
+   "runs": 112,
+   "wall_p50_s": 76
+  },
+  ".github/workflows/ci-stale-run-janitor.yml|janitor": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.04,
+   "mem_gib": 1.0,
+   "minutes": 319,
+   "oom": 0,
+   "runs": 92,
+   "wall_p50_s": 168
+  },
+  ".github/workflows/ci-token-budget-sampler.yml|sample GITHUB_TOKEN budget (a)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.54,
+   "mem_gib": 1.0,
+   "minutes": 3243,
+   "oom": 0,
+   "runs": 76,
+   "wall_p50_s": 3508
+  },
+  ".github/workflows/ci.yml|CI fast guards": {
+   "class": "l",
+   "cores": 5.36,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 217,
+   "oom": 0,
+   "runs": 39,
+   "wall_p50_s": 305
+  },
+  ".github/workflows/ci.yml|CI timing": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.92,
+   "mem_gib": 1.0,
+   "minutes": 25,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/ci.yml|Fast static checks": {
+   "class": "s",
+   "cores": 1.2,
+   "disk_gib": 0.47,
+   "mem_gib": 1.0,
+   "minutes": 108,
+   "oom": 0,
+   "runs": 46,
+   "wall_p50_s": 81
+  },
+  ".github/workflows/ci.yml|GhosttyKit release check": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.46,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/ci.yml|browser / host-tests": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 15.21,
+   "mem_gib": 1.0,
+   "minutes": 45,
+   "oom": 0,
+   "runs": 50,
+   "wall_p50_s": 42
+  },
+  ".github/workflows/ci.yml|changes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.72,
+   "mem_gib": 1.0,
+   "minutes": 75,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 69
+  },
+  ".github/workflows/ci.yml|ci-status": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 25,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/ci.yml|guards / Guard status": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.03,
+   "mem_gib": 1.0,
+   "minutes": 42,
+   "oom": 0,
+   "runs": 32,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-cli-scripts / profiling": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.72,
+   "mem_gib": 1.0,
+   "minutes": 42,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-cli-scripts / tui-resolution": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.47,
+   "mem_gib": 1.0,
+   "minutes": 19,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-history": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 50,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-source-lints / dispatch-ownership": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.61,
+   "mem_gib": 1.0,
+   "minutes": 79,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 98
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-source-lints / sidebar-layout": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 77,
+   "oom": 0,
+   "runs": 46,
+   "wall_p50_s": 85
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-submodule-forward-only": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.46,
+   "mem_gib": 1.0,
+   "minutes": 77,
+   "oom": 0,
+   "runs": 45,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / app-host-cache": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 42,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 75
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / app-host-execution": {
+   "class": "s",
+   "cores": 1.01,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 156,
+   "oom": 0,
+   "runs": 34,
+   "wall_p50_s": 222
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / app-host-process": {
+   "class": "s",
+   "cores": 1.1,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 31,
+   "wall_p50_s": 81
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / app-host-watchdog": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.48,
+   "mem_gib": 1.0,
+   "minutes": 73,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 105
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / preflight": {
+   "class": "s",
+   "cores": 1.15,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 133,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 232
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / preflight-agent-chat": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.67,
+   "mem_gib": 1.0,
+   "minutes": 79,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 90
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / quality-determinism": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.51,
+   "mem_gib": 1.0,
+   "minutes": 77,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 141
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / quality-runtime": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 58,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 80
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / quality-sharding": {
+   "class": "s",
+   "cores": 1.05,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 24,
+   "wall_p50_s": 96
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / release-ios": {
+   "class": "s",
+   "cores": 1.14,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 143,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 234
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / release-notary": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 206,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 399
+  },
+  ".github/workflows/ci.yml|guards / workflow-guard-tests / release-tooling": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 95,
+   "oom": 0,
+   "runs": 32,
+   "wall_p50_s": 176
+  },
+  ".github/workflows/ci.yml|linux-preflight": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/ci.yml|pr-red-checks / comment": {
+   "class": "s",
+   "cores": 1.21,
+   "disk_gib": 4.01,
+   "mem_gib": 1.0,
+   "minutes": 64,
+   "oom": 0,
+   "runs": 42,
+   "wall_p50_s": 90
+  },
+  ".github/workflows/ci.yml|remote-daemon / remote-daemon-tests": {
+   "class": "m",
+   "cores": 3.21,
+   "disk_gib": 7.45,
+   "mem_gib": 1.3,
+   "minutes": 21,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 186
+  },
+  ".github/workflows/ci.yml|web / Web status": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.4,
+   "mem_gib": 1.0,
+   "minutes": 98,
+   "oom": 0,
+   "runs": 38,
+   "wall_p50_s": 81
+  },
+  ".github/workflows/ci.yml|web / Web tests (3/4)": {
+   "class": "s",
+   "cores": 1.55,
+   "disk_gib": 3.05,
+   "mem_gib": 2.62,
+   "minutes": 205,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 548
+  },
+  ".github/workflows/ci.yml|web / agent-session-web-resources": {
+   "class": "s",
+   "cores": 1.15,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 113
+  },
+  ".github/workflows/ci.yml|web / diff-sidecar-check": {
+   "class": "s",
+   "cores": 1.6,
+   "disk_gib": 3.77,
+   "mem_gib": 1.09,
+   "minutes": 94,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 315
+  },
+  ".github/workflows/ci.yml|web / react-apps-base-bundles / web bundle build": {
+   "class": "m",
+   "cores": 2.07,
+   "disk_gib": 11.12,
+   "mem_gib": 4.37,
+   "minutes": 197,
+   "oom": 1,
+   "runs": 34,
+   "wall_p50_s": 196
+  },
+  ".github/workflows/ci.yml|web / react-apps-base-check": {
+   "class": "m",
+   "cores": 2.64,
+   "disk_gib": 29.73,
+   "mem_gib": 5.57,
+   "minutes": 91,
+   "oom": 1,
+   "runs": 23,
+   "wall_p50_s": 131
+  },
+  ".github/workflows/ci.yml|web / react-apps-base-early (1)": {
+   "class": "m",
+   "cores": 2.06,
+   "disk_gib": 5.18,
+   "mem_gib": 6.01,
+   "minutes": 161,
+   "oom": 0,
+   "runs": 25,
+   "wall_p50_s": 446
+  },
+  ".github/workflows/ci.yml|web / react-apps-base-early (2)": {
+   "class": "m",
+   "cores": 3.51,
+   "disk_gib": 5.77,
+   "mem_gib": 8.57,
+   "minutes": 148,
+   "oom": 0,
+   "runs": 21,
+   "wall_p50_s": 454
+  },
+  ".github/workflows/ci.yml|web / react-apps-check": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.68,
+   "mem_gib": 1.0,
+   "minutes": 96,
+   "oom": 0,
+   "runs": 44,
+   "wall_p50_s": 68
+  },
+  ".github/workflows/ci.yml|web / react-apps-check (1)": {
+   "class": "m",
+   "cores": 3.59,
+   "disk_gib": 9.51,
+   "mem_gib": 11.16,
+   "minutes": 199,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 526
+  },
+  ".github/workflows/ci.yml|web / react-apps-check (2)": {
+   "class": "m",
+   "cores": 2.39,
+   "disk_gib": 3.87,
+   "mem_gib": 5.91,
+   "minutes": 23,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 283
+  },
+  ".github/workflows/ci.yml|web / react-apps-check (7)": {
+   "class": "m",
+   "cores": 2.97,
+   "disk_gib": 2.94,
+   "mem_gib": 7.43,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 133
+  },
+  ".github/workflows/ci.yml|web / react-apps-head-bundles / web bundle build": {
+   "class": "m",
+   "cores": 2.6,
+   "disk_gib": 8.24,
+   "mem_gib": 5.35,
+   "minutes": 265,
+   "oom": 3,
+   "runs": 58,
+   "wall_p50_s": 207
+  },
+  ".github/workflows/ci.yml|web / web-db-migrations": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.77,
+   "mem_gib": 1.0,
+   "minutes": 906,
+   "oom": 0,
+   "runs": 21,
+   "wall_p50_s": 216
+  },
+  ".github/workflows/ci.yml|web / web-instant-navigation": {
+   "class": "xl",
+   "cores": 6.25,
+   "disk_gib": 6.38,
+   "mem_gib": 36.87,
+   "minutes": 82,
+   "oom": 2,
+   "runs": 15,
+   "wall_p50_s": 215
+  },
+  ".github/workflows/ci.yml|web / web-production-build": {
+   "class": "xl",
+   "cores": 4.62,
+   "disk_gib": 4.4,
+   "mem_gib": 36.7,
+   "minutes": 109,
+   "oom": 1,
+   "runs": 22,
+   "wall_p50_s": 229
+  },
+  ".github/workflows/ci.yml|web / web-subarea-scope": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.27,
+   "mem_gib": 1.0,
+   "minutes": 53,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 179
+  },
+  ".github/workflows/ci.yml|web / webviews-test-durations": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.98,
+   "mem_gib": 1.0,
+   "minutes": 41,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/cla-policy-guard.yml|CLA policy guard": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.45,
+   "mem_gib": 1.0,
+   "minutes": 169,
+   "oom": 0,
+   "runs": 150,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cla.yml|CLA Assistant": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.7,
+   "mem_gib": 1.0,
+   "minutes": 185,
+   "oom": 0,
+   "runs": 131,
+   "wall_p50_s": 50
+  },
+  ".github/workflows/classic-api-guard.yml|classic-api-guard": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.09,
+   "mem_gib": 1.0,
+   "minutes": 110,
+   "oom": 0,
+   "runs": 111,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/classic-deploy-guard.yml|classic-deploy-guard": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.4,
+   "mem_gib": 1.0,
+   "minutes": 33,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 224
+  },
+  ".github/workflows/cloud-chat-proof-nightly-dispatch.yml|proof (claude)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.01,
+   "mem_gib": 1.0,
+   "minutes": 240,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 1514
+  },
+  ".github/workflows/cloud-chat-proof-nightly-dispatch.yml|proof (codex)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.01,
+   "mem_gib": 1.0,
+   "minutes": 136,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 904
+  },
+  ".github/workflows/cloud-journey-prod.yml|journey (claude, stub, 17 * * * *)": {
+   "class": "m",
+   "cores": 3.76,
+   "disk_gib": 14.06,
+   "mem_gib": 15.04,
+   "minutes": 1402,
+   "oom": 1,
+   "runs": 76,
+   "wall_p50_s": 1152
+  },
+  ".github/workflows/cloud-journey-prod.yml|journey (codex, stub, 7,22,37,52 * * * *)": {
+   "class": "m",
+   "cores": 3.74,
+   "disk_gib": 14.8,
+   "mem_gib": 15.55,
+   "minutes": 1745,
+   "oom": 0,
+   "runs": 73,
+   "wall_p50_s": 1380
+  },
+  ".github/workflows/cloud-machine-rollout-step.yml|step the Cloud machine channel's rollout share": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.13,
+   "mem_gib": 1.0,
+   "minutes": 282,
+   "oom": 0,
+   "runs": 109,
+   "wall_p50_s": 135
+  },
+  ".github/workflows/cloud-ops-served-by-platform.yml|compare": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 12.83,
+   "mem_gib": 1.0,
+   "minutes": 33,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 74
+  },
+  ".github/workflows/cloud-vm-env-audit.yml|audit": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.01,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 159
+  },
+  ".github/workflows/cloud-vm-guest-install.yml|guest-install": {
+   "class": "s",
+   "cores": 1.01,
+   "disk_gib": 4.85,
+   "mem_gib": 1.0,
+   "minutes": 59,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 73
+  },
+  ".github/workflows/cloud-vm-image-reachability.yml|reachable": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.66,
+   "mem_gib": 1.0,
+   "minutes": 31,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 78
+  },
+  ".github/workflows/cloud-vm-image-roll-tick-dispatch.yml|dispatch": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.79,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 43
+  },
+  ".github/workflows/cloud-vm-image-roll.yml|bake / bake": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 11.11,
+   "mem_gib": 1.04,
+   "minutes": 567,
+   "oom": 0,
+   "runs": 71,
+   "wall_p50_s": 459
+  },
+  ".github/workflows/cloud-vm-image-roll.yml|plan": {
+   "class": "m",
+   "cores": 1.0,
+   "disk_gib": 22.9,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 87
+  },
+  ".github/workflows/cloud-vm-image-roll.yml|promote": {
+   "class": "m",
+   "cores": 1.0,
+   "disk_gib": 20.94,
+   "mem_gib": 1.0,
+   "minutes": 290,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 197
+  },
+  ".github/workflows/cloud-vm-image-roll.yml|qcow2-grant": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.5,
+   "mem_gib": 1.0,
+   "minutes": 35,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/cloud-vm-image-roll.yml|report": {
+   "class": "m",
+   "cores": 1.0,
+   "disk_gib": 26.99,
+   "mem_gib": 1.0,
+   "minutes": 47,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 138
+  },
+  ".github/workflows/cloud-vm-smoke-sweep.yml|sweep": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.35,
+   "mem_gib": 1.0,
+   "minutes": 43,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 94
+  },
+  ".github/workflows/cloudflare-relay.yml|Cloudflare Durable Object relay": {
+   "class": "m",
+   "cores": 2.44,
+   "disk_gib": 5.76,
+   "mem_gib": 1.44,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 560
+  },
+  ".github/workflows/cmux-browser-host-release.yml|build aarch64-unknown-linux-gnu": {
+   "class": "m",
+   "cores": 2.14,
+   "disk_gib": 4.76,
+   "mem_gib": 1.0,
+   "minutes": 48,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 330
+  },
+  ".github/workflows/cmux-browser-host-release.yml|build x86_64-unknown-linux-gnu": {
+   "class": "m",
+   "cores": 2.49,
+   "disk_gib": 5.68,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 420
+  },
+  ".github/workflows/cmux-browser-host-release.yml|version": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.93,
+   "mem_gib": 1.0,
+   "minutes": 178,
+   "oom": 0,
+   "runs": 52,
+   "wall_p50_s": 93
+  },
+  ".github/workflows/cmux-duress.yml|cmux-duress tests, bench and scenarios": {
+   "class": "s",
+   "cores": 1.85,
+   "disk_gib": 4.66,
+   "mem_gib": 2.22,
+   "minutes": 579,
+   "oom": 0,
+   "runs": 46,
+   "wall_p50_s": 693
+  },
+  ".github/workflows/cmux-machine-channel-cargo-seed.yml|is a machine channel cargo seed due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/cmux-machine-channel-cargo-seed.yml|seed / select binary targets": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.33,
+   "mem_gib": 1.0,
+   "minutes": 37,
+   "oom": 0,
+   "runs": 38,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel aarch64 lane 0 / build aarch64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 4.72,
+   "disk_gib": 9.48,
+   "mem_gib": 23.81,
+   "minutes": 967,
+   "oom": 5,
+   "runs": 31,
+   "wall_p50_s": 1735
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel aarch64 lane 1 / build aarch64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 4.45,
+   "disk_gib": 10.0,
+   "mem_gib": 25.61,
+   "minutes": 677,
+   "oom": 2,
+   "runs": 26,
+   "wall_p50_s": 1477
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel aarch64 lane 2 / build aarch64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 4.68,
+   "disk_gib": 9.05,
+   "mem_gib": 25.61,
+   "minutes": 399,
+   "oom": 2,
+   "runs": 14,
+   "wall_p50_s": 2022
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel x86_64 lane 0 / build x86_64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 4.35,
+   "disk_gib": 12.73,
+   "mem_gib": 24.09,
+   "minutes": 1162,
+   "oom": 1,
+   "runs": 44,
+   "wall_p50_s": 1598
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel x86_64 lane 1 / build x86_64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 4.15,
+   "disk_gib": 9.19,
+   "mem_gib": 24.41,
+   "minutes": 896,
+   "oom": 6,
+   "runs": 34,
+   "wall_p50_s": 1564
+  },
+  ".github/workflows/cmux-machine-channel.yml|build-machine-channel x86_64 lane 2 / build x86_64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 3.75,
+   "disk_gib": 9.03,
+   "mem_gib": 23.28,
+   "minutes": 502,
+   "oom": 3,
+   "runs": 20,
+   "wall_p50_s": 1568
+  },
+  ".github/workflows/cmux-machine-channel.yml|does the machine channel need this commit": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.03,
+   "mem_gib": 1.0,
+   "minutes": 289,
+   "oom": 0,
+   "runs": 106,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/cmux-machine-channel.yml|machine-channel-journey / Cloud machine channel journey (verdict)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 55,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 98
+  },
+  ".github/workflows/cmux-machine-channel.yml|point the Cloud machine channel at this commit's Linux builds": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.59,
+   "mem_gib": 1.0,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 106
+  },
+  ".github/workflows/cmux-machine-channel.yml|point the Cloud machine channel at this commit's x86_64 Linux build": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.04,
+   "mem_gib": 1.0,
+   "minutes": 108,
+   "oom": 0,
+   "runs": 46,
+   "wall_p50_s": 96
+  },
+  ".github/workflows/cmux-machine-channel.yml|request the Cloud VM image roll for this machine build": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.31,
+   "mem_gib": 1.0,
+   "minutes": 55,
+   "oom": 0,
+   "runs": 43,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-next-base-autofix.yml|CI target graph": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.32,
+   "mem_gib": 1.0,
+   "minutes": 45,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 95
+  },
+  ".github/workflows/cmux-next-base-autofix.yml|autofix feat-cmux-next": {
+   "class": "l",
+   "cores": 2.49,
+   "disk_gib": 18.11,
+   "mem_gib": 23.48,
+   "minutes": 877,
+   "oom": 6,
+   "runs": 35,
+   "wall_p50_s": 996
+  },
+  ".github/workflows/cmux-next-base-autofix.yml|cargo clippy --fix (read-only)": {
+   "class": "m",
+   "cores": 3.05,
+   "disk_gib": 14.26,
+   "mem_gib": 8.41,
+   "minutes": 254,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 1032
+  },
+  ".github/workflows/cmux-next-base-autofix.yml|cargo repairs (read-only, warm target)": {
+   "class": "l",
+   "cores": 5.16,
+   "disk_gib": 28.3,
+   "mem_gib": 17.58,
+   "minutes": 417,
+   "oom": 3,
+   "runs": 14,
+   "wall_p50_s": 2195
+  },
+  ".github/workflows/cmux-next-base-autofix.yml|pin the GhosttyKit checksum": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.14,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 24,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next-base-linux.yml|base linux": {
+   "class": "l",
+   "cores": 7.15,
+   "disk_gib": 14.67,
+   "mem_gib": 31.66,
+   "minutes": 1035,
+   "oom": 4,
+   "runs": 19,
+   "wall_p50_s": 4283
+  },
+  ".github/workflows/cmux-next-base-linux.yml|base web-browser": {
+   "class": "l",
+   "cores": 2.84,
+   "disk_gib": 12.95,
+   "mem_gib": 16.12,
+   "minutes": 602,
+   "oom": 1,
+   "runs": 17,
+   "wall_p50_s": 2260
+  },
+  ".github/workflows/cmux-next-base-linux.yml|record the green tips": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.14,
+   "mem_gib": 1.0,
+   "minutes": 11,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next-base-tier-kick.yml|Dispatch the base tier on the tip at most every 15 minutes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.82,
+   "mem_gib": 1.0,
+   "minutes": 297,
+   "oom": 0,
+   "runs": 51,
+   "wall_p50_s": 145
+  },
+  ".github/workflows/cmux-next-closes-issues.yml|Could a merge close an issue": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.1,
+   "mem_gib": 1.0,
+   "minutes": 80,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-next-closes-issues.yml|close": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.83,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 35
+  },
+  ".github/workflows/cmux-next-degenerate-lab-seed.yml|seed the lab's cargo build": {
+   "class": "l",
+   "cores": 2.17,
+   "disk_gib": 10.89,
+   "mem_gib": 25.3,
+   "minutes": 378,
+   "oom": 3,
+   "runs": 11,
+   "wall_p50_s": 2253
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x0.1-cpu": {
+   "class": "l",
+   "cores": 5.0,
+   "disk_gib": 6.7,
+   "mem_gib": 25.23,
+   "minutes": 203,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 3527
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x0.1-idle": {
+   "class": "l",
+   "cores": 1.94,
+   "disk_gib": 11.74,
+   "mem_gib": 25.55,
+   "minutes": 125,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 1484
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x0.1-mem": {
+   "class": "l",
+   "cores": 1.94,
+   "disk_gib": 8.39,
+   "mem_gib": 26.71,
+   "minutes": 147,
+   "oom": 1,
+   "runs": 4,
+   "wall_p50_s": 2223
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x1-cpu": {
+   "class": "l",
+   "cores": 2.29,
+   "disk_gib": 6.56,
+   "mem_gib": 25.31,
+   "minutes": 110,
+   "oom": 1,
+   "runs": 4,
+   "wall_p50_s": 2193
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x1-idle": {
+   "class": "l",
+   "cores": 3.88,
+   "disk_gib": 6.66,
+   "mem_gib": 25.32,
+   "minutes": 156,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 1970
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|chat-x1-mem": {
+   "class": "l",
+   "cores": 3.33,
+   "disk_gib": 6.91,
+   "mem_gib": 25.5,
+   "minutes": 120,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 1482
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x0.1-cpu": {
+   "class": "l",
+   "cores": 4.16,
+   "disk_gib": 9.96,
+   "mem_gib": 15.66,
+   "minutes": 295,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 2995
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x0.1-idle": {
+   "class": "m",
+   "cores": 3.84,
+   "disk_gib": 10.11,
+   "mem_gib": 15.05,
+   "minutes": 157,
+   "oom": 1,
+   "runs": 4,
+   "wall_p50_s": 3642
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x0.1-mem": {
+   "class": "m",
+   "cores": 3.85,
+   "disk_gib": 8.52,
+   "mem_gib": 15.09,
+   "minutes": 310,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 3173
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x1-cpu": {
+   "class": "l",
+   "cores": 4.49,
+   "disk_gib": 8.78,
+   "mem_gib": 15.31,
+   "minutes": 180,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 1915
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x1-idle": {
+   "class": "m",
+   "cores": 1.68,
+   "disk_gib": 8.38,
+   "mem_gib": 14.92,
+   "minutes": 99,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 1432
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|daemon-x1-mem": {
+   "class": "xl",
+   "cores": 1.85,
+   "disk_gib": 8.81,
+   "mem_gib": 36.26,
+   "minutes": 275,
+   "oom": 1,
+   "runs": 4,
+   "wall_p50_s": 4200
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|fixtures-x0.1-idle": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.19,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|fixtures-x1-idle": {
+   "class": "s",
+   "cores": 1.15,
+   "disk_gib": 1.81,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 76
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|webview-x0.1-cpu": {
+   "class": "xl",
+   "cores": 11.04,
+   "disk_gib": 4.91,
+   "mem_gib": 7.19,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 499
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|webview-x0.1-idle": {
+   "class": "m",
+   "cores": 1.56,
+   "disk_gib": 4.76,
+   "mem_gib": 6.95,
+   "minutes": 28,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 267
+  },
+  ".github/workflows/cmux-next-degenerate-lab.yml|webview-x0.1-mem": {
+   "class": "xl",
+   "cores": 1.64,
+   "disk_gib": 4.91,
+   "mem_gib": 46.47,
+   "minutes": 65,
+   "oom": 1,
+   "runs": 5,
+   "wall_p50_s": 375
+  },
+  ".github/workflows/cmux-next-dev-daily-dispatch.yml|dispatch": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.83,
+   "mem_gib": 1.0,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 50
+  },
+  ".github/workflows/cmux-next-dev-daily.yml|Build the signer": {
+   "class": "m",
+   "cores": 2.48,
+   "disk_gib": 3.39,
+   "mem_gib": 2.14,
+   "minutes": 69,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 444
+  },
+  ".github/workflows/cmux-next-dev-daily.yml|Publish the cmux NEXT DEV tip feed": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.79,
+   "mem_gib": 1.0,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 112
+  },
+  ".github/workflows/cmux-next-dev-daily.yml|Sign cmux NEXT DEV": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.38,
+   "mem_gib": 1.0,
+   "minutes": 45,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 74
+  },
+  ".github/workflows/cmux-next-dev-daily.yml|Sign, notarize and staple the cmux NEXT DEV tip DMG": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.63,
+   "mem_gib": 1.0,
+   "minutes": 54,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 437
+  },
+  ".github/workflows/cmux-next-dev-kick.yml|Ask the DEV dispatcher and the nightly-next tick for the newest tip": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.45,
+   "mem_gib": 1.0,
+   "minutes": 122,
+   "oom": 0,
+   "runs": 120,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|compile (Swift app, build fleet)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.38,
+   "mem_gib": 1.0,
+   "minutes": 81,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 758
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|compile (Swift test targets, build fleet)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.08,
+   "mem_gib": 1.0,
+   "minutes": 100,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 940
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|compile (changed cmux-tui crates)": {
+   "class": "l",
+   "cores": 2.88,
+   "disk_gib": 19.84,
+   "mem_gib": 19.99,
+   "minutes": 1892,
+   "oom": 1,
+   "runs": 68,
+   "wall_p50_s": 1686
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|compile (iPhone Rust, merged with the base)": {
+   "class": "s",
+   "cores": 1.1,
+   "disk_gib": 7.58,
+   "mem_gib": 1.07,
+   "minutes": 155,
+   "oom": 0,
+   "runs": 99,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|fast gates": {
+   "class": "l",
+   "cores": 7.51,
+   "disk_gib": 8.34,
+   "mem_gib": 20.51,
+   "minutes": 756,
+   "oom": 2,
+   "runs": 101,
+   "wall_p50_s": 353
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|panic ratchet (lowered baseline)": {
+   "class": "m",
+   "cores": 2.94,
+   "disk_gib": 7.47,
+   "mem_gib": 11.99,
+   "minutes": 80,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 977
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|post cmux-next/fast-gates": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.62,
+   "mem_gib": 1.0,
+   "minutes": 79,
+   "oom": 0,
+   "runs": 85,
+   "wall_p50_s": 42
+  },
+  ".github/workflows/cmux-next-fast-gates.yml|resolve head and base": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.7,
+   "mem_gib": 1.0,
+   "minutes": 111,
+   "oom": 0,
+   "runs": 102,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-next-fast-tier-seed.yml|Is a fast-tier seed due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.99,
+   "mem_gib": 1.0,
+   "minutes": 40,
+   "oom": 0,
+   "runs": 35,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-next-fast-tier-seed.yml|Seed Playwright's apt packages": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.34,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/cmux-next-fast-tier-seed.yml|Seed the ghostty-next submodule cache": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.45,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/cmux-next-fast-tier-seed.yml|Seed the pinned Node, Bun and Rust copies": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.8,
+   "mem_gib": 1.0,
+   "minutes": 61,
+   "oom": 0,
+   "runs": 31,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next-fast-tier-seed.yml|coalesce / coalesce": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.59,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-next-frame-pacing.yml|gate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.69,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (75756, ci/clippy-oom-kill-exit-137, cda358d84efa82f9378a45dc85732887cf078d0b)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.41,
+   "mem_gib": 1.0,
+   "minutes": 18,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76175, lane/read-maps-build-time, 95fa743597b00f2d34fb4160d7c2752568d97005)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.93,
+   "mem_gib": 1.0,
+   "minutes": 22,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76175, lane/read-maps-build-time, f982a763288038441dbd997ff6acab1d40cd0285)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.86,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 72
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76278, lane/linux-jobs-read-overflow-switch, f1de8a3591400cc9c4fb106d788bb7b0c7d94fcf)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.28,
+   "mem_gib": 1.0,
+   "minutes": 24,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76346, feat/menu-redesign-next, f97648476b2d5847e7e2caa3ae27195b490e17e4)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.22,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 105
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76370, lane/rfd-0217-cut-next-batch, ebecb9a5d1cfecd399a13deba256844d8640be68)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 16.54,
+   "mem_gib": 1.0,
+   "minutes": 51,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76584, lane/docker-capability-routing, 36c3963e98d03d226fe872abf73b470c9455ac43)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.44,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76654, lane/cleanup-cloud-cli-stdin, b7231c02977815b9727a6181c2a872175ffdfe57)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.07,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76659, fix/auto-pick-skips-wedged-vm, 30faf3e1fe4c48539a0e3bbe4c53128908d05487)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.13,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 78
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76722, codex/workspace-open-relaunch-chat-daemon, d3a405833b9133d50e0ea8cd9c987a35e1f02...": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.58,
+   "mem_gib": 1.0,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76728, lane/workspace-open-registry-fixture, a237d40373a1ae256ec631b8a807b9001e33ceeb)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.43,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 60
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|catch up (76752, lane/cloud-ops-no-place, 57659562caee2f2d735e818dc34599f740ab616f)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.0,
+   "mem_gib": 1.0,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 87
+  },
+  ".github/workflows/cmux-next-generated-catch-up.yml|select conflicting PRs": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.82,
+   "mem_gib": 1.0,
+   "minutes": 87,
+   "oom": 0,
+   "runs": 81,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/cmux-next-guards.yml|cmux-next CI guard group": {
+   "class": "xl",
+   "cores": 9.34,
+   "disk_gib": 6.56,
+   "mem_gib": 6.62,
+   "minutes": 637,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 1943
+  },
+  ".github/workflows/cmux-next-guards.yml|cmux-next Rust notices generate": {
+   "class": "s",
+   "cores": 1.02,
+   "disk_gib": 4.9,
+   "mem_gib": 1.0,
+   "minutes": 75,
+   "oom": 0,
+   "runs": 39,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/cmux-next-guards.yml|cmux-next size cap, crash ratchet, localization debt ratchet, no new generated files": {
+   "class": "s",
+   "cores": 1.35,
+   "disk_gib": 2.94,
+   "mem_gib": 1.0,
+   "minutes": 212,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 384
+  },
+  ".github/workflows/cmux-next-guards.yml|cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page stri...": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.44,
+   "mem_gib": 1.0,
+   "minutes": 155,
+   "oom": 0,
+   "runs": 43,
+   "wall_p50_s": 167
+  },
+  ".github/workflows/cmux-next-guards.yml|ios-placeholder-bounds": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.83,
+   "mem_gib": 1.0,
+   "minutes": 63,
+   "oom": 0,
+   "runs": 51,
+   "wall_p50_s": 74
+  },
+  ".github/workflows/cmux-next-guards.yml|pinned assets exist in store": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.76,
+   "mem_gib": 1.0,
+   "minutes": 68,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-next-guards.yml|release-notary guards at the tip": {
+   "class": "l",
+   "cores": 4.33,
+   "disk_gib": 3.69,
+   "mem_gib": 1.94,
+   "minutes": 403,
+   "oom": 0,
+   "runs": 32,
+   "wall_p50_s": 804
+  },
+  ".github/workflows/cmux-next-guards.yml|spec checks (cmux-tui spec, bindings, server events)": {
+   "class": "s",
+   "cores": 1.75,
+   "disk_gib": 1.79,
+   "mem_gib": 1.49,
+   "minutes": 160,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 128
+  },
+  ".github/workflows/cmux-next-guards.yml|tooling-tests": {
+   "class": "m",
+   "cores": 3.51,
+   "disk_gib": 1.82,
+   "mem_gib": 2.43,
+   "minutes": 246,
+   "oom": 2,
+   "runs": 43,
+   "wall_p50_s": 373
+  },
+  ".github/workflows/cmux-next-guards.yml|tooling-tests-verdict": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.85,
+   "mem_gib": 1.0,
+   "minutes": 23,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/cmux-next-head-compile.yml|cmux-next head compile report": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.64,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 72
+  },
+  ".github/workflows/cmux-next-head-compile.yml|cmux-next merged-unverified record": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.52,
+   "mem_gib": 1.0,
+   "minutes": 69,
+   "oom": 0,
+   "runs": 52,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/cmux-next-hot-verify.yml|check the pull request": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.92,
+   "mem_gib": 1.0,
+   "minutes": 153,
+   "oom": 0,
+   "runs": 120,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/cmux-next-hot-verify.yml|plan the look": {
+   "class": "s",
+   "cores": 1.14,
+   "disk_gib": 5.82,
+   "mem_gib": 1.0,
+   "minutes": 353,
+   "oom": 0,
+   "runs": 139,
+   "wall_p50_s": 125
+  },
+  ".github/workflows/cmux-next-hot-verify.yml|post the look": {
+   "class": "m",
+   "cores": 2.2,
+   "disk_gib": 6.82,
+   "mem_gib": 1.0,
+   "minutes": 266,
+   "oom": 0,
+   "runs": 134,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/cmux-next-hot-verify.yml|rust layer": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.25,
+   "mem_gib": 1.0,
+   "minutes": 88,
+   "oom": 0,
+   "runs": 90,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/cmux-next-hot-verify.yml|web layer": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.22,
+   "mem_gib": 1.0,
+   "minutes": 78,
+   "oom": 0,
+   "runs": 71,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/cmux-next-hourly-full-tier.yml|Judge the last hour and dispatch the full tier on the tip": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.21,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/cmux-next-iphone-clips.yml|Plan the iPhone clips": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.33,
+   "mem_gib": 1.0,
+   "minutes": 19,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/cmux-next-iphone-clips.yml|Publish the iPhone clips": {
+   "class": "s",
+   "cores": 1.06,
+   "disk_gib": 1.8,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 73
+  },
+  ".github/workflows/cmux-next-media.yml|Pick the tour runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.48,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/cmux-next-media.yml|Publish the What's New clips": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.81,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next-merged-before-compile.yml|Was a compile late at the merge": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.98,
+   "mem_gib": 1.0,
+   "minutes": 69,
+   "oom": 0,
+   "runs": 58,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-next-merged-before-compile.yml|check": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.61,
+   "mem_gib": 1.0,
+   "minutes": 710,
+   "oom": 0,
+   "runs": 61,
+   "wall_p50_s": 841
+  },
+  ".github/workflows/cmux-next-objc-probe-heal.yml|objc selector probe needed?": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.97,
+   "mem_gib": 1.0,
+   "minutes": 11,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 68
+  },
+  ".github/workflows/cmux-next-package-deps-heal.yml|package deps heal": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.24,
+   "mem_gib": 1.0,
+   "minutes": 183,
+   "oom": 0,
+   "runs": 97,
+   "wall_p50_s": 95
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) chat-disk": {
+   "class": "l",
+   "cores": 2.38,
+   "disk_gib": 8.26,
+   "mem_gib": 21.49,
+   "minutes": 311,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 1768
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) chat-search": {
+   "class": "l",
+   "cores": 2.31,
+   "disk_gib": 8.97,
+   "mem_gib": 21.12,
+   "minutes": 281,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 1718
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) cloud-claim": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.12,
+   "mem_gib": 1.0,
+   "minutes": 34,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 86
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) coord-sim": {
+   "class": "l",
+   "cores": 2.2,
+   "disk_gib": 8.44,
+   "mem_gib": 20.72,
+   "minutes": 300,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 2805
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) daemon-restart": {
+   "class": "l",
+   "cores": 2.48,
+   "disk_gib": 8.93,
+   "mem_gib": 21.67,
+   "minutes": 266,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 1683
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) diff-viewer": {
+   "class": "s",
+   "cores": 1.4,
+   "disk_gib": 5.58,
+   "mem_gib": 1.0,
+   "minutes": 27,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 124
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) infinite-items": {
+   "class": "xl",
+   "cores": 2.55,
+   "disk_gib": 18.48,
+   "mem_gib": 35.02,
+   "minutes": 1139,
+   "oom": 2,
+   "runs": 9,
+   "wall_p50_s": 7386
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) terminal-scroll": {
+   "class": "l",
+   "cores": 6.3,
+   "disk_gib": 12.72,
+   "mem_gib": 25.39,
+   "minutes": 376,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 3241
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui": {
+   "class": "m",
+   "cores": 1.81,
+   "disk_gib": 4.75,
+   "mem_gib": 8.78,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 537
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-fidelity": {
+   "class": "m",
+   "cores": 3.65,
+   "disk_gib": 5.13,
+   "mem_gib": 5.34,
+   "minutes": 24,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 192
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-flat": {
+   "class": "m",
+   "cores": 1.11,
+   "disk_gib": 4.94,
+   "mem_gib": 11.9,
+   "minutes": 562,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 703
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-flat-grown": {
+   "class": "l",
+   "cores": 2.56,
+   "disk_gib": 5.49,
+   "mem_gib": 29.02,
+   "minutes": 89,
+   "oom": 2,
+   "runs": 10,
+   "wall_p50_s": 419
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-god": {
+   "class": "m",
+   "cores": 2.4,
+   "disk_gib": 2.69,
+   "mem_gib": 12.7,
+   "minutes": 148,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 911
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-god-curve": {
+   "class": "m",
+   "cores": 2.21,
+   "disk_gib": 4.79,
+   "mem_gib": 10.74,
+   "minutes": 90,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 514
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-growth": {
+   "class": "s",
+   "cores": 1.05,
+   "disk_gib": 3.63,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 95
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-ladder": {
+   "class": "m",
+   "cores": 1.2,
+   "disk_gib": 3.55,
+   "mem_gib": 7.19,
+   "minutes": 63,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 410
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-ladder-500": {
+   "class": "m",
+   "cores": 1.16,
+   "disk_gib": 5.92,
+   "mem_gib": 12.83,
+   "minutes": 156,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 1098
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-memory": {
+   "class": "m",
+   "cores": 1.5,
+   "disk_gib": 4.93,
+   "mem_gib": 5.1,
+   "minutes": 28,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 190
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-million": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.49,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-orchestrator": {
+   "class": "m",
+   "cores": 1.31,
+   "disk_gib": 3.47,
+   "mem_gib": 5.03,
+   "minutes": 38,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 262
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-power-user": {
+   "class": "m",
+   "cores": 3.25,
+   "disk_gib": 5.44,
+   "mem_gib": 9.92,
+   "minutes": 62,
+   "oom": 1,
+   "runs": 10,
+   "wall_p50_s": 84
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-scale": {
+   "class": "m",
+   "cores": 1.2,
+   "disk_gib": 5.12,
+   "mem_gib": 6.28,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 240
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-scroll": {
+   "class": "m",
+   "cores": 1.29,
+   "disk_gib": 3.87,
+   "mem_gib": 6.15,
+   "minutes": 51,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 387
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-scroll-up": {
+   "class": "m",
+   "cores": 2.26,
+   "disk_gib": 5.15,
+   "mem_gib": 7.96,
+   "minutes": 70,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 185
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-settled": {
+   "class": "m",
+   "cores": 1.81,
+   "disk_gib": 3.84,
+   "mem_gib": 4.99,
+   "minutes": 24,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 217
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron part (Linux) web-ui-typing": {
+   "class": "m",
+   "cores": 2.52,
+   "disk_gib": 5.37,
+   "mem_gib": 7.35,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 257
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron plan": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.32,
+   "mem_gib": 1.0,
+   "minutes": 84,
+   "oom": 0,
+   "runs": 42,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/cmux-next-perf-budgets.yml|perf cron report": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.0,
+   "mem_gib": 1.0,
+   "minutes": 65,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-next-perf-cron-dispatch.yml|dispatch": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.74,
+   "mem_gib": 1.0,
+   "minutes": 49,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/cmux-next-post-merge-dispatch.yml|tick": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.8,
+   "mem_gib": 1.0,
+   "minutes": 77,
+   "oom": 0,
+   "runs": 39,
+   "wall_p50_s": 91
+  },
+  ".github/workflows/cmux-next-post-merge.yml|acpmux-sim-sweep / acpmux simulation sweep (crash,network)": {
+   "class": "m",
+   "cores": 3.38,
+   "disk_gib": 11.8,
+   "mem_gib": 14.85,
+   "minutes": 1211,
+   "oom": 2,
+   "runs": 32,
+   "wall_p50_s": 2314
+  },
+  ".github/workflows/cmux-next-post-merge.yml|acpmux-sim-sweep / acpmux simulation sweep (crash,network, bare resend, known gap)": {
+   "class": "m",
+   "cores": 3.54,
+   "disk_gib": 9.56,
+   "mem_gib": 14.54,
+   "minutes": 1334,
+   "oom": 2,
+   "runs": 30,
+   "wall_p50_s": 2785
+  },
+  ".github/workflows/cmux-next-post-merge.yml|acpmux-sim-sweep / acpmux simulation sweep (power, known gap)": {
+   "class": "m",
+   "cores": 3.88,
+   "disk_gib": 9.4,
+   "mem_gib": 14.67,
+   "minutes": 1556,
+   "oom": 1,
+   "runs": 29,
+   "wall_p50_s": 3343
+  },
+  ".github/workflows/cmux-next-post-merge.yml|cmux-tui-sdks / seven-language live conformance": {
+   "class": "l",
+   "cores": 3.7,
+   "disk_gib": 28.5,
+   "mem_gib": 16.16,
+   "minutes": 581,
+   "oom": 1,
+   "runs": 17,
+   "wall_p50_s": 2153
+  },
+  ".github/workflows/cmux-next-post-merge.yml|cmux-tui-spec / acpmux protocol IR is current": {
+   "class": "l",
+   "cores": 4.36,
+   "disk_gib": 9.64,
+   "mem_gib": 25.27,
+   "minutes": 584,
+   "oom": 3,
+   "runs": 31,
+   "wall_p50_s": 1123
+  },
+  ".github/workflows/cmux-next-post-merge.yml|cmux-tui-spec / acpmux simulation (seeds)": {
+   "class": "l",
+   "cores": 4.1,
+   "disk_gib": 8.23,
+   "mem_gib": 14.77,
+   "minutes": 931,
+   "oom": 4,
+   "runs": 37,
+   "wall_p50_s": 1239
+  },
+  ".github/workflows/cmux-next-post-merge.yml|cmux-tui-spec / acpmux tests (lib, hub_integration)": {
+   "class": "xl",
+   "cores": 8.34,
+   "disk_gib": 14.8,
+   "mem_gib": 26.0,
+   "minutes": 1623,
+   "oom": 6,
+   "runs": 49,
+   "wall_p50_s": 1861
+  },
+  ".github/workflows/cmux-next-post-merge.yml|cmux-tui-spec / clippy (changed cmux-tui packages)": {
+   "class": "l",
+   "cores": 3.24,
+   "disk_gib": 8.72,
+   "mem_gib": 24.89,
+   "minutes": 442,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 2930
+  },
+  ".github/workflows/cmux-next-post-merge.yml|judge": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.29,
+   "mem_gib": 1.0,
+   "minutes": 208,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 346
+  },
+  ".github/workflows/cmux-next-post-merge.yml|plan": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.85,
+   "mem_gib": 1.0,
+   "minutes": 27,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 91
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-ios / CmuxMobileKit iOS simulator test build (build fleet, shadow)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.65,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (1/6)": {
+   "class": "m",
+   "cores": 2.51,
+   "disk_gib": 4.19,
+   "mem_gib": 4.54,
+   "minutes": 131,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 1034
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (2/6)": {
+   "class": "l",
+   "cores": 3.05,
+   "disk_gib": 46.63,
+   "mem_gib": 30.41,
+   "minutes": 513,
+   "oom": 2,
+   "runs": 12,
+   "wall_p50_s": 2017
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (3/6)": {
+   "class": "l",
+   "cores": 6.5,
+   "disk_gib": 27.09,
+   "mem_gib": 31.95,
+   "minutes": 480,
+   "oom": 1,
+   "runs": 8,
+   "wall_p50_s": 5062
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (4/6)": {
+   "class": "l",
+   "cores": 2.64,
+   "disk_gib": 13.29,
+   "mem_gib": 20.49,
+   "minutes": 204,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 3586
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (5/6)": {
+   "class": "l",
+   "cores": 5.11,
+   "disk_gib": 14.61,
+   "mem_gib": 20.2,
+   "minutes": 617,
+   "oom": 1,
+   "runs": 17,
+   "wall_p50_s": 1660
+  },
+  ".github/workflows/cmux-next-post-merge.yml|pr-pipeline-linux / linux (6/6)": {
+   "class": "l",
+   "cores": 4.45,
+   "disk_gib": 0.0,
+   "mem_gib": 7.97,
+   "minutes": 152,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 1029
+  },
+  ".github/workflows/cmux-next-post-merge.yml|revert": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.19,
+   "mem_gib": 1.0,
+   "minutes": 22,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/cmux-next-post-merge.yml|tooling-tests / tooling-tests": {
+   "class": "l",
+   "cores": 4.01,
+   "disk_gib": 8.56,
+   "mem_gib": 4.06,
+   "minutes": 106,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 492
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / Web tests (2/4)": {
+   "class": "s",
+   "cores": 1.3,
+   "disk_gib": 3.22,
+   "mem_gib": 2.42,
+   "minutes": 194,
+   "oom": 0,
+   "runs": 34,
+   "wall_p50_s": 238
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (10)": {
+   "class": "l",
+   "cores": 5.79,
+   "disk_gib": 3.13,
+   "mem_gib": 15.93,
+   "minutes": 248,
+   "oom": 1,
+   "runs": 9,
+   "wall_p50_s": 2254
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (11)": {
+   "class": "xl",
+   "cores": 4.21,
+   "disk_gib": 13.3,
+   "mem_gib": 33.69,
+   "minutes": 225,
+   "oom": 2,
+   "runs": 7,
+   "wall_p50_s": 2249
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (12)": {
+   "class": "l",
+   "cores": 5.7,
+   "disk_gib": 3.9,
+   "mem_gib": 10.63,
+   "minutes": 145,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 2273
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (3)": {
+   "class": "l",
+   "cores": 4.69,
+   "disk_gib": 8.58,
+   "mem_gib": 13.62,
+   "minutes": 251,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 2292
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (6)": {
+   "class": "xl",
+   "cores": 8.58,
+   "disk_gib": 4.43,
+   "mem_gib": 18.65,
+   "minutes": 297,
+   "oom": 1,
+   "runs": 10,
+   "wall_p50_s": 2288
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (8)": {
+   "class": "l",
+   "cores": 4.6,
+   "disk_gib": 3.86,
+   "mem_gib": 9.79,
+   "minutes": 143,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 2266
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / react-apps-check (9)": {
+   "class": "l",
+   "cores": 4.64,
+   "disk_gib": 17.38,
+   "mem_gib": 15.56,
+   "minutes": 115,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 2279
+  },
+  ".github/workflows/cmux-next-post-merge.yml|web / webviews-test-history": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.57,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 74
+  },
+  ".github/workflows/cmux-next-pr-autofix-push.yml|push the PR autofix repairs": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.88,
+   "mem_gib": 1.0,
+   "minutes": 90,
+   "oom": 0,
+   "runs": 74,
+   "wall_p50_s": 40
+  },
+  ".github/workflows/cmux-next-pr-autofix.yml|action export areas": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.68,
+   "mem_gib": 1.0,
+   "minutes": 104,
+   "oom": 0,
+   "runs": 63,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/cmux-next-quality-report.yml|report": {
+   "class": "l",
+   "cores": 2.66,
+   "disk_gib": 12.31,
+   "mem_gib": 19.9,
+   "minutes": 357,
+   "oom": 1,
+   "runs": 6,
+   "wall_p50_s": 3268
+  },
+  ".github/workflows/cmux-next-react-doctor.yml|React Doctor (changed React projects)": {
+   "class": "m",
+   "cores": 3.12,
+   "disk_gib": 7.36,
+   "mem_gib": 15.81,
+   "minutes": 273,
+   "oom": 2,
+   "runs": 38,
+   "wall_p50_s": 419
+  },
+  ".github/workflows/cmux-next-remote-browser-host-publish.yml|Fetch the pinned CEF": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.5,
+   "mem_gib": 1.0,
+   "minutes": 2,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 34
+  },
+  ".github/workflows/cmux-next-scale-fixture.yml|harness": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.11,
+   "mem_gib": 1.0,
+   "minutes": 41,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/cmux-next-split-table.yml|report": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.34,
+   "mem_gib": 1.0,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 60
+  },
+  ".github/workflows/cmux-next-tab-switch.yml|tab switch (frames, under load)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.43,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/cmux-next-tip-compile.yml|record the tip compile verdict": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.18,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/cmux-next-tip-compile.yml|tip compile (cmux-tui workspace)": {
+   "class": "l",
+   "cores": 4.72,
+   "disk_gib": 12.47,
+   "mem_gib": 28.46,
+   "minutes": 887,
+   "oom": 5,
+   "runs": 25,
+   "wall_p50_s": 1747
+  },
+  ".github/workflows/cmux-next-tip-swift-suite-dispatch.yml|dispatch (daemon)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.52,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 78
+  },
+  ".github/workflows/cmux-next-tip-swift-suite-dispatch.yml|dispatch (swift)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.27,
+   "mem_gib": 1.0,
+   "minutes": 68,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 106
+  },
+  ".github/workflows/cmux-next-web-bundle-publish.yml|build the web bundles for this source key": {
+   "class": "m",
+   "cores": 3.46,
+   "disk_gib": 11.65,
+   "mem_gib": 5.41,
+   "minutes": 899,
+   "oom": 8,
+   "runs": 106,
+   "wall_p50_s": 180
+  },
+  ".github/workflows/cmux-next-web-bundle-publish.yml|cut the web bundles into cas/1 objects": {
+   "class": "s",
+   "cores": 1.38,
+   "disk_gib": 3.67,
+   "mem_gib": 1.0,
+   "minutes": 159,
+   "oom": 0,
+   "runs": 60,
+   "wall_p50_s": 148
+  },
+  ".github/workflows/cmux-next-web-bundle-publish.yml|publish the web bundles to files.cmux.com and sign the web update pointer": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.7,
+   "mem_gib": 1.0,
+   "minutes": 215,
+   "oom": 0,
+   "runs": 107,
+   "wall_p50_s": 84
+  },
+  ".github/workflows/cmux-next-web-lint.yml|coalesce / coalesce": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 40
+  },
+  ".github/workflows/cmux-next-web-lint.yml|web lint (fast)": {
+   "class": "l",
+   "cores": 5.27,
+   "disk_gib": 5.63,
+   "mem_gib": 21.13,
+   "minutes": 311,
+   "oom": 2,
+   "runs": 44,
+   "wall_p50_s": 286
+  },
+  ".github/workflows/cmux-next.yml|Request cmux NEXT DEV publication": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.52,
+   "mem_gib": 1.0,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/cmux-next.yml|cmux NEXT DEV compile placement": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.89,
+   "mem_gib": 1.0,
+   "minutes": 65,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/cmux-next.yml|cmux app scheme compile (build fleet)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.9,
+   "mem_gib": 1.0,
+   "minutes": 1523,
+   "oom": 0,
+   "runs": 49,
+   "wall_p50_s": 776
+  },
+  ".github/workflows/cmux-next.yml|cmux-next Release compile revert": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.95,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 99
+  },
+  ".github/workflows/cmux-next.yml|cmux-next checks (god files, concurrency, crash safety, l10n)": {
+   "class": "xl",
+   "cores": 9.75,
+   "disk_gib": 28.82,
+   "mem_gib": 6.41,
+   "minutes": 1188,
+   "oom": 0,
+   "runs": 57,
+   "wall_p50_s": 1088
+  },
+  ".github/workflows/cmux-next.yml|cmux-next crash ends the app": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.76,
+   "mem_gib": 1.0,
+   "minutes": 19,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-next.yml|cmux-next fast tier (cargo)": {
+   "class": "m",
+   "cores": 2.46,
+   "disk_gib": 6.31,
+   "mem_gib": 15.56,
+   "minutes": 667,
+   "oom": 3,
+   "runs": 27,
+   "wall_p50_s": 1824
+  },
+  ".github/workflows/cmux-next.yml|cmux-next fleet Release compile": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.13,
+   "mem_gib": 1.0,
+   "minutes": 457,
+   "oom": 0,
+   "runs": 76,
+   "wall_p50_s": 341
+  },
+  ".github/workflows/cmux-next.yml|cmux-next fleet Release compile (handoff)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.76,
+   "mem_gib": 1.0,
+   "minutes": 20,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/cmux-next.yml|cmux-next generated files": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.71,
+   "mem_gib": 1.0,
+   "minutes": 980,
+   "oom": 0,
+   "runs": 55,
+   "wall_p50_s": 165
+  },
+  ".github/workflows/cmux-next.yml|cmux-next macOS placement": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.65,
+   "mem_gib": 1.0,
+   "minutes": 277,
+   "oom": 0,
+   "runs": 116,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/cmux-next.yml|cmux-next path routing": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.15,
+   "mem_gib": 1.0,
+   "minutes": 210,
+   "oom": 0,
+   "runs": 120,
+   "wall_p50_s": 67
+  },
+  ".github/workflows/cmux-next.yml|cmux-next push attribution": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.6,
+   "mem_gib": 1.0,
+   "minutes": 137,
+   "oom": 0,
+   "runs": 97,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/cmux-next.yml|cmux-next push head preflight": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.4,
+   "mem_gib": 1.0,
+   "minutes": 71,
+   "oom": 0,
+   "runs": 87,
+   "wall_p50_s": 39
+  },
+  ".github/workflows/cmux-next.yml|cmux-next web bundles (source-keyed cache)": {
+   "class": "m",
+   "cores": 2.34,
+   "disk_gib": 7.54,
+   "mem_gib": 4.34,
+   "minutes": 675,
+   "oom": 8,
+   "runs": 135,
+   "wall_p50_s": 99
+  },
+  ".github/workflows/cmux-next.yml|postmerge-batch / coalesce": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.86,
+   "mem_gib": 1.0,
+   "minutes": 45,
+   "oom": 0,
+   "runs": 43,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-next.yml|pr-red-checks / comment": {
+   "class": "s",
+   "cores": 1.06,
+   "disk_gib": 4.24,
+   "mem_gib": 1.0,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 102
+  },
+  ".github/workflows/cmux-next.yml|pure-checks-coalesce / coalesce": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.34,
+   "mem_gib": 1.0,
+   "minutes": 57,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 39
+  },
+  ".github/workflows/cmux-next.yml|same-tree cmux-tui": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.26,
+   "mem_gib": 1.0,
+   "minutes": 199,
+   "oom": 0,
+   "runs": 100,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/cmux-next.yml|same-tree status (daemon)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 15.0,
+   "mem_gib": 1.0,
+   "minutes": 141,
+   "oom": 0,
+   "runs": 65,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/cmux-next.yml|same-tree status (scheme)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.95,
+   "mem_gib": 1.0,
+   "minutes": 56,
+   "oom": 0,
+   "runs": 38,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/cmux-platform-prod-logs.yml|logs": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.65,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build / build aarch64-apple-darwin": {
+   "class": "l",
+   "cores": 6.65,
+   "disk_gib": 28.46,
+   "mem_gib": 23.22,
+   "minutes": 3733,
+   "oom": 0,
+   "runs": 73,
+   "wall_p50_s": 3078
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build / select binary targets": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.88,
+   "mem_gib": 1.0,
+   "minutes": 127,
+   "oom": 0,
+   "runs": 88,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build the feat-cmux-next head that landed during this build": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.79,
+   "mem_gib": 1.0,
+   "minutes": 19,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 36
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build-darwin-fallback / select binary targets": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.3,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 81
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build-linux / build aarch64-unknown-linux-musl": {
+   "class": "xl",
+   "cores": 8.38,
+   "disk_gib": 18.82,
+   "mem_gib": 23.59,
+   "minutes": 2827,
+   "oom": 0,
+   "runs": 73,
+   "wall_p50_s": 1684
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build-linux / build x86_64-unknown-linux-musl": {
+   "class": "l",
+   "cores": 7.95,
+   "disk_gib": 21.63,
+   "mem_gib": 24.15,
+   "minutes": 2053,
+   "oom": 0,
+   "runs": 76,
+   "wall_p50_s": 1231
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|build-linux / select binary targets": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.53,
+   "mem_gib": 1.0,
+   "minutes": 88,
+   "oom": 0,
+   "runs": 74,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|cancel superseded queued feat-cmux-next runs": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.38,
+   "mem_gib": 1.0,
+   "minutes": 64,
+   "oom": 0,
+   "runs": 49,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|cmux-tui superseded push gate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 14.79,
+   "mem_gib": 1.0,
+   "minutes": 97,
+   "oom": 0,
+   "runs": 82,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|cmux-tui tree preflight": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.28,
+   "mem_gib": 1.0,
+   "minutes": 176,
+   "oom": 0,
+   "runs": 121,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|cmux_next_ daemon tests": {
+   "class": "xl",
+   "cores": 10.1,
+   "disk_gib": 35.65,
+   "mem_gib": 38.68,
+   "minutes": 3379,
+   "oom": 4,
+   "runs": 93,
+   "wall_p50_s": 1551
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|drop this run's build artifacts": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.93,
+   "mem_gib": 1.0,
+   "minutes": 47,
+   "oom": 0,
+   "runs": 35,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|keep the feat-cmux-next channel on the newest tested tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.4,
+   "mem_gib": 1.0,
+   "minutes": 243,
+   "oom": 0,
+   "runs": 126,
+   "wall_p50_s": 76
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|mark the commits whose tree is ready": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.99,
+   "mem_gib": 1.0,
+   "minutes": 396,
+   "oom": 0,
+   "runs": 114,
+   "wall_p50_s": 138
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|mark the published tree as daemon-tested": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.12,
+   "mem_gib": 1.0,
+   "minutes": 90,
+   "oom": 0,
+   "runs": 53,
+   "wall_p50_s": 69
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|point the Cloud machine channel at this commit": {
+   "class": "s",
+   "cores": 1.19,
+   "disk_gib": 4.86,
+   "mem_gib": 1.0,
+   "minutes": 294,
+   "oom": 0,
+   "runs": 81,
+   "wall_p50_s": 145
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|point the feat-cmux-next channel at this tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.43,
+   "mem_gib": 1.0,
+   "minutes": 180,
+   "oom": 0,
+   "runs": 98,
+   "wall_p50_s": 78
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|publish the Mac live update": {
+   "class": "m",
+   "cores": 2.04,
+   "disk_gib": 7.4,
+   "mem_gib": 1.0,
+   "minutes": 373,
+   "oom": 0,
+   "runs": 116,
+   "wall_p50_s": 124
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|publish to R2": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.97,
+   "mem_gib": 1.98,
+   "minutes": 364,
+   "oom": 0,
+   "runs": 51,
+   "wall_p50_s": 294
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|publish tree-addressed cmux-tui": {
+   "class": "l",
+   "cores": 5.11,
+   "disk_gib": 9.72,
+   "mem_gib": 2.87,
+   "minutes": 1316,
+   "oom": 0,
+   "runs": 93,
+   "wall_p50_s": 773
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|re-run the runs of commits whose manifest is missing": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.63,
+   "mem_gib": 1.0,
+   "minutes": 240,
+   "oom": 0,
+   "runs": 107,
+   "wall_p50_s": 105
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|re-run the runs that deferred to the published tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.86,
+   "mem_gib": 1.0,
+   "minutes": 143,
+   "oom": 0,
+   "runs": 93,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|record cmux-tui input pass": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.7,
+   "mem_gib": 1.0,
+   "minutes": 102,
+   "oom": 0,
+   "runs": 75,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|report an unpublished cmux-tui tree to cmux-next": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.66,
+   "mem_gib": 1.0,
+   "minutes": 111,
+   "oom": 0,
+   "runs": 67,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|request nightly-next promotion": {
+   "class": "s",
+   "cores": 1.05,
+   "disk_gib": 6.0,
+   "mem_gib": 1.0,
+   "minutes": 162,
+   "oom": 0,
+   "runs": 74,
+   "wall_p50_s": 119
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|request the Cloud VM image roll": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.63,
+   "mem_gib": 1.0,
+   "minutes": 49,
+   "oom": 0,
+   "runs": 45,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|request the Team-signed tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.66,
+   "mem_gib": 1.0,
+   "minutes": 125,
+   "oom": 0,
+   "runs": 103,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|sign this commit's Linux release file": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.66,
+   "mem_gib": 1.0,
+   "minutes": 296,
+   "oom": 0,
+   "runs": 63,
+   "wall_p50_s": 226
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|start the cmux-next tree jobs a refused tree notify left": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.0,
+   "mem_gib": 1.0,
+   "minutes": 148,
+   "oom": 0,
+   "runs": 103,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|upload cmux-tui dSYMs to Sentry": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.54,
+   "mem_gib": 1.0,
+   "minutes": 151,
+   "oom": 0,
+   "runs": 83,
+   "wall_p50_s": 69
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|verify cmux-tui CDN publication": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.23,
+   "mem_gib": 1.0,
+   "minutes": 174,
+   "oom": 0,
+   "runs": 108,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|verify the published commit manifests": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.26,
+   "mem_gib": 1.0,
+   "minutes": 552,
+   "oom": 0,
+   "runs": 95,
+   "wall_p50_s": 276
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|wait for same-key tree publisher": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.37,
+   "mem_gib": 1.0,
+   "minutes": 97,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 57
+  },
+  ".github/workflows/cmux-tui-artifacts.yml|write the commit manifest from the published tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.36,
+   "mem_gib": 1.58,
+   "minutes": 261,
+   "oom": 0,
+   "runs": 97,
+   "wall_p50_s": 112
+  },
+  ".github/workflows/cmux-tui-channel-heal.yml|heal the feat-cmux-next acpmux channel": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.48,
+   "mem_gib": 1.0,
+   "minutes": 256,
+   "oom": 0,
+   "runs": 110,
+   "wall_p50_s": 80
+  },
+  ".github/workflows/cmux-tui-clippy-seed.yml|seed the clippy target": {
+   "class": "l",
+   "cores": 4.61,
+   "disk_gib": 16.85,
+   "mem_gib": 31.46,
+   "minutes": 1215,
+   "oom": 3,
+   "runs": 31,
+   "wall_p50_s": 2392
+  },
+  ".github/workflows/cmux-tui-headless-debug.yml|headless debug cmux-tui": {
+   "class": "l",
+   "cores": 4.2,
+   "disk_gib": 53.13,
+   "mem_gib": 15.17,
+   "minutes": 597,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 1826
+  },
+  ".github/workflows/cmux-tui-release-delivery.yml|verify registry delivery": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.46,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/cmux-tui-sdks.yml|seven-language live conformance": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.7,
+   "mem_gib": 3.15,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 37
+  },
+  ".github/workflows/cmux-tui-spec.yml|acpmux protocol IR is current": {
+   "class": "l",
+   "cores": 4.31,
+   "disk_gib": 8.73,
+   "mem_gib": 25.02,
+   "minutes": 682,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 1349
+  },
+  ".github/workflows/cmux-tui-spec.yml|acpmux simulation (seeds)": {
+   "class": "l",
+   "cores": 5.35,
+   "disk_gib": 6.36,
+   "mem_gib": 13.82,
+   "minutes": 171,
+   "oom": 2,
+   "runs": 9,
+   "wall_p50_s": 1062
+  },
+  ".github/workflows/cmux-tui-spec.yml|acpmux tests (lib, hub_integration)": {
+   "class": "l",
+   "cores": 6.9,
+   "disk_gib": 17.41,
+   "mem_gib": 27.09,
+   "minutes": 1735,
+   "oom": 4,
+   "runs": 65,
+   "wall_p50_s": 1686
+  },
+  ".github/workflows/cmux-tui-spec.yml|changes": {
+   "class": "s",
+   "cores": 1.06,
+   "disk_gib": 2.38,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 43
+  },
+  ".github/workflows/cmux-tui-spec.yml|clippy (changed cmux-tui packages)": {
+   "class": "l",
+   "cores": 4.14,
+   "disk_gib": 29.03,
+   "mem_gib": 30.91,
+   "minutes": 1234,
+   "oom": 2,
+   "runs": 41,
+   "wall_p50_s": 2302
+  },
+  ".github/workflows/cmux-tui-spec.yml|cmux remote web against the daemon": {
+   "class": "m",
+   "cores": 3.62,
+   "disk_gib": 8.15,
+   "mem_gib": 3.93,
+   "minutes": 395,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 1450
+  },
+  ".github/workflows/cmux-tui-spec.yml|cmux remote web wasm": {
+   "class": "s",
+   "cores": 1.52,
+   "disk_gib": 4.48,
+   "mem_gib": 1.0,
+   "minutes": 94,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 203
+  },
+  ".github/workflows/cmux-tui-spec.yml|rustfmt": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.18,
+   "mem_gib": 1.11,
+   "minutes": 85,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 90
+  },
+  ".github/workflows/cmux-tui-team-signed.yml|plan Team-signed tree": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.01,
+   "mem_gib": 1.0,
+   "minutes": 186,
+   "oom": 0,
+   "runs": 107,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/cmux-tui-team-signed.yml|publish Team-signed tree": {
+   "class": "m",
+   "cores": 2.44,
+   "disk_gib": 3.77,
+   "mem_gib": 1.44,
+   "minutes": 235,
+   "oom": 1,
+   "runs": 90,
+   "wall_p50_s": 141
+  },
+  ".github/workflows/cmux-tui-team-signed.yml|publish the Screen Sharing helper": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.91,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/cmux-tui-tree-request.yml|request the cmux-tui tree publish": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.62,
+   "mem_gib": 1.0,
+   "minutes": 259,
+   "oom": 0,
+   "runs": 78,
+   "wall_p50_s": 130
+  },
+  ".github/workflows/cmux-tui-tree-request.yml|request the pull request head's tree and Mac live update": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.18,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 307
+  },
+  ".github/workflows/cmux-tui.yml|CDP browser smoke (linux)": {
+   "class": "m",
+   "cores": 2.33,
+   "disk_gib": 4.87,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 144
+  },
+  ".github/workflows/cmux-tui.yml|Rust MSRV (1.91)": {
+   "class": "m",
+   "cores": 1.4,
+   "disk_gib": 4.27,
+   "mem_gib": 8.29,
+   "minutes": 83,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 211
+  },
+  ".github/workflows/cmux-tui.yml|lint (linux)": {
+   "class": "l",
+   "cores": 3.12,
+   "disk_gib": 5.44,
+   "mem_gib": 16.69,
+   "minutes": 392,
+   "oom": 3,
+   "runs": 19,
+   "wall_p50_s": 528
+  },
+  ".github/workflows/cmux-tui.yml|release-path dogfood artifacts / build aarch64-apple-darwin": {
+   "class": "l",
+   "cores": 4.44,
+   "disk_gib": 3.65,
+   "mem_gib": 20.94,
+   "minutes": 262,
+   "oom": 2,
+   "runs": 14,
+   "wall_p50_s": 778
+  },
+  ".github/workflows/cmux-tui.yml|release-path dogfood artifacts / build x86_64-unknown-linux-musl": {
+   "class": "m",
+   "cores": 4.0,
+   "disk_gib": 6.56,
+   "mem_gib": 2.99,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 152
+  },
+  ".github/workflows/cmux-tui.yml|test (linux)": {
+   "class": "l",
+   "cores": 4.94,
+   "disk_gib": 15.34,
+   "mem_gib": 17.44,
+   "minutes": 146,
+   "oom": 1,
+   "runs": 17,
+   "wall_p50_s": 275
+  },
+  ".github/workflows/cmux-vm.yml|deploy-production": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.96,
+   "mem_gib": 1.11,
+   "minutes": 52,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 84
+  },
+  ".github/workflows/cmux-vm.yml|deploy-staging": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 9.38,
+   "mem_gib": 1.01,
+   "minutes": 106,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 1076
+  },
+  ".github/workflows/cmux-vm.yml|image-roll-settle": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.8,
+   "mem_gib": 1.0,
+   "minutes": 26,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 77
+  },
+  ".github/workflows/cmux-vm.yml|journey-production": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.13,
+   "mem_gib": 1.0,
+   "minutes": 73,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 282
+  },
+  ".github/workflows/cmux-vm.yml|journey-proof-production": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.72,
+   "mem_gib": 1.0,
+   "minutes": 30,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/cmux-vm.yml|journey-proof-staging": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.79,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/cmux-vm.yml|migrate production (cmux_vm)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.61,
+   "mem_gib": 1.0,
+   "minutes": 37,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 333
+  },
+  ".github/workflows/cmux-vm.yml|smoke-production": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.94,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/cmux-vm.yml|smoke-staging": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.12,
+   "mem_gib": 1.0,
+   "minutes": 72,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 211
+  },
+  ".github/workflows/docs-channels.yml|guard / classic-deploy-guard": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.01,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/docs-channels.yml|nightly / deploy": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.05,
+   "mem_gib": 1.0,
+   "minutes": 96,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 337
+  },
+  ".github/workflows/docs-only-fallback.yml|ci (fallback) / changes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.74,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 86
+  },
+  ".github/workflows/docs-only-fallback.yml|docs-only fallback gate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 68,
+   "oom": 0,
+   "runs": 63,
+   "wall_p50_s": 46
+  },
+  ".github/workflows/fast-checks.yml|checks": {
+   "class": "m",
+   "cores": 3.15,
+   "disk_gib": 6.74,
+   "mem_gib": 10.8,
+   "minutes": 693,
+   "oom": 2,
+   "runs": 53,
+   "wall_p50_s": 416
+  },
+  ".github/workflows/fixit-handoff.yml|find": {
+   "class": "l",
+   "cores": 4.46,
+   "disk_gib": 8.73,
+   "mem_gib": 9.11,
+   "minutes": 111,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 722
+  },
+  ".github/workflows/forum-two-owner-run.yml|run": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.85,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 136
+  },
+  ".github/workflows/full-ci-idle-sweep.yml|Clear stale full-ci from idle lane pull requests": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.98,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/gallery-advisory.yml|comment": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.83,
+   "mem_gib": 1.0,
+   "minutes": 64,
+   "oom": 0,
+   "runs": 53,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/gallery-advisory.yml|mark-stale": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.89,
+   "mem_gib": 1.0,
+   "minutes": 61,
+   "oom": 0,
+   "runs": 59,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/git-mirror-bundle.yml|Is a git mirror bundle due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.46,
+   "mem_gib": 1.0,
+   "minutes": 34,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/git-mirror-bundle.yml|Publish the git mirror bundle": {
+   "class": "s",
+   "cores": 1.12,
+   "disk_gib": 2.54,
+   "mem_gib": 1.28,
+   "minutes": 52,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 832
+  },
+  ".github/workflows/git-mirror-bundle.yml|Republish feat-cmux-next's tip blob pack": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.47,
+   "mem_gib": 1.0,
+   "minutes": 161,
+   "oom": 0,
+   "runs": 67,
+   "wall_p50_s": 123
+  },
+  ".github/workflows/indexnow.yml|Notify IndexNow": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.48,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/ios-app-review-readiness.yml|App Store Connect (asc validate --strict, review package; read-only)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.85,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 31,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/ios-app-review-readiness.yml|App Store Connect plan": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.25,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/ios-app-review-readiness.yml|NEXT App Review gate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.55,
+   "mem_gib": 1.0,
+   "minutes": 3102,
+   "oom": 0,
+   "runs": 43,
+   "wall_p50_s": 4268
+  },
+  ".github/workflows/ios-app-review-readiness.yml|Store declarations match App Store Connect": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.34,
+   "mem_gib": 1.0,
+   "minutes": 16,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/ios-appstore-upload.yml|Check for new main revision": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/ios-appstore-upload.yml|Make build available to cmux CLASSIC internal testers": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.36,
+   "mem_gib": 1.0,
+   "minutes": 11,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 147
+  },
+  ".github/workflows/ios-appstore-upload.yml|Set TestFlight notes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.76,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 122
+  },
+  ".github/workflows/ios-cmux-testflight.yml|Version and build number (App Store Connect, read only)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.33,
+   "mem_gib": 1.0,
+   "minutes": 51,
+   "oom": 0,
+   "runs": 53,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/ios-e2e.yml|backend": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.07,
+   "mem_gib": 1.0,
+   "minutes": 30,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 145
+  },
+  ".github/workflows/ios-internal-nightly-trigger.yml|decide": {
+   "class": "s",
+   "cores": 1.07,
+   "disk_gib": 3.22,
+   "mem_gib": 1.0,
+   "minutes": 43,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 121
+  },
+  ".github/workflows/ios-internal-nightly.yml|Pick the archive runner": {
+   "class": "m",
+   "cores": 2.65,
+   "disk_gib": 2.74,
+   "mem_gib": 1.0,
+   "minutes": 38,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 50
+  },
+  ".github/workflows/ios-internal-nightly.yml|Start the cmux (com.cmux.app) TestFlight build of this commit": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.66,
+   "mem_gib": 1.0,
+   "minutes": 88,
+   "oom": 0,
+   "runs": 55,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/ios-internal-nightly.yml|What to Test (no secrets)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.69,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 69
+  },
+  ".github/workflows/ios-link-ffi-cache-seed.yml|CmuxMobileLinkFFI.xcframework (R2 copy, seed)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.43,
+   "mem_gib": 1.0,
+   "minutes": 19,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/ios-link-ffi-cache-seed.yml|CmuxMobileLinkFFI.xcframework (build fleet, seed)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.85,
+   "mem_gib": 1.0,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 21,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/ios-link-ffi-cache-seed.yml|Is an iOS fast verdict seed due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.02,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/ios-link-ffi-cache-seed.yml|derived-data / Is an iOS fast verdict seed due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.71,
+   "mem_gib": 1.0,
+   "minutes": 134,
+   "oom": 0,
+   "runs": 97,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/ios-link-ffi-linux.yml|Swift to Rust FFI on Linux": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 13.39,
+   "mem_gib": 1.0,
+   "minutes": 102,
+   "oom": 0,
+   "runs": 21,
+   "wall_p50_s": 292
+  },
+  ".github/workflows/ios-link-ffi-linux.yml|iPhone link vs NIGHTLY Mac host": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.86,
+   "mem_gib": 1.0,
+   "minutes": 118,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 289
+  },
+  ".github/workflows/ios-review-gate.yml|Guideline lint (appstore)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.54,
+   "mem_gib": 1.0,
+   "minutes": 88,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 101
+  },
+  ".github/workflows/ios-review-gate.yml|plan": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.84,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 42
+  },
+  ".github/workflows/ios-review-gate.yml|seed-goldens": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.64,
+   "mem_gib": 1.0,
+   "minutes": 63,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 179
+  },
+  ".github/workflows/ios-source-scanners-linux.yml|Swift source scanners (advisory)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.17,
+   "mem_gib": 1.0,
+   "minutes": 93,
+   "oom": 0,
+   "runs": 43,
+   "wall_p50_s": 84
+  },
+  ".github/workflows/language-boundaries.yml|language-boundaries": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.45,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 40
+  },
+  ".github/workflows/machine-join-e2e.yml|dispatch the zero-touch share on feat-cmux-next": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.12,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/main-regression-bisect.yml|Advance flake checks and bisects": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/merge-freeze.yml|close lapsed freezes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.77,
+   "mem_gib": 1.0,
+   "minutes": 54,
+   "oom": 0,
+   "runs": 52,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/merge-freeze.yml|merge freeze": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.91,
+   "mem_gib": 1.0,
+   "minutes": 86,
+   "oom": 0,
+   "runs": 100,
+   "wall_p50_s": 42
+  },
+  ".github/workflows/merge-receipt.yml|receipt": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.48,
+   "mem_gib": 1.0,
+   "minutes": 50,
+   "oom": 0,
+   "runs": 53,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/mobile-old-phones.yml|Shipped iPhones vs prod API": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 13.36,
+   "mem_gib": 1.0,
+   "minutes": 35,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 646
+  },
+  ".github/workflows/mobile-old-phones.yml|Shipped iPhones vs staging API": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 13.81,
+   "mem_gib": 1.0,
+   "minutes": 52,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 735
+  },
+  ".github/workflows/nightly-golden-compile.yml|record golden compile verdict": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.75,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/nightly-interaction-latency.yml|benches": {
+   "class": "m",
+   "cores": 1.76,
+   "disk_gib": 0.0,
+   "mem_gib": 8.67,
+   "minutes": 233,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 1819
+  },
+  ".github/workflows/nightly-next-canary.yml|failed": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.03,
+   "mem_gib": 1.0,
+   "minutes": 161,
+   "oom": 0,
+   "runs": 48,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4769308235701": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.15,
+   "mem_gib": 1.0,
+   "minutes": 2,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 37
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4770648080101": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.05,
+   "mem_gib": 1.0,
+   "minutes": 22,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 241
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4778218524101": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.45,
+   "mem_gib": 1.0,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 310
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4780523049601": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.09,
+   "mem_gib": 1.0,
+   "minutes": 7,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4780981387301": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.1,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 73
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4785172041801": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.02,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 155
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4785518020201": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.02,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4793822873201": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.01,
+   "mem_gib": 1.0,
+   "minutes": 2,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 33
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4794754868201": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.46,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 75
+  },
+  ".github/workflows/nightly-next-canary.yml|verdict fail 4796743800701": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.13,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 87
+  },
+  ".github/workflows/nightly-next-feed-watch.yml|watch": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.4,
+   "mem_gib": 1.0,
+   "minutes": 256,
+   "oom": 0,
+   "runs": 122,
+   "wall_p50_s": 103
+  },
+  ".github/workflows/nightly-next-health.yml|blind": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.56,
+   "mem_gib": 1.0,
+   "minutes": 43,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/nightly-next-health.yml|judge": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.03,
+   "mem_gib": 1.0,
+   "minutes": 33,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/nightly-next-health.yml|start": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.81,
+   "mem_gib": 1.0,
+   "minutes": 32,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/nightly-next-launch-smoke.yml|record": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 114
+  },
+  ".github/workflows/nightly-next-rollback-drill.yml|rollback / pulled-json": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.17,
+   "mem_gib": 1.0,
+   "minutes": 3,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/nightly-next-tick.yml|request": {
+   "class": "s",
+   "cores": 1.15,
+   "disk_gib": 7.42,
+   "mem_gib": 1.0,
+   "minutes": 611,
+   "oom": 0,
+   "runs": 138,
+   "wall_p50_s": 151
+  },
+  ".github/workflows/nightly-next-tick.yml|unstick": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.55,
+   "mem_gib": 1.0,
+   "minutes": 229,
+   "oom": 0,
+   "runs": 135,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/nightly-next-verdict.yml|write": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.33,
+   "mem_gib": 1.0,
+   "minutes": 48,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/nightly-pr-build.yml|coalesce / coalesce": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.42,
+   "mem_gib": 1.0,
+   "minutes": 8,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 42
+  },
+  ".github/workflows/nightly-pr-build.yml|nightly pr build route (advisory)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.53,
+   "mem_gib": 1.0,
+   "minutes": 59,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/nightly-pr-build.yml|nightly rust helpers (advisory)": {
+   "class": "m",
+   "cores": 2.78,
+   "disk_gib": 7.51,
+   "mem_gib": 2.51,
+   "minutes": 254,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 321
+  },
+  ".github/workflows/nightly-speed.yml|speed": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.46,
+   "mem_gib": 1.0,
+   "minutes": 68,
+   "oom": 0,
+   "runs": 21,
+   "wall_p50_s": 165
+  },
+  ".github/workflows/nightly.yml|decide": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.31,
+   "mem_gib": 1.0,
+   "minutes": 15,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 39
+  },
+  ".github/workflows/nightly.yml|decide-main": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.1,
+   "mem_gib": 1.0,
+   "minutes": 134,
+   "oom": 0,
+   "runs": 103,
+   "wall_p50_s": 51
+  },
+  ".github/workflows/nightly.yml|dispatch-published-in": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.84,
+   "mem_gib": 1.0,
+   "minutes": 33,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/nightly.yml|keep-published-dsyms": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.63,
+   "mem_gib": 1.0,
+   "minutes": 64,
+   "oom": 0,
+   "runs": 35,
+   "wall_p50_s": 93
+  },
+  ".github/workflows/nightly.yml|macos-matrix-due": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.73,
+   "mem_gib": 1.0,
+   "minutes": 48,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 69
+  },
+  ".github/workflows/nightly.yml|macos-matrix-nightly retry route": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.6,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 77
+  },
+  ".github/workflows/nightly.yml|nightly App Store shelf": {
+   "class": "l",
+   "cores": 4.54,
+   "disk_gib": 11.98,
+   "mem_gib": 17.28,
+   "minutes": 2506,
+   "oom": 5,
+   "runs": 73,
+   "wall_p50_s": 2120
+  },
+  ".github/workflows/nightly.yml|nightly webview checks before the signer": {
+   "class": "m",
+   "cores": 3.96,
+   "disk_gib": 8.27,
+   "mem_gib": 10.39,
+   "minutes": 276,
+   "oom": 0,
+   "runs": 54,
+   "wall_p50_s": 188
+  },
+  ".github/workflows/nightly.yml|nightly-next-hedge-verdict": {
+   "class": "s",
+   "cores": 1.7,
+   "disk_gib": 7.0,
+   "mem_gib": 1.0,
+   "minutes": 20,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 45
+  },
+  ".github/workflows/nightly.yml|nightly-next-variant-from-r2": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 15.55,
+   "mem_gib": 1.0,
+   "minutes": 38,
+   "oom": 0,
+   "runs": 28,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/nightly.yml|pick-classic-prepare-runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.69,
+   "mem_gib": 1.0,
+   "minutes": 30,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 41
+  },
+  ".github/workflows/nightly.yml|pick-classic-sign-runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.42,
+   "mem_gib": 1.0,
+   "minutes": 61,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 59
+  },
+  ".github/workflows/nightly.yml|pick-nightly-app-runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.82,
+   "mem_gib": 1.0,
+   "minutes": 40,
+   "oom": 0,
+   "runs": 35,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/nightly.yml|place-nightly-next-hedge": {
+   "class": "m",
+   "cores": 1.0,
+   "disk_gib": 26.89,
+   "mem_gib": 1.0,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/nightly.yml|promote-nightly-next": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.73,
+   "mem_gib": 1.0,
+   "minutes": 75,
+   "oom": 0,
+   "runs": 66,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/nightly.yml|publish-nightly-next-github": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.0,
+   "mem_gib": 1.0,
+   "minutes": 145,
+   "oom": 0,
+   "runs": 33,
+   "wall_p50_s": 234
+  },
+  ".github/workflows/nightly.yml|publish-nightly-reel": {
+   "class": "l",
+   "cores": 6.57,
+   "disk_gib": 2.6,
+   "mem_gib": 3.19,
+   "minutes": 413,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 543
+  },
+  ".github/workflows/nightly.yml|publish-release-notes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.31,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 73
+  },
+  ".github/workflows/nightly.yml|published-build": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.17,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/nightly.yml|published-in": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.42,
+   "mem_gib": 1.0,
+   "minutes": 157,
+   "oom": 0,
+   "runs": 31,
+   "wall_p50_s": 285
+  },
+  ".github/workflows/nightly.yml|report-nightly-failure": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.81,
+   "mem_gib": 1.0,
+   "minutes": 29,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 204
+  },
+  ".github/workflows/nightly.yml|republish-nightly-deltas": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 15.7,
+   "mem_gib": 1.0,
+   "minutes": 38,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 85
+  },
+  ".github/workflows/nightly.yml|resolve-nightly-cmux-tui-client": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.51,
+   "mem_gib": 1.0,
+   "minutes": 173,
+   "oom": 0,
+   "runs": 60,
+   "wall_p50_s": 88
+  },
+  ".github/workflows/nightly.yml|sentry-dsyms-nightly": {
+   "class": "s",
+   "cores": 1.06,
+   "disk_gib": 4.31,
+   "mem_gib": 1.0,
+   "minutes": 34,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/nightly.yml|shadow-release-publisher": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.34,
+   "mem_gib": 1.0,
+   "minutes": 75,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 117
+  },
+  ".github/workflows/nightly.yml|sign-release-notes": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.5,
+   "mem_gib": 1.0,
+   "minutes": 72,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 112
+  },
+  ".github/workflows/nightly.yml|wake-nightly-next-tick": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.04,
+   "mem_gib": 1.0,
+   "minutes": 48,
+   "oom": 0,
+   "runs": 34,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/pinned-files-mirror.yml|Mirror pinned files to the edge": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.49,
+   "mem_gib": 1.0,
+   "minutes": 45,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 107
+  },
+  ".github/workflows/platform-fleet-inventory.yml|write": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.91,
+   "mem_gib": 1.0,
+   "minutes": 5,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/pool-build-path.yml|app FFI workspace compiles": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.01,
+   "mem_gib": 1.29,
+   "minutes": 169,
+   "oom": 0,
+   "runs": 65,
+   "wall_p50_s": 78
+  },
+  ".github/workflows/pr-checks.yml|PR checks (advisory)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.84,
+   "mem_gib": 1.0,
+   "minutes": 247,
+   "oom": 0,
+   "runs": 146,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/pr-media-privacy.yml|Scan new pr-media files for private names": {
+   "class": "xl",
+   "cores": 9.24,
+   "disk_gib": 18.25,
+   "mem_gib": 10.59,
+   "minutes": 650,
+   "oom": 4,
+   "runs": 98,
+   "wall_p50_s": 277
+  },
+  ".github/workflows/pr-media.yml|Could a tour apply": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.2,
+   "mem_gib": 1.0,
+   "minutes": 46,
+   "oom": 0,
+   "runs": 30,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/pr-media.yml|Pick tours": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.57,
+   "mem_gib": 1.0,
+   "minutes": 98,
+   "oom": 0,
+   "runs": 99,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/pr-router.yml|Cloud ops served by cmux-platform / compare": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 9.28,
+   "mem_gib": 1.0,
+   "minutes": 82,
+   "oom": 0,
+   "runs": 44,
+   "wall_p50_s": 70
+  },
+  ".github/workflows/pr-router.yml|Swift logic ratchet / Swift logic + mirror does not grow": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.82,
+   "mem_gib": 1.0,
+   "minutes": 31,
+   "oom": 0,
+   "runs": 29,
+   "wall_p50_s": 62
+  },
+  ".github/workflows/pr-router.yml|bench baselines / Benches against nightly baselines (not required)": {
+   "class": "s",
+   "cores": 1.42,
+   "disk_gib": 8.99,
+   "mem_gib": 2.36,
+   "minutes": 250,
+   "oom": 0,
+   "runs": 130,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / cargo locks (every Cargo.lock matches its manifests)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.19,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 111
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / compile (changed cmux-tui crates)": {
+   "class": "l",
+   "cores": 2.75,
+   "disk_gib": 16.12,
+   "mem_gib": 23.75,
+   "minutes": 1978,
+   "oom": 1,
+   "runs": 66,
+   "wall_p50_s": 1938
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / compile (iPhone Rust, merged with the base)": {
+   "class": "m",
+   "cores": 1.15,
+   "disk_gib": 23.33,
+   "mem_gib": 1.48,
+   "minutes": 143,
+   "oom": 0,
+   "runs": 44,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / compile route": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 73,
+   "oom": 0,
+   "runs": 65,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / fast gates": {
+   "class": "l",
+   "cores": 6.51,
+   "disk_gib": 2.59,
+   "mem_gib": 20.29,
+   "minutes": 408,
+   "oom": 5,
+   "runs": 45,
+   "wall_p50_s": 389
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / head fail-fast after the Rust compile / head fail-fast": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.07,
+   "mem_gib": 1.0,
+   "minutes": 24,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / merged before its gates went red": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.6,
+   "mem_gib": 1.0,
+   "minutes": 53,
+   "oom": 0,
+   "runs": 37,
+   "wall_p50_s": 43
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / post cmux-next/fast-gates": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.24,
+   "mem_gib": 1.0,
+   "minutes": 41,
+   "oom": 0,
+   "runs": 40,
+   "wall_p50_s": 40
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / resolve head and base": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.0,
+   "mem_gib": 1.0,
+   "minutes": 58,
+   "oom": 0,
+   "runs": 56,
+   "wall_p50_s": 55
+  },
+  ".github/workflows/pr-router.yml|cmux-next fast gates / static checks (changed inputs)": {
+   "class": "s",
+   "cores": 1.8,
+   "disk_gib": 0.0,
+   "mem_gib": 1.09,
+   "minutes": 610,
+   "oom": 0,
+   "runs": 71,
+   "wall_p50_s": 510
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / cmux-next Rust notices generate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 7.49,
+   "mem_gib": 1.0,
+   "minutes": 74,
+   "oom": 0,
+   "runs": 23,
+   "wall_p50_s": 75
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page stri...": {
+   "class": "s",
+   "cores": 1.05,
+   "disk_gib": 2.92,
+   "mem_gib": 1.0,
+   "minutes": 151,
+   "oom": 0,
+   "runs": 31,
+   "wall_p50_s": 202
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / fast check route": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.15,
+   "mem_gib": 1.0,
+   "minutes": 26,
+   "oom": 0,
+   "runs": 18,
+   "wall_p50_s": 68
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / full-ci base merge carry": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.04,
+   "mem_gib": 1.0,
+   "minutes": 22,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 48
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / ios-placeholder-bounds": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.79,
+   "mem_gib": 1.0,
+   "minutes": 24,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 633
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / nightly-guards / Guard status": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.71,
+   "mem_gib": 1.0,
+   "minutes": 41,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 204
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / pinned assets exist in store": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.1,
+   "mem_gib": 1.0,
+   "minutes": 79,
+   "oom": 0,
+   "runs": 38,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / pr-red-checks / comment": {
+   "class": "s",
+   "cores": 1.06,
+   "disk_gib": 6.48,
+   "mem_gib": 1.0,
+   "minutes": 102,
+   "oom": 0,
+   "runs": 60,
+   "wall_p50_s": 96
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / spec checks (cmux-tui spec, bindings, server events)": {
+   "class": "s",
+   "cores": 1.72,
+   "disk_gib": 4.94,
+   "mem_gib": 1.49,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 186
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / tooling-tests": {
+   "class": "m",
+   "cores": 2.33,
+   "disk_gib": 4.02,
+   "mem_gib": 1.0,
+   "minutes": 113,
+   "oom": 0,
+   "runs": 24,
+   "wall_p50_s": 226
+  },
+  ".github/workflows/pr-router.yml|cmux-next guards / workflow start lint (a change that stops a workflow starting)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.03,
+   "mem_gib": 1.0,
+   "minutes": 26,
+   "oom": 0,
+   "runs": 26,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/pr-router.yml|cmux-next motion frames / dispatch": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.78,
+   "mem_gib": 1.0,
+   "minutes": 13,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 44
+  },
+  ".github/workflows/pr-router.yml|cmux-next size budget / cmux-next size budget (web, base)": {
+   "class": "m",
+   "cores": 2.39,
+   "disk_gib": 4.54,
+   "mem_gib": 8.52,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 219
+  },
+  ".github/workflows/pr-router.yml|compile preflight / web bundle build": {
+   "class": "m",
+   "cores": 2.78,
+   "disk_gib": 7.81,
+   "mem_gib": 7.29,
+   "minutes": 610,
+   "oom": 11,
+   "runs": 135,
+   "wall_p50_s": 205
+  },
+  ".github/workflows/pr-router.yml|head fail-fast after pr pipeline / head fail-fast": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.74,
+   "mem_gib": 1.0,
+   "minutes": 123,
+   "oom": 0,
+   "runs": 114,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/pr-router.yml|iOS link FFI on Linux / Swift to Rust FFI on Linux": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 13.05,
+   "mem_gib": 1.0,
+   "minutes": 259,
+   "oom": 0,
+   "runs": 36,
+   "wall_p50_s": 270
+  },
+  ".github/workflows/pr-router.yml|iOS link FFI on Linux / iPhone link vs NIGHTLY Mac host": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.74,
+   "mem_gib": 1.0,
+   "minutes": 234,
+   "oom": 0,
+   "runs": 33,
+   "wall_p50_s": 345
+  },
+  ".github/workflows/pr-router.yml|iPhone source scanners on Linux / Swift source scanners (advisory)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.18,
+   "mem_gib": 1.0,
+   "minutes": 191,
+   "oom": 0,
+   "runs": 79,
+   "wall_p50_s": 75
+  },
+  ".github/workflows/pr-router.yml|pr pipeline / linux": {
+   "class": "l",
+   "cores": 7.8,
+   "disk_gib": 7.71,
+   "mem_gib": 11.3,
+   "minutes": 1730,
+   "oom": 11,
+   "runs": 138,
+   "wall_p50_s": 421
+  },
+  ".github/workflows/pr-router.yml|pr router": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.88,
+   "mem_gib": 1.0,
+   "minutes": 224,
+   "oom": 0,
+   "runs": 155,
+   "wall_p50_s": 71
+  },
+  ".github/workflows/pr-router.yml|pr web pipeline / web-browser": {
+   "class": "m",
+   "cores": 3.12,
+   "disk_gib": 12.65,
+   "mem_gib": 14.96,
+   "minutes": 629,
+   "oom": 2,
+   "runs": 32,
+   "wall_p50_s": 1154
+  },
+  ".github/workflows/pr-router.yml|transcript-replay perf report / transcript-replay per-kind (report only)": {
+   "class": "m",
+   "cores": 2.24,
+   "disk_gib": 0.0,
+   "mem_gib": 9.49,
+   "minutes": 215,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 722
+  },
+  ".github/workflows/pr-router.yml|ui proof status": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.63,
+   "mem_gib": 1.0,
+   "minutes": 145,
+   "oom": 0,
+   "runs": 138,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/private-names.yml|check": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.97,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 42,
+   "wall_p50_s": 53
+  },
+  ".github/workflows/r2-upload-tests.yml|r2-upload-tests": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.7,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 65
+  },
+  ".github/workflows/release-rails.yml|cmux-vm-schema-gate": {
+   "class": "m",
+   "cores": 2.76,
+   "disk_gib": 2.76,
+   "mem_gib": 3.67,
+   "minutes": 23,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 134
+  },
+  ".github/workflows/release-rails.yml|rails": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.01,
+   "mem_gib": 1.0,
+   "minutes": 54,
+   "oom": 0,
+   "runs": 6,
+   "wall_p50_s": 387
+  },
+  ".github/workflows/required-checks-drift.yml|Reconcile required checks with GitHub": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.22,
+   "mem_gib": 1.0,
+   "minutes": 41,
+   "oom": 0,
+   "runs": 34,
+   "wall_p50_s": 58
+  },
+  ".github/workflows/rfd0135-gates.yml|gates (lid-close)": {
+   "class": "xl",
+   "cores": 8.74,
+   "disk_gib": 30.25,
+   "mem_gib": 16.91,
+   "minutes": 337,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 1316
+  },
+  ".github/workflows/rfd0135-gates.yml|gates (move)": {
+   "class": "l",
+   "cores": 2.44,
+   "disk_gib": 5.85,
+   "mem_gib": 16.7,
+   "minutes": 550,
+   "oom": 1,
+   "runs": 12,
+   "wall_p50_s": 126
+  },
+  ".github/workflows/rfd0135-gates.yml|gates (phone)": {
+   "class": "xl",
+   "cores": 10.16,
+   "disk_gib": 34.37,
+   "mem_gib": 16.62,
+   "minutes": 303,
+   "oom": 0,
+   "runs": 14,
+   "wall_p50_s": 1348
+  },
+  ".github/workflows/runner-canary.yml|canary": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 15.28,
+   "mem_gib": 1.0,
+   "minutes": 85,
+   "oom": 0,
+   "runs": 38,
+   "wall_p50_s": 90
+  },
+  ".github/workflows/rust-workspaces.yml|Native/OptChat/optchat-chief": {
+   "class": "l",
+   "cores": 3.91,
+   "disk_gib": 30.83,
+   "mem_gib": 16.08,
+   "minutes": 263,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 713
+  },
+  ".github/workflows/rust-workspaces.yml|cmux-tui/bindings/bootstrap/rust-sdk": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.85,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 265
+  },
+  ".github/workflows/rust-workspaces.yml|cmux-tui/bindings/bootstrap/rust-sidebar": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.85,
+   "mem_gib": 1.0,
+   "minutes": 39,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 511
+  },
+  ".github/workflows/rust-workspaces.yml|cmux-tui/bindings/conformance/adapters/rust": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.2,
+   "mem_gib": 1.51,
+   "minutes": 42,
+   "oom": 0,
+   "runs": 4,
+   "wall_p50_s": 842
+  },
+  ".github/workflows/rust-workspaces.yml|cmux-tui/crates/cmux-app-ffi": {
+   "class": "l",
+   "cores": 4.7,
+   "disk_gib": 29.24,
+   "mem_gib": 6.23,
+   "minutes": 387,
+   "oom": 0,
+   "runs": 35,
+   "wall_p50_s": 569
+  },
+  ".github/workflows/rust-workspaces.yml|cmux-tui/crates/cmux-remote-browser-testhost": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.23,
+   "mem_gib": 1.0,
+   "minutes": 30,
+   "oom": 0,
+   "runs": 3,
+   "wall_p50_s": 220
+  },
+  ".github/workflows/rust-workspaces.yml|plan (changed Cargo workspaces)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 170,
+   "oom": 0,
+   "runs": 65,
+   "wall_p50_s": 68
+  },
+  ".github/workflows/rust-workspaces.yml|rust workspaces": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 8.42,
+   "mem_gib": 1.0,
+   "minutes": 58,
+   "oom": 0,
+   "runs": 70,
+   "wall_p50_s": 39
+  },
+  ".github/workflows/rust-workspaces.yml|workspaces reading a changed file": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.39,
+   "mem_gib": 1.0,
+   "minutes": 10,
+   "oom": 0,
+   "runs": 10,
+   "wall_p50_s": 60
+  },
+  ".github/workflows/session-move-tests.yml|session move tests (transfer_cli)": {
+   "class": "l",
+   "cores": 4.58,
+   "disk_gib": 21.34,
+   "mem_gib": 14.67,
+   "minutes": 1253,
+   "oom": 1,
+   "runs": 59,
+   "wall_p50_s": 1253
+  },
+  ".github/workflows/signing-keychain-macos.yml|Does the keychain tool change?": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.7,
+   "mem_gib": 1.0,
+   "minutes": 23,
+   "oom": 0,
+   "runs": 22,
+   "wall_p50_s": 52
+  },
+  ".github/workflows/signing-keychain-macos.yml|scripts/ci parse under /bin/bash 3.2": {
+   "class": "s",
+   "cores": 1.12,
+   "disk_gib": 7.32,
+   "mem_gib": 1.0,
+   "minutes": 262,
+   "oom": 0,
+   "runs": 74,
+   "wall_p50_s": 173
+  },
+  ".github/workflows/stable-next.yml|tick": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.4,
+   "mem_gib": 1.0,
+   "minutes": 6,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 37
+  },
+  ".github/workflows/storage-maintenance.yml|Prune expired build artifacts": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 11,
+   "wall_p50_s": 61
+  },
+  ".github/workflows/storage-maintenance.yml|Prune expired cache archives": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.32,
+   "mem_gib": 1.0,
+   "minutes": 85,
+   "oom": 0,
+   "runs": 69,
+   "wall_p50_s": 66
+  },
+  ".github/workflows/storage-maintenance.yml|Prune superseded branch builds": {
+   "class": "l",
+   "cores": 7.41,
+   "disk_gib": 9.13,
+   "mem_gib": 6.48,
+   "minutes": 2276,
+   "oom": 0,
+   "runs": 33,
+   "wall_p50_s": 4242
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages Mac fallback": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 111,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 273
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (CmuxAgentBrands)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.14,
+   "mem_gib": 1.0,
+   "minutes": 76,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 127
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (CmuxChiefList)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.65,
+   "mem_gib": 1.0,
+   "minutes": 56,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 113
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (CmuxConnectivityTelemetry)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.49,
+   "mem_gib": 1.0,
+   "minutes": 35,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 112
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (CmuxDeviceHub)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.5,
+   "mem_gib": 1.0,
+   "minutes": 56,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 173
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (CmuxVisibleRows)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.13,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 112
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (ios-kit)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.07,
+   "mem_gib": 1.0,
+   "minutes": 57,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 134
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (listed)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 11.42,
+   "mem_gib": 1.0,
+   "minutes": 575,
+   "oom": 0,
+   "runs": 19,
+   "wall_p50_s": 2432
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (mobile-core)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 4.71,
+   "mem_gib": 1.0,
+   "minutes": 55,
+   "oom": 0,
+   "runs": 16,
+   "wall_p50_s": 190
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (shared)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.99,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 17,
+   "wall_p50_s": 135
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift packages on Linux (stack-auth)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.06,
+   "mem_gib": 1.0,
+   "minutes": 44,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 159
+  },
+  ".github/workflows/swift-linux-packages.yml|Swift targets on Linux (ratchet)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.57,
+   "mem_gib": 1.0,
+   "minutes": 60,
+   "oom": 0,
+   "runs": 20,
+   "wall_p50_s": 136
+  },
+  ".github/workflows/terminal-hang-diagnostics.yml|release-gate": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.0,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 8,
+   "wall_p50_s": 67
+  },
+  ".github/workflows/test-e2e.yml|runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.61,
+   "mem_gib": 1.0,
+   "minutes": 4,
+   "oom": 0,
+   "runs": 5,
+   "wall_p50_s": 64
+  },
+  ".github/workflows/test-ios.yml|ios-tests": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.05,
+   "mem_gib": 1.0,
+   "minutes": 36,
+   "oom": 0,
+   "runs": 27,
+   "wall_p50_s": 49
+  },
+  ".github/workflows/test-ios.yml|mobile-core-linux": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 6.29,
+   "mem_gib": 1.0,
+   "minutes": 161,
+   "oom": 0,
+   "runs": 48,
+   "wall_p50_s": 177
+  },
+  ".github/workflows/test-ios.yml|package-conventions-lint": {
+   "class": "s",
+   "cores": 1.09,
+   "disk_gib": 3.72,
+   "mem_gib": 1.0,
+   "minutes": 140,
+   "oom": 0,
+   "runs": 48,
+   "wall_p50_s": 143
+  },
+  ".github/workflows/test-ios.yml|runner": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.13,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 63
+  },
+  ".github/workflows/triage-radar.yml|refresh": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 1.54,
+   "mem_gib": 1.0,
+   "minutes": 9,
+   "oom": 0,
+   "runs": 9,
+   "wall_p50_s": 47
+  },
+  ".github/workflows/ui-proof-stale-sweep.yml|sweep stale cmux/ui-proof pending": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 3.57,
+   "mem_gib": 1.0,
+   "minutes": 395,
+   "oom": 0,
+   "runs": 77,
+   "wall_p50_s": 317
+  },
+  ".github/workflows/web-bundle-matrix.yml|web bundle matrix": {
+   "class": "l",
+   "cores": 4.3,
+   "disk_gib": 5.13,
+   "mem_gib": 15.46,
+   "minutes": 200,
+   "oom": 0,
+   "runs": 52,
+   "wall_p50_s": 179
+  },
+  ".github/workflows/web-bundle-matrix.yml|web bundle matrix status and fix": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 5.38,
+   "mem_gib": 1.0,
+   "minutes": 139,
+   "oom": 0,
+   "runs": 114,
+   "wall_p50_s": 56
+  },
+  ".github/workflows/web-validation.yml|web-validation": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 0.0,
+   "mem_gib": 1.0,
+   "minutes": 21,
+   "oom": 0,
+   "runs": 15,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/whats-new-gallery.yml|publish": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.71,
+   "mem_gib": 1.0,
+   "minutes": 12,
+   "oom": 0,
+   "runs": 7,
+   "wall_p50_s": 60
+  },
+  ".github/workflows/whats-new-gallery.yml|render": {
+   "class": "m",
+   "cores": 1.2,
+   "disk_gib": 5.41,
+   "mem_gib": 4.09,
+   "minutes": 305,
+   "oom": 1,
+   "runs": 21,
+   "wall_p50_s": 802
+  },
+  ".github/workflows/workflow-file-lint.yml|workflow file lint (a change that stops a workflow starting)": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 16.15,
+   "mem_gib": 1.0,
+   "minutes": 17,
+   "oom": 0,
+   "runs": 13,
+   "wall_p50_s": 54
+  },
+  ".github/workflows/zero-to-going.yml|measure": {
+   "class": "s",
+   "cores": 1.0,
+   "disk_gib": 2.91,
+   "mem_gib": 1.0,
+   "minutes": 14,
+   "oom": 0,
+   "runs": 12,
+   "wall_p50_s": 66
+  }
+ }
+}

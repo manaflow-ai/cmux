@@ -8,8 +8,8 @@ private let theme = CmuxMobileTheme.standard
 /// message, inline primary capsule, optional text CTA. Vertically centered.
 public struct EmptyState: View {
     let symbol: String
-    let title: LocalizedStringKey
-    let message: LocalizedStringKey?
+    var title: Text
+    var message: Text?
     let primaryTitle: LocalizedStringKey?
     let isPrimaryLoading: Bool
     let primary: (() -> Void)?
@@ -29,8 +29,8 @@ public struct EmptyState: View {
         secondary: (() -> Void)? = nil
     ) {
         self.symbol = symbol
-        self.title = title
-        self.message = message
+        self.title = Text(title)
+        self.message = message.map { Text($0) }
         self.primaryTitle = primaryTitle
         self.isPrimaryLoading = isPrimaryLoading
         self.primary = primary
@@ -39,19 +39,33 @@ public struct EmptyState: View {
         self.secondary = secondary
     }
 
+    /// Title and message already resolved (a localized format with a name in it), drawn as they are: a Mac's name
+    /// like `mac_mini_2` is not read as Markdown.
+    public init(
+        symbol: String,
+        verbatimTitle: String,
+        verbatimMessage: String? = nil,
+        primaryTitle: LocalizedStringKey? = nil,
+        primary: (() -> Void)? = nil
+    ) {
+        self.init(symbol: symbol, title: "", primaryTitle: primaryTitle, primary: primary)
+        self.title = Text(verbatim: verbatimTitle)
+        self.message = verbatimMessage.map { Text(verbatim: $0) }
+    }
+
     public var body: some View {
         VStack(spacing: 0) {
             Image(systemName: symbol)
                 .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(theme.colors.label)
                 .accessibilityHidden(true)
-            Text(title)
+            title
                 .font(theme.type.emptyTitle)
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)
                 .padding(.top, 16)
             if let message {
-                Text(message)
+                message
                     .font(theme.type.rowSubtitle)
                     .foregroundStyle(theme.colors.label2)
                     .multilineTextAlignment(.center)
@@ -278,7 +292,8 @@ extension View {
         modifier(BannerSlot(state: state, retry: retry, onDismiss: onDismiss))
     }
 
-    /// Shows a toast under the top safe area for 3 s. One at a time; newest replaces.
+    /// Shows a toast for 3 s under the screen's navigation bar and a page's top banner
+    /// (``ToastTopEdge``), or the top safe area without either. One at a time; newest replaces.
     public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>) -> some View {
         overlay(alignment: .top) { ToastHost(toast: toast) }
     }
@@ -311,6 +326,8 @@ struct BannerHost: View {
         ZStack {
             if let state, state != dismissed {
                 ConnectionBanner(state, retry: retry)
+                    // The app's top toast starts under it (ToastTopEdge), never over it.
+                    .background { TopBannerMark().allowsHitTesting(false) }
                     .cmuxMobileDismissibleToast(entry: .top, announcement: state.text,
                                                tapDismisses: !(state.offersRetry && retry != nil)) {
                         withAnimation(theme.motion.snappy.animation.unlessReduceMotion) {
@@ -346,12 +363,21 @@ enum BannerDismissal {
 /// is never serialized, so the descriptor stays inside CmuxMobileDesign.
 private struct ToastHost: View {
     @Binding var toast: CmuxMobileToast?
+    /// Where the current toast starts below the host's top (``ToastTopEdge``): under the screen's
+    /// navigation bar and a page's top banner, never on the bar's row over its title and buttons.
+    /// The toast shows once its own inset is measured.
+    @State private var placement: Placement?
+
+    private struct Placement: Equatable {
+        let id: UUID
+        let inset: CGFloat
+    }
 
     var body: some View {
         ZStack {
-            if let value = toast {
+            if let value = toast, let placement, placement.id == value.id {
                 card(value)
-                    .padding(.top, 8)
+                    .padding(.top, 8 + placement.inset)
                     .padding(.horizontal, 16)
                     .transition(.opacity.combined(with: .offset(y: -12)))
                     .id(value.id)
@@ -367,7 +393,13 @@ private struct ToastHost: View {
                     }
             }
         }
+        .background(alignment: .top) {
+            ToastTopProbe(toastID: toast?.id) { id, inset in placement = Placement(id: id, inset: inset) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(theme.motion.snappy.animation.unlessReduceMotion, value: toast)
+        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: placement)
     }
 
     /// One line in a capsule; with a reason or a button, a card: the text, its reason under it,

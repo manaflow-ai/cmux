@@ -145,7 +145,14 @@ if [ ! -x "$cargo_bin/rustup" ]; then
   # A system rustc/cargo on PATH makes rustup-init refuse ("cannot install while Rust is installed"); skip that check.
   RUSTUP_INIT_SKIP_PATH_CHECK=yes "$CI_TOOLS/rustup-init" -y --profile minimal --default-toolchain none --no-modify-path
 fi
-"$cargo_bin/rustup" toolchain install 1.94.0 --profile minimal --component clippy,rustfmt
+rust_version=1.94.0
+# Use a complete pinned toolchain on a warm runner without syncing the release channel.
+# Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
+  || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
+  || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
+  "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+fi
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -324,8 +331,13 @@ run = "python3 scripts/cmux-next/check-linux-export-sources.py"
 # pull request red until cmux 6b9c53cd declared them. CI only warned (ci-guards.yml --advisory). This fails the pull
 # request that adds such a name, a runs-on variable or single-host label, judging only what the change adds against
 # its base (HEAD^1 of the merge commit). Offline, a few seconds.
+# land_gate (2026-12-06): a landing head ran only ci-workflow-shape-guards' --advisory scan, which warns, so #75617
+# (CMUX_TUI_NIGHTLY_RUNNER, CMUX_TUI_PUBLISH_RUNNER) and the CI_OVERFLOW_LINUX_L/_XL workflows merged undeclared and
+# the build-fleet runner label policy test went red on 83 feat-cmux-next runs-on lines. The controller's land-gates
+# check now runs this strict scan too.
 [step.runs-on-fallbacks-declared]
 job = "linux"
+land_gate = true
 timeout = 180
 title = "New runs-on names declare a fallback"
 about = "a runs-on variable, single-host label, nightly label or nightly picker output this change adds is declared in .github/single-host-fallbacks.json"
@@ -507,6 +519,12 @@ inputs = [
   "scripts/ci/proof_record.py",
   "scripts/ci/ui_proof_verdict.py",
   "scripts/cmux-next/hot-verify.py",
+  "scripts/cmux-next/bench_launch.py",
+  "scripts/measure/hot-apply-nightly.py",
+  "scripts/measure/ext-reload-nightly.py",
+  "scripts/measure/look-keys-readback.py",
+  "scripts/measure/try-pr-live-code.sh",
+  "tests/test_bench_control_socket.py",
   "scripts/ci/ios_verify.py",
   "scripts/ci/ios_gate_screen_diff.py",
   "scripts/ci/ios-verify.sh",
@@ -535,6 +553,7 @@ python3 -I tests/test_ci_proof_record.py || status=1
 python3 -I tests/test_ci_ui_proof_verdict.py || status=1
 python3 tests/test_ci_routed_jobs_check_needs.py || status=1
 python3 tests/test_cmux_next_pair_e2e_guards.py || status=1
+python3 tests/test_bench_control_socket.py || status=1
 exit "$status"
 '''
 
@@ -566,6 +585,7 @@ inputs = [
   "tests/test_ci_linux_single_size.py",
   "tests/test_ci_no_single_size_pins.py",
   "tests/test_ci_workflow_file_size.py",
+  "scripts/ci/new_red_only.sh",
 ]
 run = '''
 # At once: each reads the whole workflow tree (about 20 s alone); one after another they took 2.5 min.
@@ -580,8 +600,16 @@ done
 python3 scripts/cmux-next/check-single-host-fallbacks.py --advisory > "$CI_TOOLS/shape-fallbacks.log" 2>&1 &
 pids+=("$!:fallbacks")
 status=0
+# A red guard runs again through new_red_only.sh, one at a time: it fails only on a red the base lacks, the same base
+# comparison python-tests-reading-changes makes, so a base red never blocks an unrelated pull request (12-08: the
+# no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
-  if ! wait "${p%%:*}"; then status=1; echo "::error title=workflow shape guard red::${p#*:}"; cat "$CI_TOOLS/shape-${p#*:}.log"; fi
+  t="${p#*:}"
+  wait "${p%%:*}" && continue
+  if [[ "$t" == fallbacks ]]; then
+    status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
+  fi
+  scripts/ci/new_red_only.sh "workflow shape guard $t" -- python3 "tests/test_ci_$t.py" || status=1
 done
 exit "$status"
 '''
@@ -646,7 +674,6 @@ title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
   ".github/workflows/*",
-  "scripts/ci/owned_pool_rescue.py",
   "scripts/ci/owned_pool_sources.py",
   "scripts/ci/check_runs_on_pools.py",
   "tests/test_ci_owned_pool_sources.py",
@@ -712,6 +739,10 @@ inputs = [
   "skills/cmux-customization/templates/**",
   "workers/device-hub/src/**",
   "docs/privacy.md",
+  # docs/privacy.md's connects table is generated from hosts.txt: an edit to either side must run the check
+  # (#75214 edited the table by hand and left feat-cmux-next red; a hosts.txt-only edit ran nothing).
+  "cmux-tui/crates/cmux-egress/hosts.txt",
+  "scripts/privacy_hosts_from_gate.py",
   "docs/network-requirements.md",
   "config/network/allowlist.json",
   "config/iroh/managed-relay-catalog.json",
@@ -720,6 +751,7 @@ inputs = [
   "tests/test_outbound_hosts.py",
   "tests/test_network_allowlist.py",
   "tests/test_egress_gate.py",
+  "tests/allowlist_json.py",
   "tests/test_egress_seeded.py",
   "tests/test_classic_cloud_routes.py",
   "scripts/ci/egress_scan_guards.sh",
@@ -731,8 +763,9 @@ run = "scripts/ci/egress_scan_guards.sh"
 # and #66095 added a docs/privacy.md row (tests/test_egress_gate.py). Step inputs are kept by hand and drift from what the
 # tests read, so this step derives the map: scripts/ci/focused_tests.py selects the linux-guard tests that name, import or
 # read (a path, or a folder they enumerate, through the tests/ helpers they import) a changed path, and this runs them
-# through new_red_only.sh. ci/test-reads.txt (`inputs_from`) lists every path a linux-guard test reads, generated by `--write`; land_gate keeps
-# the whole list on a landing head; no selection passes.
+# through new_red_only.sh. ci/test-reads.txt (`inputs_from`) lists every path a linux-guard test reads, built as the
+# table loads (ci_steps.BUILT_INPUTS, never committed); land_gate keeps the whole list on a landing head; no selection
+# passes.
 # tests/test_python_tests_reading_changes.py is the detector.
 [step.python-tests-reading-changes]
 job = "linux"
@@ -924,6 +957,7 @@ inputs = [
   "scripts/cmux-next/test-shim-file-dialog-cpp.sh",
   "scripts/cmux-next/test-shim-helper-signals-cpp.sh",
   "scripts/cmux-next/test-shim-webstore-cpp.sh",
+  "scripts/cmux-next/test-shim-cookie-import-cpp.sh",
   "scripts/cmux-next/test-shim-frame-identifier-cpp.sh",
   "scripts/cmux-next/lib/cxx.sh",
   "tests/test_cmux_next_shim_cpp_linux.py",
@@ -948,6 +982,7 @@ rc=0
 ./scripts/cmux-next/test-shim-file-dialog-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-helper-signals-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-webstore-cpp.sh || rc=1
+./scripts/cmux-next/test-shim-cookie-import-cpp.sh || rc=1
 ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh || rc=1
 exit "$rc"
 '''
@@ -2952,7 +2987,6 @@ inputs = [
   "cmux-tui/crates/cmux-agent-pane-policy/**",
   "cmux-tui/crates/cmux-app-host/**",
   "cmux-tui/crates/cmux-apps/**",
-  "cmux-tui/crates/cmux-auto-session/**",
   "cmux-tui/crates/cmux-bounded/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-braid-session/**",
@@ -3105,7 +3139,14 @@ target_dir="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import j
 export ACPMUX_BIN="$target_dir/debug/acpmux"
 cd "$root/webviews"
 "$root/scripts/ci/apt-no-service-restarts.sh"
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing: it runs apt under sudo, which some fleet runners refuse
+# without a password ("sudo: a terminal is required", run 48195422107), though their image holds
+# the libraries. cmux-next-perf-budgets.yml's Install Playwright browsers asks the same probe.
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
@@ -3180,7 +3221,12 @@ python3 -I scripts/ci/web_subareas.py has chat_flow || exit 0
 root="$PWD"
 cd webviews
 flock "$CI_TOOLS/bun-install.lock" bun install --frozen-lockfile
-./node_modules/.bin/playwright install --with-deps webkit
+# --with-deps only when WebKit's libraries are missing (sudo-less elastic runners; agent-pane-real-acpmux above).
+if [ -n "$("$root/scripts/ci/playwright-apt-deps.sh" missing webkit)" ]; then
+  ./node_modules/.bin/playwright install --with-deps webkit
+else
+  ./node_modules/.bin/playwright install webkit
+fi
 log="$(mktemp)"
 bash "$root/scripts/ci/ensure-system-chrome.sh" | tee "$log"
 chrome="$(tail -n 1 "$log")"
@@ -3469,7 +3515,7 @@ job = "linux"
 tier = "push"
 timeout = 360
 title = "cmux_next_ daemon tests of the small members"
-about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core, cmux-sdk and cmux-auto-session (the gate's small members) pass on the pull request"
+about = "the cmux_next_ tests of cmux-tui-machine-protocol, cmux-tui-hooks, cmux-server-core and cmux-sdk (the gate's small members) pass on the pull request"
 needs = ["rust"]
 inputs = [
   "cmux-tui/Cargo.toml",
@@ -3491,17 +3537,6 @@ inputs = [
   "cmux-tui/bindings/rust/tests/*",
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
-  "cmux-tui/crates/cmux-auto-session/*",
-  "cmux-tui/crates/cmux-auto-session/fixtures/*",
-  "cmux-tui/crates/cmux-auto-session/src/*",
-  "cmux-tui/crates/cmux-auto-session/src/chunks/*",
-  "cmux-tui/crates/cmux-auto-session/src/cloud/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/*",
-  "cmux-tui/crates/cmux-auto-session/src/fake/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/*",
-  "cmux-tui/crates/cmux-auto-session/src/holder/tests/*",
-  "cmux-tui/crates/cmux-auto-session/src/wire/*",
-  "cmux-tui/crates/cmux-auto-session/tests/conformance/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -3555,7 +3590,6 @@ cargo test --locked -p cmux-tui-hooks --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-server-core --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --lib cmux_next_ 2>&1 | ran || status=1
 cargo test --locked -p cmux-sdk --test machine_catalog_reads cmux_next_ 2>&1 | ran || status=1
-cargo test --locked -p cmux-auto-session --lib cmux_next_ 2>&1 | ran || status=1
 rm -f "$log"
 exit "$status"
 '''
@@ -3705,9 +3739,9 @@ inputs = [
   "cmux-tui/crates/acpmux/src/hub/workflow_activity/*",
   "cmux-tui/crates/acpmux/src/hub/worktree_care/*",
   "cmux-tui/crates/acpmux/src/hypervisor/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/bwrap/*",
-  "cmux-tui/crates/acpmux/src/linux_sandbox/supervisor/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap/*",
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/supervisor/*",
   "cmux-tui/crates/acpmux/src/live_models/*",
   "cmux-tui/crates/acpmux/src/login_env/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
@@ -3759,6 +3793,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/auto_journey/*",
   "cmux-tui/crates/acpmux/tests/auto_machine/*",
   "cmux-tui/crates/acpmux/tests/auto_session/*",
+  "cmux-tui/crates/acpmux/tests/deny_tests/*",
   "cmux-tui/crates/acpmux/tests/durable_agents/*",
   "cmux-tui/crates/acpmux/tests/durable_watch_lifecycle/*",
   "cmux-tui/crates/acpmux/tests/fixtures/*",
@@ -3778,6 +3813,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
+  "cmux-tui/crates/acpmux/tests/stand_in_tests/*",
   "cmux-tui/crates/acpmux/tests/support/*",
   "cmux-tui/crates/acpmux/tests/transfer_cli/*",
   "cmux-tui/crates/acpmux/tests/windows_daemon/*",
@@ -3839,6 +3875,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
+  "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
@@ -3899,6 +3936,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/list_request_counts/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/*",
@@ -3948,6 +3986,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
+  "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
 ]
@@ -4004,6 +4043,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/version/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_commands/*",
   "cmux-tui/crates/cmux-tui/src/cli/app_focus/*",
@@ -4264,6 +4304,10 @@ if [ "$plan" = REUSED_ALL ]; then
 fi
 [ -n "$plan" ] || plan="$all_members"
 read -r -a members <<<"$plan"
+# cmux-next-base-linux.yml saves this build for the next base run when this step built here (even one cut at the
+# leg's deadline: every finished crate keeps its fingerprint). The bucket's other save comes from another runner
+# family, so its environment key never matched a base leg: every base run built 626 crates cold at one rustc.
+[ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
@@ -4608,6 +4652,7 @@ nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
   "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-build:Generate third-party notices (cmux-next)",
 ]
 inputs = [
   "**/Cargo.toml",
@@ -5004,7 +5049,7 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",
@@ -5149,7 +5194,7 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",

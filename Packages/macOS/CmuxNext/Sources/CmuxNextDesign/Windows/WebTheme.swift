@@ -233,13 +233,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
             .merging(SidebarRowTokens.current.card.cssVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
             // The sidebar's workspace row (height, corner, inset): Settings rows match it.
             .merging(SidebarRowTokens.current.rowCSSVariables(pageZoom: DesignSettings.shared.uiScale)) { own, _ in own }
-            // Every button's corner, the tab's (Metrics.buttonCornerRadius): `--ds-radius-control` reads it.
-            .merging(["--cmux-button-radius": SidebarCardMetrics.px(Metrics.buttonCornerRadius / max(DesignSettings.shared.uiScale, 0.01))]) { own, _ in own }
-            // Inside a rounded Shell Island card, give the React chat header concentric top/side clearance from the card rim.
-            .merging(CornerFlush.isShellActive ? [
-                "--cmux-card-header-height": SidebarCardMetrics.px(max(34, Metrics.chromeRowHeight + Metrics.scale(8)) / max(DesignSettings.shared.uiScale, 0.01)),
-                "--cmux-card-header-inset": SidebarCardMetrics.px(max(8, CornerFlush.current.cardRadius - Metrics.scale(2)) / max(DesignSettings.shared.uiScale, 0.01)),
-            ] : [:]) { own, _ in own }
+            // Control corner radii and Shell / Connected Tab Sheet in-card chat header clearance (`WebTheme+ShellChrome.swift`).
+            .merging(Self.chromeControlVariables) { own, _ in own }
             // The menu and popover look a theme file sets (`appearance.menu.*`, `appearance.popover.*`) as the
             // pages' look tokens (`--menu-*`, webviews/src/ui/README.md "Menu tokens a look sets", and
             // `--popover-*`): only the keys that are set, so an unset one leaves each page's own value.
@@ -261,7 +256,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         slots = DesignSettings.shared.themeSlots
         fontSmoothing = Self.pageSmoothing(DesignSettings.shared.fontSmoothing, native: .chrome)
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
-        experiments = DesignSettings.shared.experiments
+        experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
     }
 
@@ -337,8 +332,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         style.id = 'cmux-theme';
         // ui.animations.web off (or the master switch off): every CSS transition and animation of
         // the page ends at once, so a page needs no code of its own to work with no motion.
-        var still = 'html[data-cmux-motion="off"]';
-        style.textContent = 'html{background:var(--cmux-surface-background) !important}' +
+        var still = 'html[data-cmux-motion="off"]', fill = 'var(--cmux-surface-background)';
+        style.textContent = 'html{background:' + (window.cmuxSeeThroughPage ? 'linear-gradient(' + fill + ',' + fill + ')' : fill) + ' !important}' +
           'body{background:transparent !important}' +
           still + ' *,' + still + ' *::before,' + still + ' *::after,' + still +
           '{transition-duration:0s !important;transition-delay:0s !important;animation-duration:0s !important;' +
@@ -567,17 +562,19 @@ public nonisolated struct WebTheme: Equatable, Sendable {
     /// (`Palette.folderTabFill`'s test, in this scope's light or dark).
     @MainActor
     static func drawsFolderTabs(_ tokens: ThemeTokens) -> Bool {
-        CornerFlush.isShellActive && TabLayoutStyle.current.connectsActiveTab
-            && Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens) >= Metrics.folderTabMinimumShade
+        // In Shell and Connected Tab Sheet, Settings sits inside its own rounded content card with a
+        // unified surface (`sidebarSurface == "transparent"`), so it uses pill selection rather than folder cutouts.
+        guard !CornerFlush.isShellActive else { return false }
+        return CornerFlush.current.isOn && Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens) >= Metrics.folderTabMinimumShade
     }
 
     @MainActor
     static func sidebarSurface(_ tokens: ThemeTokens, reduceTransparency: Bool = false,
                                backgrounds: SurfaceBackgrounds, windowTint: Double) -> String {
         if let fill = backgrounds.fill(for: .sidebar, tokens: tokens, windowTint: windowTint) { return css(fill) }
-        // In Shell, Settings sits inside its own rounded content card; keep its sidebar on the
-        // card's surface instead of painting a second nested shell slab inside the card.
-        if CornerFlush.isShellActive && TabLayoutStyle.current == .shell { return "transparent" }
+        // In Shell and Connected Tab Sheet, Settings sits inside its own rounded content card; keep its sidebar
+        // on the card's surface instead of painting a second nested slab inside the card.
+        if CornerFlush.isShellActive { return "transparent" }
         let isFrosted = !WindowBackdrop.current(tokens, reduceTransparency: reduceTransparency).panesPaintBackground && !reduceTransparency
         let shade = Metrics.mainPaneChromeShade(isDark: tokens.isDark, tokens: tokens, frosted: isFrosted)
         // Match MainPaneChromeShadeView / Metrics.chromeFrameInk: black recess over dark wallpapers or when

@@ -1,6 +1,6 @@
 name: cmux next cef shim compile
 
-# Compiles the CEF shim's Objective-C++ on the pull request that changes it. The pull request compile
+# Compiles the CEF shim's Objective-C++ on pull requests and base pushes that change it. The pull request compile
 # (cmux-next/compile) is a Linux SwiftPM build that never runs Xcode script phases, and release-compile is skipped
 # once that passes, so a shim compile error went red first in the nightly signer's Embed CEF phase: #66874 added
 # CEFShim/src/shim_history_actor.mm calling fork_api() outside namespace cmux_shim, merged green, and the nightly
@@ -24,11 +24,17 @@ on:
         description: Commit to compile (40 hex)
         required: true
         type: string
-  # A push of this file to feat-cmux-next registers the workflow with GitHub, so a dispatch of it does not
-  # answer 404 (tests/test_ci_workflows_registered.py); that run starts no job (shim-compile-fleet takes a dispatch or a pull request).
+  # Match the PR route's inputs so the merged commit gets its own compile verdict.
   push:
     branches: [feat-cmux-next]
-    paths: [.github/workflows/cmux-next-cef-shim-compile.yml]
+    paths:
+      - Packages/macOS/CmuxNext/CEFShim/**
+      - Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h
+      - scripts/cmux-next/build-cef-shim.sh
+      - scripts/cmux-next/ensure-cef.sh
+      - scripts/cmux-next/cef-manifest.json
+      - scripts/cmux-next/cef-shim-compile-step.sh
+      - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
   contents: read
@@ -42,19 +48,30 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-cef-shim-compile
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   shim-compile-fleet:
     name: cef shim compile submit
-    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
+    if: >-
+      ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_CEF_SHIM_COMPILE || '1') != '0' &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+           (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
     # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The submit ends in about a minute; a client that cannot detach waits for the step's own bounds (20 + 30 min).
     timeout-minutes: 60
     env:
-      SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
+      SHA: ${{ (github.event_name == 'push' && github.sha) || github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || '' }}
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
       REPORT_CHECK: cef shim compile
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -63,7 +80,14 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Compile the shim on a fleet Mac
         run: |
           set -uo pipefail
@@ -75,7 +99,8 @@ jobs:
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=cef shim compile::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
             python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
-            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
+            launch='import runpy, sys; d = sys.argv.pop(1); sys.path.insert(0, d); sys.argv[0] = d + "/ci-client.py"; runpy.run_path(sys.argv[0], run_name="__main__")'
+            printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I -c %q %q "$@"\n' "$CONTROLLER" "$launch" "$fresh" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"
           fi

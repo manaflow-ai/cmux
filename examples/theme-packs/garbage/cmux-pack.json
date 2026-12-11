@@ -16,7 +16,7 @@
   "look": {
     "appearance.theme": "Soft Blue",                       // OK (tokens): the terminal theme colors edit
     "appearance.accent": "theme",                          // OK (tokens)
-    "appearance.chromeStyle": "two-tone",                  // OK (tokens)
+    "appearance.chromeStyle": "shell",                  // OK (tokens)
     "ui.animationSpeed": "normal",                         // OK (motion)
     "appearance.backgroundOpacity": 0.8,                   // OK (backgrounds)
     "appearance.background": "file:assets/ok.png",         // see note below
