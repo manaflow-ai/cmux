@@ -2041,7 +2041,7 @@ jobs:
       # Linux ones build in build-linux (LINUX_CALL_FOR_CHANNEL). Intel only on
       # main and rc/** (CMUX_TUI_DARWIN_X86_64).
       # scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
-      target_set: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
+      target_set: ${{ (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request') && 'macos-arm64' || (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
       # As noted above ("Every ref, main and rc/** included (release_profile_main), ...").
       release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
@@ -2064,6 +2064,46 @@ jobs:
       # FEED_LEGS_OFF_SHARED_POOL: on the feed refs (NIGHTLY, RC, release, the base's tree) the legs take the
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
+      linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
+
+  # Recover either RC Darwin architecture independently.
+  build-intel:
+    name: build
+    if: >-
+      ${{ !cancelled() && (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request') && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
+          needs.tree-preflight.outputs.reuse_hit != 'true' && needs.tree-preflight.outputs.red_known != 'true' &&
+          needs.tree-preflight.outputs.run_macos == 'true' &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
+    needs: [tree-preflight, tree-owner-wait]
+    concurrency:
+      group: cmux-tui-build-intel-${{ needs.tree-preflight.outputs.key }}-${{ github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+    with:
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      version: 0.0.0-r2.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: macos-x86_64
+      lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
+      build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
+      macos_runner: ${{ inputs.macos_runner || github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+      macos_retry_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+      darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
+      cold_darwin_reroute: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') }}
+      linux_runner: cmux-linux
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
   # The Windows legs of the build, in their own call so that publish and
@@ -2213,6 +2253,8 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
+      BUILD_RESULT: ${{ needs.build.result }}
+      DARWIN_ONLY_TARGET: ${{ (startsWith(github.ref, 'refs/heads/rc/') && github.event_name != 'pull_request') && 'aarch64-apple-darwin' || '' }}
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       # no wait in any step: a reset is up to an hour away and this job has 5 minutes (the cleanup step too)
       GH_BUDGET_WAIT_MAX_SECONDS: '0'
@@ -2227,7 +2269,7 @@ jobs:
       stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
       # COLD_DARWIN_REROUTE: a leg stopped cold on an owned runner; build-darwin-fallback takes the warm route.
       cold: ${{ steps.plan.outputs.cold }}
-    steps:
+    steps: &darwin-fallback-steps
       - name: Bring the mirror-checkout action from the host's git mirror
         # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
         id: mirror-action
@@ -2309,7 +2351,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-          BUILD_RESULT: ${{ needs.build.result }}
           # BRANCH_BUILD_SUPERSEDED (build): on a branch push or dispatch a cancelled build may be one a
           # newer head's build cancelled, not a timeout. A head the branch has moved past needs no fallback.
           # A feat-cmux-next push's build is never replaced (RUN_TO_COMPLETION): a cancelled one gets its fallback.
@@ -2375,6 +2416,11 @@ jobs:
           have aarch64-apple-darwin && arm=present
           # Off main no Intel target is built (CMUX_TUI_DARWIN_X86_64), so none is missing.
           { [[ -z "${CMUX_TUI_DARWIN_X86_64:-}" ]] || have x86_64-apple-darwin; } && intel=present
+          darwin_arch='.*'
+          case "${DARWIN_ONLY_TARGET:-}" in
+            aarch64-apple-darwin) intel=present; darwin_arch=aarch64 ;;
+            x86_64-apple-darwin) arm=present; darwin_arch=x86_64 ;;
+          esac
           case "$arm/$intel" in
             missing/missing) set=macos ;;
             missing/present) set=macos-arm64 ;;
@@ -2397,7 +2443,7 @@ jobs:
           builder=mac; stubs_ref=""; compile_error=""; cold=""
           if [[ -n "$set" && "$BUILD_RESULT" == failure && "$RUN_ATTEMPT" == 1 ]]; then
             darwin_legs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '.jobs[] | select((.name | test("^build / build .*-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
+              --jq '.jobs[] | select((.name | test("^build / build '"$darwin_arch"'-apple-darwin$")) and .conclusion != "success") | [.id, (.conclusion // ""), ([.steps[]? | select(.conclusion == "failure")] | length), ([.steps[]? | select(.conclusion == "failure") | .number][0] // -1), ([.steps[]? | select(.name == "Build the macOS binaries on Linux (no Apple SDK)") | .number][0] // -1), ([.steps[]? | select(.conclusion == "failure") | .name][0] // "")] | @tsv' 2>/dev/null || true)"
             if [[ -n "$darwin_legs" ]]; then
               builder=linux
               while IFS=$'\t' read -r job conclusion failures failed build_step failed_name; do
@@ -2497,6 +2543,32 @@ jobs:
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
+  darwin-fallback-plan-intel:
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    name: plan the Intel macOS fallback build
+    if: ${{ !cancelled() && (needs.build-intel.result == 'failure' || needs.build-intel.result == 'cancelled') && needs.tree-preflight.outputs.darwin_builder == 'linux' }}
+    needs: [tree-preflight, tree-owner-wait, build-intel]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || 'cmux-linux' }}
+    timeout-minutes: 5
+    env:
+      BUILD_RESULT: ${{ needs.build-intel.result }}
+      DARWIN_ONLY_TARGET: x86_64-apple-darwin
+      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_BUDGET_WAIT_MAX_SECONDS: '0'
+    permissions:
+      actions: read # this run's artifacts and its legs' conclusions
+      contents: read # a branch push's current head (BRANCH_BUILD_SUPERSEDED)
+      statuses: write # the non-required cmux-tui/linux-cross status
+    outputs:
+      target_set: ${{ steps.plan.outputs.target_set }}
+      recovered: ${{ steps.plan.outputs.recovered }}
+      builder: ${{ steps.plan.outputs.builder || 'mac' }}
+      stubs_ref: ${{ steps.plan.outputs.stubs_ref }}
+      cold: ${{ steps.plan.outputs.cold }}
+    steps: *darwin-fallback-steps
+
   # LINUX_CROSS_CLEARS: darwin-fallback-plan posts the non-required cmux-tui/linux-cross red when the Linux cross
   # build of the macOS targets fails, and nothing posted anything else on that context. A rerun whose build then
   # passed skipped the plan, so the head kept the red beside its green checks for good. A later attempt whose build
@@ -2506,8 +2578,8 @@ jobs:
   # fallback published the tree skips the build (reuse_hit), so only a failed-jobs rerun reaches this job.
   clear-linux-cross:
     name: clear a stale linux-cross red
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
-    needs: [tree-preflight, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.build-intel.result == 'skipped' || needs.build-intel.result == 'success') && needs.tree-preflight.outputs.darwin_builder == 'linux' && github.run_attempt != '1' }}
+    needs: [tree-preflight, build, build-intel]
     # One API read and at most one post: the shared pool, never the nightly's reserved label.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 2
@@ -2592,6 +2664,38 @@ jobs:
       # FEED_LEGS_OFF_SHARED_POOL: on the feed refs (NIGHTLY, RC, release, the base's tree) the legs take the
       # retry runner (the nightly's one-job label) from attempt 1, never the shared cmux-linux queue: RC
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
+      linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
+
+  build-darwin-fallback-intel:
+    name: build-darwin-fallback
+    if: ${{ !cancelled() && needs.tree-preflight.outputs.reuse_hit != 'true' && needs.darwin-fallback-plan-intel.outputs.target_set != '' }}
+    needs: [tree-preflight, darwin-fallback-plan-intel]
+    concurrency:
+      group: cmux-tui-build-fallback-intel-${{ needs.tree-preflight.outputs.key }}-${{ github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+    with:
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      linux_fat_runner: ${{ needs.darwin-fallback-plan-intel.outputs.cold == 'true' && vars.CMUX_TUI_FAT_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_32 == 'cmux-fleet-linux-x64' && !vars.CI_OVERFLOW_LINUX && 'cmux-owned-build-x64' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || '' }}
+      version: 0.0.0-r2.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: ${{ needs.darwin-fallback-plan-intel.outputs.target_set }}
+      lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      release_profile: ${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
+      darwin_builder: ${{ needs.darwin-fallback-plan-intel.outputs.builder }}
+      macos_stubs_ref: ${{ needs.darwin-fallback-plan-intel.outputs.stubs_ref }}
+      linux_runner: cmux-linux
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || '' }}
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
   # The publish jobs take the build from here: the matrix build, or that
@@ -2976,13 +3080,17 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   record-input-pass:
     name: record cmux-tui input pass
-    needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests]
+    needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     if: >-
       ${{ always() && !cancelled() && needs.tree-preflight.result == 'success' &&
           needs.tree-preflight.outputs.reuse_key != '' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
           needs.tree-preflight.outputs.run_macos == 'true' &&
           needs.build-linux.result != 'failure' && needs.build-linux.result != 'cancelled' &&
+          (!startsWith(github.ref, 'refs/heads/rc/') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') &&
           needs.build.result != 'failure' && needs.build.result != 'cancelled' &&
+          needs.build-intel.result != 'failure' && needs.build-intel.result != 'cancelled' &&
+          needs.darwin-fallback-plan-intel.result != 'failure' && needs.darwin-fallback-plan-intel.result != 'cancelled' &&
+          needs.build-darwin-fallback-intel.result != 'failure' && needs.build-darwin-fallback-intel.result != 'cancelled' &&
           needs.build-windows.result != 'failure' && needs.build-windows.result != 'cancelled' &&
           needs.darwin-fallback-plan.result != 'failure' && needs.darwin-fallback-plan.result != 'cancelled' &&
           needs.build-darwin-fallback.result != 'failure' && needs.build-darwin-fallback.result != 'cancelled' &&
@@ -3035,8 +3143,8 @@ jobs:
     # so Sentry symbolicates their crashes in the app bundle, where the
     # binaries are stripped. Never blocks a publish: a failed upload is a warning.
     name: upload cmux-tui dSYMs to Sentry
-    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' }}
-    needs: [build, darwin-fallback-plan, build-darwin-fallback]
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!startsWith(github.ref, 'refs/heads/rc/') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') && github.event_name != 'pull_request' }}
+    needs: [build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 15
     continue-on-error: true
@@ -3091,8 +3199,8 @@ jobs:
     # PR runs of this workflow only validate the build. Only the refs the
     # artifacts environment admits publish; a dispatch from any other branch
     # is a green build-only run (publish-ref-notice says how to publish).
-    if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
-    needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
+    if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && (!startsWith(github.ref, 'refs/heads/rc/') || needs.build-intel.result == 'success' || needs.build-darwin-fallback-intel.result == 'success' || needs.darwin-fallback-plan-intel.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     # Publish takes its Blacksmith size (linux_sizes: 8) on every run (a literal label: tests/test_ci_linux_runs_on_no_variable.py
     # forbids a variable in runs-on): it holds only R2 credentials,
     # and on cmux-need-xl (attempt 1) it lost its runner 17 min in with no log after all three legs were green
@@ -7432,7 +7540,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, queued-leg-watch, push-gate, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross, ci-infra-overlay]
+    needs: [reject-untrusted-pin-ref, queued-leg-watch, push-gate, tree-preflight, tree-owner-wait, compile-check-fleet, stop-linux-legs-on-compile-red, build-linux, linux-retry-plan, build-linux-retry, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff, clear-linux-cross, ci-infra-overlay, build-intel, darwin-fallback-plan-intel, build-darwin-fallback-intel]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.
