@@ -64,8 +64,13 @@ def run_generator(tree: Path, *args: str, env: dict | None = None) -> subprocess
     node = shutil.which("node") or shutil.which("bun")
     if node is None:
         raise unittest.SkipTest("no node or bun")
+    # These tests are about the build, so the generator neither fetches the published module nor reads the
+    # shared cache: either would skip the build and pass them with no cargo run (fleet run on cmux#79487,
+    # 2026-12-11, after the base gained the cache and the fetch).
+    env = {**(env or os.environ), "CMUX_GITHUB_REFS_WASM_FETCH": "0",
+           "CMUX_GITHUB_REFS_WASM_CACHE": str(tree / "wasm-cache")}
     return subprocess.run([node, str(tree / "webviews/scripts/gen-github-refs-wasm.mjs"), *args], cwd=tree,
-                          capture_output=True, text=True, timeout=600, env=env or os.environ.copy())
+                          capture_output=True, text=True, timeout=600, env=env)
 
 
 def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
@@ -228,10 +233,12 @@ class RustupTargetAddFails(unittest.TestCase):
 
         # The next build reuses that home: no second install.
         (self.tree / "webviews/src/githubRefs.wasm.ts").unlink()
+        shutil.rmtree(self.tree / "wasm-cache", ignore_errors=True)
         self.log.write_text("")
         done = run_generator(self.tree, env=self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log.read_text())
         self.assertFalse([c for c in self.calls("rustup") if " toolchain install " in c], self.log.read_text())
+        self.assertEqual(len(self.calls("cargo")), 1, self.log.read_text())
 
     def test_fails_loudly_and_never_runs_cargo_into_e0463(self):
         done = run_generator(self.tree, env={**self.env, "FAKE_INSTALL": "fail"})
