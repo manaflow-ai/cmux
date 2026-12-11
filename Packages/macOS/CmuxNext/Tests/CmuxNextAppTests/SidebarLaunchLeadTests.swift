@@ -1,5 +1,6 @@
 import CoreGraphics
 @testable import CmuxNextSidebar
+import AppKit
 import CmuxNextDesign
 import Foundation
 import Testing
@@ -64,5 +65,35 @@ import Testing
         #expect(launch.lead != nil)
         launch.setBlocks(&o, heights: [id: 32], model: model, hasBlocks: true)
         #expect(o.lead == nil && launch.lead == nil, "the document's blocks took the place")
+    }
+
+    /// Layouts before the window is on screen build its first frame and count no shift; once it is, a row that moves counts.
+    @Test func onlyLayoutsTheWindowShowsCount() {
+        _ = NSApplication.shared
+        let rows = (0..<3).map { SidebarWorkspace(id: WorkspaceID("w\($0)"), title: "w\($0)") }
+        func sections(_ rows: [SidebarWorkspace]) -> [CmuxNextSidebar.SidebarSection] {
+            [CmuxNextSidebar.SidebarSection(kind: .machine(SidebarMachine(id: .local, name: "This Mac", kind: .local)), nodes: rows.map(SidebarNode.workspace))]
+        }
+        let model = SidebarModel(sections: sections(rows), activeWorkspaceID: nil)
+        let sidebar = SidebarView(model: model, design: DesignSettings())
+        sidebar.list.pointerIsOverList = { _ in false }
+        sidebar.list.launch.counts = { true }
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 700), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = sidebar
+        sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 700)
+        sidebar.renderNow()
+        // Not ordered in: a row added on top builds the first frame.
+        model.setSections(sections([SidebarWorkspace(id: WorkspaceID("top"), title: "top")] + rows))
+        sidebar.renderNow()
+        sidebar.layoutSubtreeIfNeeded()
+        #expect(sidebar.list.launch.shift.insertedAbove == 0 && sidebar.list.launch.shift.movedRows == 0)
+        window.orderFrontRegardless()
+        model.setSections(sections([SidebarWorkspace(id: WorkspaceID("top2"), title: "top2")] + rows))
+        sidebar.renderNow()
+        sidebar.layoutSubtreeIfNeeded()
+        #expect(sidebar.list.launch.shift.insertedAbove + sidebar.list.launch.shift.movedRows > 0, "a shift on screen counts")
     }
 }

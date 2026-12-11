@@ -18,7 +18,11 @@ struct SidebarListLaunch {
 /// did not make (no scroll-wheel event, no drag), while the launch window lasts. After it, one date compare a pass.
 extension SidebarListView {
     func noteLaunchShift(from old: SidebarLayout) {
-        guard launch.counts(), old.rows.count + displayed.rows.count > 0 else { return }
+        // Only what the person can see moves under them: the layouts before the window is ordered in (the snapshot
+        // seed, the cache restore, a document that came back before presentation) build its first frame. Counting
+        // them read the window making its first frame as a shift: ab2-head-fix counted sec_top inserted in every
+        // window while its recorded frames show the sidebar unchanged from frame 0.
+        guard launch.counts(), window?.isVisible == true, old.rows.count + displayed.rows.count > 0 else { return }
         func frames(_ layout: SidebarLayout) -> [(key: String, y: CGFloat, height: CGFloat)] {
             layout.rows.map { (String(describing: $0.key), $0.y, $0.height) }
         }
