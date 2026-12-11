@@ -61,6 +61,9 @@ STAYS_OWNED = {
     "cmux-next.yml:dev-landing-place",
     # routed by RUNNER_POOLS.linux_4 and the LINUX_RUNNER outage switch (tests/test_ci_linux_compile_runners.py)
     "cmux-next.yml:web-bundles",
+    # publishes or moves a tailnet node
+    "cmux-browser-host-release.yml:publish",
+    "tailnet-stable-node-move.yml:move",
 }
 
 
@@ -71,6 +74,14 @@ def routed_elsewhere(workflow: str, job_id: str, runs_on: str, label: str) -> bo
         return True
     switch, literal = runs_on.find("vars.CI_OVERFLOW_LINUX"), runs_on.find(f"'{label}'")
     return label == "cmux-linux" and 0 <= switch < literal
+
+
+def protected_environment(job: dict) -> bool:
+    """A job behind a protected environment (`environment:` with a name) holds that environment's secrets: they stay on
+    owned runners on every attempt (app-quota-reading.yml read, ci-bot; its runs-on says owned-only)."""
+    environment = job.get("environment")
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    return bool(str(name or "").strip()) and "${{" not in str(name)
 
 
 def pull_request_jobs():
@@ -106,7 +117,8 @@ class OwnedLinuxSpill(unittest.TestCase):
                 continue
             for job_id, job in (document.get("jobs") or {}).items():
                 runs_on = job.get("runs-on") if isinstance(job, dict) else None
-                if isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job):
+                if (isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job)
+                        and not protected_environment(job)):
                     offenders.append(f"{path.name} {job_id}")
         self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
 
