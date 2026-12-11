@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ChatAccounts } from "./chatAccounts";
-import { applySessionAccountPick } from "./quickModelMenuModel";
+import { applyFamilyAccountPick, applySessionAccountPick } from "./quickModelMenuModel";
 
 function accounts(active: string | undefined, refuse = true): ChatAccounts {
   return {
@@ -25,4 +25,54 @@ test("a refused switch onto the account the chat already runs on is not a failur
     console.warn = warn;
   }
   expect(await applySessionAccountPick(accounts(undefined, false), "chat-1", "codex-3", "codex")).toBe(true);
+});
+
+test("New Tab confirms a default committed before the switch reply failed", async () => {
+  const calls: string[] = [];
+  const transport: ChatAccounts = {
+    ...accounts(undefined),
+    setDefault: async (family, route) => {
+      calls.push(`save:${family}:${route}`);
+      throw Object.assign(new Error("missing reply"), { code: "native.timed_out" });
+    },
+    listFamily: async (family) => {
+      calls.push(`read:${family}`);
+      return { accounts: [], family, active: "claude-work", scope: "family" };
+    },
+  };
+  expect(await applyFamilyAccountPick(transport, "claude", "claude-work")).toBe(true);
+  expect(calls).toEqual(["save:claude:claude-work", "read:claude"]);
+});
+
+test("a failed family switch does not accept inherited, wrong-family or unknown readback", async () => {
+  const originalWarn = console.warn;
+  const warnings: unknown[][] = [];
+  console.warn = (...args: unknown[]) => warnings.push(args);
+  try {
+    const transport: ChatAccounts = {
+      ...accounts(undefined),
+      setDefault: async () => {
+        throw Object.assign(new Error("private account label and local path"), { code: -32603 });
+      },
+    };
+    for (const readback of [
+      { family: "claude", scope: "global", active: "claude-work" },
+      { family: "codex", scope: "family", active: "claude-work" },
+      { family: "claude", scope: "family", active: "claude-home" },
+    ]) {
+      expect(await applyFamilyAccountPick({
+        ...transport,
+        listFamily: async () => ({ accounts: [], ...readback }),
+      }, "claude", "claude-work")).toBe(false);
+    }
+    expect(await applyFamilyAccountPick({
+      ...transport,
+      listFamily: async () => { throw new Error("listing failed"); },
+    }, "claude", "claude-work")).toBe(false);
+    expect(warnings).toEqual(Array.from({ length: 4 }, () => [
+      "account menu: setting the family default failed", "daemon_error",
+    ]));
+  } finally {
+    console.warn = originalWarn;
+  }
 });

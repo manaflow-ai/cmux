@@ -557,7 +557,30 @@ export async function applySessionAccountPick(
   }
 }
 
-async function applyFamilyAccountPick(
+// Only these stable labels go to diagnostics, never account names, paths, or RPC messages.
+function familyAccountSwitchFailure(error: unknown): string {
+  const { code, reason } =
+    typeof error === "object" && error !== null ? (error as { code?: unknown; reason?: unknown }) : {};
+  if (reason === "route.not_found" || reason === "route.unavailable" || reason === "route.invalid")
+    return reason;
+  switch (code) {
+    case "transport.method_refused":
+    case -32601:
+      return "method_unavailable";
+    case "transport.intent_invalid":
+    case -32602:
+      return "request_refused";
+    case "native.timed_out":
+    case "transport.timed_out":
+      return "timed_out";
+    case -32603:
+      return "daemon_error";
+    default:
+      return "unknown";
+  }
+}
+
+export async function applyFamilyAccountPick(
   accounts: ChatAccounts,
   targetFamily: string,
   routeId: string | null,
@@ -566,7 +589,14 @@ async function applyFamilyAccountPick(
   try {
     await accounts.setDefault(targetFamily, routeId);
     return true;
-  } catch {
+  } catch (error) {
+    // The daemon may have saved the family default before the response failed. An inherited global
+    // route or another family's binding is not proof. A clear cannot be proven by this list.
+    if (routeId !== null && accounts.listFamily) {
+      const current = await accounts.listFamily(targetFamily).catch(() => undefined);
+      if (current?.family === targetFamily && current.scope === "family" && current.active === routeId) return true;
+    }
+    console.warn("account menu: setting the family default failed", familyAccountSwitchFailure(error));
     return false;
   }
 }
