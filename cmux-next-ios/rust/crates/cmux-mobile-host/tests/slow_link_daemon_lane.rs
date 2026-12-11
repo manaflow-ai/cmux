@@ -283,7 +283,11 @@ async fn a_burst_under_the_budget_survives_a_stalled_link() {
     assert!(!dropped, "the daemon waited 2 s on a write and dropped the phone's connection");
     assert!(!outcome.closed, "the daemon channel closed under a link that was only slow");
     assert!(outcome.ended, "the burst never ended");
-    assert!(in_order, "lines out of order or repeated: {:?}", outcome.seqs.iter().take(20).collect::<Vec<_>>());
+    assert!(
+        in_order,
+        "lines out of order or repeated: {:?}",
+        outcome.seqs.iter().take(20).collect::<Vec<_>>()
+    );
     assert_eq!(outcome.seqs.len(), count, "lines lost");
     assert!(echo_ms.is_some_and(|ms| ms < 2000.0), "a keystroke after the burst waited: {echo_ms:?}");
 }
