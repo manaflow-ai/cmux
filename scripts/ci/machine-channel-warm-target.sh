@@ -262,13 +262,13 @@ restore() {
     return 0
   fi
   mkdir -p "$target"
-  if [[ -n "$pool_job" && "$target" != "$pool_seed" && -d "$pool_seed" && ! -L "$pool_seed" && -z "$(ls -A "$target")" ]]; then
-    if cp -a --reflink=always "$pool_seed/." "$target/" 2>/dev/null || cp -a "$pool_seed/." "$target/"; then
+  if [[ -n "$pool_job" && "$target" != "$pool_seed" && -d "$pool_seed" && -z "$(ls -A "$target")" ]]; then
+    if cp -a --reflink=always "$pool_seed/." "$target/" 2>/dev/null; then
       echo "warm target: cloned the persistent seed into this job's private target"
     else
       rm -rf "$target"
       mkdir -p "$target"
-      echo "warm target: seed clone failed; building this job cold"
+      echo "warm target: seed reflink unavailable; building this job cold"
     fi
   fi
   pool_disk || mkdir -p "$disk/cargo-registry"
@@ -359,13 +359,24 @@ record() {
   git -C "$repo" rev-parse HEAD > "$source_record"
   if [[ -n "$pool_job" && "$target" != "$pool_seed" ]]; then
     seed_tmp="$pool_base/.target-seed.$$.$RANDOM"
-    rm -rf "$seed_tmp"
+    seed_link="$pool_base/.target-link.$$.$RANDOM"
+    rm -rf "$seed_tmp" "$seed_link"
     mkdir -p "$pool_base"
-    if cp -a --reflink=always "$target" "$seed_tmp" 2>/dev/null || cp -a "$target" "$seed_tmp"; then
-      mv -T "$seed_tmp" "$pool_seed"
+    if cp -a --reflink=always "$target" "$seed_tmp" 2>/dev/null; then
+      # Keep the seed behind a symlink so promotion is one rename of the pointer. A
+      # historical directory is moved aside once before the pointer is installed.
+      ln -s "$(basename "$seed_tmp")" "$seed_link"
+      if [[ -d "$pool_seed" && ! -L "$pool_seed" ]]; then
+        mv "$pool_seed" "$pool_base/.target-seed-legacy.$$.$RANDOM"
+      fi
+      python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$seed_link" "$pool_seed"
+      for old in "$pool_base"/.target-seed-*; do
+        [[ "$old" == "$seed_tmp" || "$old" == "$pool_seed" || "$old" == "$seed_link" ]] || rm -rf -- "$old"
+      done
       echo "warm target: promoted this private job target to the persistent seed"
     else
       rm -rf "$seed_tmp"
+      rm -f "$seed_link"
       echo "warning: could not promote the private job target to the persistent seed" >&2
     fi
   fi
