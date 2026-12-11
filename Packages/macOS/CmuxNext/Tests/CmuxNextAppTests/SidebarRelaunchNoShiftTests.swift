@@ -75,7 +75,7 @@ import Testing
 
     /// The sidebar at the quit, scrolled into its list: its frames, its offset and its cache entry.
     static func quit() -> (frames: [String: CGRect], scroll: CGFloat, cached: LayoutCacheSidebar) {
-        let h = make(live())
+        let h = make(Self.live())
         defer { h.window.close() }
         let clip = h.sidebar.scrollView.contentView
         clip.setBoundsOrigin(NSPoint(x: 0, y: 900))
@@ -98,7 +98,7 @@ import Testing
         let saved = Self.quit()
         #expect(saved.scroll == 900)
         #expect(!saved.cached.rowHeights.isEmpty)
-        let h = Self.make(Self.stale(live()), cached: saved.cached)
+        let h = Self.make(Self.stale(Self.live()), cached: saved.cached)
         defer { h.window.close() }
         #expect(Self.scrollY(h) == saved.scroll)
         let now = Self.frames(h)
@@ -110,13 +110,13 @@ import Testing
     /// The live rows' arrival moves no row and no scroll; without the cache the same arrival moved rows (the "before").
     @Test func liveRowsMoveNothing() {
         let saved = Self.quit()
-        let before = Self.make(Self.stale(live()))
+        let before = Self.make(Self.stale(Self.live()))
         let beforeScroll = Self.scrollY(before)
         let without = Self.goLive(before)
         let beforeScrollChanged = Self.scrollY(before) != beforeScroll
         before.window.close()
 
-        let h = Self.make(Self.stale(live()), cached: saved.cached)
+        let h = Self.make(Self.stale(Self.live()), cached: saved.cached)
         defer { h.window.close() }
         let scroll = Self.scrollY(h)
         let with = Self.goLive(h)
