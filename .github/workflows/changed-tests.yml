@@ -118,6 +118,9 @@ jobs:
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /schemas/cloud-machine-power/table.json
+            /schemas/sidebar-row/table.json
+            /Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarRowState.swift
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -141,9 +144,28 @@ jobs:
           print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
           PY
 
+      - name: Plan reviewed behavior-model input sets
+        id: model-plan
+        run: python3 -I tests/model_contract_inputs.py "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT"
+
+      # These exact reviewed Python tests read only the explicit sparse inputs above.
+      # Run the contract on source or schema edits, even when the test itself was unchanged.
+      - name: Run reviewed behavior models on the initial checkout
+        if: steps.model-plan.outputs.early != ''
+        timeout-minutes: 1
+        env:
+          MODELS: ${{ steps.model-plan.outputs.early }}
+        run: |
+          set -euo pipefail
+          for model in $MODELS; do
+            echo "::group::$model (bounded inputs)"
+            python3 -I "$model"
+            echo "::endgroup::"
+          done
+
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
-        if: steps.candidates.outputs.full == 'true'
+        if: steps.model-plan.outputs.fallback != '' || (steps.candidates.outputs.full == 'true' && steps.model-plan.outputs.narrow != 'true')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -156,7 +178,7 @@ jobs:
             /*
 
       - name: Verify the full checkout for changed tests
-        if: steps.candidates.outputs.full == 'true'
+        if: steps.model-plan.outputs.fallback != '' || (steps.candidates.outputs.full == 'true' && steps.model-plan.outputs.narrow != 'true')
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -228,6 +250,20 @@ jobs:
               echo "::warning file=$f::this pull request's edit of $f is replaced by ci-stable's copy (cmux-infra cmux/tests). To run your version, stage it from a cmux-infra checkout: python3 cmux/scripts/ci/staged_tests.py stage --pr $PR_NUMBER --open; land that, then push or rerun"
             fi
           done < "$RUNNER_TEMP/changed-tests-paths"
+      # Unreviewed test bytes or an absent sparse input keep the existing full-tree lane.
+      # Restore the product test from the exact checkout after the shared CI overlay.
+      - name: Run affected behavior models requiring the full tree
+        if: steps.model-plan.outputs.fallback != ''
+        timeout-minutes: 5
+        env:
+          MODELS: ${{ steps.model-plan.outputs.fallback }}
+        run: |
+          set -euo pipefail
+          for model in $MODELS; do
+            git checkout HEAD -- "$model"
+            python3 scripts/ci/run_python_test_lane.py --lane linux-guard --path "$model"
+          done
+
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |
