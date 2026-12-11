@@ -352,15 +352,11 @@ impl Hub {
             ids.is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(prompt_id)))
         };
         let (mut found, mut removed, mut noticed) = (false, false, false);
+        let mut notice_ids = HashSet::new();
         let mut surge_thread = None;
         let mut answer: Option<super::super::queue::Answer> = None;
         let kinds = INBOX_ANSWER_KINDS;
-        // Only the records naming it are read whole: by `promptId`, or in a list of prompts
-        // (`promptIds`, which the head holds: a coordinator's every resend read all its notices).
-        let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
-            h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
-        };
-        let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut |e: EventRecord| {
+        let mut visit = |e: EventRecord| {
             let own = e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id);
             match e.kind.as_str() {
                 "inbox" if own => {
@@ -370,12 +366,47 @@ impl Hub {
                     }
                 }
                 "inbox_removed" if own => removed = true,
-                "inbox_noticed" if names(&e.msg) => noticed = true,
-                "inbox_answered" if names(&e.msg) => answer = answered_record(&e.msg).map(|a| a.1),
+                "inbox_noticed" if names(&e.msg) => {
+                    noticed = true;
+                    if let Some(id) = e.msg.get("noticePromptId").and_then(Value::as_str) {
+                        notice_ids.insert(id.to_owned());
+                    }
+                }
+                "inbox_returned"
+                    if names(&e.msg)
+                        || e.msg
+                            .get("noticePromptId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| notice_ids.contains(id)) =>
+                {
+                    noticed = false
+                }
+                "inbox_answered"
+                    if names(&e.msg)
+                        || e.msg
+                            .get("noticePromptId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| notice_ids.contains(id)) =>
+                {
+                    answer = answered_record(&e.msg).map(|a| a.1)
+                }
                 _ => {}
             }
             true
-        });
+        };
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, true) {
+            for record in records {
+                if !visit(record) {
+                    break;
+                }
+            }
+        } else {
+            // Keep the keyed store path as a recovery fallback if the one-time index load fails.
+            let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
+                h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
+            };
+            let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut visit);
+        }
         if !found {
             return None;
         }

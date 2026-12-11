@@ -158,6 +158,7 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
     hub.append(&session, "mux", "user_message", json!({"promptId": "p", "turnId": "t"}));
     hub.append(&session, "mux", "turn_result", json!({
         "promptId": "p", "turnId": "t", "status": "failed", "code": -32042, "error": "original error", "errorKind": "disk.full", "recovery": "free space",
+        "data": {"retryAfter": 17},
     }));
     for last in [
         None,
@@ -169,8 +170,10 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
         let error = hub.prompt_outcome(&session, "p").await.unwrap_err();
         assert_eq!(error.code, -32042);
         assert_eq!(error.message, "original error");
-        assert_eq!(error.data.as_ref().unwrap()["errorKind"], "disk.full");
-        assert_eq!(error.data.unwrap()["recovery"], "free space");
+        let data = error.data.unwrap();
+        assert_eq!(data["errorKind"], "disk.full");
+        assert_eq!(data["recovery"], "free space");
+        assert_eq!(data["retryAfter"], 17);
     }
     session.meta.lock().unwrap().last_turn = Some(json!({
         "promptId": "compacted", "turnId": "older", "status": "failed", "errorText": "retained error",
@@ -204,11 +207,49 @@ async fn prompt_outcome_settles_orphans_and_persisted_refusals() {
         orphan["_meta"]["acpmux"]["status"], "interrupted",
         "another finishing turn held this orphan"
     );
-    hub.append(&session, "mux", "prompt_refused", json!({"promptId": "p", "turnId": "t", "error": "refused", "data": {"reason": "trust_required", "recovery": "trust the folder"}}));
+    hub.append(&session, "mux", "prompt_refused", json!({"promptId": "p", "turnId": "t", "code": -32077, "error": "refused", "data": {"reason": "trust_required", "recovery": "trust the folder"}}));
     let refused = hub.prompt_outcome(&session, "p").await.unwrap_err();
+    assert_eq!(refused.code, -32077);
     assert_eq!(refused.message, "refused");
     assert_eq!(refused.data.as_ref().unwrap()["reason"], "trust_required");
     assert_eq!(refused.data.unwrap()["recovery"], "trust the folder");
+    hub.shutdown_all().await;
+}
+
+#[tokio::test]
+async fn indexed_inbox_answer_follows_notice_and_returned_state() {
+    let (hub, session) = chat();
+    hub.append(&session, "mux", "inbox", json!({"promptId": "m", "threadId": "thread"}));
+    hub.append(
+        &session,
+        "mux",
+        "inbox_noticed",
+        json!({"promptIds": ["m"], "noticePromptId": "n"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "inbox_answered",
+        json!({"noticePromptId": "n", "answer": {"ok": true}}),
+    );
+    assert_eq!(hub.logged_inbox_answer(&session, "m"), Some(Ok(json!({"ok": true}))));
+    hub.shutdown_all().await;
+
+    let (hub, session) = chat();
+    hub.append(&session, "mux", "inbox", json!({"promptId": "m", "threadId": "thread"}));
+    hub.append(
+        &session,
+        "mux",
+        "inbox_noticed",
+        json!({"promptIds": ["m"], "noticePromptId": "n"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "inbox_returned",
+        json!({"promptIds": ["m"], "noticePromptId": "n"}),
+    );
+    assert_eq!(hub.logged_inbox_answer(&session, "m"), None);
     hub.shutdown_all().await;
 }
 
@@ -250,6 +291,14 @@ async fn durable_prompt_admission_and_terminal_records_suppress_only_consumed_pr
         // A later cancellation of another turn must neither replace nor create
         // cancellation for the prompt we are looking up.
         hub.append(&session, "mux", "turn_stop_requested", json!({"turnId": "unrelated"}));
+        // A steer shares the target turn, but its prompt must not become part of this resend's
+        // turn join. The indexed join only needs terminal/stop/dequeue rows for the primary turn.
+        hub.append(
+            &session,
+            "in",
+            "user_message",
+            json!({"promptId": "other-steer", "turnId": "t", "steer": true}),
+        );
         let queued = ["queued", "joined", "withdrawn"].contains(&point);
         if point == "orphan_stopped_without_message" {
             hub.append(
