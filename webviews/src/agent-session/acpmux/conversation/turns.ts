@@ -4299,6 +4299,7 @@ function steeredLiveTurn(
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
     if (header >= 0 && user.kind === "user")
       ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
+    console.log("DEBUG ended", ended.map((row) => [row.id, row.kind, row.doingCall, row.items?.map((item) => item.tool?.id)]));
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
@@ -4309,6 +4310,7 @@ function steeredLiveTurn(
       drawnTurn(expanded, true),
     ),
   ];
+  console.log("DEBUG going", going.map((row) => [row.id, row.kind, row.doingCall, row.items?.map((item) => item.tool?.id)]));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.
   const card = going.findIndex((row) => row.kind === NEXT_STEP);
