@@ -324,7 +324,7 @@ pub fn customize_dir() -> Option<PathBuf> {
     }
     let config =
         non_empty("XDG_CONFIG_HOME").or_else(|| non_empty("HOME").map(|h| h.join(".config")))?;
-    Some(config.join("cmux").join("customize"))
+    Some(config.join(cmux_config::NEXT_DIR).join("customize"))
 }
 
 /// The customization app's id: its manifest must use it.
