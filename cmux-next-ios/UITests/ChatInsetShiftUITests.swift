@@ -97,6 +97,17 @@ final class ChatInsetShiftUITests: XCTestCase {
         "chat.openArrival": "rise", "chat.openEmpty": "known", "chat.discloseRows": "spring", "chat.relayoutHold": "reader",
         "chat.readerClamp": "live", "tabs.pageInsets": "placed", "shell.tabBarApply": "frame",
     ]
+    /// The default of every switch an arm sets (the 19, this lane's two, lane S1's `chat.foregroundLand`). A launch
+    /// passes each of them, at its default unless the arm sets it: the app keeps a launch argument's switch in its own
+    /// defaults, so an arm that named none (the first three counted runs' `off`) ran with the arm before it still on.
+    static let defaults: [String: String] = [
+        "tabs.stillsOnOpen": "now", "chat.cellFit": "content", "chat.roomEdge": "snap", "chat.streamTail": "now",
+        "chat.streamEnd": "now", "tabs.stillsAtRest": "redraw", "workspaces.pageReads": "store", "workspaces.scopeRead": "each",
+        "resources.diskRead": "now", "chat.openLand": "apart", "chat.nativeKinds": "today", "chat.editedCard": "late",
+        "chat.openArrival": "land", "chat.openEmpty": "rest", "chat.discloseRows": "cut", "chat.relayoutHold": "none",
+        "chat.readerClamp": "heard", "tabs.pageInsets": "follow", "shell.tabBarApply": "turn",
+        "chat.composerRide": "spring", "chat.restMeasure": "timed", "chat.foregroundLand": "chase",
+    ]
     /// A scenario's own fixes, each an arm run on the trial's fixes; one without an entry runs the trial's two arms only.
     static let ride = ["chat.composerRide": "together"]
     static let rest = ["chat.restMeasure": "afterFrames"]
@@ -398,7 +409,11 @@ final class ChatInsetShiftUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", "dark", "-cmux-mobile-kbd-pin-trace",
                                 "-devswitch.stress.mockAgents", "on"]
-        for (name, value) in arm.switches.sorted(by: { $0.key < $1.key }) { app.launchArguments += ["-devswitch.\(name)", value] }
+        // Every switch is named in every launch: the app stores a launch argument's switch in its own defaults
+        // (`DevSwitches.storeLaunchArguments`), so one an earlier arm set would stay on in the arms after it.
+        var switches = Self.defaults
+        for (name, value) in arm.switches { switches[name] = value }
+        for (name, value) in switches.sorted(by: { $0.key < $1.key }) { app.launchArguments += ["-devswitch.\(name)", value] }
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.collectionViews["workspaces.list"].firstMatch.waitForExistence(timeout: 30),
