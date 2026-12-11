@@ -70,7 +70,9 @@ final class MobilePrimarySearchCoordinator {
     /// the split layout (folding or unfolding an iPhone Duo, iPad multitasking).
     /// The compact stack has no sidebar search field, so a presented search
     /// commits its draft; the split sidebar has no Search destination, so the
-    /// destination returns to the scope's own destination.
+    /// destination returns to the scope's own destination. When the stack
+    /// opens the workspace the split detail showed (folding an iPhone Duo with
+    /// a terminal open), it opens on Workspaces, where that workspace is.
     /// - Parameters:
     ///   - isCompact: Whether the shell now uses the compact stack.
     ///   - hostsDestinationsInSidebar: Whether the split sidebar now hosts destinations.
@@ -80,6 +82,9 @@ final class MobilePrimarySearchCoordinator {
         if isCompact {
             if isPresented {
                 deactivateCurrentSearch()
+            }
+            if opensWorkspace {
+                destination = .workspaces
             }
         } else if destination == .search {
             destination = scope.primaryTab
