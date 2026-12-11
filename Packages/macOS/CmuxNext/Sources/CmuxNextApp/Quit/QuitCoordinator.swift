@@ -145,19 +145,12 @@ final class QuitCoordinator {
         // Quit (menu, Cmd-Q, socket) never waits on another open sheet.
         SheetDismissal.endAll()
         let origin = origins.consume(appleEventReason: NSAppleEventManager.shared().quitReason)
-<<<<<<< HEAD
         logger.notice("quit origin=\(String(describing: origin), privacy: .public)")
         let reply = QuitReplyWatchdog.started { sender.reply(toApplicationShouldTerminate: $0) } // replies if the Task below cannot
         // [services]: the quit task pins the app's services until it ends (cx-6so P1b).
         Task { @MainActor [services] in
             services.windows.recordSaver.layoutCache.flushNow() // the layout as seen, before anything leaves the screen
-            let choice = QuitRules.decide(origin, remembered: nil)
-=======
-        logger.notice("quit origin=\(String(describing: origin), privacy: .public)")
-        // [services]: the quit task pins the app's services until it ends (cx-6so P1b).
-        Task { @MainActor [services] in
             let choice = QuitRules.decide(origin)
->>>>>>> fb2a03a0ebc (cmux NEXT: retire app.quitBehavior and app.confirmQuit (CMUX-630 follow-up))
             // Unsaved documents (R96 quit hook) are the only question a quit can ask.
             guard await reply.holding({ await resolveUnsaved(origin) }) else { // the person may be asked
                 isQuitting = false

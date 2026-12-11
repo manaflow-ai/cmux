@@ -6,12 +6,7 @@ export const ROW_LEVELS: {
   merges: Record<string, { into: string; from: string[]; title: string }[]>;
 } = {
   levels: {
-<<<<<<< ours
     // Every card shows all its rows (no More Options, Lucas 2026-12-08): only hidden rows are listed.
-=======
-    // General's Window card and its untitled History card show every row (Lucas 2026-11-11), so
-    // none of their keys has a level here; Idle Workspaces keeps its More Options.
->>>>>>> theirs
     "workspaces.hibernation.hiddenSpaceMinutes": "hidden",
     "updates.daemon": "hidden",
     // The other Updates rows live in cmux-next.json only (page_hidden in updates.json; Leo 2026-11-22).
@@ -245,7 +240,6 @@ export const ROW_LEVELS: {
     "appearance.saturation": "hidden",
     // Phase 1 settings overhaul cuts (2026-11-28)
     "announcements.enabled": "hidden",
-    "app.confirmQuit": "hidden",
     "app.globalHotKey": "hidden",
     "app.hideDockIconWithoutWindows": "hidden",
     "appearance.agentSignature": "hidden",
