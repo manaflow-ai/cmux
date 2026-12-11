@@ -32,7 +32,7 @@ jobs:
     with:
       name: macos-cross-parity
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The Mac reference: the build job of cmux-tui artifacts with the Mac builder.
   mac-build:
@@ -45,6 +45,8 @@ jobs:
     with:
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
+      # A parity check, never shipped: a same-tree leg reuses the stored result.
+      reuse_by_tree: true
       package_pypi: false
       include_windows: false
       target_set: macos

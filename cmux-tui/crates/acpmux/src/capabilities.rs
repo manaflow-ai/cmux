@@ -383,7 +383,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // Door A: a machine this computer reaches by ssh joins through the hub in one call, and the
     // ones it reaches but has not added are listed (`server/machine_join_ssh.rs`).
     Capability {
-        id: crate::cli::ssh_join::CAPABILITY,
+        id: crate::ssh_join::CAPABILITY,
         wire: &[method::MUX_MACHINE_JOIN_SSH, method::MUX_MACHINE_CANDIDATES],
     },
     // The app reports only who is signed in; acpmux decides the enroll, its retry and the leave

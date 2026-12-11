@@ -77,6 +77,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -121,6 +122,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -646,6 +648,7 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
@@ -655,10 +658,15 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
     ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "land_affected": [
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh"
    ],
    "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
    "skip_docs_only": true

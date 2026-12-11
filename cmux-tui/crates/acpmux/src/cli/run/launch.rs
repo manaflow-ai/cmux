@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 use crate::cli::command::NewArgs;
-use crate::cli::errors;
 use crate::client::Client;
+use crate::errors;
 use crate::rpc::method;
 
 /// What the launcher flags of one `acpmux new` add to the plain command.
@@ -127,7 +127,7 @@ impl Launch {
     pub(super) fn first_prompt(&self, args: &NewArgs, created: &Value) -> Option<String> {
         let mut parts = Vec::new();
         if let Some(to) = &args.report_to {
-            let program = crate::cli::entry::program();
+            let program = crate::program_name::program();
             parts.push(format!(
                 "You were started by the acpmux session {to}. Report back to it with: \
                  {program} send --no-wait {to} '<report>'. Hand it an image with \
@@ -480,7 +480,7 @@ pub(super) fn show_in_group(
         .join(" ");
     let out = result.map_err(|error| -> anyhow::Error {
         if error.kind() == std::io::ErrorKind::TimedOut {
-            return crate::cli::errors::AppError::timeout(format!(
+            return crate::errors::AppError::timeout(format!(
                 "session {session_name} was created, but showing it in --group {group} did not finish \
                  before the deadline ({error}); to show it, run only: {command}"
             ))
@@ -524,8 +524,7 @@ fn run_bounded(path: &Path, args: &[&str], deadline: Option<Instant>) -> std::io
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let done =
-        crate::cli::bounded_child::wait(command.spawn()?, None, deadline, "cmux agent open")?;
+    let done = crate::bounded_child::wait(command.spawn()?, None, deadline, "cmux agent open")?;
     Ok(Output { status: done.status, stdout: done.stdout, stderr: done.stderr })
 }
 

@@ -633,26 +633,6 @@
    "runs": 24,
    "wall_p50_s": 54
   },
-  ".github/workflows/ci-owned-pool-rescue.yml|Rescue a run stuck on a persistent pool": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 7.05,
-   "mem_gib": 1.0,
-   "minutes": 1636,
-   "oom": 0,
-   "runs": 110,
-   "wall_p50_s": 83
-  },
-  ".github/workflows/ci-owned-pool-rescue.yml|Sweep runs on persistent pools": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 2.82,
-   "mem_gib": 1.28,
-   "minutes": 5335,
-   "oom": 0,
-   "runs": 25,
-   "wall_p50_s": 18049
-  },
   ".github/workflows/ci-pr-superseded-cancel.yml|Cancel runs on older heads": {
    "class": "s",
    "cores": 1.0,
@@ -672,16 +652,6 @@
    "oom": 0,
    "runs": 18,
    "wall_p50_s": 100
-  },
-  ".github/workflows/ci-queue-janitor.yml|Sweep wasted macOS demand": {
-   "class": "s",
-   "cores": 1.0,
-   "disk_gib": 5.98,
-   "mem_gib": 1.0,
-   "minutes": 549,
-   "oom": 0,
-   "runs": 138,
-   "wall_p50_s": 185
   },
   ".github/workflows/ci-shed-superseded-runs.yml|Shed queued runs on superseded heads": {
    "class": "s",
