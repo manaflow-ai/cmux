@@ -1424,6 +1424,17 @@ try {
       // and the PSS shows what their row DOM and fibers cost.
       if (process.env.SHRINK_HIDDEN === "1" && name.startsWith("grown"))
         for (const { page } of pages.slice(0, -1)) await page.setViewportSize({ width: 800, height: 1 });
+      // HIDE_MODE=display: hidden pages' root goes display:none (no layout, no raster tiles); =pressure: Chromium is told
+      // memory is moderately low, so PartitionAlloc and caches purge; =both.
+      const hideMode = process.env.HIDE_MODE ?? "";
+      if (hideMode && name.startsWith("grown")) {
+        if (hideMode === "display" || hideMode === "both")
+          for (const { page } of pages.slice(0, -1))
+            await page.evaluate(() => (document.documentElement.style.display = "none"));
+        if (hideMode === "pressure" || hideMode === "both")
+          for (const { cdp } of pages)
+            await cdp.send("Memory.simulatePressureNotification", { level: "moderate" } as never);
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
       await new Promise((resolve) => setTimeout(resolve, 1500));
