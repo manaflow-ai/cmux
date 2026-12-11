@@ -515,7 +515,8 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     job = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
     steps = job["steps"]
     guard = next(step for step in steps if step.get("id") == "saved-data")
-    assert steps.index(guard) == len(steps) - 1, "the saved-data check is decide's last step"
+    cleanup = next(step for step in steps if step.get("name") == "Drop the mirror-borrowing git store")
+    assert steps.index(guard) < steps.index(cleanup), "the mirror git store stays through the saved-data check"
     assert steps.index(guard) > next(i for i, step in enumerate(steps) if step.get("id") == "decide")
     assert guard["run"] == "python3 scripts/cmux-next/safe_storage_keys.py nightly"
     assert "|| true" not in guard["run"], "the check fails closed"
