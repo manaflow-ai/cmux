@@ -1087,9 +1087,10 @@ def second_window_judge():
                     decoy_window=decoy_window, setup_window=c8.get("placed"), decoy_tab=decoy_tab, decoy_resolver=decoy_row,
                     decoy_daemon_local=where.get("daemon_local"), decoy_page_origin=page_origin, decoy_page_local=inputs.get("local"),
                     decoy_page_connection=(decoy_state or {}).get("connection"), windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
-    if (decoy_window or {}).get("window") != c8["second"] or decoy.get("error") or "connection" not in (decoy_state or {}):
-        # Not this check's question: the second window does not show the decoy's workspace, or no page answered for it.
-        record("chat", "C8", "UNVERIFIED", why="the second window shows no page of the decoy chat", **evidence)
+    if (decoy_window or {}).get("window") != c8["second"] or decoy.get("error") or "connection" not in (decoy_state or {}) or not where:
+        # Not this check's question: the second window does not show the decoy's workspace, no page answered for it,
+        # or the app's resolver does not know its pane.
+        record("chat", "C8", "UNVERIFIED", why="the second window shows no page of the decoy chat, or its pane is not known", **evidence)
         return
     # The decoy's own page answers in the second window: it says This Mac (or names no computer yet, a chat with no
     # session), and the daemon and the app's resolver put the tab on This Mac; nothing reached it.
