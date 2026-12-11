@@ -26,7 +26,7 @@ public struct AgentPaneHibernationCapture {
     public func frame() async -> (image: CGImage, size: NSSize, appearance: NSAppearance.Name?)? {
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let frame = try? await ControlDeadline.shared.run(method: "hibernation.agentSnapshot", deadline: .now + .seconds(2)) { @MainActor in
-            await self.view.pageImage().flatMap { image in image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, image.size, appearance) } }
+            await self.view.pageImage(for: .released).flatMap { image in image.cgImage(forProposedRect: nil, context: nil, hints: nil).map { ($0, image.size, appearance) } }
         }
         return frame.flatMap { $0 }
     }
@@ -50,7 +50,19 @@ public struct AgentPaneHibernationCapture {
         let skipsCapture = view.pageDrawsOverCovers && (wasNewTab || view.model.newTab != nil || requiresFrame)
         let frame = skipsCapture ? nil : await snapshot(view)
         var held = false
-        if let frame { held = await images.hold(key, frame.image, size: frame.size, appearance: frame.appearance) }
+        if let frame { held = await images.hold(key, frame, of: view) } else if !skipsCapture { images.noteKeptPicture("none") }
         return (state, needsCover && !held ? "no usable first frame" : nil)
+    }
+}
+
+extension AgentPaneLaunchImages {
+    /// Holds `frame`, a picture of `view`'s page (``AgentPaneHibernationCapture/frame()``), as tab `key`'s frame, with
+    /// where the page's web contents lie in the view and the view's size: a pane whose content area has that size
+    /// gets it back and draws it there (``takePicture(_:size:appearance:where:)``). The view fills its pane's
+    /// content area, or keeps the size it had there once it left it.
+    @discardableResult
+    public func hold(_ key: String, _ frame: (image: CGImage, size: NSSize, appearance: NSAppearance.Name?), of view: AgentPaneView) async -> Bool {
+        await hold(key, frame.image, page: CGRect(origin: view.pictureArea.origin, size: frame.size), pane: view.bounds.size,
+                   appearance: frame.appearance)
     }
 }

@@ -1854,3 +1854,20 @@ fn conn_error_classes() {
     assert_eq!(ConnError::TooManySubscriptions.resume_class(), ResumeErrorClass::Unknown);
     assert_eq!(ConnError::IdentifierTooLong.resume_class(), ResumeErrorClass::Unknown);
 }
+
+#[test]
+fn a_hello_from_a_client_a_release_ahead_or_behind_gets_a_protocol_both_speak() {
+    let hello = |protocol, min_protocol| Hello {
+        client_kind: "t".into(),
+        protocol,
+        min_protocol,
+        identity: None,
+        capabilities: vec!["from-the-future".into()],
+    };
+    // Before: any protocol but exactly 2 was refused. Now the daemon picks from the range.
+    assert_eq!(validate_hello(&hello(2, None)).unwrap(), 2);
+    assert_eq!(validate_hello(&hello(3, Some(2))).unwrap(), 2);
+    assert_eq!(validate_hello(&hello(9, Some(1))).unwrap(), 2);
+    assert!(validate_hello(&hello(3, None)).is_err());
+    assert!(validate_hello(&hello(1, None)).is_err());
+}

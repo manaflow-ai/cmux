@@ -27,7 +27,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// The `_acpmux/shutdown` key that names the side socket.
@@ -38,8 +38,22 @@ pub(crate) const ANSWER: &str = "listenersHanded";
 /// connections that hold no state (`server/conn_handover.rs`), on the same side socket after
 /// the listeners. A start from before this never sends it, and the old daemon then keeps none.
 pub(crate) const PARAM_CONNS: &str = "handConnections";
+/// The `_acpmux/shutdown` key by which the asking start says it also takes the state of a
+/// connection that said `initialize` (`server/conn_capture.rs`). A start from before this never
+/// sends it, and the old daemon then ends such a connection as before.
+pub(crate) const PARAM_INIT: &str = "handInitialized";
+/// The take-over param that says the new daemon answers prompts still running (`prompt_carry.rs`).
+pub(crate) const PARAM_PROMPTS: &str = "handPrompts";
 /// A moved connection's payload.
 const CONN: &[u8; 4] = b"conn";
+/// A moved initialized connection's payload: its descriptor, then a state frame (a 4-byte
+/// big-endian length and that many bytes of JSON).
+const CONN_STATE: &[u8; 4] = b"cst1";
+/// The largest state frame sent.
+const STATE_MAX: usize = 256 << 10;
+/// The successor takes initialized connections too.
+static INITIALIZED: AtomicBool = AtomicBool::new(false);
+static PROMPTS: AtomicBool = AtomicBool::new(false);
 /// How long the new daemon waits for the old one's connections after it serves.
 // timeout: an old daemon that never closes its side; the connections it kept end with it.
 const CONNS_WITHIN: Duration = Duration::from_secs(10);
@@ -109,7 +123,7 @@ pub(crate) fn offer_egress(egress: BorrowedFd<'_>) {
 }
 
 /// Bind a web listener again in place of the dead one at `bound` (`server/ws_listener_health.rs`),
-/// as one step under the offer's lock, so a take-over (`hand`, `offered_tcp`) never finds the copy
+/// as one step under the offer's lock, so a take-over (`hand`, `offered_for_keeper`) never finds the copy
 /// gone and the address not yet bound again. The copies kept of the dead listener (this offer and
 /// a restart exec's, `handoff.rs`) are closed first, so the kernel socket is closed and its address
 /// free; `bind` runs; the new listener is kept in their place when there were copies (now, or at
@@ -158,9 +172,19 @@ pub(crate) fn handed_to_live() -> bool {
 
 /// A keeper (`daemon/listener_keeper.rs`) holds copies of the listeners for the next daemon.
 static KEPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The keeper holds the unix listener too: the socket file is the next daemon's.
+static KEPT_UNIX: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-pub(crate) fn mark_kept() {
+/// A keeper holds this daemon's listeners; `unix`: the unix listener among them.
+pub(crate) fn mark_kept(unix: bool) {
     KEPT.store(true, Ordering::SeqCst);
+    KEPT_UNIX.store(unix, Ordering::SeqCst);
+}
+
+/// Whether a keeper holds this daemon's unix listener for the next daemon: this one stops
+/// accepting and leaves the socket file, whose queue the keeper keeps open.
+pub(crate) fn unix_kept() -> bool {
+    KEPT_UNIX.load(Ordering::SeqCst)
 }
 
 /// Whether another process holds this daemon's listening sockets for the next daemon: a live
@@ -171,10 +195,7 @@ pub(crate) fn listeners_live_on() -> bool {
 }
 
 fn alive(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let signalled = unsafe { libc::kill(pid, 0) == 0 };
-    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 /// The old daemon's side: send copies of its listeners to the side socket at `path`, which must
@@ -229,11 +250,15 @@ pub(crate) fn hand(
     Ok(sent)
 }
 
-/// Copies of this daemon's TCP listeners (the web listener, the egress proxy's), with the kind
-/// each goes by: what a listener keeper holds across a restart (`daemon/listener_keeper.rs`).
-pub(crate) fn offered_tcp() -> Vec<(&'static [u8; 4], OwnedFd)> {
+/// Copies of this daemon's listeners (the unix listener, the web listener, the egress proxy's),
+/// with the kind each goes by: what a listener keeper holds across a restart
+/// (`daemon/listener_keeper.rs`).
+pub(crate) fn offered_for_keeper() -> Vec<(&'static [u8; 4], OwnedFd)> {
     let mut held = Vec::new();
     let offered = OFFERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(unix) = offered.as_ref().and_then(|(unix, _)| unix.try_clone().ok()) {
+        held.push((UNIX, unix));
+    }
     if let Some(ws) = offered.as_ref().and_then(|(_, ws)| ws.as_ref()?.try_clone().ok()) {
         held.push((WS, ws));
     }
@@ -258,6 +283,26 @@ pub(crate) fn add_received(received: &mut Received, kind: &[u8], fd: OwnedFd) {
     }
 }
 
+/// Whether a take-over start's shutdown params ask for the connections (`PARAM_CONNS`).
+/// Also records whether it takes initialized ones too (`PARAM_INIT`), for [`takes_initialized`].
+pub(crate) fn asked_conns(params: &serde_json::Value) -> bool {
+    let on = |key| params.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    let conns = on(PARAM_CONNS);
+    INITIALIZED.store(conns && on(PARAM_INIT), Ordering::SeqCst);
+    PROMPTS.store(conns && on(PARAM_INIT) && on(PARAM_PROMPTS), Ordering::SeqCst);
+    conns
+}
+
+/// Whether the daemon that takes over takes the state of initialized connections.
+pub(crate) fn takes_initialized() -> bool {
+    takes_connections() && INITIALIZED.load(Ordering::SeqCst)
+}
+
+/// Whether the daemon that takes over answers prompts its connections still run (`PARAM_PROMPTS`).
+pub(crate) fn takes_prompts() -> bool {
+    takes_initialized() && PROMPTS.load(Ordering::SeqCst)
+}
+
 /// Whether the daemon that takes over asked for this one's plain connections too.
 pub(crate) fn takes_connections() -> bool {
     handed_to_live()
@@ -267,15 +312,35 @@ pub(crate) fn takes_connections() -> bool {
 /// The old daemon's side, at its stop: send the parked connections to the daemon that takes
 /// over, and close the side socket, which tells it there are no more. How many went.
 pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parked) -> usize {
-    let Some(stream) = SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    // A clone: the successor stays recorded while the connections settle and are captured, so
+    // [`takes_connections`] and what reads it ([`takes_prompts`]) hold until the last is sent.
+    let Some(stream) = SUCCESSOR
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|s| s.try_clone().ok())
     else {
         return 0;
     };
     // A few bytes each into the side socket's buffer, bounded by its write timeout.
-    crate::server::conn_handover::hand(parked, |fd| {
-        cmux_unix_socket::descriptor::send(&stream, CONN, fd.as_raw_fd())
+    let handed = crate::server::conn_handover::hand(parked, |fd, state| match state {
+        None => cmux_unix_socket::descriptor::send(&stream, CONN, fd.as_raw_fd()),
+        Some(state) => {
+            use std::io::Write as _;
+            let bytes = serde_json::to_vec(&state).map_err(std::io::Error::other)?;
+            if bytes.len() > STATE_MAX {
+                return Err(std::io::Error::other("a connection's state is too large to hand"));
+            }
+            cmux_unix_socket::descriptor::send(&stream, CONN_STATE, fd.as_raw_fd())?;
+            let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
+            frame.extend_from_slice(&bytes);
+            (&stream).write_all(&frame)
+        }
     })
-    .await
+    .await;
+    // Both handles closed: the next daemon reads the end of the side socket, no more come.
+    drop(SUCCESSOR.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take());
+    handed
 }
 
 /// The new daemon's side, once it serves: read the connections the old daemon sends on `side`
@@ -283,23 +348,32 @@ pub(crate) async fn hand_connections(parked: crate::server::conn_handover::Parke
 /// meanwhile never waits for it.
 pub(crate) fn receive_connections(
     side: UnixStream,
-    serve: impl Fn(tokio::net::UnixStream) + Send + 'static,
+    serve: impl Fn(tokio::net::UnixStream, Option<serde_json::Value>) + Send + 'static,
 ) {
     let runtime = tokio::runtime::Handle::current();
     let _ = std::thread::Builder::new().name("conn-handover".into()).spawn(move || {
         let _ = side.set_read_timeout(Some(CONNS_WITHIN));
         let mut served = 0usize;
         while let Ok((kind, Some(fd))) = cmux_unix_socket::descriptor::receive(&side, 4) {
-            if kind.as_slice() != CONN {
+            let state = if kind.as_slice() == CONN_STATE {
+                match read_state(&side) {
+                    Some(state) => Some(state),
+                    // The frame is unreadable, so nothing after it can be told apart: the
+                    // connection is dropped (its client redials) and the rest is not read.
+                    None => break,
+                }
+            } else if kind.as_slice() == CONN {
+                None
+            } else {
                 continue;
-            }
+            };
             let stream = UnixStream::from(fd);
             if stream.set_nonblocking(true).is_err() {
                 continue;
             }
             let _entered = runtime.enter();
             if let Ok(stream) = tokio::net::UnixStream::from_std(stream) {
-                serve(stream);
+                serve(stream, state);
                 served += 1;
             }
         }
@@ -307,6 +381,21 @@ pub(crate) fn receive_connections(
             tracing::info!(served, "serving connections the previous daemon handed over");
         }
     });
+}
+
+/// One state frame after a `cst1` descriptor.
+fn read_state(side: &UnixStream) -> Option<serde_json::Value> {
+    use std::io::Read as _;
+    let mut side = side;
+    let mut len = [0u8; 4];
+    side.read_exact(&mut len).ok()?;
+    let len = u32::from_be_bytes(len) as usize;
+    if len > STATE_MAX {
+        return None;
+    }
+    let mut bytes = vec![0u8; len];
+    side.read_exact(&mut bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// The pid of the process at the other end of `stream`.

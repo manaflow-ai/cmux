@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "inferenceConsent.leadFree" : {
+      "comment" : "Agent pane: the consent sheet's lead where shared-data mode is free for everyone signed in and cmux keeps the data for training",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{provider} と cmux はプロンプトと出力を保存し、モデルの改善とトレーニングに使うことがあります。サインイン中は、フェアユースの範囲内で無料です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{provider} and cmux may keep and use your prompts and outputs to improve and train models. Free while signed in, within fair-use limits."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -29,7 +29,22 @@ if [[ "$track" == "nightly-next" && "${DECIDE_SHOULD_PUBLISH}" == "true" ]]; the
     done
     feeds=("${next_feeds[@]}")
   fi
-  python3 scripts/ci/nightly_version.py check-build --build "$build" "${feeds[@]}"
+  check_args=(check-build --build "$build")
+  check_args+=("${feeds[@]}")
+  # A freshly minted cmux NEXT build may lose the publication race to a newer NEXT run while it compiles.
+  # Resumed builds retain the strict check, including the classic NIGHTLY floor above.
+  if [[ -n "${GITHUB_RUN_ID:-}" && "$build" == "${GITHUB_RUN_ID}"[0-9][0-9] ]]; then
+    check_args+=(--superseded-ok)
+  fi
+  result="$(python3 scripts/ci/nightly_version.py "${check_args[@]}")"
+  printf '%s\n' "$result"
+  if grep -qx 'superseded=true' < <(printf '%s\n' "$result"); then
+    echo "::notice title=Superseded::build $build is older than the nightly-next feed; a newer build published first, so nothing to do"
+    echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
+    echo "superseded=true" >> "$GITHUB_OUTPUT"
+  else
+    echo "superseded=false" >> "$GITHUB_OUTPUT"
+  fi
 fi
 echo "build=$build" >> "$GITHUB_OUTPUT"
 echo "version=$version" >> "$GITHUB_OUTPUT"
