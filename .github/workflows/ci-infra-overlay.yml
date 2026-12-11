@@ -18,6 +18,10 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      enabled:
+        description: Allow either fetch job to take a runner for this event.
+        type: boolean
+        default: true
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
@@ -34,7 +38,7 @@ jobs:
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ inputs.enabled && github.event_name == 'pull_request' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
@@ -51,7 +55,7 @@ jobs:
           if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
-          git sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+          git sparse-checkout set --no-cone /scripts/ci/ /tests/ /.cmux-infra-sha
           for try in 1 2 3; do
             if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
               echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
@@ -72,6 +76,21 @@ jobs:
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
+      # The copied tests ride the same commit as the scripts (RFD 0284 Pass B step 1): a pull request that edits a
+      # test of an overlaid script runs ci-infra/stable's test against ci-infra/stable's script, never cmux's older
+      # copy of the test against the newer script (cmux#79738 hit it in tests/test_base_red_excuse.py).
+      # Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
+      - name: Upload its copied tests for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-tests-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/tests
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: warn
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
@@ -81,9 +100,11 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    # Every other event (push, schedule, dispatch, NIGHTLY's callers) keeps the token read on owned runners.
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
+    # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
+    # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
+    if: ${{ inputs.enabled && github.event_name != 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra deploy key
     timeout-minutes: 5
     permissions: {}
     steps:
