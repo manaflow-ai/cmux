@@ -243,6 +243,73 @@ check(feed_job["needs"] == ["sign", "verify", "tip-dmg"] and "needs.tip-dmg.outp
 dmg_steps = {step.get("name"): step for step in dmg_job["steps"]}
 build_dmg = {step.get("name"): step for step in build_job["steps"]}["Build the tip DMG"]
 build_run = build_dmg["run"]
+
+
+# Drive the actual DMG staging shell with fake macOS tools and real filesystem
+# operations. The DMG must see the very same executable, not a second copy.
+def run_dmg_staging(script):
+    import hashlib
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        ditto = bin_dir / "ditto"
+        ditto.write_text('''#!/usr/bin/env python3
+import os, shutil, sys
+from pathlib import Path
+if sys.argv[1:3] == ["-x", "-k"]:
+    app = Path(sys.argv[4]) / (os.environ["APP_NAME"] + ".app")
+    binary = app / "Contents/MacOS/cmux"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"signed executable")
+    binary.chmod(0o755)
+    (binary.parent / "helper").symlink_to("cmux")
+    Path(os.environ["FIXTURE_INODE"]).write_text(str(binary.stat().st_ino))
+else:
+    shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)
+''')
+        hdiutil = bin_dir / "hdiutil"
+        hdiutil.write_text('''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+root = Path(sys.argv[sys.argv.index("-srcfolder") + 1])
+binary = root / (os.environ["APP_NAME"] + ".app") / "Contents/MacOS/cmux"
+assert binary.stat().st_ino == int(Path(os.environ["FIXTURE_INODE"]).read_text()), "staging copied the signed executable"
+assert binary.read_bytes() == b"signed executable"
+assert binary.stat().st_mode & 0o111
+assert os.readlink(binary.parent / "helper") == "cmux"
+assert os.readlink(root / "Applications") == "/Applications"
+Path(sys.argv[-1]).write_bytes(b"fixture dmg")
+''')
+        for stub in (ditto, hdiutil):
+            stub.chmod(0o755)
+        handoff = root / "signed-handoff"
+        handoff.mkdir()
+        archive = handoff / "app.zip"
+        archive.write_bytes(b"signed archive fixture")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest() + "  app.zip\n"
+        (handoff / "app.zip.sha256").write_text(digest)
+        output = root / "output"
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
+                   TIP_WORK_DIR=str(root), APP_NAME="cmux NEXT DEV",
+                   APP_ARCHIVE_NAME="app.zip", TIP_DMG_NAME="tip.dmg",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(output),
+                   FIXTURE_INODE=str(root / "inode"))
+        result = subprocess.run(["bash", "-e", "-c", script.replace("/usr/bin/ditto", "ditto")],
+                                env=env, capture_output=True, text=True, timeout=20)
+        receipt = root / "tip-unsigned/built-from.sha256"
+        expected = f"sha256={hashlib.sha256(b'fixture dmg').hexdigest()}\nunsigned=cmux-next-dev-tip-unsigned-1\n"
+        return (result.returncode, result.stderr,
+                receipt.is_file() and receipt.read_text() == digest,
+                output.is_file() and output.read_text() == expected)
+
+
+rc, error, receipt, outputs = run_dmg_staging(build_run)
+check(rc == 0 and receipt and outputs,
+      f"tip DMG staging preserves the extracted bundle identity and handoff receipt: {error}")
+
 check("continue-on-error" not in build_dmg and "|| true" not in build_run and "set -euo pipefail" in build_run,
       "a DMG build error fails tip-dmg-build: no || true")
 # Apple's codesign check is verify's alone (it ran in both): the feed takes the DMG only after verify
