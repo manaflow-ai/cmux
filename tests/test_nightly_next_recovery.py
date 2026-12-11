@@ -1274,6 +1274,16 @@ class RepublishDecideTests(unittest.TestCase):
 
 
 class RepublishWorkflowTests(unittest.TestCase):
+    def test_publish_selection_rejects_incomplete_source_provenance(self):
+        base = dict(OWN, OWN_RESULT="skipped", REPUBLISHED="success", REPUBLISHED_RUN_ID="41815641855",
+                    REPUBLISHED_BUILD="4181564185501", REPUBLISHED_BUILD_SHA="d" * 40,
+                    REPUBLISHED_TIP_SHA="e" * 40, REPUBLISHED_BEHIND="3", REPUBLISHED_BEHIND_HOURS="4.5")
+        for field, value in (("REPUBLISHED_RUN_ID", ""), ("REPUBLISHED_TIP_SHA", "not-a-sha"),
+                             ("REPUBLISHED_BEHIND", "unknown"), ("REPUBLISHED_BEHIND_HOURS", "unknown")):
+            with self.subTest(field=field):
+                with self.assertRaises(AssertionError):
+                    run_select(**dict(base, **{field: value}))
+
     def test_the_dispatch_names_the_run_and_attempt(self):
         raw = workflow()
         inputs = raw[True]["workflow_dispatch"]["inputs"]
