@@ -264,6 +264,79 @@ class FetchRunArtifact(unittest.TestCase):
         self.assertEqual(seen_budgets, [None, 45.0])
 
 
+class RangeWorkers(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.archive = Path(tmp.name) / "archive.zip"
+
+    def ranged(self, deadline):
+        return fra.Ranged(mock.Mock(), {}, "https://example.invalid/blob", self.archive, 8,
+                          parts=1, stall=1, attempts=1, deadline=deadline)
+
+    def test_unexpected_worker_failure_reaches_the_caller(self):
+        ranged = self.ranged(time.monotonic() + 10)
+        with mock.patch.object(ranged, "part", side_effect=ValueError("malformed response")):
+            with self.assertRaisesRegex(fra.Failed, "range 0-7 worker failed: ValueError"):
+                ranged.run()
+
+    def test_timed_out_worker_keeps_its_own_descriptor(self):
+        # Force the join deadline into the past while the worker is held by a
+        # barrier; no real HTTP call or arbitrary sleep is involved.
+        ranged = self.ranged(time.monotonic() - 10)
+        entered, release = threading.Event(), threading.Event()
+        seen, errors = [], []
+
+        def part(fd, start, end):
+            seen.append((fd, threading.current_thread()))
+            entered.set()
+            if not release.wait(10):
+                raise RuntimeError("fixture release missing")
+            try:
+                os.pwrite(fd, b"old", start)
+            except OSError as error:
+                errors.append(error)
+
+        try:
+            with mock.patch.object(ranged, "part", side_effect=part):
+                with self.assertRaisesRegex(fra.Failed, "still running past the deadline"):
+                    ranged.run()
+                self.assertTrue(entered.wait(5))
+                # A fallback may remove the failed archive and use its name
+                # again. The old worker must retain only the original inode.
+                fd, _ = seen[0]
+                self.assertEqual(os.fstat(fd).st_size, 8)
+                self.archive.unlink()
+                self.archive.write_bytes(b"replacement")
+        finally:
+            release.set()
+            if seen:
+                seen[0][1].join(5)
+                self.assertFalse(seen[0][1].is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(self.archive.read_bytes(), b"replacement")
+        with self.assertRaises(OSError):
+            os.fstat(seen[0][0])
+
+    def test_thread_start_failure_closes_its_duplicate_descriptor(self):
+        ranged = self.ranged(time.monotonic() + 10)
+        real_dup = os.dup
+        duplicates = []
+
+        def duplicate(fd):
+            new_fd = real_dup(fd)
+            duplicates.append(new_fd)
+            return new_fd
+
+        with mock.patch.object(os, "dup", side_effect=duplicate), \
+                mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("no threads")):
+            with self.assertRaisesRegex(fra.Failed, "could not start range 0-7"):
+                ranged.run()
+        self.assertEqual(len(duplicates), 1)
+        with self.assertRaises(OSError):
+            os.fstat(duplicates[0])
+
+
 class RangeIntegrity(unittest.TestCase):
     def setUp(self):
         self.file = tempfile.TemporaryFile()
@@ -366,6 +439,54 @@ class RangeIntegrity(unittest.TestCase):
         with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(
                 self.response("bytes 0-0/8", [b"x"]))):
             self.assertEqual(fra.blob_size("https://example.invalid/blob", 1, 20), 8)
+
+
+class RangedRetryBudget(unittest.TestCase):
+    def exercise(self, attempts, budget):
+        now = [10.0]
+        clock = mock.Mock()
+        clock.monotonic.side_effect = lambda: now[0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        clock.sleep.side_effect = sleep
+        api = mock.Mock()
+        api.blob_url.return_value = "https://example.invalid/renewed"
+        artifact = {"id": 7}
+        ranged = fra.Ranged(api, artifact, "https://example.invalid/old", Path("unused"), 16,
+                            parts=1, stall=1, attempts=attempts, deadline=10.0 + budget)
+        with mock.patch.object(fra, "time", clock), mock.patch.object(
+                fra.deadline_http, "stream", side_effect=fra.Failed("stall")) as stream:
+            ranged.part(-1, 0, 15)
+        self.assertEqual(ranged.errors, ["range 0-15 stopped at byte 0"])
+        return clock, api, artifact, stream
+
+    def test_last_attempt_does_not_sleep_or_mint_unused_url(self):
+        clock, api, _, stream = self.exercise(attempts=1, budget=10)
+        clock.sleep.assert_not_called()
+        api.blob_url.assert_not_called()
+        self.assertEqual(stream.call_count, 1)
+
+    def test_backoff_cannot_outlive_the_remaining_budget(self):
+        clock, api, _, stream = self.exercise(attempts=3, budget=1)
+        clock.sleep.assert_called_once_with(1.0)
+        api.blob_url.assert_not_called()
+        self.assertEqual(stream.call_count, 1)
+
+    def test_refresh_uses_only_time_left_in_shared_budget(self):
+        clock, api, artifact, stream = self.exercise(attempts=2, budget=3)
+        clock.sleep.assert_called_once_with(2)
+        api.blob_url.assert_called_once_with(artifact, timeout=1.0)
+        self.assertEqual(stream.call_count, 2)
+
+    def test_blob_url_forwards_the_timeout_to_the_http_call(self):
+        api = fra.Api("https://example.invalid/", TOKEN)
+        artifact = {"run": "run", "job": "job", "name": "art"}
+        with mock.patch.object(fra.deadline_http, "request",
+                               return_value=(200, b'{"signed_url":"https://example.invalid/blob"}', {})) as request:
+            self.assertEqual(api.blob_url(artifact, timeout=0.5), "https://example.invalid/blob")
+        self.assertEqual(request.call_args.args[1], 0.5)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,44 @@ cleanup() { [[ -z "$server_pid" ]] || kill "$server_pid" 2>/dev/null || true; rm
 trap cleanup EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# The real local-first Rust component helper is shared by toolchain setup
+# and FFI parity. Exercise it without a Rust install, SDK, or network.
+(
+  repo_root="$TMP/component-repo"
+  mkdir -p "$repo_root/cmux-tui" "$TMP/component-bin"
+  export PATH="$TMP/component-bin:$PATH" CALL_LOG="$TMP/component-calls"
+  cat > "$TMP/component-bin/rustup" <<'SH'
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "$PWD" "${RUSTUP_AUTO_INSTALL:-unset}" "$*" >> "$CALL_LOG"
+case "$*" in
+  'component list --installed') printf '%s\n' "$INSTALLED"; exit "$LIST_STATUS" ;;
+  'component add llvm-tools') exit "$ADD_STATUS" ;;
+  *) exit 99 ;;
+esac
+SH
+  chmod +x "$TMP/component-bin/rustup"
+  source <(sed -n '/^ensure_rust_llvm_tools() {/,/^}/p' "$ROOT/scripts/ci/macos-cross.sh")
+  check_component() {
+    local label="$1" want_add="$2" want_status="$3" rc=0 count
+    export INSTALLED="$4" LIST_STATUS="$5" ADD_STATUS="$6"
+    : > "$CALL_LOG"
+    ensure_rust_llvm_tools || rc=$?
+    [[ "$rc" == "$want_status" ]] || fail "$label: status $rc"
+    count=$(grep -cF 'component add llvm-tools' "$CALL_LOG" || true)
+    [[ "$count" == "$want_add" ]] || fail "$label: $count add calls"
+    grep -Fxq "$repo_root/cmux-tui|0|component list --installed" "$CALL_LOG" || fail "$label: local probe"
+  }
+  check_component installed 0 0 'llvm-tools-x86_64-unknown-linux-gnu' 0 0
+  check_component preview 0 0 'llvm-tools-preview-aarch64-unknown-linux-gnu' 0 0
+  check_component bare 0 0 'llvm-tools' 0 0
+  check_component missing 1 0 'rustfmt-x86_64-unknown-linux-gnu' 0 0
+  check_component failed-list 1 0 'llvm-tools-x86_64-unknown-linux-gnu' 1 0
+  check_component failed-add 1 17 'rustfmt-x86_64-unknown-linux-gnu' 0 17
+)
+[[ "$(grep -c '^  ensure_rust_llvm_tools$' "$ROOT/scripts/ci/macos-cross.sh")" == 2 ]] \
+  || fail "both cross-toolchain and FFI parity must check components locally"
+echo "PASS local-first llvm-tools (6 cases)"
+
 # The real pin is well-formed.
 for k in version upstream_sha256 tree_sha256; do
   grep -qE "^$k [0-9a-f.]+$" "$ROOT/scripts/ci/llvm-toolchain.pin" || fail "llvm-toolchain.pin lacks $k"

@@ -157,6 +157,21 @@ cmd_weaken_compiler_rt() {
   rm -rf "$work"
 }
 
+# Rustup's component add syncs the distribution manifest even for a component
+# that is installed. Check the pinned toolchain locally first; the callers
+# still validate and use the actual LLVM executables from its sysroot.
+ensure_rust_llvm_tools() {
+  (
+    cd "$repo_root/cmux-tui" || exit 1
+    local installed
+    if installed="$(RUSTUP_AUTO_INSTALL=0 rustup component list --installed 2>/dev/null)" &&
+       grep -Eq '^llvm-tools(-preview)?(-[[:alnum:]_]+(-[[:alnum:]_]+)+)?$' < <(printf '%s\n' "$installed"); then
+      return 0
+    fi
+    rustup component add llvm-tools >/dev/null
+  )
+}
+
 cmd_toolchain() {
   local sdk=${1:?sdk version} zig_lib
   # The reviewed installer may expose Zig through a wrapper rather than a symlink.
@@ -213,7 +228,7 @@ EOF
   # RUNPATH ($ORIGIN/../lib) finds libLLVM only in rustlib/<host>/lib, which the
   # llvm-tools component installs. Without it each strip fails ("libLLVM.so...: cannot
   # open shared object file") and the binaries ship with debug info.
-  (cd "$repo_root/cmux-tui" && rustup component add llvm-tools >/dev/null)
+  ensure_rust_llvm_tools
   local objcopy
   objcopy="$(cd "$repo_root/cmux-tui" && rustc --print sysroot)/lib/rustlib/$(cd "$repo_root/cmux-tui" && rustc -vV | awk '/^host:/{print $2}')/bin/rust-objcopy"
   "$objcopy" --version >/dev/null || die "$objcopy does not run; rustc cannot strip the macOS binaries"
@@ -536,7 +551,7 @@ cmd_parity_ffi() {
   local mac=${1:?mac universal lib} status=0 out="$XC_ROOT/ffi" reports="$XC_ROOT/reports"; mkdir -p "$reports"
   # rustc's own llvm-nm reads the bitcode sections of the Rust objects in the archive.
   # Use the pinned toolchain of cmux-tui (rust-toolchain.toml), the one that built the archive.
-  (cd "$repo_root/cmux-tui" && rustup component add llvm-tools >/dev/null)
+  ensure_rust_llvm_tools
   LLVM_NM="$(cd "$repo_root/cmux-tui" && rustc --print sysroot)/lib/rustlib/$(cd "$repo_root/cmux-tui" && rustc -vV | awk '/^host:/{print $2}')/bin/llvm-nm"
   export LLVM_NM
   for t in "${TARGETS[@]}"; do

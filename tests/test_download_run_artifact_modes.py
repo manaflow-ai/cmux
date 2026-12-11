@@ -28,6 +28,30 @@ def artifact(id_: int, name: str, created: str, *, run: int = 77, expired: bool 
 
 
 class ModeTests(unittest.TestCase):
+    def test_same_second_duplicates_select_the_same_artifact_in_both_modes(self) -> None:
+        name = "cmux-rc-prepared-app-universal-e2af5b0"
+        stamp = "2026-12-11T11:21:12Z"
+        listed = [artifact(99, name, stamp), artifact(100, name, stamp),
+                  artifact(101, name, stamp, expired=True), artifact(102, name, "2026-12-11T11:20:12Z")]
+        for order in (listed, list(reversed(listed))):
+            for mode in ("name", "pattern"):
+                with self.subTest(mode=mode, order=[a["id"] for a in order]), \
+                        mock.patch.object(download, "api_json", return_value={"total_count": len(order), "artifacts": order}) as api:
+                    if mode == "name":
+                        found = [download.find_artifact("o/r", "77", name, "t")]
+                    else:
+                        found = download.find_artifacts("o/r", "77", "cmux-rc-prepared-app-*", "t")
+                    self.assertEqual([a["id"] for a in found], [100])
+                    api.assert_called_once()
+
+    def test_exact_name_refuses_an_incomplete_listing(self) -> None:
+        name = "cmux-rc-prepared-app-universal-e2af5b0"
+        listed = [artifact(i, name, "2026-12-11T11:21:12Z") for i in range(100)]
+        with mock.patch.object(download, "api_json", return_value={"total_count": 101, "artifacts": listed}) as api:
+            with self.assertRaisesRegex(SystemExit, "101 artifacts"):
+                download.find_artifact("o/r", "77", name, "t")
+            api.assert_called_once()
+
     def test_a_pattern_takes_the_newest_unexpired_artifact_of_each_matching_name(self) -> None:
         listed = [
             artifact(200, "cmux-nightly-variant-arm64", "2026-11-12T01:00:00Z"),

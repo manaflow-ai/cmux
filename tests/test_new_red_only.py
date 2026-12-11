@@ -91,6 +91,30 @@ class WrapperTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("test_b", out)
 
+    def test_a_whole_tree_unittest_red_on_the_base_still_fails_on_a_new_finding(self):
+        """cmux#78248 (2026-12-11): test_ci_workflow_file_size.py was red on the base for cmux-next.yml; the change
+        pushed nightly.yml over 480,000 bytes too. One test id on both sides, so the land gate read "red on the base
+        too" and passed. A guard that reads every workflow fails in one test whatever file it finds: the finding lines
+        in its message (a repo path, then a colon) are the identity, the id alone is not."""
+        block = ("======================================================================\n"
+                 "FAIL: test_every_workflow_is_under_the_limit_with_room (__main__.WorkflowFileSize.test_every_workflow_is_under_the_limit_with_room)\n"
+                 "----------------------------------------------------------------------\n"
+                 "Traceback (most recent call last):\n"
+                 '  File "/tmp/cbw-1/merge/tests/test_ci_workflow_file_size.py", line 89, in test_every_workflow_is_under_the_limit_with_room\n'
+                 '    self.assertEqual(findings, [], "\\n" + "\\n".join(findings))\n'
+                 "AssertionError: Lists differ: [\".github/workflows/cmux-next.yml: 483,086[%d chars]tes\"] != []\n\n"
+                 "Diff is %d characters long. Set self.maxDiff to None to see it. : \n%s\n"
+                 "----------------------------------------------------------------------\n"
+                 "Ran 3 tests in 0.040s\n\nFAILED (failures=1)\n")
+        cmux_next = ".github/workflows/cmux-next.yml: 483,086 bytes, within 32,000 bytes of the limit (512,000 bytes).\n"
+        nightly = ".github/workflows/nightly.yml: 480,969 bytes, within 32,000 bytes of the limit (512,000 bytes).\n"
+        base = block % (543, 646, cmux_next)
+        rc, out = self.run_pair(base, block % (1120, 1274, cmux_next + nightly))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("nightly.yml", out.split("adds failures the base lacks", 1)[-1])
+        # The same findings with new sizes, timings and temp paths are the base's red.
+        self.assertEqual(self.run_pair(base, block.replace("0.040s", "0.029s") % (540, 640, cmux_next.replace("483,086", "483,500")))[0], 0)
+
     def test_pytest_ids_ignore_the_message(self):
         base = "FAILED tests/t.py::test_a - assert 1 == 2\n"
         self.assertEqual(self.run_pair(base, "FAILED tests/t.py::test_a - assert 3 == 4\n")[0], 0)

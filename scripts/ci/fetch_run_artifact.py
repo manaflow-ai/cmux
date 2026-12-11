@@ -93,13 +93,13 @@ class Api:
         self.token, self.https_only = token, https_only
         self.run_id, self.job_id = backend_ids(token)
 
-    def _call(self, method: str, body: dict) -> dict:
+    def _call(self, method: str, body: dict, *, timeout: float = 30.0) -> dict:
         request = urllib.request.Request(self.base + SERVICE + method, data=json.dumps(body).encode(), method="POST",
                                          headers={"Authorization": f"Bearer {self.token}",
                                                   "Content-Type": "application/json",
                                                   "User-Agent": "cmux-fetch-run-artifact"})
         try:
-            _, body, _ = deadline_http.request(request, 30, raise_errors=True)
+            _, body, _ = deadline_http.request(request, timeout, raise_errors=True)
             return json.loads(body)
         except urllib.error.HTTPError as error:
             raise Failed(f"artifact service {method} answered HTTP {error.code}") from error
@@ -129,10 +129,10 @@ class Api:
                 "job": newest.get("workflow_job_run_backend_id") or newest.get("workflowJobRunBackendId") or self.job_id,
                 "digest": str(unwrap(newest.get("digest")) or "")}
 
-    def blob_url(self, artifact: dict) -> str:
+    def blob_url(self, artifact: dict, *, timeout: float = 30.0) -> str:
         answer = self._call("GetSignedArtifactURL", {"workflow_run_backend_id": artifact["run"],
                                                      "workflow_job_run_backend_id": artifact["job"],
-                                                     "name": artifact["name"]})
+                                                     "name": artifact["name"]}, timeout=timeout)
         url = str(answer.get("signed_url") or answer.get("signedUrl") or "")
         if not url.startswith("https://" if self.https_only else "http"):
             raise Failed("the artifact service gave no https signed URL")
@@ -158,13 +158,16 @@ class Ranged:
     def fresh_url(self, stale: str) -> str:
         with self.lock:
             if self.url == stale:
-                self.url = self.api.blob_url(self.artifact)
+                left = self.deadline - time.monotonic()
+                if left <= 0:
+                    raise Failed("deadline passed before refreshing the blob URL")
+                self.url = self.api.blob_url(self.artifact, timeout=min(30.0, left))
             return self.url
 
     def part(self, fd: int, start: int, end: int) -> None:
         offset, url = start, self.url
         for attempt in range(1, self.attempts + 1):
-            if time.monotonic() > self.deadline:
+            if time.monotonic() >= self.deadline:
                 break
             try:
                 request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end}",
@@ -179,7 +182,7 @@ class Ranged:
                     if response.headers.get("Content-Range") != expected:
                         raise Failed("blob returned an incorrect Content-Range")
                     while offset <= end:
-                        if time.monotonic() > self.deadline:
+                        if time.monotonic() >= self.deadline:
                             raise Failed("deadline passed")
                         data = response.read(min(CHUNK, end + 1 - offset))
                         if not data:
@@ -200,7 +203,14 @@ class Ranged:
                 with self.lock:
                     self.retries += 1
                 print(f"range {start}-{end}: attempt {attempt} stopped at byte {offset}: {error}", file=sys.stderr)
-                time.sleep(min(2 ** attempt, 8))
+                # An exhausted range has no use for another signed URL. Keep
+                # backoff and URL renewal inside the same range deadline.
+                left = self.deadline - time.monotonic()
+                if attempt == self.attempts or left <= 0:
+                    break
+                time.sleep(min(2 ** attempt, 8, left))
+                if time.monotonic() >= self.deadline:
+                    break
                 try:
                     url = self.fresh_url(url)
                 except (OSError, Failed) as refresh:
@@ -209,20 +219,44 @@ class Ranged:
             self.errors.append(f"range {start}-{end} stopped at byte {offset}")
 
     def run(self) -> None:
+        worker_errors: list[str | None] = [None] * len(self.ranges)
+
+        def worker(index: int, owned_fd: int, start: int, end: int) -> None:
+            try:
+                try:
+                    self.part(owned_fd, start, end)
+                finally:
+                    os.close(owned_fd)
+            except BaseException as error:
+                # A thread exception must fail the download, even without an
+                # artifact digest. Avoid logging arbitrary exception payloads.
+                worker_errors[index] = f"range {start}-{end} worker failed: {type(error).__name__}"
+
         fd = os.open(self.out, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
             os.ftruncate(fd, self.total)
-            threads = [threading.Thread(target=self.part, args=(fd, s, e), daemon=True) for s, e in self.ranges]
+            threads = []
+            for index, (start, end) in enumerate(self.ranges):
+                # If a worker outlives the join, its descriptor must never be
+                # closed and recycled by the caller while the worker uses it.
+                owned_fd = os.dup(fd)
+                try:
+                    thread = threading.Thread(target=worker, args=(index, owned_fd, start, end), daemon=True)
+                    thread.start()
+                except (OSError, RuntimeError) as error:
+                    os.close(owned_fd)
+                    raise Failed(f"could not start range {start}-{end}: {type(error).__name__}") from error
+                threads.append(thread)
+            join_deadline = self.deadline + self.stall + 5
             for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join(max(0.0, self.deadline - time.monotonic()) + self.stall + 5)
+                thread.join(max(0.0, join_deadline - time.monotonic()))
             if any(thread.is_alive() for thread in threads):
                 raise Failed("a range was still running past the deadline")
         finally:
             os.close(fd)
-        if self.errors:
-            raise Failed("; ".join(self.errors))
+        errors = self.errors + [error for error in worker_errors if error is not None]
+        if errors:
+            raise Failed("; ".join(errors))
 
 
 def blob_size(url: str, stall: float, deadline: float) -> int:

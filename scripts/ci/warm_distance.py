@@ -766,7 +766,7 @@ def fetch_bases(workspace: Path, shas: Iterable[str]) -> dict[str, Any]:
     every mini then cost the unknown start, so distance routing never pinned. A second attempt takes
     what the first left missing. Returns what happened, for the decision record: the bases missing,
     the seconds, and the last failure's stderr tail."""
-    # The tree, not only the commit: the changes job's delta_since_green.py fetches main's history with
+    # The tree, not only the commit: a job that fetches main's history with
     # --filter=tree:0, so most kept bases were present as bare commits, never fetched, and their diffs
     # failed (09-27 18Z: 13 of 15 bases uncomparable on #15003's run). --refetch makes the server send
     # the trees of a commit the checkout already has.

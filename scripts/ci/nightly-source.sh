@@ -170,38 +170,93 @@ prepared_root() {
 }
 
 prepare() {
-  local target stage
+  local target script
   # Refuse a store inside the checkout before creating any artifact directory.
   target="$(prepared_root)" || return 1
-  if [[ -f "$target/source.pack" && -f "$target/sparse-checkout" && "$(cat "$target/sha" 2>/dev/null)" == "$sha" ]]; then
-    say "prepared source already present for $sha"
-    return 0
-  fi
-  mkdir -p "$(dirname "$target")"
-  stage="$(mktemp -d "$(dirname "$target")/.source-$sha.XXXXXX")"
-  trap 'rm -rf -- "$stage"' EXIT
-  pack_to_stage() { dir="$stage" pack; }
-  pack_to_stage
-  # Publish all files together. Concurrent producers leave the first complete
-  # winner in place; never replace a nonempty generation.
-  python3 -I - "$stage" "$target" "$sha" <<'PY'
+  script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  python3 -I - "$target" "$sha" "$script" <<'PY'
 import errno
+import fcntl
 import os
 import pathlib
+import shutil
+import subprocess
 import sys
-stage, target, sha = sys.argv[1:]
+import tempfile
+import time
+
+target = pathlib.Path(sys.argv[1])
+sha, script = sys.argv[2:]
+
+
+def complete():
+    try:
+        return ((target / "source.pack").is_file()
+                and (target / "sparse-checkout").is_file()
+                and (target / "sha").read_text().strip() == sha)
+    except (OSError, UnicodeError):
+        return False
+
+
+def say(message):
+    print(f"nightly-source: {message}", flush=True)
+
+
+if complete():
+    say(f"prepared source already present for {sha}")
+    sys.exit(0)
+
+# This is a host-local store. Keep the lock inode for the lifetime of the store;
+# unlinking a locked file would allow another producer to acquire a different inode.
+wait = float(os.environ.get("NIGHTLY_SOURCE_PREPARE_LOCK_WAIT_SECONDS", "120"))
+if not 0 <= wait <= 120:
+    sys.exit("nightly-source: prepare lock wait must be between 0 and 120 seconds")
+target.parent.mkdir(parents=True, exist_ok=True)
+lock = target.parent / f".lock-{sha}"
+fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
 try:
-    os.rename(stage, target)
-except OSError as exc:
-    path = pathlib.Path(target)
-    if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not (
-        (path / "source.pack").is_file() and (path / "sparse-checkout").is_file()
-        and (path / "sha").read_text().strip() == sha
-    ):
-        raise
+    deadline = time.monotonic() + wait
+    joined = False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if not joined:
+                say(f"joining in-flight source preparation for {sha}")
+                joined = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                sys.exit(f"nightly-source: timed out joining source preparation for {sha}")
+            time.sleep(min(0.1, remaining))
+    if complete():
+        say(f"prepared source already present for {sha} (joined={str(joined).lower()})")
+        sys.exit(0)
+    # Only stages made by this lock protocol are reclaimable here. Older
+    # producers use .source- and may still be writing there without our lock.
+    prefix = f".singleflight-source-{sha}."
+    for abandoned in target.parent.glob(prefix + "*"):
+        if abandoned.is_dir() and not abandoned.is_symlink():
+            shutil.rmtree(abandoned)
+            say(f"reclaimed abandoned source stage {abandoned.name}")
+    stage = pathlib.Path(tempfile.mkdtemp(prefix=prefix, dir=target.parent))
+    try:
+        # The child inherits the lock. If the Python parent is killed, another
+        # producer still waits until the pack subprocess exits.
+        subprocess.run(["/bin/bash", script, "pack", sha, str(stage)],
+                       check=True, stdin=subprocess.DEVNULL, pass_fds=(fd,))
+        # Preserve atomic publication and tolerate an older producer which has
+        # not yet adopted the lock. Never replace an existing complete generation.
+        try:
+            os.rename(stage, target)
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not complete():
+                raise
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+finally:
+    os.close(fd)
 PY
-  rm -rf -- "$stage"
-  trap - EXIT
 }
 
 case "$mode" in

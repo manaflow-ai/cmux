@@ -215,13 +215,22 @@ def api_json(path: str, token: str) -> dict:
     return with_retries(call, f"GET {path}")
 
 
+def artifact_order(artifact: dict) -> tuple[str, int]:
+    # REST timestamps have one-second resolution. Use the numeric artifact ID
+    # to break a tie, as the runtime-token downloader does.
+    return (artifact.get("created_at") or "", int(artifact.get("id") or 0))
+
+
 def find_artifact(repo: str, run_id: str, name: str, token: str) -> dict:
     data = api_json(f"/repos/{repo}/actions/runs/{run_id}/artifacts?name={urllib.request.quote(name)}&per_page=100", token)
-    matches = [a for a in data.get("artifacts", []) if a.get("name") == name and not a.get("expired")]
+    listed = data.get("artifacts", [])
+    if int(data.get("total_count", len(listed))) > len(listed):
+        raise SystemExit(f"run {run_id} has {data.get('total_count')} artifacts matching {name!r}, more than one listing reads")
+    matches = [a for a in listed if a.get("name") == name and not a.get("expired")]
     if not matches:
         raise SystemExit(f"artifact {name!r} not found in run {run_id}")
-    # A re-run attempt can leave more than one; the newest belongs to the attempt that feeds this job.
-    return max(matches, key=lambda a: a.get("created_at", ""))
+    # A re-run attempt can leave more than one; select the newest deterministically.
+    return max(matches, key=artifact_order)
 
 
 def find_artifacts(repo: str, run_id: str, pattern: str, token: str) -> list[dict]:
@@ -237,7 +246,7 @@ def find_artifacts(repo: str, run_id: str, pattern: str, token: str) -> list[dic
         name = artifact.get("name", "")
         if artifact.get("expired") or not fnmatch.fnmatchcase(name, pattern):
             continue
-        if name not in newest or artifact.get("created_at", "") > newest[name].get("created_at", ""):
+        if name not in newest or artifact_order(artifact) > artifact_order(newest[name]):
             newest[name] = artifact
     if not newest:
         raise SystemExit(f"no artifact matching {pattern!r} in run {run_id}")

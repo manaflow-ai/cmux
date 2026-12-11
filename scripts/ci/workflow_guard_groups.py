@@ -196,8 +196,6 @@ PATH_OWNERS = {
     # route, so the ci group's router tests observe an edit to it even though
     # no guard step names it in a `run:`.
     "scripts/ci/select_package_tests.py": frozenset(("ci",)),
-    # test_ci_delta_since_green.py imports it; ci.yml runs the base copy.
-    "scripts/ci/delta_since_green.py": frozenset(("ci",)),
     # test_ci_package_interface_fingerprint.py imports it; the package lane runs it.
     "scripts/ci/package_interface_fingerprint.py": frozenset(("ci",)),
     "scripts/ci/swift_incremental_diagnostics.py": frozenset(("preflight",)),

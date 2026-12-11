@@ -38,7 +38,8 @@ shift
 #  2. test ids: unittest "FAIL: test (mod.Class)" / "ERROR: ...", pytest "FAILED path::test", TAP "not ok N name";
 #     a runner's per-file result "FAILED tests/x.sh (exit N)" (shell_guards_reading_changes.py) or "FAILED: path
 #     (exit N)" (run_python_test_lane.py), so its setup chatter (submodule init, simulator UDIDs) is not read as a
-#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line);
+#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line); plus, per
+#     unittest failure, its finding lines (a repo path and a colon, digits masked) keyed by the id (cmux#78248);
 #  3. otherwise every output line (digits masked, so a count is not an identity).
 # Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
 # "line N" and a subTest's "line=N" (cmux#76955, 2026-12-09: two lines added above a base red at cmux-next.yml:5845
@@ -49,7 +50,14 @@ red_lines() {
   if grep -q -E '^red: ' "$f"; then
     pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
   elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
-    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'; }
+    pick() {
+      grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'
+      # A unittest failure's finding lines: inside a "FAIL: id" block, a line that starts with a repo path and a
+      # colon (".github/workflows/nightly.yml: 480,969 bytes ..."), digits masked. A guard that reads the whole tree
+      # fails in one test whatever it finds, so the id alone let a base red hide every finding a change added:
+      # cmux#78248 pushed nightly.yml over the size limit while cmux-next.yml held the same test red on the base.
+      awk '/^(FAIL|ERROR): /{id=$0; next} /^Ran [0-9]+ test/{id=""} id != "" && /^"?[A-Za-z0-9_.-]*\/[A-Za-z0-9_.\/-]*(:[0-9]+)*: /{l=$0; sub(/^"/, "", l); print id " finding: " l}' "$f" | masknum
+    }
   else
     mask=masknum
     pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
