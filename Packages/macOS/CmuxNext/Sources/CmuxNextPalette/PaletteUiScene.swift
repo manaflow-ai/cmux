@@ -16,6 +16,7 @@ public struct PaletteUiScene {
     /// alive for the shot.
     public static func show() -> [AnyObject] {
         let registry = ActionRegistry.standard()
+        registry.context = ActionContext(rawValue: .max)
         let fixtureActions: [ActionID] = [
             "newWindow", "newTab", "openBrowser", "splitRight", "toggleSidebar",
             "terminal.increaseFontSize", "globalSearch", "openSettings",
