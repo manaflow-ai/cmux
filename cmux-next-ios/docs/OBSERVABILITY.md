@@ -225,6 +225,36 @@ background: no timer, no background mode, no signal handler.
   last 64 are remembered across launches. Histograms put each MetricKit bucket's count at its upper edge, so a quantile
   is an upper estimate. MetricKit delivers on a real device only, about once a day.
 
+### Reading a memory kill
+
+"iOS killed the app for memory" covers two different things; only one is about our footprint. Tell them apart before
+anyone profiles anything (2026-12-10: a kill read as an out-of-memory was the kernel clearing out idle apps).
+
+- **In the phone's system log** the exit is `termination reported by launchd (1, N, 9)` from `runningboardd`, or
+  `domain:jetsam(1) code:N` from SpringBoard. `N` is xnu's `JETSAM_REASON_*` (`bsd/sys/kern_memorystatus.h`):
+
+  | N | Name | Meaning |
+  |---|---|---|
+  | 7 | per-process-limit | **Ours.** The app's footprint passed its limit. Almost always in the foreground |
+  | 2 | highwater | A process passed its soft limit while idle (extensions and daemons, not the app) |
+  | 4 | vm-pageshortage | The phone ran out of free pages and ended the lowest band first: suspended apps |
+  | 9 | idle-exit | A daemon that said it may be ended when idle |
+  | 17 | long-idle-exit | The reaper: with free pages low it ends, in one batch, processes idle in band 0 for 300 s or more |
+
+  Read three more things from the same log: the app's band (`Set jetsam priority to P`: 100 on screen, 0 suspended), how
+  long it had been there, and what else exited in that second. A batch of other apps and daemons with the same code is
+  the phone making room, not a fault of ours. The kernel's own lines (`memorystatus: ...`) say how many pages were
+  free; a log pulled with a process filter does not have them, and the per-process footprints are only in the phone's
+  `JetsamEvent-*.ips` report (Settings → Privacy & Security → Analytics Data, or `devicectl` with the phone connected).
+- **In telemetry** a per-process-limit kill is `exits_memory_limit` in `metrickit_daily` and, the same day,
+  `app_exit` `unknown_unclean` with `was_foreground: true`. A suspended app that the phone cleared is `exits_jetsam`
+  and `unknown_unclean` with `was_foreground: false`: common and expected. How close we come to the limit is
+  `resource_window`: `footprint_mb_max + avail_mb_min` is the limit (about 3,376 MiB on the iPhone 16 Pro and 17 Pro
+  Max), `mem_warnings` counts the warnings the app answered (`MemoryPressure`: chats, the Feed, terminals and card
+  images each give memory back).
+- A suspended app's size does not decide whether the reaper takes it (idle time does), so a smaller background
+  footprint does not prevent code 17. What a cleared app costs the person is a cold launch; that is where to spend effort.
+
 The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
 injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
 `#if os(iOS)`.
