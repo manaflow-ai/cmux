@@ -45,8 +45,8 @@ DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
 PUBLISHERS = ("nightly-next-one", "publish-nightly")
 DEFAULT_RUNNER_LABELS = ["cmux-linux"]
-_VCPU_LABEL = re.compile(r"^(?:cmux-linux|cmux-owned-build-x64)-(\\d+)vcpu$")
-_VCPU_NEED = re.compile(r"^cmux-need-(\\d+)c$")
+_VCPU_LABEL = re.compile(r"^(?:cmux-linux|cmux-owned-build-x64)-(\d+)vcpu$")
+_VCPU_NEED = re.compile(r"^cmux-need-(\d+)c$")
 _VCPU_ALIASES = {"cmux-s": 2, "cmux-m": 4, "cmux-l": 8, "cmux-xl": 16, "cmux-2xl": 32}
 
 
