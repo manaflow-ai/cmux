@@ -27,7 +27,7 @@ class Deadline(unittest.TestCase):
     def test_refusal_is_preserved(self):
         with mock.patch.object(time, "monotonic", side_effect=[0, 45]), mock.patch.object(
                 subprocess, "run", return_value=subprocess.CompletedProcess(
-                    [], 1, '{"not_run_waited_ms":45000}', "")):
+                    [], 1, '{"not_run_waited_ms":45000}', "generic error")):
             with self.assertRaisesRegex(CANARY["Failed"], "not_run_waited_ms"):
                 CANARY["new_page"]("cmux", "socket")
 

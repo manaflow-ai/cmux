@@ -121,7 +121,7 @@ def new_page(cli, socket_path):
                           capture_output=True, text=True, timeout=NEW_PAGE_DIAGNOSTIC_TIMEOUT)
     elapsed = time.monotonic() - started
     if made.returncode != 0:
-        detail = (made.stderr.strip() or made.stdout.strip())[-800:]
+        detail = " | ".join(part.strip()[-400:] for part in (made.stdout, made.stderr) if part.strip())
         raise Failed(f"cmux tab new-page exited {made.returncode} after {elapsed:.1f}s: {detail}")
     if elapsed > NEW_PAGE_BUDGET_SECONDS:
         raise Failed(f"cmux tab new-page answered after {elapsed:.1f}s (budget {NEW_PAGE_BUDGET_SECONDS}s)")
