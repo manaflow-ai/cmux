@@ -16,10 +16,8 @@ nightly-next-launch-smoke.yml: record: Save the smoked marker
 nightly.yml: build-nightly-app: Restore the acpmux and OptChat Chief dependency builds (cmux-next)
 nightly.yml: build-nightly-app: Save Swift packages
 nightly.yml: build-nightly-app: Save Xcode compilation cache
-nightly.yml: build-nightly-app: Save the OptChat Chief cache
 nightly.yml: build-nightly-ghostty-cli-helper: Cache the Ghostty CLI helper
 nightly.yml: nightly-next-one: Cache the Ghostty CLI helper
-nightly.yml: nightly-next-one: Save the OptChat Chief cache
 nightly-compilation-cache.yml: refresh-compilation-cache: Save Swift packages
 nightly-compilation-cache.yml: refresh-compilation-cache: Save Xcode compilation cache
 nightly-compilation-cache.yml: refresh-test-compilation-cache: Save Swift packages
