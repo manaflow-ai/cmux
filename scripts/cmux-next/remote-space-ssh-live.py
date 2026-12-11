@@ -1304,14 +1304,18 @@ def d3_page_pick():
     page_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before and t.get("pane") == remote_tab["pane"]
                                   and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal")), None), "the New Tab page", 30) or {}
     field = wait(lambda: (lambda r: r if (r.get("elements") or []) else None)(
-        chat("query", tab=page_tab.get("id"), selector=".acpmux-newtab-field")), "the New Tab page's field", 30) if page_tab.get("id") else None
+        chat("query", tab=page_tab.get("id"), selector=".nt-field, .acpmux-newtab-field")), "the New Tab page's field", 30) if page_tab.get("id") else None
     url = f"http://localhost:{PORT}/?d3=page-pick"
     if not field:
         record("terminal", "T9", "UNVERIFIED", why="the New Tab page beside the host terminal showed no field", opened=opened, page_tab=page_tab)
     else:
-        kind = chat("click", tab=page_tab["id"], selector=".acpmux-newtab-switch button:nth-of-type(2)")
-        chosen = wait(lambda: next((e for e in chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind.is-selected").get("elements") or []
-                                    if "Browser" in (e.get("text") or "")), None), "the page's Browser kind selected", 10)
+        # The New Tab screen (`.nt-field`) opens a typed address on Return; the classic page (`.acpmux-newtab-field`)
+        # needs its Browser kind first. A click on the field gives it the keys.
+        classic = bool(chat("query", tab=page_tab["id"], selector=".acpmux-newtab-field").get("elements"))
+        kind = chat("click", tab=page_tab["id"], selector=".acpmux-newtab-switch button:nth-of-type(2)") if classic else None
+        chosen = not classic or wait(lambda: next((e for e in chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind.is-selected").get("elements") or []
+                                                   if "Browser" in (e.get("text") or "")), None), "the page's Browser kind selected", 10)
+        focus = chat("click", tab=page_tab["id"], selector=".nt-field, .acpmux-newtab-field")
         if not chosen:
             record("terminal", "T9", "UNVERIFIED", why="the click on the page's Browser kind did not select it", kind_click=kind,
                    kinds=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind").get("elements"))
@@ -1326,9 +1330,9 @@ def d3_page_pick():
         decoy_new = gets(S["decoy_log"])[decoy_before:]
         where = pane_origin(tab.get("pane"), tab.get("id"))
         check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new,
-              host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, kind_click=kind, key_errors=typed[:3], browser_tab=tab, page=page[:160],
+              host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
               hops=hops[-2:], decoy_gets=decoy_new[:3], origin=where.get("tabs"),
-              field=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-field").get("elements"))
+              field=chat("query", tab=page_tab["id"], selector=".nt-field, .acpmux-newtab-field").get("elements"))
 
 
 @owns("T10")
