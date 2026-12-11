@@ -21,7 +21,6 @@
   "cmux-next-closes-issues.yml",
   "cmux-next-crash-class.yml",
   "cmux-next-degenerate-lab.yml",
-  "cmux-next-guards.yml",
   "cmux-next-hot-verify.yml",
   "cmux-next-ios-gestures.yml",
   "cmux-next-ios-pagedlist-stress.yml",
