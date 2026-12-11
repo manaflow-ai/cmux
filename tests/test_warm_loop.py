@@ -40,6 +40,26 @@ class Classify(unittest.TestCase):
     def test_docs_beside_swift_stays_live(self):
         self.assertEqual(loop.classify([("M", APP), ("M", "docs/x.md")]), "swift-live")
 
+    def test_files_no_slot_build_reads_stay_live(self):
+        for path in ("webviews/test/x.test.ts", "webviews/bench/x.bench.ts", "ci/run", ".gitignore",
+                     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/A.swift"):
+            with self.subTest(path):
+                self.assertEqual(loop.classify([("M", APP), ("M", path)]), "swift-live")
+        self.assertEqual(loop.classify([("M", "ci/run")]), "none")
+
+    def test_swift_and_web_take_both_live_rungs(self):
+        self.assertEqual(loop.classify([("M", APP), ("M", "webviews/src/a.tsx")]), "swift-web-live")
+        self.assertEqual(loop.classify([("M", APP), ("A", "webviews/src/b.tsx")]), "swift-web-live")
+
+    def test_web_beside_rust_or_a_new_swift_file_rebuilds(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "cmux-tui/crates/a/src/lib.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("A", APP.replace("OnboardingCardView", "New")),
+                                        ("M", "webviews/src/a.tsx")]), "rebuild")
+
+    def test_native_and_shared_swift_still_rebuild(self):
+        self.assertEqual(loop.classify([("M", "Native/OptChat/optchat-chief/src/acpmux.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("M", "cmux-next-ios/rust/crates/cmux-mobile-host/src/lib.rs")]), "rebuild")
+
 
 class Choose(unittest.TestCase):
     def test_free_then_branch_then_load(self):

@@ -336,6 +336,9 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # #78543 inlines scripts/ci/nightly-steps/helper-build.sh into the step text: --universal is its target array there.
   job == "helper" && /^ +target=\(--universal\)$/ { saw_universal_target=1 }
   job == "helper" && saw_universal_target && index($0, "./scripts/build-ghostty-cli-helper.sh \"${target[@]}\"") { saw_build=1 }
+  # helper-build.sh picks the target into an array (--universal unless NIGHTLY_COMPILE_ARCHS is arm64) and passes it.
+  job == "helper" && /target=\(--universal\)/ { saw_universal_target=1 }
+  job == "helper" && saw_universal_target && /build-ghostty-cli-helper\.sh "\$\{target\[@\]\}"/ { saw_build=1 }
   # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
   job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
