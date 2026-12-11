@@ -193,7 +193,8 @@ jobs:
   # is a red. No display worker, or no record of the step, is no verdict (a warning), as in build-fleet.
   gallery-shots-fleet:
     name: ui gallery shots
-    if: ${{ github.repository == 'manaflow-ai/cmux' }}
+    # Like build-fleet: a fork's pull request never reaches the gateway (tests/test_ci_fork_reachable_owned_labels.py).
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
       contents: read
