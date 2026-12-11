@@ -61,7 +61,7 @@ class CopyGuardRoutes(unittest.TestCase):
     def test_every_copy_path_routes_it(self):
         # cmux#77627 hand-edited scripts/ci/one_linux_label.py.
         for path in ("scripts/ci/one_linux_label.py", "scripts/ci/nested/new.sh", "tests/test_anything.py",
-                     ".github/ci-infra.manifest", ".github/ci-infra.pin"):
+                     ".github/ci-infra.manifest"):
             self.assertIn(mod.COPY_GUARD, [g[0] for g in mod.selected([path])], path)
         for path in ("docs/x.md", "Packages/macOS/CmuxNext/Sources/A.swift", "tests/fixtures/x.json"):
             self.assertNotIn(mod.COPY_GUARD, [g[0] for g in mod.selected([path])], path)
@@ -77,7 +77,7 @@ class CopyGuardRoutes(unittest.TestCase):
     def test_glob_prefix(self):
         self.assertEqual(mod.glob_prefix("scripts/ci/**"), "scripts/ci/")
         self.assertEqual(mod.glob_prefix("tests/test_*"), "tests/test_")
-        self.assertEqual(mod.glob_prefix(".github/ci-infra.pin"), ".github/ci-infra.pin")
+        self.assertEqual(mod.glob_prefix(".github/ci-infra.manifest"), ".github/ci-infra.manifest")
 
 
 class CopyGuardJudges(unittest.TestCase):
@@ -102,7 +102,6 @@ class CopyGuardJudges(unittest.TestCase):
             import hashlib
             digest = hashlib.sha256(b"x = 1\n").hexdigest()
             (repo / ".github/ci-infra.manifest").write_text(f"# copy\n{digest}  scripts/ci/listed.py\n")
-            (repo / ".github/ci-infra.pin").write_text("0" * 40 + "\n")
             git_fixture_env.init_repo(repo)
             self.git(repo, "add", "-A")
             self.git(repo, "commit", "-q", "-m", "base")

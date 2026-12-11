@@ -79,6 +79,9 @@ public struct ChiefHome: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("home body")
+        #endif
         let session = session
         ChiefConversationScreen(session: session, compose: composer(session),
                                 root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))
