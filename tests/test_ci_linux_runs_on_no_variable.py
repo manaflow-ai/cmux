@@ -42,7 +42,9 @@ OVERFLOW_SWITCH = re.compile(
     # The pull_request-only form takes the size-matched label the same way (pr-pipeline.yml, cmux#78288).
     r"(?:(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
     # A job whose environment is empty on pull_request reads the switch there only (its protected-environment runs stay owned).
-    r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?"
+    # A pull_request-only CI_LINUX_SPLIT read keeps the overflow read after it pull_request-only too: ungated, a push run of
+    # a protected-environment job would follow the switch (cmux-next.yml generated-files-base-red after cmux#79936).
+    r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*(?!fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[^']*'\]\s*\|\|\s*vars\.CI_OVERFLOW_LINUX))?"
     # A secret-free job on the pr-control, gate JIT, or Docker-requiring pool label overflows the same way
     # (tests/test_ci_overflow_holds_no_secret.py); overflow VMs carry Docker while cmux-has-netem keeps the owned
     # fallback off container/lane-host runners without Docker.
@@ -51,6 +53,9 @@ OVERFLOW_SWITCH = re.compile(
     # The owned control-job label (cmux-lane-host-linux) leaves the owned pool on a re-run: rescue's ATTEMPT_ROUTED
     # re-runs an attempt-1 job held past 120 s onto CI_GATE_LINUX (cmux#78052).
     r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-lane-host-linux'|"
+    # The busiest switched jobs read their per-job CI_LINUX_SPLIT label first (cmux#79936), then the switch tail
+    # `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`: exactly that form, keyed 'WORKFLOW/JOB', and nothing looser.
+    r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
@@ -70,17 +75,14 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
+    # cmux#79940 (coordinator order: "Give nightly-pr-build.yml's jobs a label only the nightly uses"): the tip push's
+    # coalesce and route take cmux-linux-nightly; CI_NIGHTLY_LINUX_RUNNER switches that label back without a PR.
+    "nightly-pr-build.yml": 2,
     # Existing workflow switches on the current feat-cmux-next base; these are the measured baseline counts.
-    "cmux-next-media.yml": 2,
-    "cmux-next-web-bundle-publish.yml": 2,
     "helm-chart.yml": 1,
-    "nightly-next-health.yml": 2,
-    "nightly-next-rollback-drill.yml": 2,
-    "nightly-speed.yml": 1,
-    "whats-new-gallery.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-mac-fleet: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
-    "cmux-next.yml": 3,
+    "cmux-next.yml": 2,
     # perf-cron: CMUX_NEXT_PERF_CRON_LINUX_RUNNER picks the bench VM, which needs its host to itself (owned-pool-unfit).
     "cmux-next-perf-budgets.yml": 1,
     # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
@@ -89,6 +91,7 @@ REMAINING: dict[str, int] = {
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 3,
     # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
+    "helm-chart.yml": 1,
 }
 
 
@@ -245,6 +248,20 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_the_linux_split_reads_only_ahead_of_the_switch_tail(self) -> None:
+        fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        split = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/tests'] || "
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        # Any other tail, an unkeyed read, or a split without the switch still counts.
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "fromJSON(vars.CI_LINUX_SPLIT || '{}').tests || "
+                                                       "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        # A pull_request-only split keeps the switch after it pull_request-only (cmux-next.yml generated-files-base-red).
+        pr = "github.event_name == 'pull_request' && "
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + pr + split + pr + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + pr + split + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:
