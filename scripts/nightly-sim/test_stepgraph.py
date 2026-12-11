@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import sys
 import unittest
+
+import yaml
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import stepgraph as g  # noqa: E402
+import expr  # noqa: E402
 
 BB = "python3 scripts/ci/background_build.py"
 
@@ -62,6 +65,26 @@ class Invariants(unittest.TestCase):
         self.assertIn("resume-unsafe", rules(job(start, ("b", "true"), ("c", f'{BB} join --state "$RUNNER_TEMP/s" x'))))
         guarded = ("c", f'if [ -d "$RUNNER_TEMP/s" ] && {BB} join --state "$RUNNER_TEMP/s" x; then echo ok; fi')
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
+
+
+class RcDmgDownloadBudget(unittest.TestCase):
+    def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        job = workflow["jobs"]["verify-final-dmg-nightly"]
+        step = next(s for s in job["steps"] if s.get("id") == "fetch-final-dmg")
+        # cmux-infra#5407 scales the default budget up to 900 seconds.
+        for track in ("rc", "nightly-next", "classic"):
+            for variant in ("arm64", "x86_64", "universal"):
+                with self.subTest(track=track, variant=variant):
+                    ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
+                    ev = expr.Evaluator(ctx, {})
+                    job_minutes = int(expr.render(job["timeout-minutes"], ev))
+                    step_minutes = int(expr.render(step["timeout-minutes"], ev))
+                    if track == "rc":
+                        self.assertGreaterEqual(step_minutes, 18)
+                        self.assertGreaterEqual(job_minutes - step_minutes, 25)
+                    else:
+                        self.assertEqual((job_minutes, step_minutes), (30, 5))
 
 
 if __name__ == "__main__":
