@@ -41,6 +41,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 | MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
 | Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
 | Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
+| Verbose session timeline (`timeline_event`), manaflow.ai accounts only | `CmuxTelemetryUplink` `Timeline/`, hooks per surface, `cmux-mobile-host` `timeline.rs` | timeline |
 
 ## Wire
 
@@ -141,6 +142,166 @@ sign-out, and otherwise every 15 minutes of foreground time.
   goes stale 120 s after the service last said it, when it ends with one `unknown`. An offline Mac stays presence
   (`excused_mac_offline_ms`), and nothing is fed while the link is up. A verdict covers its stretch back to the
   stretch's start, so a drop up to 45 s before the Mac's last ping may be excused with the sleep that followed it.
+
+## Session timeline (verified manaflow.ai accounts only)
+
+Goal: answer "why was this slow for this person at this time" from data alone. The windows above say how often;
+the timeline says what happened, step by step, on both ends. Decided 2026-12-10 (Aziz), built off by default in
+production.
+
+- **Who.** Only an account whose primary email, as the service reads it from the verified token, is verified and
+  at `manaflow.ai` (exactly that domain; not `cmux.com`, not a subdomain, not the agent accounts). The phone and
+  the Mac's phone host ask `GET /v1/diagnostics/timeline` and record nothing until it says `granted`; the service
+  refuses a `timeline_event` from anyone else (`not_allowed`) whatever the client believes. Production keeps the
+  route off until the Worker var `TIMELINE_ENABLED` is `true`.
+- **Off switch.** Settings → Developer → Session Timeline → Record Session Timeline. A build without a Developer
+  section (TestFlight, App Store) draws that section, with this one row, for granted accounts only. Off stops it
+  and deletes what the iPhone kept and what waited to be sent.
+- **What.** `timeline_event` records (`contract/telemetry/timeline_event.json`): words, numbers and flags only. A
+  word is a literal in the source, a protocol identifier (`TimelineWord.id`: one token of letters, digits, `.`,
+  `_`, `-`; anything else becomes `other`), a classified reason (`TimelineWord.reason`) or the SHA-256 prefix of an
+  id (`TimelineWord.hash`). There is no way to make a word from a plain string, so a workspace name, a path, chat
+  or terminal content, a key or a token cannot be recorded by mistake.
+- **Both ends.** The phone says `side: phone`, the Mac's phone host `side: mac` (`cmux-mobile-host` `timeline.rs`).
+  Both hash the same ids the same way, so `trace` (phone and Mac together), `peer` and `mac` join them.
+- **On the device.** The newest 6,000 events stay in a ring (`telemetry-timeline.json`, Application Support, out of
+  backups) whether sent or not; Session Timeline → Copy Timeline reads it. The Mac keeps 4,000 in
+  `cmux-mobile-host/timeline.jsonl`.
+- **Cost.** Recording an event takes one lock and no I/O. Uploads ride the uplink above: HTTPS to the mobile API,
+  never the Mac link, on any network (Low Data Mode and Low Power Mode defer them as for every record). At most
+  4 MB of events a UTC day per device: past 80 % the high-volume events (fast requests that worked, RTT samples,
+  quick service calls) stay in the ring and are not sent; past 100 % nothing more is sent, and one `meta`
+  `budget_used` event says so. A burst over 3,000 events in 10 s is counted (`dropped`) and not kept.
+
+### Events
+
+| Area | Names | Says |
+|---|---|---|
+| `app` | `launch`, `foreground`, `background`, `memory_warning` | The app's life. |
+| `net` | `path`, `path_changed` (phone: `network`, `vpn`, `expensive`, `constrained`); `path_changed` (Mac); `roamed` | The network under the link. |
+| `signal` | `up`, `down` + `reason`, `ms` up (Mac) | The signaling socket. |
+| `dial` | `start`, `ok`, `failed` + `error_code`, `ms`; `dial_start`, `dial_ok`, `dial_failed`; `step` + `route`, `ms` (each timed step of a dial or roam); `answer_failed` (Mac) | Each dial attempt and where its time went. |
+| `link` | `connecting`, `up` + `path`, `down` + `reason`, `ms` up, `path` + `from`, `to`, `rtt` + `rtt_ms`, `phase`, `probe_ok`, `probe_failed`, `dropped`, `media`, `incident` | The link's life. |
+| `channel` | `open` + `service`, `lane`, `ms`; `open_failed`; `close` + `trigger` (`mac`, `phone`), `reason_code`, `reason` | Each channel. |
+| `request` | `done`, `failed` + `op`, `ms`, `queued_ms`, `first_byte_ms`, `bytes`, `bytes_out`, `error_code` | Every daemon request. |
+| `list` | `start` + `resumed`, `first_rows`, `page` + `page`, `rows`, `bytes`, `ms`, `restart`, `page_failed`, `done`/`failed` + `pages`, `bytes`, `total_rows`, `rows_per_s`, `ms` | One whole read of a Mac's workspace list. |
+| `hub` | `ready`, `bind_failed`, `channel_closed`, `channel_recover`, `read_recovered`, `list_whole` | Binds and rebinds of the Mac's lists. |
+| `ui` | `banner_shown`/`banner_hidden` + `state`, `phase`, `rule`, `reason`, `ms` shown; `chat_banner_*`; `rows` + `from`, `to`, `rule`; `dim_shown`/`dim_hidden` + `ms` | What the person saw, why, and for how long. |
+| `backend` | `call` + `route`, `status`, `error_code`, `request_id`, `ms` | The phone's calls to the cmux service. |
+| `traffic` | `window` + `service`, `bytes_in`, `bytes_out`, `ms` | What used the link, per service per 10 s, on each end. |
+| `meta` | `timeline_on`, `budget_used` | The timeline itself. |
+
+Not covered yet: the phone's own signaling socket and the service calls the Rust link core makes (ICE, signal
+upgrade) are inside the FFI; their steps arrive as a dial's `step` events, not as their own. The Mac says a
+channel's open, not its close. The two ends name a channel's `service` differently (the phone: `daemon`, `acpmux`,
+`chief`; the Mac its channel kinds: `terminal`, `chat`, `control`), so traffic per service joins by `trace` and
+time, not by name (seen on the first real run, 2026-12-10).
+
+### Fields
+
+| Field | Type | What it is |
+|---|---|---|
+| `side` | code | Which end said it: `phone` or `mac`. |
+| `area` | code | The part of the session (closed list). |
+| `name` | code | The step, one of the app's own words (`up`, `page`, `banner_shown`). |
+| `seq` | number | Order within one launch. |
+| `t_ms` | number | Monotonic milliseconds since the process started its timeline. |
+| `launch` | code | Random per process launch (8 characters). |
+| `trace` | code | SHA-256 prefix of the phone's and the Mac's device ids together: the join key of the two ends. |
+| `peer` | code | SHA-256 prefix of the phone's device id. |
+| `mac` | code | SHA-256 prefix of the Mac's device id. |
+| `link_id` | code | Random per link session (phone), or the link session id hashed (Mac). |
+| `outcome` | code | `info`, `success` or `failure`. |
+| `reason` | code | Why something ended, classified into a fixed list (`timeout`, `peer_closed`, `turn_lost`, ...); the text is read and thrown away. No match is `other`. |
+| `error_code` | code | The link's, the daemon's or the service's own error code (`reply_timeout`, `membership_unavailable`). |
+| `reason_code` | code | A channel's close code (`eof`, `reattach`). |
+| `state` | code | What is shown or which mode (`reconnecting`, `updating`, `dimmed`, `snapshot`). |
+| `phase` | code | The link machine's phase when a banner was decided. |
+| `from` | code | The state before a change. |
+| `to` | code | The state after it. |
+| `rule` | code | The rule that caused a change (`received`, `disconnected`, `redial_backoff`, `mac_list_reading`). |
+| `trigger` | code | What kind of thing caused it (`link_phase`, `list_refresh`, `mac`, `phone`). |
+| `path` | code | The link's route: direct, tailnet, TURN, TURN over TLS, cmux's relay, none. |
+| `network` | code | The phone's network kind. No SSID, address or carrier. |
+| `transport` | code | WireGuard, WebRTC or Tailscale. |
+| `route` | code | A service route with ids replaced (`get_v1_teams_id_macs`), a dial step's name, or the Mac's path label. |
+| `service` | code | The link service a channel carries (`daemon`, `terminal`, `chat`). |
+| `lane` | code | Bulk or input stream. |
+| `op` | code | The daemon request's name from the RPC catalog (`workspace_list`). |
+| `request_id` | code | The cmux service's own id for a request (`X-Request-Id`, `CF-Ray`): what its logs are searched by. |
+| `ms` | number | A duration. |
+| `queued_ms` | number | Asked to written on the channel. |
+| `first_byte_ms` | number | Written to first reply byte. |
+| `ttfb_ms` | number | Dial start to first byte. |
+| `rtt_ms` | number | One round-trip sample. |
+| `retry_in_ms` | number | The backoff before the next dial. |
+| `bytes` | number | Reply or page size. |
+| `bytes_in` | number | Received in a traffic window. |
+| `bytes_out` | number | Sent (a request, or a traffic window). |
+| `wire_bytes` | number | Size on the channel when compressed. |
+| `rows` | number | Workspaces in a page or a list. |
+| `page` | number | Page number. |
+| `pages` | number | Pages read. |
+| `total_rows` | number | Workspaces in the whole list. |
+| `rows_per_s` | number | Workspaces per second over the whole read. |
+| `attempt` | number | Dial attempt. |
+| `status` | number | HTTP status. |
+| `channel` | number | The channel's number on its link. |
+| `count` | number | A count (restarts, steps, interfaces, pages in flight). |
+| `dropped` | number | Events the burst limit dropped. |
+| `max_ms` | number | The largest of a set of durations. |
+| `vpn` | flag | A VPN carries the phone's traffic. |
+| `expensive` | flag | The system calls the path expensive (cellular, hotspot). |
+| `constrained` | flag | Low Data Mode. |
+| `resumed` | flag | A list read went on from where an earlier one stopped. |
+| `own_stream` | flag | The channel has its own stream on the link. |
+| `ok` | flag | It worked. |
+
+### Queries
+
+Dataset by backend (`cmux-ios-telemetry-preview`, `cmux-ios-telemetry-prod`); `kind == "timeline_event"`. Take
+`trace` (or `user_id`) and a time range from the report, then:
+
+```kusto
+// 1. How long did the list take, and why
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "list"
+| project _time, side, name, ['page'], rows, bytes, ms, total_rows, rows_per_s, pages, resumed, error_code | sort by _time asc
+
+// 2. Why did "Reconnecting" show at T: every banner with its cause and how long it stayed
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "ui" and name in ("banner_shown", "banner_hidden", "chat_banner_shown", "chat_banner_hidden")
+| project _time, name, state, phase, rule, reason, ms | sort by _time asc
+
+// 3. What was the link doing: both ends, one timeline
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area in ("link", "signal", "dial", "net")
+| project _time, side, area, name, ['path'], reason, error_code, rtt_ms, ms | sort by _time asc
+
+// 4. Was the backend failing
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "backend"
+| summarize calls = count(), failures = countif(ok == false), p95_ms = percentile(ms, 95), ids = make_set(request_id, 5) by route, status, error_code | sort by failures desc
+
+// 5. Who was hogging the link
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "traffic"
+| summarize bytes_in = sum(bytes_in), bytes_out = sum(bytes_out) by bin(_time, 10s), side, service | sort by _time asc
+
+// 6. Which requests were slow, and was it the queue or the Mac
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "request"
+| summarize n = count(), failed = countif(ok == false), p50 = percentile(ms, 50), p95 = percentile(ms, 95), queued_p95 = percentile(queued_ms, 95), first_byte_p95 = percentile(first_byte_ms, 95), bytes = sum(bytes) by op | sort by p95 desc
+
+// 7. How long were rows dimmed, and what dimmed and undimmed them
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "ui" and name in ("rows", "dim_shown", "dim_hidden")
+| project _time, name, ['from'], ['to'], rule, rows, ms | sort by _time asc
+
+// 8. One moment, everything: the 60 s around T on both ends
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area != "request" and area != "traffic"
+| project _time, side, area, name, state, ['path'], reason, rule, error_code, status, ms | sort by _time asc
+
+// 9. Where did a dial's time go (its timed steps)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "dial" and name == "step"
+| summarize n = count(), p50 = percentile(ms, 50), max_ms = max(ms) by route | sort by max_ms desc
+```
+
+For query 2, add `or (area == "link" and name in ("phase", "down", "probe_failed"))`: a banner is recorded by the
+Workspaces screen that draws it, so on another screen the link's phase and the rows' dimming say the same thing.
 
 ## Sentry
 
