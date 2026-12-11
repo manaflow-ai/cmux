@@ -40,6 +40,26 @@ class Classify(unittest.TestCase):
     def test_docs_beside_swift_stays_live(self):
         self.assertEqual(loop.classify([("M", APP), ("M", "docs/x.md")]), "swift-live")
 
+    def test_files_no_slot_build_reads_stay_live(self):
+        for path in ("webviews/test/x.test.ts", "webviews/bench/x.bench.ts", "ci/run", ".gitignore",
+                     "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/A.swift"):
+            with self.subTest(path):
+                self.assertEqual(loop.classify([("M", APP), ("M", path)]), "swift-live")
+        self.assertEqual(loop.classify([("M", "ci/run")]), "none")
+
+    def test_swift_and_web_take_both_live_rungs(self):
+        self.assertEqual(loop.classify([("M", APP), ("M", "webviews/src/a.tsx")]), "swift-web-live")
+        self.assertEqual(loop.classify([("M", APP), ("A", "webviews/src/b.tsx")]), "swift-web-live")
+
+    def test_web_beside_rust_or_a_new_swift_file_rebuilds(self):
+        self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "cmux-tui/crates/a/src/lib.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("A", APP.replace("OnboardingCardView", "New")),
+                                        ("M", "webviews/src/a.tsx")]), "rebuild")
+
+    def test_native_and_shared_swift_still_rebuild(self):
+        self.assertEqual(loop.classify([("M", "Native/OptChat/optchat-chief/src/acpmux.rs")]), "rebuild")
+        self.assertEqual(loop.classify([("M", "cmux-next-ios/rust/crates/cmux-mobile-host/src/lib.rs")]), "rebuild")
+
 
 class Choose(unittest.TestCase):
     def test_free_then_branch_then_load(self):
@@ -421,6 +441,56 @@ class RunMarked(unittest.TestCase):
                 loop.run_marked(["sleep", "5"], loop.Path(d) / "build.out", timeout=0.5)
 
 
+class SyncSubmodules(unittest.TestCase):
+    """A fleet mirror that lacks the pinned commit is refreshed from upstream; a submodule left off its pin fails
+    loudly (2026-12-10: a stale ghostty-next mirror made every push fail with error[E0425])."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = os.path.realpath(self.tmp.name)
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout.strip()
+        self.g = g
+        self.upstream = os.path.join(root, "upstream")
+        g("init", "-q", "-b", "main", self.upstream)
+        g("-C", self.upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "old")
+        self.fleet = os.path.join(root, "fleet")
+        os.makedirs(self.fleet)
+        self.mirror = os.path.join(self.fleet, "ghostty-next.git")
+        g("clone", "-q", "--mirror", self.upstream, self.mirror)  # the mirror stops at "old"
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "new")
+        self.pin = g("-C", self.upstream, "rev-parse", "HEAD")
+        self.co = os.path.join(root, "slot")
+        g("init", "-q", "-b", "main", self.co)
+        g("-C", self.co, "-c", "protocol.file.allow=always", "submodule", "add", "-q", self.upstream, "ghostty-next")
+        g("-C", self.co, "commit", "-q", "-m", "pin new")
+        g("-C", self.co, "submodule", "deinit", "-q", "-f", "ghostty-next")
+        loop.shutil.rmtree(os.path.join(self.co, ".git", "modules", "ghostty-next"))  # the slot clones it anew
+        self.p = {"checkout": loop.Path(self.co)}
+        patch = mock.patch.object(loop, "FLEET_SUBMODULES", self.fleet)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_stale_mirror_is_refreshed_and_the_pin_checked_out(self):
+        self.assertEqual(loop.stale_submodules(self.p), ["ghostty-next"])
+        loop.sync_submodules(self.p)
+        self.assertEqual(self.g("-C", os.path.join(self.co, "ghostty-next"), "rev-parse", "HEAD"), self.pin)
+        self.assertTrue(loop.has_commit(loop.Path(self.mirror), self.pin))
+        self.assertEqual(loop.stale_submodules(self.p), [])
+
+    def test_unreachable_pin_fails_naming_the_submodule(self):
+        self.g("-C", self.co, "config", "-f", ".gitmodules", "submodule.ghostty-next.url", os.path.join(self.fleet, "gone"))
+        loop.shutil.rmtree(self.mirror)
+        with self.assertRaisesRegex(RuntimeError, "ghostty-next"):
+            loop.sync_submodules(self.p)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -581,3 +651,58 @@ class BundleWaitsForCargo(unittest.TestCase):
         rc, out = self._run(None, 0, wait="2")
         self.assertEqual(rc, 1)
         self.assertIn("did not finish in 2s", out)
+
+
+class OntoBaseRef(unittest.TestCase):
+    def test_lane_branches_and_prs_merge_onto_the_slot_base(self):
+        for ref in ("lane/light-tint-theme-sweep", "pr/80258", "pull/80258/head", "feature-x"):
+            self.assertTrue(loop.onto_base_ref(ref), ref)
+
+    def test_the_base_branch_and_raw_refs_build_at_their_head(self):
+        for ref in ("feat-cmux-next", "origin/feat-cmux-next", "refs/heads/feat-cmux-next", "refs/tags/v1", "", None):
+            self.assertFalse(loop.onto_base_ref(ref), ref)
+
+    def test_env_opts_branches_out(self):
+        with mock.patch.dict(os.environ, {"LOOP_BRANCH_ONTO_BASE": "0"}):
+            self.assertFalse(loop.onto_base_ref("lane/x"))
+            self.assertTrue(loop.onto_base_ref("pr/1"))
+
+
+class OntoBaseLanePushes(unittest.TestCase):
+    """A lane's second push merges onto the same feat-cmux-next commit as its first, so it compiles only its edit."""
+
+    def git(self, *argv):
+        return subprocess.run(["git", "-C", self.co, *argv], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, name, text):
+        Path(self.co, name).write_text(text)
+        self.git("add", name)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", name)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.co = self.tmp.name
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        root = self.commit("a.txt", "a")
+        self.git("checkout", "-qb", "lane")
+        self.lane1 = self.commit("lane.txt", "1")
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.tip = self.commit("b.txt", "b")
+        self.git("update-ref", "refs/remotes/origin/feat-cmux-next", self.tip)
+        self.git("checkout", "-q", "lane")
+        self.lane2 = self.commit("lane.txt", "2")
+        self.p = {"checkout": Path(self.co)}
+        del root
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_second_push_reuses_the_first_merge_base(self):
+        first = loop.onto_base(self.p, {"built_sha": self.tip, "slot": "a"}, self.lane1, {})
+        self.assertEqual(self.git("rev-parse", f"{first}^1"), self.tip)
+        out = {}
+        second = loop.onto_base(self.p, {"built_sha": first, "slot": "a"}, self.lane2, out)
+        self.assertEqual(self.git("rev-parse", f"{second}^1"), self.tip)
+        self.assertEqual(out.get("onto_base"), self.tip)
+        self.assertEqual(self.git("diff", "--name-only", first, second), "lane.txt")

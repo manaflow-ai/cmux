@@ -5,6 +5,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -111,6 +112,8 @@ public struct WorkspacesList: View {
     @State private var isShown = false
     /// A Mac's "Starting cmux on …" waits the shared quiet bound (`WorkspacesList+MacStarting.swift`).
     @State var startingNotice = QuietStatusGate()
+    /// Whether the page is covered (`WorkspacesCover`); only `devswitch.workspaces.coveredPause` reads it.
+    @State var cover = WorkspacesCover()
 
     public init(store: AppStore, creator: WorkspaceCreator, accountEmail: String? = nil,
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
@@ -217,6 +220,14 @@ public struct WorkspacesList: View {
         return !Self.listShowsPlaceholder(inbox)
     }
 
+    /// Which read keeps the list refreshing, as the session timeline's word (the first that applies).
+    var updatingRule: TimelineWord {
+        if store.teamDataState == .loading { return "team_loading" }
+        if showsPartialList { return "mac_list_partial" }
+        if macs.contains(where: { store.macListReading.contains($0.id) }) { return "mac_list_reading" }
+        return inbox.isUpdating ? "inbox_updating" : "none"
+    }
+
     /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
     /// slow-refresh wait is for a whole list refreshed under the person, never for a part).
     var showsPartialList: Bool {
@@ -238,8 +249,15 @@ public struct WorkspacesList: View {
     public var body: some View {
         #if DEBUG
         let _ = ListApplyProbe.shared.count("ws.list.body")
+        let _ = WorkspacesPageWhy.note(store)
         #endif
-        groupDialogs(page)
+        if WorkspacesCover.pauses {
+            CoveredFreeze(cover: cover, name: "page") { groupDialogs(page) }
+                .background { WorkspacesCoverProbe(cover: cover) }
+                .background { CoveredLinkFollower(host: self) }
+        } else {
+            groupDialogs(page)
+        }
     }
 
     private var page: some View {
@@ -1524,7 +1542,7 @@ struct WorkspacesListRows: View {
         #if DEBUG
         let _ = ListApplyProbe.shared.count("ws.rows.body")
         #endif
-        host.rows()
+        host.frozen("rows") { host.rows() }
     }
 }
 
@@ -1533,7 +1551,7 @@ struct WorkspacesSkeletonHost: View {
     let host: WorkspacesList
 
     // placeholder-ok: nothing cached for this team (no list ever loaded); cached rows draw instead.
-    var body: some View { host.skeletonHost() }
+    var body: some View { host.frozen("skeleton") { host.skeletonHost() } }
 }
 
 /// The page's slow-refresh watch (`WorkspacesList.updatesOverRows`): "Updating…" shows in the
@@ -1546,15 +1564,25 @@ struct WorkspacesRefreshWatch: View {
     let shows: Binding<Bool>?
 
     var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.watch.body")
+        #endif
+        // Covered and waiting (`devswitch.workspaces.coveredPause`): no refresh runs over rows
+        // nobody sees, and nothing of the store is read.
+        let covered = host.waitsCovered
+        let over = covered ? false : host.updatesOverRows
+        let partial = covered ? false : host.showsPartialList
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { was, on in
+            .onChange(of: over, initial: true) { was, on in
+                // Why "Updating…" would show, for the session timeline: what is still being read.
+                if on, SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", ["trigger": "list_refresh", "rule": host.updatingRule]) }
                 gate.update(down: on)
                 // The refresh over the rows ended: where "Updating…" goes (shown or not yet past
                 // its quiet bound), the end of each Mac's list load (`WorkspaceListLoad`).
                 if was, !on { WorkspaceListLoadRecorder.shared.updatingCleared() }
             }
-            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
-                                                       partial: host.showsPartialList), initial: true) { _, shown in
+            .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: over,
+                                                       partial: partial), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
             }
     }
@@ -1565,7 +1593,12 @@ struct WorkspacesRefreshWatch: View {
 struct WorkspacesToolbarHost: View {
     let host: WorkspacesList
 
-    var body: some View { host.toolbarHost() }
+    var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("ws.toolbar.body")
+        #endif
+        host.frozen("toolbar") { host.toolbarHost() }
+    }
 }
 
 /// A row's inputs as plain values: SwiftUI compares them and skips the row
@@ -2541,4 +2574,41 @@ final class DebugLaunch {
 }
 #endif
 
+#endif
+
+#if os(iOS) && DEBUG
+/// The rest bench's question (`CMUX_MOBILE_REST_WHY=1`): which of the values the Workspaces page's
+/// body reads had changed each time it ran. Counted by name (`ws.why.<what>`) in the list probe.
+@MainActor
+enum WorkspacesPageWhy {
+    static let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_WHY"] == "1"
+    private static var last: [String: String] = [:]
+
+    static func note(_ store: AppStore) {
+        guard asked else { return }
+        var now: [String: String] = [
+            "teamDataState": "\(store.teamDataState)", "hasActiveWorkspaces": "\(store.hasActiveWorkspaces)",
+            "isOffline": "\(store.isOffline)", "teams.count": "\(store.teams.count)",
+        ]
+        if let team = store.activeTeam {
+            for child in Mirror(reflecting: team).children {
+                guard let label = child.label, label != "macs" else { continue }
+                now["team.\(label)"] = "\(child.value)"
+            }
+            for mac in team.macs {
+                for child in Mirror(reflecting: mac).children {
+                    guard let label = child.label else { continue }
+                    now["mac.\(label)", default: ""] += "\(child.value);"
+                }
+            }
+        }
+        var changed = 0
+        for (name, value) in now where last[name] != value {
+            if !last.isEmpty { ListApplyProbe.shared.count("ws.why.\(name)") }
+            changed += 1
+        }
+        if changed == 0 { ListApplyProbe.shared.count("ws.why.none") }
+        last = now
+    }
+}
 #endif

@@ -83,7 +83,6 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
-  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -92,6 +91,7 @@ import {
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
+  otherTabRoutes,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
@@ -113,7 +113,10 @@ const STARRED_TAB = "\u0000starred";
 type Face = { id: string; name: string; glyph?: "key" | "person" };
 
 function faceOf(account: ChatAccount | undefined, fallback: string): Face {
-  if (!account) return { id: fallback, name: fallback, glyph: "person" };
+  // A sign-in acpmux names by email (a Google account for Antigravity or Gemini CLI) draws its
+  // initial, so two accounts look different (Leo, 2026-11-30: "i have a couple google accounts").
+  if (!account)
+    return { id: fallback, name: fallback, ...(fallback.includes("@") ? {} : { glyph: "person" as const }) };
   return { id: account.id, name: account.name, ...(account.kind === "direct-api-key" ? { glyph: "key" } : {}) };
 }
 
@@ -1567,30 +1570,6 @@ function Columns({
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
-  // A row's detail: the account's plan or credential kind (never raw login method like "OAuth" or "CLI").
-  const formatAccountPlan = (family: string | undefined, plan: string | null | undefined): string | undefined => {
-    const raw = plan?.trim();
-    if (!raw) return undefined;
-    const lower = raw.toLowerCase();
-    if (family === "claude") {
-      if (lower === "ultra" || lower.includes("max_20x") || lower.includes("default_claude_ultra"))
-        return "Claude Ultra";
-      if (lower === "max" || lower.includes("max_5x")) return "Claude Max";
-      if (lower === "pro" || lower === "default_claude_pro") return "Claude Pro";
-      if (lower === "team") return "Claude Team";
-      if (lower === "enterprise") return "Claude Enterprise";
-      if (lower === "free") return "Claude Free";
-    } else if (family === "codex") {
-      if (lower === "plus") return "ChatGPT Plus";
-      if (lower === "pro") return "ChatGPT Pro";
-      if (lower === "team") return "ChatGPT Team";
-      if (lower === "business") return "ChatGPT Business";
-      if (lower === "enterprise") return "ChatGPT Enterprise";
-      if (lower === "edu") return "ChatGPT Edu";
-      if (lower === "free") return "ChatGPT Free";
-    }
-    return raw;
-  };
   const kindLabel = (kind: string | undefined) =>
     kind === "direct-api-key"
       ? t("turn.signIn.keyLabel")
@@ -1656,7 +1635,6 @@ function Columns({
       group.members.map((member) => member.email?.trim()).find(Boolean) ||
       group.email ||
       undefined;
-    const plan = formatAccountPlan(addFamily, group.bestPlan);
     if (group.primary.kind === "route") {
       const choice = group.primary.account;
       const name = custom || defaultAccountLabel(choice.id, choice.name, email);
@@ -1664,7 +1642,9 @@ function Columns({
       const kind =
         choice.kind === "direct-api-key" || choice.kind === "claude-token"
           ? kindLabel(choice.kind)
-          : (plan ?? kindLabel(choice.kind));
+          : kindLabel(choice.kind) === "Subscription"
+            ? undefined
+            : kindLabel(choice.kind);
       return {
         name,
         detail: emailDiffers ? email : kind,
@@ -1676,15 +1656,8 @@ function Columns({
     const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
-    const detail = custom
-      ? emailDiffers
-        ? email
-        : (plan ?? signIn ?? "Default")
-      : email
-        ? (plan ?? signIn ?? undefined)
-        : hasOtherRoutes
-          ? undefined
-          : (plan ?? "Default");
+    // No "Default" line: the picker uses the last account picked, so no account is the default.
+    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
@@ -1747,12 +1720,10 @@ function Columns({
           ? fallbackRouteEmail
           : activeKind
         : customBuiltinLabel
-          ? (builtinEmail ?? signIn ?? "Default")
+          ? (builtinEmail ?? signIn)
           : builtinEmail
-            ? (signIn ?? undefined)
-            : hasOtherRoutes
-              ? undefined
-              : "Default";
+            ? signIn
+            : undefined;
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
     : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
@@ -1835,11 +1806,12 @@ function Columns({
     if (addReturnTo === "models") returnToModels();
     else setAccountView("accounts");
   };
-  /// An account switches in place and returns to the model columns with the picker open; on
-  /// failure it stays in the accounts view so the error message remains visible.
+  /// An account switches in place: the model columns come back at once with the picked account
+  /// in the footer, and a failed switch opens the accounts view again with its error.
   const pickAccount = async (routeId: string | null) => {
+    returnToModels();
     const ok = await accounts.pick(routeId);
-    if (ok) returnToModels();
+    if (!ok) setAccountView("accounts");
   };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
@@ -1871,6 +1843,14 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
+  // One key per group, whichever member a pick uses, so the active row and the same row before the
+  // pick keep one place in the frozen order.
+  const groupKey = (group: MergedPickerAccountGroup) =>
+    group.email
+      ? `email:${group.email}`
+      : group.primary.kind === "builtin"
+        ? "login"
+        : `account:${group.primary.routeId}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1883,11 +1863,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = group.email
-              ? `email:${group.email}`
-              : pickMember.kind === "builtin"
-                ? "login"
-                : `account:${pickMember.routeId}`;
+            const key = groupKey(group);
             return {
               key,
               face: info.face,
@@ -1899,18 +1875,29 @@ function Columns({
             };
           })
       : [];
+  // The rows keep the order they had when the menu opened: a pick moves only the check, and the
+  // picked account goes first the next time the menu opens.
+  const activeKey = activeGroup ? groupKey(activeGroup) : "active";
+  const rowOrder = useRef<{ family?: string; keys: string[] } | undefined>(undefined);
+  if (!open || rowOrder.current?.family !== addFamily) rowOrder.current = undefined;
+  if (open && !rowOrder.current && showAccountsForOwner && accounts.list)
+    rowOrder.current = {
+      family: addFamily,
+      keys: [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)],
+    };
+  const placeOf = (key: string) => {
+    const index = rowOrder.current?.keys.indexOf(key) ?? -1;
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  const accountRowKeys = [...(notConnected ? [] : [activeKey]), ...others.map((other) => other.key)]
+    .map((key, index) => ({ key, index }))
+    .sort((a, b) => placeOf(a.key) - placeOf(b.key) || a.index - b.index)
+    .map((entry) => entry.key);
   const accountsLoading = showAccountsForOwner && !!account && !accounts.list;
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
-  const isSingleFooter = !accountsLoading && visibleAccountCount <= 1 && harnessRows.length <= 1;
-  const showDirectFooterAdd = avatarShown && isSingleFooter && canAdd;
-  const addMethodsHint =
-    addFamily === "claude"
-      ? "Browser, token, or key"
-      : addFamily === "codex"
-        ? "Browser, CLI, or key"
-        : accountLogIn
-          ? "Sign in or key"
-          : "Browser or key";
+  // Add account stays in the footer at every account count, so the footer reads the same everywhere.
+  const showDirectFooterAdd = avatarShown && canAdd;
+  const addMethodsHint = "Browser, CLI, or API key";
   const addRowLabel =
     signedOut && !accountLogIn
       ? t("picker.useApiKey")
@@ -2086,30 +2073,59 @@ function Columns({
               {harnessRows.length > 0 && (
                 <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
-              {!notConnected && (
-                <DrivenRow
-                  tabbable
-                  kind="button"
-                  aria-current={true}
-                  className="acpmux-cols-row acpmux-cols-acct-row"
-                  data-current=""
-                  data-selected=""
-                  title={activeKind ? `${faceName} (${activeKind})` : faceName}
-                  onPick={returnToModels}
-                >
-                  <AccountTile face={face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{faceName}</span>
-                    {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check">
-                      <CheckIcon />
+              {accountRowKeys.map((key) => {
+                if (key === activeKey && !notConnected)
+                  return (
+                    <DrivenRow
+                      key={activeKey}
+                      tabbable
+                      kind="button"
+                      aria-current={true}
+                      className="acpmux-cols-row acpmux-cols-acct-row"
+                      data-current=""
+                      data-selected=""
+                      title={activeKind ? `${faceName} (${activeKind})` : faceName}
+                      onPick={returnToModels}
+                    >
+                      <AccountTile face={face} />
+                      <span className="acpmux-cols-acct-main">
+                        <span className="acpmux-cols-name">{faceName}</span>
+                        {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
+                      </span>
+                      <span className="acpmux-cols-acct-trail">
+                        {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                        <span className="acpmux-cols-check">
+                          <CheckIcon />
+                        </span>
+                      </span>
+                    </DrivenRow>
+                  );
+                const other = others.find((candidate) => candidate.key === key);
+                if (!other) return null;
+                return (
+                  <DrivenRow
+                    tabbable
+                    key={other.key}
+                    kind="button"
+                    aria-disabled={other.disabled ? true : undefined}
+                    className="acpmux-cols-row acpmux-cols-acct-row"
+                    title={other.detail ? `${other.name} (${other.detail})` : other.name}
+                    onPick={() => {
+                      if (!other.disabled) other.pick();
+                    }}
+                  >
+                    <AccountTile face={other.face} />
+                    <span className="acpmux-cols-acct-main">
+                      <span className="acpmux-cols-name">{other.name}</span>
+                      {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
                     </span>
-                  </span>
-                </DrivenRow>
-              )}
+                    <span className="acpmux-cols-acct-trail">
+                      {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                      <span className="acpmux-cols-check" />
+                    </span>
+                  </DrivenRow>
+                );
+              })}
               {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {t("picker.accountSwitchFailed")}
@@ -2120,29 +2136,6 @@ function Columns({
                   {accounts.failed ? t("picker.accountFailed") : "…"}
                 </div>
               )}
-              {others.map((other) => (
-                <DrivenRow
-                  tabbable
-                  key={other.key}
-                  kind="button"
-                  aria-disabled={other.disabled ? true : undefined}
-                  className="acpmux-cols-row acpmux-cols-acct-row"
-                  title={other.detail ? `${other.name} (${other.detail})` : other.name}
-                  onPick={() => {
-                    if (!other.disabled) other.pick();
-                  }}
-                >
-                  <AccountTile face={other.face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{other.name}</span>
-                    {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check" />
-                  </span>
-                </DrivenRow>
-              ))}
               {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
                 <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
                   <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
@@ -2883,6 +2876,7 @@ function Columns({
                             </span>
                             {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
                             <span className="acpmux-cols-profile-name">{faceName}</span>
+                            <ChevronRightIcon />
                           </span>
                         </button>
                       </div>
