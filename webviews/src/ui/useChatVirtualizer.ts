@@ -165,6 +165,12 @@ export function readOffsetIn(
   if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
+const adjustScrollPositionAfterResize = (
+  _item: VirtualItem,
+  _delta: number,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): boolean => !instance.isScrolling;
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -198,11 +204,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }
       return options.measureElement(element);
     },
-    // A streamed tool row can grow while a wheel gesture is still in flight. Applying the
-    // measured delta to scrollTop competes with the gesture and produces the small up/down hitch
-    // seen when a transcript has many tool calls. Keep the measurement, then let the next settled
-    // layout use it without writing a second scroll position during the gesture.
-    shouldAdjustScrollPositionOnItemSizeChange: (_item, _delta, instance) => !instance.isScrolling,
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -243,6 +244,10 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }
     },
   });
+  // A streamed tool row can grow while a wheel gesture is still in flight. Applying the measured
+  // delta to scrollTop competes with the gesture and produces a small up/down hitch. Keep the
+  // measurement, then let the next settled layout use it without a second scroll write.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = adjustScrollPositionAfterResize;
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
