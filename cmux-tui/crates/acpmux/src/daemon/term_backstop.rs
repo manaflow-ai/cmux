@@ -128,7 +128,7 @@ pub(super) fn arm() {
 pub(super) fn attach(hub: &Arc<crate::hub::Hub>) {
     *HUB.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(hub));
     let weak = Arc::downgrade(hub);
-    crate::daemon_parts::mcp_listed_sink::attach(Box::new(move |chat, msg| {
+    crate::daemon_parts::mcp_listed_sink::attach(Arc::new(move |chat, msg| {
         if let Some(hub) = weak.upgrade() {
             hub.note_mcp_listed(chat, msg);
         }
