@@ -722,8 +722,18 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
             do {
+                // A conversation named at init (the link's probe, a row of Home) needs no list.
+                let named = conversationID != nil
                 let id = try await resolve()
-                try await connect(id: id, lagged: false, subscribing: true)
+                do {
+                    try await connect(id: id, lagged: false, subscribing: true)
+                } catch let refusal as ConversationBackendError {
+                    // A Mac from before a phone had its owner's rights (cmux#75488) answers for a
+                    // conversation only after its channel read the list: read it, once, and ask again.
+                    guard named else { throw refusal }
+                    _ = try await call("conversation-list")
+                    try await connect(id: id, lagged: false, subscribing: true)
+                }
             } catch {
                 continuation.yield(.disconnected(reason: (error as? ConversationBackendError)?.message ?? "\(error)"))
                 return

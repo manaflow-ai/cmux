@@ -2,6 +2,7 @@ import CmuxConversationCore
 import CmuxMobileTransport
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import CmuxMobileChief
 
@@ -34,6 +35,35 @@ import Testing
         #expect(page.messages.map(\.text) == ["earlier"])
         #expect(kept.messages.map(\.id) == page.messages.map(\.id))
         #expect(daemon.commands == ["subscribe", "conversation-snapshot"])
+        backend.close()
+    }
+
+    /// A Mac from before a phone had its owner's rights refuses a conversation its channel has
+    /// not listed: the connection reads the list once and asks again, so it still opens.
+    @Test func aMacThatWantsTheListFirstStillOpens() async throws {
+        let daemon = FakeDaemon()
+        daemon.queueChiefMessage("earlier")
+        let listed = OSAllocatedUnfairLock(initialState: false)
+        let link = MockMacLink { _, request in
+            let object = (try? JSONSerialization.jsonObject(with: request.dropLast())) as? [String: Any] ?? [:]
+            let cmd = object["cmd"] as? String
+            if cmd == "conversation-list" { listed.withLock { $0 = true } }
+            if cmd == "conversation-snapshot", !listed.withLock({ $0 }), let id = object["id"] {
+                return [daemon.line(["id": id, "ok": false, "error_code": "conversation_rejected", "reason": "unknown_conversation"])]
+            }
+            return daemon.respond(request)
+        }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes())
+        var events = backend.events().makeAsyncIterator()
+        guard case .connected? = await events.next() else {
+            Issue.record("expected connected after the list")
+            return
+        }
+        let page = try await backend.newestPage(limit: ChiefDaemonBackend.newestPageSize)
+        #expect(page.messages.map(\.text) == ["earlier"])
+        #expect(daemon.commands == ["subscribe", "conversation-list", "subscribe", "conversation-snapshot"])
         backend.close()
     }
 
