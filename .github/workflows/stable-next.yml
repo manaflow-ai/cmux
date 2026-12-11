@@ -255,16 +255,31 @@ jobs:
         id: commit
         env:
           BUILD: ${{ steps.pick.outputs.build }}
+          SOURCE_COMMIT: ${{ steps.pick.outputs.source_commit }}
         run: |
           set -euo pipefail
-          # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
-          # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
-          curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
-            -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
-            || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
-          sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
-            "$RUNNER_TEMP/notes.json" "$BUILD")"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$BUILD.json names no commit" >&2; exit 1; }
+          sha=""
+          if [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            # One-Mac nightly builds stamp <cmux:sourceCommit> directly on the appcast item without a
+            # GitHub Actions sign-release-notes tail; prefer notes/$BUILD.json if present, else fall back
+            # to the appcast sourceCommit (still verified against the signed bundle's CMUXCommit).
+            if curl -fsS --max-time 15 -A cmux-stable-next/1 -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json"; then
+              sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+                "$RUNNER_TEMP/notes.json" "$BUILD")"
+            else
+              sha="$SOURCE_COMMIT"
+              echo "::notice title=cmux NEXT Stable::notes/$BUILD.json not published; using appcast cmux:sourceCommit $sha"
+            fi
+          else
+            # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
+            # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
+            curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
+              -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
+              || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
+            sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+              "$RUNNER_TEMP/notes.json" "$BUILD")"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "build $BUILD resolved no commit" >&2; exit 1; }
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "build $BUILD was compiled from $sha"
 
@@ -369,13 +384,17 @@ jobs:
             echo "::notice title=cmux NEXT Stable::no stable build yet; the crash-class delta has no base"
             exit 0
           fi
-          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder.
+          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder;
+          # one-Mac nightly builds promoted to stable carry <cmux:sourceCommit> on the stable appcast item.
           notes="$RUNNER_TEMP/served-notes.json"
-          curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
-            || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json" \
-            || { echo "::error title=cmux NEXT Stable::no notes/$served.json in $NEXT_FEED_BASE or $NEXT_VERDICTS_BASE"; exit 1; }
-          base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$served.json names no commit" >&2; exit 1; }
+          base=""
+          if curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
+             || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json"; then
+            base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
+          else
+            base="$(python3 -c 'import re,sys; xml=open(sys.argv[1]).read(); ver=sys.argv[2]; items=re.findall(r"<item\b[^>]*>.*?</item>", xml, re.S); m=[re.search(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>", it) for it in items if f"<sparkle:version>{ver}</sparkle:version>" in it]; print(m[0].group(1) if m and m[0] else "")' "$RUNNER_TEMP/stable.xml" "$served")"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux NEXT Stable::no notes/$served.json or cmux:sourceCommit for $served"; exit 1; }
           git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base" "$COMMIT"
           mkdir -p "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/head-tree"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base-tree"
