@@ -1031,7 +1031,7 @@ function TourBottomHUD({
   const isFinalBeat = state.beat === 4;
   const showNextStyle = !isGated;
   const isNudged = Boolean(state.nudgeMessage) && isGated;
-  const hideControls = state.beat === 1 || (state.beat === 3 && !state.tourInteractiveComplete);
+  const hideControls = state.beat === 1 || ((state.beat === 3 || state.beat === 4) && !state.tourInteractiveComplete);
   const readyToContinue = !hideControls && !isGated;
   const tourIdleShaking = useIdleCtaShake(
     readyToContinue,
@@ -1056,7 +1056,7 @@ function TourBottomHUD({
     >
       {!hideControls && (
         <div
-          key={`ctrl-${state.beat}-${state.beat === 3 ? state.tourInteractiveComplete : "on"}`}
+          key={`ctrl-${state.beat}-${state.beat === 3 || state.beat === 4 ? state.tourInteractiveComplete : "on"}`}
           className="imm-tour-controls"
           data-beat={state.beat}
         >

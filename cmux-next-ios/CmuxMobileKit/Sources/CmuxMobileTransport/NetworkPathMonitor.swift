@@ -1,6 +1,7 @@
 #if canImport(CmuxMobileLinkFFI)
 import CmuxMobileLinkFFI
 #endif
+import CmuxTelemetryUplink
 import Foundation
 import Network
 import os
@@ -58,6 +59,7 @@ public final class NetworkPathMonitor: @unchecked Sendable {
             // The next WireGuard dial picks its ultra mode with it (Rust `ultra_for_dial`).
             setCellularPath(cellular: path.usesInterfaceType(.cellular))
             #endif
+            Self.timeline(path, last: &state.timelineWord)
             let signature = Self.signature(path)
             if let event = state.filter.update(satisfied: path.status == .satisfied, signature: signature) {
                 continuation.yield(event)
@@ -78,6 +80,29 @@ public final class NetworkPathMonitor: @unchecked Sendable {
 
     deinit {
         monitor.cancel()
+    }
+
+    /// The phone's network on the session timeline, when it changes: the kind (Wi-Fi, cellular), whether a VPN
+    /// carries it (a `utun`/`ipsec`/`ppp` interface first in line, or the path's "other" type), and the
+    /// system's expensive and constrained flags. No interface name, address or gateway.
+    static func timeline(_ path: NWPath, last: inout String) {
+        guard SessionTimeline.shared.isOn else { return }
+        let satisfied = path.status == .satisfied
+        let network: TimelineWord = !satisfied ? "none"
+            : path.usesInterfaceType(.wifi) ? "wifi"
+            : path.usesInterfaceType(.cellular) ? "cellular"
+            : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
+        let tunnel = path.availableInterfaces.first.map { face in
+            ["utun", "ipsec", "ppp", "tap", "tun"].contains { face.name.hasPrefix($0) }
+        } ?? false
+        let vpn = satisfied && (tunnel || path.usesInterfaceType(.other))
+        let word = "\(network.value) \(vpn) \(path.isExpensive) \(path.isConstrained) \(path.availableInterfaces.count)"
+        guard word != last else { return }
+        let first = last.isEmpty
+        last = word
+        SessionTimeline.shared.emit(.net, first ? "path" : "path_changed", codes: ["network": network],
+                                    numbers: ["count": Double(path.availableInterfaces.count)],
+                                    flags: ["vpn": vpn, "expensive": path.isExpensive, "constrained": path.isConstrained, "ok": satisfied])
     }
 
     /// The route out: the interfaces that carry traffic to the internet, in
@@ -126,4 +151,6 @@ public final class NetworkPathMonitor: @unchecked Sendable {
 private final class FilterBox: @unchecked Sendable {
     var filter = NetworkPathFilter()
     var lastIgnored: String?
+    /// What the session timeline last said of the path (``NetworkPathMonitor/timeline(_:last:)``).
+    var timelineWord = ""
 }
