@@ -5,6 +5,8 @@ import Foundation
 /// daemon page listener admits (CmuxNextDaemonService, which does not link CmuxNextPages):
 /// every first-party page may open its own daemon WebSocket and gets its page id from its Origin
 /// (cmux-tui spec/page-router.md; cx-hnmbt.10).
+/// Its own module, not CmuxNextCompat: a new page edits this table, and in Compat that recompiled every module of
+/// the app (114 import Compat); here it recompiles only Pages and DaemonService and what imports them.
 public nonisolated struct FirstPartyPages {
     public nonisolated init() {}
 
