@@ -527,7 +527,7 @@ class FailureIssueTests(unittest.TestCase):
         publish_outputs = {f"publish_{key}": value for key, value in published.items()}
         # The loop run: published-build passes its own jobs through (run_tail false), and the rest of the tail skips.
         push = {name: outcome[name] for name in self.PUSH_JOBS}
-        push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
+        push["nightly-next-one"] = "skipped"  # explicit NIGHTLY_NEXT_ONE_JOB=off
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
         push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))

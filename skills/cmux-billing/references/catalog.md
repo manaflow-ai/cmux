@@ -94,33 +94,13 @@ environments.
 
 ## Cloud VM allowance
 
-The paid allowance lives in `web/services/vms/machineSpec.ts` and
-`web/services/vms/entitlements.ts`.
+Pro, Max, Team, and legacy lifetime plans meter running compute and saved disk
+against the billing team's spending cap. Pausing stops compute usage while the
+saved disk remains billable. These plans have no fixed machine allowance or
+shared compute pool per plan or seat. A separate service limit applies to
+saved machines, including paused machines.
 
-| Plan | Active VMs | Shared pool | Disk per VM | Largest VM |
-| --- | --- | --- | --- | --- |
-| Plus (`go`) | 1 saved VM total, paused included | none (one machine) | 128 GB | 8 vCPU / 16 GB (Pro sizes), no monthly hour cap |
-| Pro, legacy one-time grants | 5 | 20 vCPU / 40 GB RAM | 128 GB | 8 vCPU / 16 GB (`lg`) |
-| Team | 5 per paid seat | 20 vCPU / 40 GB RAM per paid seat, one pool for the team | 128 GB | 8 vCPU / 16 GB (`lg`) |
-| Max | 5 | 80 vCPU / 160 GB RAM | 256 GB | 32 vCPU / 64 GB (`2xl`) |
-
-- Team seats multiply by `cmuxSeats`; the pool is shared by every member, not a
-  separate allowance per user. The user divides any pool however they like.
-- Only `provisioning` and `running` VMs count against the pool; paused and
-  stopped VMs do not. Disk is a per-VM limit and is not pooled.
-- The largest VM per plan comes from `maxMemoryMbForPlan`. The default machine
-  has 8 GB RAM and 32 GB disk.
-- The repository enforces the machine count and the pool under the billing-team
-  lock on create, Base open/reset, paused resume, resize, and fork, using each
-  VM's stored resource reservation. Legacy rows without a marker conservatively
-  reserve the provider maximum until reconciliation measures them.
-- A request over the pool fails with a typed resource-pool error naming the
-  pool, the amount in use, and the request. `GET /api/vm` limits publish the pool
-  and its usage. The machine list publishes `lockedMemoryOptionsMb` and
-  `memoryUpgradePlanId`, and a create that asks for a locked size gets
-  `402 vm_memory_requires_plan` instead of a silently smaller machine.
-- Pricing copy must say the resources are pooled, never per VM.
-- Env overrides of the active-VM count are retired; the create kill switch
-  remains the incident control. Size caps can still be lowered (never raised)
-  with `CMUX_VM_PLAN_<PLAN>_MAX_MEMORY_MB`, `CMUX_VM_PAID_MAX_MEMORY_MB` and
-  `CMUX_VM_PLAN_<PLAN>_MAX_DISK_MB`.
+Plus (`go`) includes one saved machine, including while it is paused. Disk and
+memory limits apply per machine. See `web/services/vms/entitlements.ts` and
+`web/services/vms/machineSpec.ts` for the web implementation and verify the
+deployed entitlement when diagnosing a specific account.
