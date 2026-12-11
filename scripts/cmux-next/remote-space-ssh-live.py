@@ -27,7 +27,9 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             terminal made after the reconnect  C7 `tab.moveToWorkspace` of the Space's chat into a workspace of this
             Mac is refused with "cannot move to a workspace on another machine" (never the daemon's error) and the
             chat stays in the Space  C7L the host's chat in a workspace of this Mac (C6's or C6b's): a click on its
-            localhost link opens the host's page, not this Mac's
+            localhost link opens the host's page, not this Mac's  C8 a second window (reused or new; none is closed)
+            shows a new chat of this Mac as its focused tab while C1-C5 run: the Space's chat runs on the host, the
+            other window's chat gets no prompt (the agent view is found by its tab, never by window focus)
             T8 (judged with the chat lane): after the link drop, a new terminal (`newSurface`) beside a host terminal
             made after the reconnect runs on the host
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
@@ -44,8 +46,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             Space runs while a second window is the active one (selectNextWindow): the waiting window still gets its
             first workspace and the second window its own, two in all
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
-            `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C7L, and judges
-            C1-C7L and T8 only.
+            `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
+            C1-C8 and T8 only.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -72,7 +74,7 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
-                    help="reconnect: only the setup (T1-T4) and R1-R9; chat: the steps C1-C7L stand on, judging C1-C7L and T8")
+                    help="reconnect: only the setup (T1-T4) and R1-R9; chat: the steps C1-C8 stand on, judging C1-C8 and T8")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -108,7 +110,8 @@ LANES = {
              "C6": "New Chat beside the host's terminal tab in a workspace of this Mac runs the agent on the host",
              "C6b": "after the link drop: New Chat beside a host terminal made after the reconnect runs the agent on the host",
              "C7": "moving the host's chat to a workspace of this Mac is refused with the person's message; it stays on the host",
-             "C7L": "the host's chat in a workspace of this Mac: its localhost link opens the host's page, not this Mac's"},
+             "C7L": "the host's chat in a workspace of this Mac: its localhost link opens the host's page, not this Mac's",
+             "C8": "a second window shows a chat on this Mac: the Space's chat still runs on the host, the other gets nothing"},
     "reconnect": {"R1": "after remote.disconnect, the CLI's space.newWorkspace is refused and the host stays offline",
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
                   "R3": "after a person's connect, a carrier loss reconnects by itself at once",
@@ -388,30 +391,28 @@ def chat(action, **params):
 
 
 def chat_pane_of(opened, ws, before, exclude=()):
-    """The pane key debug.agent_pane knows for the chat newAgentChat opened: the opened tab's pane when that pane shows
-    an agent view, else the one pane that does (debug.agent_pane names the panes that show one); never a pane of
-    `exclude` (an earlier chat's)."""
+    """The pane key debug.agent_pane knows for the chat newAgentChat opened, found by the chat's own tab: the tab is
+    selected (`tab.focus`, as a person clicks it) and debug.agent_pane answers the pane of any window that shows it.
+    Never an untargeted read: with two windows that takes the first window's focused pane, which can be another
+    window's chat on this Mac (rs-int-6/7: "The folder ... no longer exists" from a chat on this Mac). `exclude` names
+    tabs that are not this chat (an earlier one's)."""
     made = (opened.get("result") or {}) if isinstance(opened.get("result"), dict) else {}
     tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] == made.get("tab") or (
-        not made.get("tab") and t["id"] not in before and t.get("kind") not in ("terminal", "pty", "browser"))), None),
-        "the chat tab", 30) or {}
-    replies = {}
+        not made.get("tab") and t["id"] not in before and t["id"] not in exclude and str(t["id"]).startswith("tab_")
+        and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal"))), None), "the chat tab", 30) or {}
+    if tab.get("id"):
+        act("tab.focus", target={"kind": "tab", "id": tab["id"]})
+    replies = []
 
     def found():
-        for pane in (tab.get("pane"), made.get("pane"), None):
-            reply = replies[str(pane)] = chat("chat_state", pane=pane)
-            if "error" not in reply and (pane or reply.get("pane")) not in exclude and (pane or reply.get("pane") or not exclude):
-                return pane or reply.get("pane") or "focused"
-            fresh = [p for p in reply.get("agent_panes") or [] if p not in exclude]
-            if pane is None and len(fresh) == 1:
-                return fresh[0]
-        return None
-    pane = wait(found, "a pane that shows the chat's agent view", 120)
-    last = chat("chat_state")
+        reply = chat("chat_state", tab=tab.get("id"))
+        replies.append(reply.get("error") or reply.get("pane"))
+        return reply.get("pane") if "error" not in reply else None
+    pane = wait(found, "the agent view of the chat's tab", 120) if tab.get("id") else None
     note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
-         pane=pane, without_pane=(last.get("error"), last.get("agent_panes")),
-         replies={k: (v.get("error"), v.get("agent_panes"), v.get("pane")) for k, v in replies.items()})
-    return None if pane == "focused" else pane, pane is not None
+         pane=pane, replies=replies[-3:], windows=len(rpc("debug.windows", {}).get("windows") or []) if pane is None else None)
+    S.setdefault("chat_tabs", {})[pane] = tab.get("id")
+    return pane, pane is not None
 
 
 def trust_then_session(pane, seconds=60):
@@ -671,8 +672,8 @@ def chat_lane():
     new_pane = wait(lambda: next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["pane"] not in panes_before), None),
                     "the split's new pane", 30)
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
-    pane, shown = chat_pane_of(opened, S["ws"], set(), exclude=set(S.get("other_chat_panes") or ()))
-    S["chat_pane"] = pane
+    pane, shown = chat_pane_of(opened, S["ws"], set(), exclude=set(S.get("other_chat_tabs") or ()))
+    S["chat_pane"], S["chat_tab"] = pane, (S.get("chat_tabs") or {}).get(pane)
     if not shown:
         raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
     state = wait(lambda: (lambda s: s if s.get("connection") else None)(chat_state(pane)), "the chat page", 60) or {}
@@ -695,7 +696,7 @@ def chat_lane():
     # This run's agent only: the app's own processes, or any naming this run's folder (another job on the GUI
     # host runs its own fake_agent.py).
     here = [r for r in descendants(app.pid) if "agent.py" in r[2]] + [r for r in descendants(1) if REMOTE_DIR in r[2]]
-    check("chat", "C1", fields.get("host") == host_name and "agent.py" in on_host and fields.get("cwd") == REMOTE_DIR
+    S["c1_passed"] = check("chat", "C1", fields.get("host") == host_name and "agent.py" in on_host and fields.get("cwd") == REMOTE_DIR
           and not here, sent=sent, said=said[:200], ps_on_host=on_host, agent_processes_on_this_mac=here)
     content = ssh(f"cat {path}")
     check("chat", "C2", content == word and not os.path.exists(path), host_file=content, word=word,
@@ -827,8 +828,7 @@ def chat_after():
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     mark = time.time()
     route = rpc("debug.terminal.links", {"route": S["chat_url"], "clear": True})
-    chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t.get("pane") == pane
-                     and t.get("kind") not in ("terminal", "pty", "browser")), None)
+    chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t["id"] == S.get("chat_tab")), None)
     if chat_tab:  # a person clicks a chat they see
         act("tab.focus", target={"kind": "tab", "id": chat_tab["id"]})
     shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-link-click.png")})
@@ -910,13 +910,14 @@ def new_chat_beside_host(cid, why):
         check("chat", cid, False, why="neither a refusal nor a chat tab", **evidence)
         return
     # A chat tab: the agent must run on the host. Select it so its agent view mounts, and drive that view only.
-    act("tab.focus", target={"kind": "tab", "id": chat_tab["id"]})
-    cpane = chat_tab["pane"]
-    S.setdefault("other_chat_panes", set()).add(cpane)
-    state = wait(lambda: (lambda r: r if "error" not in r and r.get("connection") else None)(chat_state(cpane)), "the chat page", 60) or {}
+    S.setdefault("other_chat_tabs", set()).add(chat_tab["id"])
+    cpane, shown = chat_pane_of({"result": {"tab": chat_tab["id"]}}, ws, before)
+    state = wait(lambda: (lambda r: r if r.get("connection") else None)(chat_state(cpane)), "the chat page", 60) if shown else {}
     if not state:
-        check("chat", cid, False, why="the new chat tab shows no agent view in its own pane", state=chat("chat_state", pane=cpane), **evidence)
+        check("chat", cid, False, why="the new chat tab shows no agent view", state=chat("chat_state", tab=chat_tab["id"]), **evidence)
         return
+    if (state.get("composerInputs") or {}).get("origin") == "local":
+        evidence["origin"] = "local"  # the chat's composer says this Mac: the check below fails on the host fields
     if not state.get("sessionId"):
         note(f"{cid} new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
     session = trust_then_session(cpane)
@@ -940,6 +941,65 @@ def host_shells():
     args = {pid: rest for pid, _, _, rest in rows}
     return {pid for pid, ppid, name, _ in rows if name.lstrip("-").split("/")[-1] in ("bash", "zsh", "sh", "fish")
             and "__terminal-host" in args.get(ppid, "")}
+
+
+def front_window():
+    return (rpc("debug.windows").get("recency") or [None])[0]
+
+
+def bring_to_front(window):
+    for _ in range(len(window_ids()) + 1):
+        if front_window() == window:
+            return True
+        act("selectNextWindow")
+    return front_window() == window
+
+
+@owns("C8")
+def second_window_chat():
+    """C8's setup (rs-int-6/7: with two windows the chat lane drove a chat of this Mac and read "The folder ... no
+    longer exists"): a second window, in the Default Space, shows a new chat of this Mac as its focused tab; the run's
+    own window comes back to the front. A window an earlier run left is reused; none is closed."""
+    first = window_ids()
+    main = next((w.get("id") for w in rpc("debug.focus").get("windows") or [] if w.get("is_key")), front_window())
+    second = next((w for w in first if w != main), None)
+    if not second:
+        act("newWindow")
+        second = wait(lambda: next(iter(set(window_ids()) - set(first)), None), "the second window", 20)
+    if not second or not bring_to_front(second):
+        record("chat", "C8", "UNVERIFIED", why="no second window in front", windows=window_ids(), main=main)
+        return
+    act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})
+    before = {t["id"] for t in all_tabs()}
+    opened = act("palette.newAgentChat", {})
+    decoy = wait(lambda: next((t for t in all_tabs() if t["id"] not in before and str(t["id"]).startswith("tab_")
+                               and t.get("kind") == "conversation"), None), "the second window's chat", 30) or {}
+    if decoy.get("id"):
+        act("tab.focus", target={"kind": "tab", "id": decoy["id"]})
+    back = bring_to_front(main)
+    act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": main})
+    act("tab.focus", target={"kind": "tab", "id": S["browser"]})
+    S["c8"] = {"windows": window_ids(), "main": main, "second": second, "decoy": decoy.get("id"), "opened": opened,
+               "main_in_front": back, "decoy_state": chat("chat_state", tab=decoy.get("id")) if decoy.get("id") else None}
+    note("C8: a second window shows a chat of this Mac", **{k: v for k, v in S["c8"].items() if k != "decoy_state"},
+         decoy_origin=((S["c8"]["decoy_state"] or {}).get("composerInputs") or {}).get("origin"))
+
+
+@owns("C8")
+def second_window_judge():
+    c8 = S.get("c8") or {}
+    if not c8.get("decoy") or len(c8.get("windows") or []) < 2:
+        record("chat", "C8", "UNVERIFIED", why="no second window with a chat of this Mac", **c8)
+        return
+    space_chat = chat_state(S.get("chat_pane")) if S.get("chat_pane") else {}
+    decoy = chat("chat_state", tab=c8["decoy"])
+    decoy_state = decoy.get("result") if isinstance(decoy.get("result"), dict) else decoy
+    prompts = [r for r in (decoy_state or {}).get("transcript") or [] if r.get("kind") in ("user", "assistant")]
+    origin = (space_chat.get("composerInputs") or {}).get("origin")
+    check("chat", "C8", origin == "remote" and S.get("c1_passed") is True and not prompts
+          and ((decoy_state or {}).get("composerInputs") or {}).get("origin") == "local",
+          space_chat_origin=origin, c1_passed=S.get("c1_passed"), decoy_rows=prompts[:3], decoy_error=decoy.get("error"),
+          decoy_origin=((decoy_state or {}).get("composerInputs") or {}).get("origin"), windows=c8.get("windows"))
 
 
 @owns("C6")
@@ -986,10 +1046,9 @@ def chat_in_mac_workspace():
     belongs to its computer; a reference move is later work). C7L: the host's chat that is in This Mac's workspace
     (C6's or C6b's): a click on its localhost link opens the host's page, never this Mac's (the decoy on PORT)."""
     ws = S["local_ws"]
-    chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t.get("pane") == S.get("chat_pane")
-                     and t.get("kind") not in ("terminal", "pty", "browser")), None)
+    chat_tab = next((t for w in workspaces().values() for t in tabs(w) if t["id"] == S.get("chat_tab")), None)
     if not chat_tab:
-        record("chat", "C7", "UNVERIFIED", why="the Space's chat tab is not in the topology", pane=S.get("chat_pane"))
+        record("chat", "C7", "UNVERIFIED", why="the Space's chat tab is not in the topology", tab=S.get("chat_tab"))
     else:
         before_move = {t["id"] for t in tabs(workspaces().get(ws))}
         moved = act("tab.moveToWorkspace", {"workspace": ws}, target={"kind": "tab", "id": chat_tab["id"]}, focus=False)
@@ -1334,8 +1393,8 @@ try:
     if only_reconnect:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
     # C6 before C1 (C4 needs C1's turn still working at the link drop); C1 never drives C6's pane. C6b after the drop.
-    chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, chat_lane, outage, browser_after, chat_after, mixed_chat_after,
-                  chat_in_mac_workspace)
+    chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, second_window_chat, chat_lane, outage, browser_after, chat_after,
+                  second_window_judge, mixed_chat_after, chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                   two_windows_one_waits, offline) if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
