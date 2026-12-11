@@ -3,7 +3,7 @@
 // it the rows and the pointer and draws nothing in the page; the chosen row runs. Without a host,
 // or when the host refuses (an older app), the page draws its own menu.
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenu";
@@ -219,6 +219,35 @@ test("without a host the page draws its menu", async () => {
       ?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
   });
   expect(target.hasAttribute("data-popup-open")).toBe(false);
+});
+
+test("the right-click that wakes a menu opens it, even when the click changed the menu's props", async () => {
+  // A menu's engine mounts on its first right-click (a settings search draws two menus per row). The
+  // host keeps the browser's menu away at once; the engine then opens on that click without asking
+  // again with the props the click itself changed (review, 2026-12-03), or the click showed no menu.
+  const container = installDom();
+  root = createRoot(container);
+  function Host() {
+    const [ignore, setIgnore] = useState<string | undefined>(undefined);
+    return (
+      <div onContextMenuCapture={() => setIgnore("#target")}>
+        <ContextMenu items={items([])} ignore={ignore}>
+          <button type="button" id="target">
+            Row
+          </button>
+        </ContextMenu>
+      </div>
+    );
+  }
+  act(() => root!.render(<Host />));
+  const target = container.querySelector<HTMLElement>("#target")!;
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 });
+  await act(async () => {
+    target.dispatchEvent(event);
+    await Promise.resolve();
+  });
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.querySelector(".ui-context-menu")).not.toBeNull();
 });
 
 test("toggle state reaches the native menu and the page's accessible checkbox", async () => {

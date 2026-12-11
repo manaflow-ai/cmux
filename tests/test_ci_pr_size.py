@@ -255,8 +255,10 @@ class WorkflowShapeTests(unittest.TestCase):
         for cell in resolved.runs_on_cells:
             self.assertNotIn("macos", cell.lower())
             self.assertNotIn("self-hosted", cell.lower())
-        self.assertEqual(workflow_jobs.secret_names(self.text), set())
-        for name, each in workflow_jobs.jobs(self.workflow).items():
+        # RFD 0284's ci-infra-overlay job alone passes the cmux-infra read token (tests/test_ci_infra_overlay_steps.py).
+        own = workflow_jobs.without_ci_infra_overlay(self.text)
+        self.assertEqual(workflow_jobs.secret_names(own), set())
+        for name, each in workflow_jobs.jobs(own).items():
             self.assertEqual(workflow_jobs.secret_names(each), set(), name)
 
     def test_not_ruleset_required_gated_and_draft_skipping(self) -> None:
@@ -338,8 +340,9 @@ class WorkflowShapeTests(unittest.TestCase):
                 f'case "$*" in *pulls/1/files*) [ {gh_exit} = 0 ] && cat "{directory}/files.out"; exit {gh_exit};; esac\n'
                 f'[ {live_exit} = 0 ] && cat "{directory}/live.out"; exit {live_exit}\n', encoding="utf-8")
             (bin_dir / "gh").chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": str(directory),
-                   "GITHUB_EVENT_PATH": str(event), "REPOSITORY": "o/r", "PR": "1", "CHECKOUT": checkout}
+            env = git_fixture_env.fixture_env({"PATH": f"{bin_dir}:/usr/bin:/bin", "RUNNER_TEMP": str(directory),
+                                               "GITHUB_EVENT_PATH": str(event), "REPOSITORY": "o/r", "PR": "1",
+                                               "CHECKOUT": checkout})
             done = subprocess.run(["bash", "-euo", "pipefail", "-c", run], cwd=directory, env=env,
                                   capture_output=True, text=True)
             if calls is not None and (directory / "calls.log").exists():

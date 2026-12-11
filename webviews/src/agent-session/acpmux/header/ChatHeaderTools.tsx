@@ -59,10 +59,9 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { headerState, useHeaderState } from "./headerState";
 import { PullRequestChip } from "./PullRequestChip";
+import { NativeRowMenuPopup, nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./NativeRowPopups";
+import type { NativeRowPopupRequest } from "./nativeRowPopup";
 import { TopRightLayouts } from "./TopRightLayouts";
-import { WorktreePill } from "./WorktreePill";
-import { useWorktree } from "./worktreePillModel";
-import { useWorktreeOps } from "./worktreeOps";
 import { usePullRequestOps } from "./pullRequestOps";
 import type { PullRequestAction } from "./usePullRequestActions";
 import type { MergeResult } from "./PullRequestMerge";
@@ -143,11 +142,6 @@ function ChatHeaderToolsView({
   onMergePullRequest,
   onPullRequestAction,
   pullRequestScope,
-  folder,
-  readStatus,
-  statusKey,
-  onApplyWorktree,
-  onRemoveWorktree,
   sessionInfo,
   inbox,
   inboxRelevant = true,
@@ -202,15 +196,6 @@ function ChatHeaderToolsView({
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
   onPullRequestAction?: PullRequestAction;
   pullRequestScope?: string;
-  /// The chat's folder on this Mac and its `git.status`: shows a worktree chat's branch (cx-lyqio.3b),
-  /// reread when `statusKey` changes.
-  folder?: string;
-  readStatus?: (cwd: string) => Promise<unknown>;
-  statusKey?: unknown;
-  /// Apply on the worktree pill (cx-lyqio.4): `git.worktree.apply` for the chat's session.
-  onApplyWorktree?: (key: string) => Promise<unknown>;
-  /// Remove on the worktree pill (cx-lyqio.5): `git.worktree.remove` for the chat's session.
-  onRemoveWorktree?: (key: string, discard: boolean) => Promise<unknown>;
   /// Session Info's toggle (Debug Settings `agent.sessionInfo`, session-info/SessionInfo.tsx): when set,
   /// the right-side panel toggle replaces the summary, as the first icon.
   sessionInfo?: ReactNode;
@@ -256,8 +241,6 @@ function ChatHeaderToolsView({
     glassLook === "off"
       ? savedActions
       : [...GLASS_CAPSULE_ACTIONS].reduce((list, id) => withShown(list, id, true), savedActions);
-  const worktree = useWorktree(folder, readStatus, statusKey);
-  const worktreeOps = useWorktreeOps(worktree, folder, onApplyWorktree, onRemoveWorktree);
   const pullRequestOps = usePullRequestOps(pullRequest, onMergePullRequest, onPullRequestAction, pullRequestScope);
   const nativeNeedsYouMenu = nativeNeedsYou?.nativeMenu === true;
   const [needsYouFailure, setNeedsYouFailure] = useState<NativeRowNeedsYou["failure"]>();
@@ -287,21 +270,17 @@ function ChatHeaderToolsView({
   // The right-clicked button, read as the menu opens.
   const target = useRef<QuickActionId>(undefined);
   const [menuTarget, setMenuTarget] = useState<QuickActionId>();
-  // Quick actions without a button, at the top of "...": each while it would show as a button; Changes
-  // is listed with its button too. Built when "..." reads its rows, after the App's tab refresh
-  // (onMenuOpen): this render's props, and the splits as the App last pushed them.
+  // Quick actions folded into "...": narrow-pane overflow and any conditional tool whose button
+  // is hidden from the header bar (never duplicating a visible header button). Built when "..."
+  // reads its rows, after the App's tab refresh (onMenuOpen).
   const paneView = usePaneView();
   const live = useRef({
     actions,
     tabTools,
-    sideTabs,
     hasChanges,
     previewUrl,
     onChanges,
     onPreview,
-    onSideTabs,
-    onFiles,
-    onSplitDown,
     overflow: [] as HeaderQuickTool[],
     // The folded panel toggle (Session Info or summary), clicked from its "..." row: the hidden button itself.
     panelFolded: false,
@@ -312,32 +291,15 @@ function ChatHeaderToolsView({
   live.current = {
     actions,
     tabTools,
-    sideTabs,
     hasChanges,
     previewUrl,
     onChanges,
     onPreview,
-    onSideTabs,
-    onFiles,
-    onSplitDown,
     overflow: live.current.overflow,
     panelFolded: live.current.panelFolded,
   };
   const foldedRows = (): ChatMenuItem[] => {
-    const {
-      actions,
-      tabTools,
-      sideTabs,
-      hasChanges,
-      previewUrl,
-      onChanges,
-      onPreview,
-      onSideTabs,
-      onFiles,
-      onSplitDown,
-      overflow,
-      panelFolded,
-    } = live.current;
+    const { actions, tabTools, hasChanges, previewUrl, onChanges, onPreview, overflow, panelFolded } = live.current;
     if (!tabTools) return [];
     // The panel toggle folds last, so its row leads "..." above earlier-folded quick actions.
     const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
@@ -353,22 +315,20 @@ function ChatHeaderToolsView({
       : [];
     const { lit } = headerState(paneView);
     const shownIds = new Set(actions.map((action) => action.id));
-    // Buttons the pane is too narrow for come first, in order; Changes keeps its own row below.
+    // Only buttons truly overflowed out of the header row (or dormant in contextual/trio layouts).
     const folded: ChatMenuItem[] = [
       ...panelRow,
-      ...overflow
-        .filter((tool) => tool.id !== "changes")
-        .map((tool) => ({
-          key: `quick-${tool.id}`,
-          label: tool.label,
-          icon: tool.icon,
-          shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
-          disabled: !tool.run,
-          onSelect: () => tool.run?.(),
-        })),
+      ...overflow.map((tool) => ({
+        key: `quick-${tool.id}`,
+        label: tool.label,
+        icon: tool.icon,
+        shortcutAction: (HEADER_ACTIONS as Record<string, string | undefined>)[tool.id],
+        disabled: !tool.run,
+        onSelect: () => tool.run?.(),
+      })),
     ];
-    // Changes stays in "..." beside its button, as in the Codex and Claude apps (hq#2569 item 4).
-    if (onChanges && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
+    // Changes folds into "..." only when its header button is hidden from quick actions, never duplicating a visible button.
+    if (onChanges && !shownIds.has("changes") && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
         key: "quick-changes",
         label: t("header.changes"),
@@ -376,36 +336,13 @@ function ChatHeaderToolsView({
         shortcutAction: HEADER_ACTIONS.changes,
         onSelect: () => onChanges("toggle"),
       });
-    // Preview folds whenever it is not a button: Browser always opens a blank browser
-    // (https://github.com/manaflow-ai/cmux/issues/49623).
+    // Preview folds whenever it is relevant and not a visible header button.
     if (onPreview && !shownIds.has("preview") && (previewUrl || lit.includes(HEADER_ACTIONS.preview)))
       folded.push({
         key: "quick-preview",
         label: t("header.preview"),
         icon: "media.play",
         onSelect: () => onPreview(previewUrl, "toggle"),
-      });
-    if (onSideTabs && !shownIds.has("newTab"))
-      folded.push({
-        key: "quick-newTab",
-        label: t(sideTabs ? "header.hideTabs" : "header.newTab"),
-        icon: sideTabs ? "tunable.sidebar" : "action.add",
-        onSelect: onSideTabs,
-      });
-    if (onFiles && !shownIds.has("files"))
-      folded.push({
-        key: "quick-files",
-        label: t("header.files"),
-        icon: "folder",
-        onSelect: () => onFiles("toggle"),
-      });
-    if (onSplitDown && !shownIds.has("splitDown"))
-      folded.push({
-        key: "quick-splitDown",
-        label: t("header.splitDown"),
-        icon: "pane.split.down",
-        shortcutAction: HEADER_ACTIONS.splitDown,
-        onSelect: () => onSplitDown("toggle"),
       });
     return folded;
   };
@@ -489,12 +426,29 @@ function ChatHeaderToolsView({
         : []),
     ],
     extras: {
-      worktree: worktree ? { value: worktree, ops: worktreeOps } : undefined,
       pullRequest: pullRequest && pullRequestChip !== false ? { value: pullRequest, ops: pullRequestOps } : undefined,
       needsYou: nativeNeedsYouForTools,
     },
     t,
   });
+  // What a native button opened (RFD 0207: page-owned rows are the page's): the chat menu and the pull request chip are
+  // their own React popovers at the button, any other click menu (Needs You) this page's menu of the same rows.
+  const nativePopup = useNativeRowPopup();
+  const nativePopups =
+    native && nativePopup ? (
+      nativePopup.id === "chat-menu" ? (
+        <ChatMenu items={rows} onOpen={onMenuOpen} anchored={nativePopup} registerPickerLabel={null} />
+      ) : nativePopup.id === "pullRequest" && pullRequest ? (
+        <PullRequestChip
+          ops={pullRequestOps}
+          pullRequest={pullRequest}
+          onMerge={onMergePullRequest}
+          anchored={nativePopup}
+        />
+      ) : (
+        <NativeRowMenuPopup request={nativePopup} />
+      )
+    ) : null;
   const shortcuts: Partial<Record<QuickActionId, string | undefined>> = {
     terminal: terminalKey,
     splitDown: splitDownKey,
@@ -661,9 +615,6 @@ function ChatHeaderToolsView({
         data-glass-toolbar={glassLook}
         onPointerEnter={onPointerEnter}
       >
-        {!native && worktree && (
-          <WorktreePill ops={worktreeOps} worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />
-        )}
         {!native && pullRequest && pullRequestChip !== false && (
           <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
         )}
@@ -675,6 +626,7 @@ function ChatHeaderToolsView({
           <div className="acpmux-header-tool-group acpmux-glass-capsule ui-glass">{grouped.map(renderTool)}</div>
         )}
         {chatMenuButton}
+        {nativePopups}
         {!native && onSearch && (
           <button
             type="button"
@@ -693,7 +645,6 @@ function ChatHeaderToolsView({
   if (trio)
     return (
       <div ref={toolsRef} className="acpmux-header-tools" data-header-controls="trio" onPointerEnter={onPointerEnter}>
-        {worktree && <WorktreePill worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />}
         {pullRequest && pullRequestChip !== false && (
           <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
         )}
@@ -719,10 +670,8 @@ function ChatHeaderToolsView({
       data-header-fold-panel={panelFolded ? "" : undefined}
     >
       {preview && <HeaderToolPreview target={preview} />}
+      {nativePopups}
       {dormant}
-      {!native && worktree && (
-        <WorktreePill ops={worktreeOps} worktree={worktree} onApply={onApplyWorktree} onRemove={onRemoveWorktree} />
-      )}
       {!native && pullRequest && pullRequestChip !== false && (
         <PullRequestChip ops={pullRequestOps} pullRequest={pullRequest} onMerge={onMergePullRequest} />
       )}
@@ -864,6 +813,7 @@ export function ChatMenu({
   triggerLabel,
   triggerTitle,
   registerPickerLabel,
+  anchored,
 }: {
   items: () => ChatMenuItem[];
   /// No rows yet (Quick Chat before its session): the button stays, disabled.
@@ -879,6 +829,8 @@ export function ChatMenu({
   triggerTitle?: string;
   /// `null` leaves this menu out of the picker registry (a title menu is not the actions picker).
   registerPickerLabel?: string | null;
+  /// Opened by the native row's "..." (nativeRowPopup.ts): drawn at the host button's frame, with no web trigger.
+  anchored?: NativeRowPopupRequest;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -935,10 +887,17 @@ export function ChatMenu({
     if (pickerLabel === null || parked) return;
     return registerPicker(pickerLabel, () => showRef.current());
   }, [label, registerPickerLabel, parked]);
+  const closeAnchored = useNativeRowPopupClose(anchored);
+  // Each press of the native "..." opens it once, with fresh rows, as a press of the web button did.
+  const anchoredSeq = anchored?.seq;
+  useEffect(() => {
+    if (anchoredSeq !== undefined) showRef.current();
+  }, [anchoredSeq]);
   const onOpenChange = (next: boolean) => {
     if (next) return show();
     opening.current++;
     setOpen(false);
+    if (anchored) closeAnchored();
   };
   const focused = only ? rows.find((row) => row !== "separator" && row.key === only) : undefined;
   const children = focused && focused !== "separator" ? focused.children : undefined;
@@ -961,15 +920,24 @@ export function ChatMenu({
   if (nativeOpen && !nativeFailed) return null;
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
-      <MenuButton
-        className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
-        label={buttonLabel}
-        title={triggerTitle}
-        disabled={disabled}
+      {!anchored && (
+        <MenuButton
+          className={triggerClassName ?? "acpmux-header-tool acpmux-header-more"}
+          label={buttonLabel}
+          title={triggerTitle}
+          disabled={disabled}
+        >
+          {trigger ?? <HeaderIcon name="action.more" size={HEADER_GLYPH} />}
+        </MenuButton>
+      )}
+      <MenuPopup
+        className="acpmux-chat-menu-popover"
+        align="end"
+        onKeyDown={onMenuKeyDown}
+        {...(anchored
+          ? { side: "bottom" as const, anchor: nativeRowPopupAnchor(anchored.rect), finalFocus: false }
+          : {})}
       >
-        {trigger ?? <HeaderIcon name="action.more" size={HEADER_GLYPH} />}
-      </MenuButton>
-      <MenuPopup className="acpmux-chat-menu-popover" align="end" onKeyDown={onMenuKeyDown}>
         {children
           ? childRows(children)
           : rows.map((row, index) =>

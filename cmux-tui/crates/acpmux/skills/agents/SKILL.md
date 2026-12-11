@@ -437,6 +437,7 @@ person for a session id.
 ```bash
 cmux agent machine status                        # each machine: reachable, round trip, disk, load, build
 cmux agent machine pick                          # which machine new work would go to, and why
+cmux agent mac grants                            # folders on this Mac your other machines may read, and the asks waiting in the app; `mac revoke ID` stops one
 cmux agent run -m claude --machine MACHINE "…"       # start there; --cwd is a remote path
 cmux agent ensure NAME -m codex --machine MACHINE
 cmux agent send MACHINE/NAME "…"                     # wait, tail, history, cancel work the same
@@ -533,7 +534,8 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
 `trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
@@ -547,7 +549,8 @@ teammate's agent address while its grant lets you), `memory` (the memory mount s
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
+corpus both ways and compares exit, output and file tree), `vm-usage` (your AutoCloud RAM, machines
+and disk against your plan's caps, as JSON), `gh-read` (one GitHub read through this
 machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
 back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
 `care status`, `care clean`), and `skill` (this guide).

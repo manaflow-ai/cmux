@@ -6,9 +6,10 @@
 // Hand-written until the cmux-pane-protocol schemars macro generates the client.
 
 import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
+import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -22,6 +23,10 @@ export type MuseumArtResult = {
 };
 
 /** A workspace's own background (null follows appearance.background). */
+/** A theme level of the active window: its space (`room`) or its workspace. A terminal has no level
+ * of its own; it takes its workspace's theme. */
+export type ThemeLevel = "room" | "workspace";
+
 export type WorkspaceBackground = { workspace: string; title: string; value: string | null; opacity?: number | null };
 
 export type ManagedInfo = { source: string; reason: string; team?: string | null };
@@ -243,14 +248,14 @@ export type HostLists = {
   browser_profiles: BrowserProfile[];
   profile_colors: Array<{ name: string; swatch: string; fill: string }>;
   /**
-   * Theme levels of the active window (`room`, `workspace`, `terminal`) with each theme; a level's
+   * Theme levels of the active window (`room`, `workspace`) with each theme; a level's
    * theme overrides appearance.theme there (P4). `config` is the Ghostty config's own theme colors,
    * sent while appearance.theme is unset (preview of "Use Ghostty Config"). App theme is
    * appearance.appTheme.
    */
   theme?: {
-    levels: string[];
-    current: Record<string, string | null>;
+    levels: ThemeLevel[];
+    current: Partial<Record<ThemeLevel, string | null>>;
     config?: GhosttyTheme | null;
     /** The Mac's own light/dark (side of a pair terminals use). The page's prefers-color-scheme
      * is its window's, set by a light or dark App Theme. */
@@ -278,8 +283,6 @@ export type HostLists = {
   web_updates?: WebUpdatesState | null;
   /** Updates > App Update: status, download progress, buttons; host-localized. */
   app_update?: AppUpdateState | null;
-  /** Settings > Chief > Voice input: Debug toggle home.voiceInput; null in Release. */
-  voice_input?: { on: boolean } | null;
   /** Settings > Menus: each right-click menu's rows and the person's arrangement. */
   context_menus?: ContextMenusHostState;
   /**
@@ -387,6 +390,20 @@ export type IPhoneHostState = {
   /** "Blocked requests: N" after Don't Allow quieted prompts (or too many asked); null when none. */
   blocked?: string | null;
   blocked_help?: string;
+  /** Starting cmux from a phone (mobile.startFromPhone) and what a sleeping Mac means; absent from older apps. */
+  standby?: IPhoneStandbyState;
+};
+
+/** `IPhoneHostStandby.page` in the app: the Mobile card's standby and sleep lines. */
+export type IPhoneStandbyState = {
+  title: string;
+  /** Where starting cmux from a phone stands while the setting applies, else null. */
+  line: string | null;
+  /** `on`, `needs_approval`, `failed` (cmux keeps trying) or `unsupported` (this build can't) while the setting applies; null otherwise. */
+  state: string | null;
+  sleep_title: string;
+  /** What a sleeping Mac means for phones, with Wake for network access as the Mac reads it; null while phones may not connect. */
+  sleep: string | null;
 };
 
 /** `ComputerUseSetup.Phase` in the app. */
@@ -535,7 +552,13 @@ export type AccountsTeams = {
  */
 export type AccountsCmux = {
   title: string;
+  /** The signed-in user's display name (e.g. "Austin Wang"), or null when signed out / unset. */
+  name?: string | null;
   detail: string | null;
+  /** The signed-in user's profile picture as an inline `data:image/...` URL, once loaded. */
+  avatar?: string | null;
+  /** Up to two initials for the signed-in user's fallback avatar circle, or null when signed out. */
+  initials?: string | null;
   status: string;
   statusKind: "success" | "attention" | "neutral" | "quiet";
   busy: boolean;
@@ -638,6 +661,8 @@ export type GitHubConnectionState = {
   connections: Array<{
     id: string;
     account: string;
+    /** Canonical installation/account key (`github:installation:<id>`) when reported by the host. */
+    accountKey?: string | null;
     status: string;
     permissions: string[];
     canDisconnect: boolean;
@@ -756,10 +781,12 @@ export interface AllotmentDecision {
 }
 
 /** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
- * limit, with what is left and the bar's fraction already worked out there. */
+ * limit, with what is left and the bar's fraction already worked out there. `ai_models`: this
+ * month's use of the AI models the plan includes, in plan credits (USD from a router before
+ * credits), from the model router's `/v1/inference/included`. */
 export interface BillingMeter {
-  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
-  unit: "hours" | "machines" | "gib" | "usd";
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan" | "ai_models";
+  unit: "hours" | "machines" | "gib" | "usd" | "credits";
   used: number;
   /** null: no limit on this plan, or none reported. */
   limit: number | null;
@@ -781,8 +808,96 @@ export interface BillingSummary {
   meters: BillingMeter[];
   payment: { attached: boolean; brand: string | null; last4: string | null } | null;
   test_mode: boolean;
-  /** Reads that failed: "usage", "machines". */
+  /** Reads that failed: "usage", "machines", "models". */
   missing: string[];
+  /** The account's model quotas, credits and packs (`GET /v1/account/usage`); absent where the backend has none. */
+  account_usage?: AccountUsage | null;
+}
+
+/** Mirrors cloud-ts/packages/protocol/src/ext/pricing.ts (`AccountUsage`, `UsageBar`, `CreditBalance`, `CreditPack`). */
+export type AccountCreditKind = "inference" | "machine_minutes";
+export interface AccountCreditWallet {
+  kind?: AccountCreditKind;
+  balance: number;
+  granted?: number;
+  spent?: number;
+  expires_at?: number | null;
+}
+export interface AccountCredits {
+  balance: number;
+  can_buy?: boolean;
+  expires_at?: number | null;
+}
+export interface AccountUsageBar {
+  kind:
+    | "inference_zdr"
+    | "inference_retained"
+    | "machine_minutes"
+    | "machines"
+    | "saved_machines"
+    | "size"
+    | "spend_cap";
+  scope: "person" | "team";
+  unit: "usd" | "minutes" | "machines";
+  used: number;
+  limit: number;
+  /** A team admin's view of one member's own quota: whose bar this is. Absent: the reader's own, or the team's. */
+  member?: { id: string; name: string };
+  /** A rolling window's length; absent: the month. */
+  window_hours?: number;
+  /** Unix milliseconds; null for a rolling window. */
+  resets_at: number | null;
+}
+export interface AccountUsage {
+  version: string;
+  plan: {
+    id: string | null;
+    label: string | null;
+    price_usd: number | null;
+    upgrade_to: string | null;
+    /** The price is per seat (cmux NEXT Team). */
+    per_seat?: boolean;
+  };
+  /** A per-seat plan's seats. `can_manage`: the reader may add or remove one (a team admin). */
+  seats?: { used: number; total: number; can_manage?: boolean } | null;
+  bars: AccountUsageBar[];
+  /** Top-up credits for model usage (with `machine_credits`), or, on a backend with one balance, for machine time
+   * and model usage alike. An older backend answers one wallet per kind; the page then shows their sum. */
+  credits: AccountCredits | AccountCreditWallet[];
+  /** Machine minutes bought apart from model usage, in vCPU-minutes; absent where the backend has one balance. */
+  machine_credits?: { minutes: number; can_buy?: boolean; expires_at?: number | null } | null;
+  /** How much of the team's credits the reader may draw, where the team sets a limit per member. */
+  credit_draw?: { used: number; limit: number | null } | null;
+  retained: {
+    available: boolean;
+    providers: string[];
+    agreed_at: number | null;
+    team_required: boolean;
+    team_enabled: boolean;
+    can_manage_team: boolean;
+    active: boolean;
+  };
+  retained_multiplier: number | null;
+  estimated_prompts: { zdr: number | null; retained: number | null };
+  auto_top_up: {
+    available: boolean;
+    enabled: boolean;
+    cap_usd: number;
+    default_cap_usd: number;
+    max_cap_usd: number;
+    used_usd: number;
+  };
+  /** `kind` and `minutes`: a pack of machine minutes, where the backend sells them apart; `grants`: the credits
+   * the pack adds where that is more than the cents paid. */
+  packs: {
+    id: string;
+    price_usd: number;
+    credits: number;
+    grants?: number;
+    kind?: AccountCreditKind;
+    minutes?: number;
+  }[];
+  can_grant: boolean;
 }
 
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
@@ -796,6 +911,9 @@ export interface AllotmentView {
 }
 
 export type AllotmentPosition = AllotmentDecision["position"];
+
+/** What Settings > Models > Included models can change (`cmux.settings.cloud.inference.set`). */
+export type CloudInferenceChange = "agree" | "revoke" | "team:on" | "team:off";
 
 /** Answer of `cmux.settings.cloud.plan.get`: active team's Cloud plan limits for Default Machine Size. */
 export type CloudPlanLimits = {
@@ -1048,7 +1166,7 @@ export type AccountsRun = {
   /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
 };
 
 /** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
@@ -1159,6 +1277,9 @@ export type HarnessRow = {
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
+  /** Older than the oldest version cmux runs (acpmux `harness_health/minimum.rs` `updateNeeded`): the
+   * one record every Update prompt reads. `outdated` (a newer release exists) is no reason to ask. */
+  updateNeeded?: boolean;
   /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
@@ -1204,6 +1325,8 @@ export type HarnessesState = {
   harnesses: HarnessRow[];
   /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
+  /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
+  nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;
@@ -1304,6 +1427,63 @@ export type CloudEnvironmentsRun =
     }
   | { action: "build"; id: string }
   | { action: "delete"; id: string };
+/** Settings > Cloud > Cloud Environments (`cmux.settings.cloud_environment`): one request of the shared
+ * Cloud environment editor, the composer's (pages/cloud/environmentModel.ts `EnvironmentClient`). The app
+ * forwards it to the platform's `/v1/cloud-environments` for the signed-in account; the answer is the
+ * platform's (secret values never included), a refusal the editor's codes (`cloud_disabled` while Cloud is off
+ * or signed out). `update` and `create` take only the person's own click or key. */
+export type CloudEnvironmentMethod =
+  | "cloud.environment.list"
+  | "cloud.environment.get"
+  | "cloud.environment.update"
+  | "cloud.environment.create"
+  | "cloud.environment.derive";
+export type CloudEnvironmentCall = { method: CloudEnvironmentMethod; params: Record<string, unknown> };
+
+/** Settings > Cloud > Environment (RFD 0222 (c)1, `cmux.settings.vault.state`): the person's vault through
+ * the daemon's `vault-env`. `proxy` entries reach agents as a placeholder the egress proxy fills in only
+ * for `allowedHosts`; `env` entries are plain environment variables. No answer ever carries a value. */
+export type VaultDelivery = "proxy" | "env";
+export type VaultEntry = {
+  name: string;
+  revision: number;
+  /** Milliseconds since 1970. */
+  updatedAt: number;
+  delivery: VaultDelivery;
+  allowedHosts: string[];
+};
+/** One machine's access: a joined Mac or a Cloud machine; `entries` absent means all of them;
+ * `expiresAt` 0 means revoked (milliseconds otherwise). */
+export type VaultGrant = {
+  kind: "joined" | "cloud";
+  id: string;
+  entries?: string[];
+  expiresAt: number;
+  grantedAt: number;
+};
+export type VaultState = {
+  /** False while Cloud is off or signed out: the card explains. */
+  available: boolean;
+  /** The daemon lacks `vault-env-v1`: the card hides itself. */
+  unsupported: boolean;
+  entries: VaultEntry[];
+  grants: VaultGrant[];
+  /** The last read's failure (the daemon's message and `error_code`). */
+  error?: string;
+  code?: string;
+  /** Only the grants read failed: the entries still show, the grants list says it couldn't load. */
+  grantsCode?: string;
+};
+/** One vault write; the person's own click or key only. `set` carries the value once. */
+export type VaultRun =
+  | { action: "set"; params: { name: string; value: string; delivery?: VaultDelivery; allowedHosts?: string[] } }
+  | { action: "policy"; params: { name: string; delivery?: VaultDelivery; allowedHosts?: string[] } }
+  | { action: "rm"; params: { name: string } };
+export type VaultRunReply = {
+  result?: { name?: string; revision?: number; warning?: string };
+  error?: string;
+  code?: string;
+};
 
 /** Settings > Server > This Mac on Your Tailnet: acpmux's embedded tailnet node as `_acpmux/tailnet/*` answers (cmux-tui acpmux tailnet/embedded.rs `Snapshot::to_json`), relayed unchanged on the person connection. */
 export type TailnetState = {
@@ -2726,8 +2906,6 @@ export type SettingsOps = {
   "cmux.settings.web_updates.rollback": [Record<string, never>, Record<string, never>];
   /** Native: General > Language's Relaunch: relaunches so menus take app.language (person's gesture only). */
   "cmux.settings.language.relaunch": [Record<string, never>, Record<string, never>];
-  /** Native: Settings > Chief > Voice input switch writes home.voiceInput (person's gesture only). */
-  "cmux.settings.voice_input.set": [{ on: boolean }, Record<string, never>];
   /** Native: Settings > Menus saves a menu's arrangement; null (Reset) removes it (person's gesture only). */
   "cmux.settings.context_menus.set": [{ menu: string; layout: MenuLayout | null }, Record<string, never>];
   /** Native: Settings > Menus toggles Customize Menu… at the end of every menu. */
@@ -2752,7 +2930,13 @@ export type SettingsOps = {
   "cmux.settings.environments.state": [Record<string, never>, CloudEnvironmentsState];
   /** Native: one Cloud Environments gesture; Build and Delete ask natively first; a failure answers `error`. */
   "cmux.settings.environments.run": [CloudEnvironmentsRun, { error?: string | null }];
-  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or didn't take the person's proof. */
+  /** Native: Settings > Cloud > Environment, the person's vault (`vault-env` on the local daemon). */
+  "cmux.settings.vault.state": [Record<string, never>, VaultState];
+  /** Native: one vault write (set, policy, rm); a refusal answers `error` and `code`. */
+  "cmux.settings.vault.run": [VaultRun, VaultRunReply];
+  /** Native: Settings > Cloud > Cloud Environments, one editor request (`CloudEnvironmentCall`). */
+  "cmux.settings.cloud_environment": [CloudEnvironmentCall, unknown];
+  /** Native: this Mac's tailnet node; null when acpmux has no tailnet or did not take the person's proof. */
   "cmux.settings.tailnet.state": [Record<string, never>, TailnetState | null];
   /** Native, person's click: starts the node; a saved login resumes, else `needs_login`. */
   "cmux.settings.tailnet.start": [Record<string, never>, TailnetState | null];
@@ -2810,6 +2994,14 @@ export type SettingsOps = {
   "cmux.settings.cloud.allotment.set": [AllotmentSet, AllotmentView];
   /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits. */
   "cmux.settings.cloud.plan.get": [Record<string, never>, CloudPlanLimits];
+  /** Settings > Models > Included models: the backend's inference status (`GET /v1/model-route/inference`,
+   * cloud-ts protocol ext/model-route.ts `InferenceStatus`) passed through. Refused where the host has no such
+   * part: the section then draws nothing. */
+  "cmux.settings.cloud.inference.get": [Record<string, never>, InferenceTiers];
+  /** The person's click on that section: agree to or revoke shared-data mode, or (a team admin) allow or forbid
+   * it for the team (`PUT /v1/model-route/retention`); answers the status after it. The host runs it only on a
+   * click in Settings. */
+  "cmux.settings.cloud.inference.set": [{ change: CloudInferenceChange }, InferenceTiers];
   /** Native: this Mac's chat shares (Settings > Privacy and Security > Shared Links). */
   "cmux.settings.shares.list": [Record<string, never>, SharesState];
   /** Native: the share stops and its guests leave at once; a daemon refusal rejects. */
@@ -2845,11 +3037,15 @@ export type SettingsOps = {
   /** Native, person's click: a local key's value is deleted (record stays, revoked); a provider
    * key is deleted at the provider. */
   "cmux.settings.keys.revoke": [{ id: string }, unknown];
-  /** Native: Settings > Agents > Worktree Setup: session host's `project.list`, `git.worktree.setup`
-   * and (on click) `project.update` field `worktree`, on the app's own connection; a page can't reach them. */
+  /** Native: Settings > Agents > Worktree Setup & Settings > Environments: session host's `project.list`,
+   * `git.worktree.setup`, (on click) `project.update` field `worktree`, project/GitHub icon lookup,
+   * native macOS folder picker, and connected GitHub repositories list. */
   "cmux.settings.worktree.list": [{ limit?: number }, unknown];
   "cmux.settings.worktree.read": [{ path: string }, unknown];
   "cmux.settings.worktree.save": [Mutation<{ path: string; worktree: WorktreeRecipe | null }>, unknown];
+  "cmux.settings.worktree.icon": [{ path?: string; repo?: string }, { src?: string; glyph?: string }];
+  "cmux.settings.worktree.pick_folder": [Record<string, never>, unknown];
+  "cmux.settings.worktree.github_repos": [{ query?: string }, unknown];
   /** Native: Settings > Extensions: daemon `apps.settings.list` and (on click or key)
    * `apps.settings.set {app, values}`. A `null` value resets the setting; the daemon refuses
    * values the manifest disallows (`cmux.apps.settings.invalid`). */
@@ -3062,6 +3258,7 @@ export function errorCode(error: WireError): ErrorCode {
 /** Only catalog actions Settings may run via `cmux.app.action.run`; the page bridge and mock refuse all others. */
 export const settingsPageActions = [
   "palette.openCmuxSettingsFile",
+  "palette.openGhosttySettings",
   "openSettings",
   "browserProfile.new",
   "server.addServer",

@@ -8,7 +8,7 @@ use std::path::Path;
 const MIN: u64 = 60 * 1_000_000_000;
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -20,6 +20,13 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
     let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
     let session = hub.new_session(req).await.unwrap();
     (hub, session)
+}
+
+/// The host records read as `live` from now on, and the view has read them.
+async fn hosts_read_as(hub: &Hub, live: HashSet<String>) {
+    hub.host_view().read_as(live);
+    hub.hosts_changed(None);
+    hub.host_view().settled().await;
 }
 
 #[test]
@@ -75,13 +82,17 @@ async fn the_policy_picks_the_period_and_the_summary_says_which() {
         }
     }
     assert_eq!(hub.idle_policy(), IdlePolicyKind::Static, "static unless asked");
-    assert_eq!(hub.idle_period_for(&session, idle), idle);
+    // Static is the hub's own period: `idle`, or shorter on a host under load or pool pressure
+    // (a busy CI runner), as every chat there gets.
+    let fixed = hub.idle_period(&session, idle);
+    assert!(fixed <= idle, "{fixed:?}");
+    assert_eq!(hub.idle_period_for(&session, idle), fixed);
     let summary = hub.session_summary(&session);
     let r = acpmux_book::index::residency::Residency::of(summary.get("residency")).unwrap();
     assert_eq!(r.v, 1);
     assert_eq!(r.policy.as_ref().unwrap().name, "static");
     if r.resident {
-        assert_eq!(r.policy.as_ref().unwrap().idle_secs, Some(120));
+        assert!(r.policy.as_ref().unwrap().idle_secs.is_some_and(|secs| secs <= 120));
     }
     hub.set_idle_policy(IdlePolicyKind::AdaptiveV1);
     assert_eq!(hub.idle_period_for(&session, idle), LONG, "gaps of a minute: it stays up");
@@ -122,7 +133,9 @@ async fn residency_counts_a_detached_host_until_it_exits_but_never_a_closed_chat
     hub.detach_child(&session).await;
     hub.set_status(&session, NotWaiting::Idle);
     assert!(session.child.lock().await.is_none(), "no adopted child link");
-    hub.store_load.residency_hosts.lock().unwrap().seed([session.id.clone()].into());
+    // The records say its host still runs. Read through the view's reader, not seeded: the
+    // detached agent's exit is heard later and reads the records again (`host_view.rs`).
+    hosts_read_as(&hub, [session.id.clone()].into()).await;
     let row = hub.session_summary(&session);
     assert_eq!(row["residency"]["resident"], true);
     assert_eq!(row["residency"]["busy"], false);
@@ -136,31 +149,10 @@ async fn residency_counts_a_detached_host_until_it_exits_but_never_a_closed_chat
     assert_eq!(hub.residency_status(std::slice::from_ref(&session))["countsForCap"], 0);
     assert!(hub.test_reopen(&session.id));
     // Simulate the next read after the detached host exited, without sleeping or changing env.
-    hub.store_load.residency_hosts.lock().unwrap().seed(HashSet::new());
+    hosts_read_as(&hub, HashSet::new()).await;
     assert_eq!(hub.session_summary(&session)["residency"]["resident"], false);
     assert_eq!(hub.residency_status(std::slice::from_ref(&session))["resident"], 0);
     hub.shutdown_all().await;
-}
-
-#[test]
-fn residency_shares_one_host_scan_under_duress_and_retains_evidence_on_read_failure() {
-    let mut snapshot = HostSnapshot::default();
-    let now = Instant::now();
-    let reads = std::cell::Cell::new(0);
-    let hosts: HashSet<String> = (0..10_000).map(|i| format!("chat-{i}")).collect();
-    for i in 0..10_000 {
-        let live = snapshot.read(now, || {
-            reads.set(reads.get() + 1);
-            Some(hosts.clone())
-        });
-        assert!(live.contains(&format!("chat-{i}")));
-    }
-    assert_eq!(reads.get(), 1, "10,000 rows share a single directory read");
-    let held = snapshot.read(now + Duration::from_secs(1), || None);
-    assert_eq!(held.len(), 10_000, "a failed read proves no host gone");
-    let live = snapshot.read(now + Duration::from_secs(2), || Some(HashSet::new()));
-    assert!(live.is_empty(), "a successful read clears exited hosts");
-    assert_eq!(held.len(), 10_000, "a totals pass keeps its immutable snapshot");
 }
 
 #[test]

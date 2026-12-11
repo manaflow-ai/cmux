@@ -9,8 +9,13 @@
 //!   [`Schedule::cap`]; a change sets it back.
 //! - A `403`/`429` waits out its `Retry-After`, or the reset when `x-ratelimit-remaining` is 0.
 //!   Under [`LOW_WATER`] calls left the interval stretches to [`LOW_WATER_INTERVAL`].
-//! - `--timeout` is required: a wait without a deadline is the loop this replaces. Past it the
-//!   command exits 3 with the last state it saw.
+//! - Every wait has a deadline: `--timeout`, default [`DEFAULT_TIMEOUT_S`]. Past it the command
+//!   exits 3 with the last state it saw.
+//! - A red wait names what failed: each failing check and the step that failed in it
+//!   (`ci_wait_failed.rs`), one read per failing check, at most [`failed::MAX_NAMED`].
+//!
+//! `acpmux wait pr N` and `acpmux wait run ID` (and so `cmux wait pr|run`) are this command
+//! (`wait_alias`); the target may also be `OWNER/REPO#N` or `OWNER/REPO/RUN_ID`.
 //!
 //! A pull request is green when every check run on its head finished without a failing
 //! conclusion and its commit status is not pending or failing; red at the first failing check (no
@@ -19,10 +24,19 @@
 //!
 //! Exit codes (`errors.rs`): 0 green, 1 red, 2 usage, 3 timeout.
 //!
-//! The token: `GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`. The API: `GITHUB_API_URL`, else
-//! api.github.com.
+//! Where the reads go: through this machine's daemon when one runs (`_acpmux/github/read`, the
+//! poller `acpmux gh-read` uses: one per machine, one budget, ETags, and the daemon's `gh`, so a
+//! wrapper or quota shim on that `gh` sees and routes every read). A wait no daemon answers, a
+//! daemon read GitHub refused (a 4xx: the daemon's login may not see a repository this caller's
+//! token does), or a named `GITHUB_API_URL` reads directly as before, with the token from
+//! `GH_TOKEN`, `GITHUB_TOKEN`, else `gh auth token`, asked for only then. The API: `GITHUB_API_URL`,
+//! else api.github.com.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -30,18 +44,33 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 
 /// Below this many REST calls left the wait slows to [`LOW_WATER_INTERVAL`].
 pub const LOW_WATER: u64 = 200;
 pub const LOW_WATER_INTERVAL: Duration = Duration::from_secs(300);
 /// A head with no check run and no status this long into the wait has no CI.
 pub const NO_CHECKS_GRACE: Duration = Duration::from_secs(300);
+/// The deadline of a wait that names none.
+pub const DEFAULT_TIMEOUT_S: u64 = 1800;
 /// Each request's own bound.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Check-run pages read per head (100 runs each).
 const MAX_PAGES: usize = 10;
+/// How old a daemon's kept answer may be and still answer a look: under [`Schedule::base`], so
+/// every look of one wait reads GitHub (a 304 while nothing changed), and two waits on one pull
+/// request inside it share one read.
+const DAEMON_FRESH_SECS: u64 = 10;
+/// A daemon refusal with no `retry after` and the budget spent: how long the wait backs off.
+const DAEMON_SPENT_BACKOFF: Duration = Duration::from_secs(60);
+/// How long finding a running daemon may take before the wait reads directly: a live process can
+/// hold the daemon lock and never answer, and `connect_running` waits on such a holder.
+const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// GitHub 403s from the daemon in a row before the wait ends with that refusal. The daemon reads
+/// with this machine's own GitHub login, so a direct read would be refused the same way; a 403
+/// that is GitHub's rate limit clears within a backoff or two.
+const DAEMON_FORBIDDEN_LIMIT: u32 = 3;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum CiCmd {
@@ -61,7 +90,7 @@ pub struct WaitArgs {
     #[arg(long, short = 'R')]
     pub repo: Option<String>,
     /// Give up after this many seconds (exit 3). Size it to the job.
-    #[arg(long)]
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_S)]
     pub timeout: u64,
 }
 
@@ -236,19 +265,55 @@ impl Cache {
 /// Requests made, and how many GitHub answered from the ETag (free).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    /// Requests this process sent to GitHub itself (the direct read).
     pub requests: u64,
     pub not_modified: u64,
+    /// Reads the daemon answered (its poller's own counters say what GitHub charged for them).
+    pub daemon: u64,
+}
+
+/// The daemon's `_acpmux/github/read`: a `repos/OWNER/REPO/...` path and `freshSecs` in, the
+/// reply (`{data, poller}`) out. A function so a test can stand in for the daemon.
+pub type DaemonRead =
+    Arc<dyn Fn(Value) -> Pin<Box<dyn Future<Output = Result<Value>> + Send>> + Send + Sync>;
+
+/// The daemon read over a connected client.
+pub fn daemon_read(client: Arc<crate::client::Client>) -> DaemonRead {
+    Arc::new(move |params| {
+        let client = client.clone();
+        Box::pin(async move { client.request(crate::rpc::method::MUX_GITHUB_READ, params).await })
+    })
 }
 
 /// One reader of the GitHub REST API with the shared cache.
 pub struct Reader {
     http: reqwest::Client,
     api: String,
-    token: String,
+    /// The direct read's token; asked for (`gh auth token`) only when a read first goes direct.
+    token: Option<String>,
     cache: Cache,
+    /// The daemon's read, while it answers; gone after a refusal that is not a spent budget.
+    daemon: Option<DaemonRead>,
+    /// The bound on each daemon read ([`REQUEST_TIMEOUT`]; a test shortens it).
+    daemon_timeout: Duration,
+    /// GitHub 403s from the daemon in a row ([`DAEMON_FORBIDDEN_LIMIT`]).
+    forbidden: u32,
+    /// The last body each daemon-read path gave this wait, to tell a change.
+    seen: HashMap<String, Value>,
     pub counts: Counts,
     /// The last `x-ratelimit-remaining` GitHub sent.
     pub remaining: Option<u64>,
+    /// The failing check runs of the last look at a pull request.
+    pub failing: Vec<Value>,
+}
+
+/// What a daemon read gives the look.
+enum DaemonAnswer {
+    Read(Read),
+    /// Read this one directly, and every later one: the daemon did not answer it.
+    Direct(String),
+    /// End the wait with this refusal: a direct read with the same login would get it too.
+    Fail(String),
 }
 
 /// A read's outcome: the body and whether it changed, or how long to back off.
@@ -264,16 +329,107 @@ impl Reader {
             .timeout(REQUEST_TIMEOUT)
             .user_agent(concat!("acpmux-ci-wait/", env!("CARGO_PKG_VERSION")))
             .build()?;
-        Ok(Self { http, api, token, cache, counts: Counts::default(), remaining: None })
+        Ok(Self {
+            http,
+            api,
+            token: Some(token),
+            cache,
+            daemon: None,
+            daemon_timeout: REQUEST_TIMEOUT,
+            forbidden: 0,
+            seen: HashMap::new(),
+            counts: Counts::default(),
+            remaining: None,
+            failing: Vec::new(),
+        })
+    }
+
+    /// A reader whose reads go through the daemon first; the direct read is the fallback, its
+    /// token asked for only if a read falls back.
+    pub fn with_daemon(api: String, cache: Cache, daemon: DaemonRead) -> Result<Self> {
+        let mut reader = Self::new(api, String::new(), cache)?;
+        reader.token = None;
+        reader.daemon = Some(daemon);
+        Ok(reader)
     }
 
     async fn get(&mut self, path: &str) -> Result<Read> {
+        if let Some(daemon) = self.daemon.clone() {
+            match self.daemon_get(&daemon, path).await {
+                DaemonAnswer::Read(read) => return Ok(read),
+                DaemonAnswer::Direct(why) => {
+                    eprintln!("acpmux ci wait: reading GitHub directly: {why}");
+                    self.daemon = None;
+                }
+                DaemonAnswer::Fail(why) => return Err(anyhow!(why)),
+            }
+        }
+        self.direct_get(path).await
+    }
+
+    /// One read through the daemon's poller. Its budget spent: back off (the wait's own
+    /// interval, or the retry it names), never past it to the person's token. Anything else it
+    /// refused, or no answer: the direct read.
+    async fn daemon_get(&mut self, daemon: &DaemonRead, path: &str) -> DaemonAnswer {
+        let params = json!({"path": path.trim_start_matches('/'), "freshSecs": DAEMON_FRESH_SECS});
+        // Every daemon read is bounded like a direct request: `ci wait` is no one-shot call, so the
+        // client's own call has no deadline, and a wedged daemon would hold the wait past --timeout.
+        let reply = match tokio::time::timeout(self.daemon_timeout, daemon(params)).await {
+            Ok(Ok(reply)) => reply,
+            Err(_) => {
+                return DaemonAnswer::Direct(format!(
+                    "the daemon did not answer {path} within {}s",
+                    self.daemon_timeout.as_secs()
+                ));
+            }
+            Ok(Err(e)) => {
+                let text = e.to_string();
+                if let Some(wait) = daemon_backoff(&text) {
+                    self.forbidden = 0;
+                    return DaemonAnswer::Read(Read::Throttled(wait));
+                }
+                // GitHub's own limit, met by the daemon's login: back off as for a spent budget,
+                // never past it onto the caller's token (the same login, the same limit).
+                match daemon_limit_status(&text) {
+                    Some(429) => {
+                        self.forbidden = 0;
+                        return DaemonAnswer::Read(Read::Throttled(DAEMON_SPENT_BACKOFF));
+                    }
+                    Some(_) => {
+                        self.forbidden = self.forbidden.saturating_add(1);
+                        if self.forbidden >= DAEMON_FORBIDDEN_LIMIT {
+                            return DaemonAnswer::Fail(format!(
+                                "{text} ({} times in a row; the daemon reads with this machine's own \
+                                 GitHub login, so a direct read would be refused too)",
+                                self.forbidden
+                            ));
+                        }
+                        return DaemonAnswer::Read(Read::Throttled(DAEMON_SPENT_BACKOFF));
+                    }
+                    None => {}
+                }
+                return DaemonAnswer::Direct(format!("the daemon did not read {path}: {text}"));
+            }
+        };
+        self.forbidden = 0;
+        self.counts.daemon = self.counts.daemon.saturating_add(1);
+        let body = reply.get("data").cloned().unwrap_or(Value::Null);
+        let changed = self.seen.get(path) != Some(&body);
+        self.seen.insert(path.to_owned(), body.clone());
+        DaemonAnswer::Read(Read::Body { body, changed })
+    }
+
+    async fn direct_get(&mut self, path: &str) -> Result<Read> {
+        if self.token.is_none() {
+            self.token = Some(token().await?);
+        }
+        let token = self.token.clone().unwrap_or_default();
         let url = format!("{}{path}", self.api);
         let cached = self.cache.get(&url);
         let mut request = self
             .http
             .get(&url)
-            .bearer_auth(&self.token)
+            .bearer_auth(&token)
             .header("accept", "application/vnd.github+json")
             .header("x-github-api-version", "2022-11-28");
         if let Some((etag, _)) = &cached {
@@ -318,6 +474,28 @@ impl Reader {
         let changed = cached.is_none_or(|(_, old)| old != body);
         Ok(Read::Body { body, changed })
     }
+}
+
+/// How long to wait when the daemon refused a read because this machine's GitHub budget is spent
+/// (`pr_poller::Poller::get`: "... budget is spent ... (retry after Ns)"); `None` for any other
+/// refusal, which the direct read takes.
+fn daemon_backoff(text: &str) -> Option<Duration> {
+    if !text.contains("budget is spent") {
+        return None;
+    }
+    let secs = text
+        // retry-prompt-ok: parses the daemon's own refusal text for its back-off; nothing here is shown to a person
+        .split("retry after ")
+        .nth(1)
+        .and_then(|rest| rest.split('s').next())
+        .and_then(|n| n.trim().parse::<u64>().ok());
+    Some(secs.map_or(DAEMON_SPENT_BACKOFF, |s| Duration::from_secs(s.max(1))))
+}
+
+/// The GitHub status of a daemon refusal that is a limit or a refusal of the login itself
+/// (`pr_poller`: "GitHub answered HTTP 403 ..."): 403 or 429, else `None`.
+fn daemon_limit_status(text: &str) -> Option<u16> {
+    [403u16, 429].into_iter().find(|status| text.contains(&format!("HTTP {status}")))
 }
 
 fn is_secondary_limit(text: &str) -> bool {
@@ -373,6 +551,15 @@ async fn look(
         }
     }
     let status = read!(format!("/repos/{repo}/commits/{sha}/status"), changed);
+    reader.failing = crate::acpmux_mcp::pr::newest_runs(&runs)
+        .into_iter()
+        .filter(|r| {
+            r["status"].as_str() == Some("completed")
+                && failed(&r["conclusion"])
+                && r["conclusion"].as_str() != Some("cancelled")
+        })
+        .cloned()
+        .collect();
     Ok(Ok((pr_state(&pull, &runs, &status, waited), changed, Some(sha))))
 }
 
@@ -439,6 +626,54 @@ pub async fn wait(
     }
 }
 
+/// What a red wait names (`ci_wait_failed.rs`). Best effort: a read that fails or is throttled
+/// leaves the check without its step.
+pub async fn failures(
+    reader: &mut Reader,
+    repo: &str,
+    kind: Kind,
+    id: &str,
+) -> Vec<failed::Failure> {
+    if kind == Kind::Run {
+        let path = format!("/repos/{repo}/actions/runs/{id}/jobs?filter=latest&per_page=100");
+        return match reader.get(&path).await {
+            Ok(Read::Body { body, .. }) => failed::of_run(&body),
+            _ => Vec::new(),
+        };
+    }
+    let mut named = Vec::new();
+    for run in reader.failing.clone() {
+        let mut failure = failed::of_check(&run);
+        if named.len() < failed::MAX_NAMED
+            && let Some(job) = failed::job_id(&run)
+            && let Ok(Read::Body { body, .. }) =
+                reader.get(&format!("/repos/{repo}/actions/jobs/{job}")).await
+        {
+            failure.step = failed::failed_step(&body);
+        }
+        named.push(failure);
+    }
+    named
+}
+
+/// `acpmux wait pr N` and `acpmux wait run ID` are `ci wait`: whether the words after `wait`
+/// ask for one. A session named `pr` or `run` is still waited on when no target follows.
+pub fn wait_alias(after_wait: &[&str]) -> bool {
+    matches!(after_wait, [kind, target, ..]
+        if matches!(*kind, "pr" | "run") && split_target(target).is_some())
+}
+
+/// A target's repository and number: `N`, `#N`, `OWNER/REPO#N` or `OWNER/REPO/N`.
+pub fn split_target(target: &str) -> Option<(Option<String>, String)> {
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let bare = target.trim_start_matches('#');
+    if digits(bare) {
+        return Some((None, bare.to_owned()));
+    }
+    let (repo, id) = target.rsplit_once('#').or_else(|| target.rsplit_once('/'))?;
+    (valid_repo(repo) && digits(id)).then(|| (Some(repo.to_owned()), id.to_owned()))
+}
+
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Pr => "pr",
@@ -503,11 +738,9 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if args.timeout == 0 {
         return Err(AppError::usage("--timeout must be more than 0 seconds").into());
     }
-    let id = args.id.trim_start_matches('#').to_owned();
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::usage(format!("{:?} is not a number", args.id)).into());
-    }
-    let repo = match args.repo {
+    let (named_repo, id) = split_target(&args.id)
+        .ok_or_else(|| AppError::usage(format!("{:?} is not a number or OWNER/REPO#N", args.id)))?;
+    let repo = match args.repo.or(named_repo) {
         Some(repo) => repo,
         None => run_bounded("git", &["config", "--get", "remote.origin.url"], Some(Path::new(".")))
             .await
@@ -518,9 +751,23 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if !valid_repo(&repo) {
         return Err(AppError::usage(format!("{repo:?} is not OWNER/REPO")).into());
     }
-    let api = api_url(std::env::var("GITHUB_API_URL").ok());
+    let named_api = std::env::var("GITHUB_API_URL").ok().filter(|u| !u.is_empty());
+    let api = api_url(named_api.clone());
     let cache = Cache::new(Cache::default_dir().ok_or_else(|| anyhow!("no cache folder"))?);
-    let mut reader = Reader::new(api.trim_end_matches('/').to_owned(), token().await?, cache)?;
+    let api = api.trim_end_matches('/').to_owned();
+    // The daemon reads github.com only; a named API (GitHub Enterprise) reads directly.
+    let daemon = match named_api {
+        Some(_) => None,
+        None => tokio::time::timeout(DAEMON_CONNECT_TIMEOUT, crate::daemon::connect_running())
+            .await
+            .ok()
+            .and_then(|connected| connected.ok())
+            .map(daemon_read),
+    };
+    let mut reader = match daemon {
+        Some(daemon) => Reader::with_daemon(api, cache, daemon)?,
+        None => Reader::new(api, token().await?, cache)?,
+    };
     let started = Instant::now();
     let outcome = wait(
         &mut reader,
@@ -531,8 +778,13 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
         Schedule::default(),
     )
     .await;
-    let counts = reader.counts;
     let (state, sha) = outcome?;
+    let failures = if matches!(state, State::Red { .. }) {
+        failures(&mut reader, &repo, args.kind, &id).await
+    } else {
+        Vec::new()
+    };
+    let counts = reader.counts;
     let (verdict, note) = match &state {
         State::Green { note } => ("green", note.as_str()),
         State::Red { note } => ("red", note.as_str()),
@@ -542,18 +794,25 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     if json_out {
         print_json(&json!({
             "repo": repo, "kind": kind_name(args.kind), "id": id, "sha": sha, "verdict": verdict,
-            "note": note, "waitedSecs": started.elapsed().as_secs(),
+            "note": note, "failed": failures.iter().map(failed::Failure::json).collect::<Vec<_>>(),
+            "waitedSecs": started.elapsed().as_secs(),
             "requests": counts.requests, "notModified": counts.not_modified,
+            "daemonReads": counts.daemon,
         }));
     } else {
         let at =
             sha.as_deref().map(|s| format!(" at {}", s.get(..12).unwrap_or(s))).unwrap_or_default();
         println!(
-            "{repo} {} {id}{at}: {verdict}: {note} ({} requests, {} answered free by ETag)",
+            "{repo} {} {id}{at}: {verdict}: {note} ({} reads through the daemon, {} direct requests, {} answered free by ETag)",
             kind_name(args.kind),
+            counts.daemon,
             counts.requests,
             counts.not_modified
         );
+        for failure in &failures {
+            let url = failure.url.as_deref().map(|u| format!(" {u}")).unwrap_or_default();
+            println!("failed: {}{url}", failure.line());
+        }
     }
     let what = format!("{repo} {} {id}: {note}", kind_name(args.kind));
     match verdict {
@@ -571,6 +830,9 @@ fn api_url(named: Option<String>) -> String {
         .inspect(|u| cmux_egress::allow_named(u))
         .unwrap_or_else(|| "https://api.github.com".into())
 }
+
+#[path = "ci_wait_failed.rs"]
+pub mod failed;
 
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "ci_wait_tests.rs"]

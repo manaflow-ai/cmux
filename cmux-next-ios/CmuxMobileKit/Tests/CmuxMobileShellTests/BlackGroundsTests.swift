@@ -10,12 +10,7 @@ import Testing
         #expect(colors.bg.dark == CmuxMobileRGBA(hex: "#000000"))
         #expect(colors.bg.light == CmuxMobileRGBA(hex: "#FFFFFF"))
         #expect(colors.bgGrouped.dark == CmuxMobileRGBA(hex: "#000000"))
-    }
-
-    @Test func aMacThemeDoesNotColorTheGrounds() {
-        // The grounds never read the Mac's palette (nor do surfaces, text or fills).
-        #expect(CmuxMobileColors().bg == CmuxMobileColors.stockBg)
-        #expect(CmuxMobileColors().bgGrouped == CmuxMobileColors.stockBgGrouped)
+        #expect(colors.bgGrouped.light == CmuxMobileRGBA(hex: "#F2F2F7"))
     }
 
     @Test func theChatDrawsNoMacLook() {

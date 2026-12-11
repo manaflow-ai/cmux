@@ -144,7 +144,7 @@ fn the_status_line_names_a_tripped_scope() {
 /// A hub whose breaker is tripped for every harness, with one chat open on the stand-in agent.
 async fn tripped_hub() -> std::sync::Arc<crate::hub::Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -181,4 +181,38 @@ async fn a_tripped_breaker_never_blocks_a_persons_start() {
     // A running agent costs no background start: warming its chat still reports it.
     let warmed = hub.warm_sessions(&[], 10, false, true).await;
     assert!(!warmed.is_empty(), "a live chat is warm without a start");
+}
+
+#[test]
+fn a_persons_quick_new_chats_each_get_their_spare_refilled() {
+    // The parity bench's pace (2026-12-03): a new claude chat every ~5 s, each taking the spare
+    // and wanting it again. Charged to the budget, every other refill was refused and the next
+    // chat started cold (claude and codex cold 5 of 12, pi 7 of 12).
+    let mut b = StartBreaker::default();
+    let mut now = Duration::from_secs(10);
+    for i in 0..24 {
+        assert!(b.admit_paced("claude", now), "refill {i} refused");
+        now += 5 * SEC;
+    }
+    let v = b.view(now);
+    assert_eq!(v["tripped"], false, "{v}");
+    // They spent no budget: the daemon's own starts keep all of theirs.
+    for _ in 0..HARNESS_PER_MINUTE {
+        assert!(b.admit("claude", now));
+    }
+}
+
+#[test]
+fn a_paced_refill_still_waits_out_a_tripped_harness() {
+    // A spare replaced in another folder before anyone takes it churns: that loop trips the
+    // harness, and its cooldown holds the person-paced refills too.
+    let mut b = StartBreaker::default();
+    let mut now = Duration::from_secs(100);
+    for _ in 0..CHURN_TRIPS {
+        b.note_unused_end("pi", now, now + SEC);
+        now += 10 * SEC;
+    }
+    assert!(!b.admit_paced("pi", now), "churn holds it");
+    assert!(b.admit_paced("claude", now), "only that harness");
+    assert!(b.admit_paced("pi", now + BASE_COOLDOWN + SEC), "after the cooldown");
 }

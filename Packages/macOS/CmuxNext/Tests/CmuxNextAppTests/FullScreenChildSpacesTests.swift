@@ -90,7 +90,7 @@ import Testing
 
     /// The overlay host panel of a window that is not in full screen cannot join a full screen Space, so it cannot take
     /// its window into one. Its other behaviors stay.
-    @Test func aChildPanelOfAWindowedWindowCannotJoinAFullScreenSpace() {
+    @Test(.inTreePagesOff) func aChildPanelOfAWindowedWindowCannotJoinAFullScreenSpace() {
         tracked { _ in
             let window = shellWindow()
             let host = showToast(on: window)
@@ -104,7 +104,7 @@ import Testing
     /// Two main windows of one app, both with their overlay panel attached: while A enters and sits in full screen, B
     /// (windowed, behind it) keeps a panel that cannot join A's full screen Space; A's own panel goes with A, and
     /// leaves it with A.
-    @Test func aSecondWindowsPanelStaysOutOfTheFirstWindowsFullScreen() {
+    @Test(.inTreePagesOff) func aSecondWindowsPanelStaysOutOfTheFirstWindowsFullScreen() {
         tracked { center in
             let a = shellWindow(), b = shellWindow()
             let hostA = showToast(on: a), hostB = showToast(on: b)

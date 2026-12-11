@@ -114,6 +114,13 @@ pub(super) fn bound(m: &str) -> bool {
     matches!(m, method::SESSION_LOAD | method::SESSION_RESUME | method::MUX_ATTACH)
 }
 
+/// Whether request `m` only reads, so it may run again: one in flight when the peer's daemon
+/// restarts (Close 1012) goes again on the next link, to the next daemon, rather than failing
+/// as `peer_disconnected` (RFD 0082 path 5). Only `_acpmux/status`, the read a client polls.
+pub(super) fn rerun_on_restart(m: &str) -> bool {
+    m == method::MUX_STATUS
+}
+
 /// Whether `line` is a request or notification sent on both paths: decided by its content,
 /// by the rule the daemon dedupes by (`dual_requests::dual_safe`).
 pub(super) fn copied(line: &str) -> bool {

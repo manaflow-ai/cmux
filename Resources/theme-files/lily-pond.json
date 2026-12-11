@@ -15,7 +15,7 @@
   "appearance.background": "monet-water-lilies",
   "appearance.backgroundOpacity": 1,
   "appearance.backgroundBlur": "glass",
-  "appearance.chromeStyle": "blocks",
+  "appearance.chromeStyle": "shell",
 
   // Tinted teal blocks: the sidebar and tab bar let more of the pond through than the panes.
   "appearance.sidebarSurface": "separate",

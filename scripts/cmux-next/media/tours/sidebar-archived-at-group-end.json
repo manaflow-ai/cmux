@@ -322,66 +322,6 @@
    ],
    "shot": true,
    "wait": 2
-  },
-  {
-   "title": "Dark: a loose archived row",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "dark"
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Light",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "light"
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "Unarchive the loose row: back in its place, full strength",
-   "cmux": [
-    "action",
-    "run",
-    "workspace.toggleArchive"
-   ],
-   "shot": true,
-   "wait": 2
-  },
-  {
-   "title": "Dark: after unarchive",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "dark"
-    }
-   },
-   "wait": 1.5
-  },
-  {
-   "title": "A live row selected: archived rows in Design stay dimmed at the end",
-   "cmux": [
-    "action",
-    "run",
-    "workspace.selectFirst"
-   ],
-   "shot": true,
-   "wait": 2
-  },
-  {
-   "title": "Light: a live row selected",
-   "rpc": {
-    "method": "debug.appearance",
-    "params": {
-     "mode": "light"
-    }
-   },
-   "wait": 1.5
   }
  ]
 }

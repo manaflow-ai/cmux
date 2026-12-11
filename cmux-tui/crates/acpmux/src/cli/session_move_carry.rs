@@ -22,7 +22,7 @@
 //! The target receives the index snapshot and final working tree snapshot separately;
 //! the source keeps its own copy: the chat never runs here again, so nothing writes it.
 
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -72,6 +72,38 @@ trap 'rm -f -- "$s"' EXIT
 git -c core.fsmonitor=false ls-files -z --others --exclude-standard >"$s" || exit 3
 base64 <"$s" | tr -d '\n'
 echo"#;
+
+/// Prune registered roots while Git walks untracked files, before names enter memory.
+/// The top and each root are plain lines; values never become shell source. Build literal
+/// exclusion pathspecs in argv so glob-like directory names remain ordinary names.
+const LIST_EXCLUDING_SCRIPT: &str = r#"read -r top || exit 2
+cd -- "$top" || exit 2
+git rev-parse HEAD || exit 3
+unset GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+set -- .
+while IFS= read -r root; do
+  set -- "$@" ":(top,exclude,literal)$root"
+done
+s=$(mktemp) || exit 2
+trap 'rm -f -- "$s"' EXIT
+git -c core.fsmonitor=false ls-files -z --others --exclude-standard -- "$@" >"$s" || exit 3
+base64 <"$s" | tr -d '\n'
+echo"#;
+
+/// Registered data has its own transfer owner. Check both HEAD and the current index,
+/// including staged additions and staged removals, before any patch reads its contents.
+const DATA_ROOTS_SCRIPT: &str = r#"read -r top || exit 2; read -r base || exit 2; read -r roots || exit 2
+cd -- "$top" || exit 2
+s=$(mktemp -d) || exit 2
+trap 'rm -rf -- "$s"' EXIT
+printf '%s' "$roots" | { base64 -d 2>/dev/null || base64 -D; } >"$s/roots" || exit 2
+GIT_LITERAL_PATHSPECS=1; export GIT_LITERAL_PATHSPECS
+xargs -0 git -c core.fsmonitor=false ls-files --cached -z -- <"$s/roots" >"$s/paths" || exit 3
+xargs -0 git -c core.fsmonitor=false ls-tree -r --name-only -z "$base" -- <"$s/roots" >>"$s/paths" || exit 3
+if [ -s "$s/paths" ]; then
+  echo "registered lane-data roots contain tracked or staged files; register a data-only directory" >&2
+  exit 5
+fi"#;
 
 /// The fixed script that makes the patches: the top folder, the base commit and the untracked
 /// files to add (NUL-separated, base64) on three lines of stdin. Prints the changed paths
@@ -143,6 +175,10 @@ echo
 base64 <"$s/patch" | tr -d '\n'
 echo"#;
 
+fn in_data_root(path: &[u8], root: &[u8]) -> bool {
+    path == root || path.strip_prefix(root).is_some_and(|rest| rest.starts_with(b"/"))
+}
+
 fn decode(text: &str) -> Result<Vec<u8>> {
     let text: String = text.chars().filter(|c| !c.is_ascii_whitespace()).collect();
     Ok(base64::engine::general_purpose::STANDARD.decode(text)?)
@@ -153,16 +189,37 @@ fn failed(out: &RemoteOut, what: &str) -> anyhow::Error {
     anyhow!("{what} failed: {last}")
 }
 
-/// The uncommitted work of the checkout at `top`, read where it is through `exec`. `local`: the
-/// checkout is on this machine, so a registry file is read for a token; on another machine it
-/// stays behind unread. The repository gains only unreferenced objects, as `git stash create`
-/// leaves; nothing the person sees changes.
-pub(crate) fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
+/// The uncommitted work of the checkout at `top`, read where it is through `exec`, without the
+/// registered data roots the lane-data transfer moves. `local`: the checkout is on this machine,
+/// so a registry file is read for a token; on another machine it stays behind unread. The
+/// repository gains only unreferenced objects, as `git stash create` leaves; nothing the person
+/// sees changes.
+/// Roots and descendants must contain no HEAD or index entries, even unchanged ones.
+/// Untracked data is omitted from this payload without being reported as left behind.
+pub(crate) fn snapshot_excluding(
+    exec: Exec<'_>,
+    top: &Path,
+    local: bool,
+    roots: &[String],
+) -> Result<Carry> {
+    for root in roots {
+        if root.is_empty()
+            || root.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            || root.contains(['\n', '\r', '\0'])
+        {
+            bail!("registered lane-data roots must be plain relative directory paths");
+        }
+    }
     let top_line = top.to_string_lossy();
     if top_line.contains('\n') {
         bail!("the checkout folder's name has a line break");
     }
-    let out = exec(LIST_SCRIPT, format!("{top_line}\n").as_bytes())?;
+    let out = if roots.is_empty() {
+        exec(LIST_SCRIPT, format!("{top_line}\n").as_bytes())?
+    } else {
+        let input = format!("{top_line}\n{}\n", roots.join("\n"));
+        exec(LIST_EXCLUDING_SCRIPT, input.as_bytes())?
+    };
     if !out.ok {
         return Err(failed(&out, "listing the uncommitted changes"));
     }
@@ -171,12 +228,23 @@ pub(crate) fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry>
     if base.len() < 40 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
         bail!("the checkout answered no HEAD commit");
     }
+    if !roots.is_empty() {
+        let paths: Vec<u8> = roots.iter().flat_map(|root| root.bytes().chain([0])).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(paths);
+        let out = exec(DATA_ROOTS_SCRIPT, format!("{top_line}\n{base}\n{encoded}\n").as_bytes())?;
+        if !out.ok {
+            return Err(failed(&out, "checking lane-data ownership"));
+        }
+    }
     let untracked = decode(lines.next().unwrap_or_default()).context("the untracked list")?;
     // A registry file elsewhere is read in a folder that has none, so it counts as a secret.
     let unread = tempfile::tempdir().context("a scratch folder")?;
     let read_in = if local { top } else { unread.path() };
     let (mut keep, mut left_out) = (Vec::new(), Vec::new());
     for path in untracked.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        if roots.iter().any(|root| in_data_root(path, root.as_bytes())) {
+            continue;
+        }
         let why = if path.ends_with(b"/") {
             Some("a nested git repository")
         } else {
@@ -536,7 +604,10 @@ if [ -s "$s/patch" ]; then
     else exit 1; fi
   done' sh "$s" <"$s/recovery-paths" || exit 5
   # Directory headers preserve permissions without traversing their contents.
-  tar --xattrs --acls -cpf "$s/worktree-before.tar" --no-recursion --null -T "$s/present" -T "$s/directories" || exit 5
+  # BSD tar only consumes the last -T list on older versions. One NUL-separated
+  # list keeps both original files and directory headers in every recovery archive.
+  cat "$s/present" "$s/directories" >"$s/backup-paths" || exit 5
+  tar --xattrs --acls -cpf "$s/worktree-before.tar" --no-recursion --null -T "$s/backup-paths" || exit 5
   if ! git -c core.fsmonitor=false -c core.symlinks=true -C "$top" apply --binary --whitespace=nowarn "$s/patch"; then
     restore_worktree || exit 6
     exit 5

@@ -14,15 +14,22 @@ public struct NewChatPicks: Sendable, Equatable {
         self.picks = picks
     }
 
-    var isEmpty: Bool { lastAgent == nil && picks?.global == nil && (picks?.folders.isEmpty ?? true) }
+    var isEmpty: Bool {
+        lastAgent == nil && picks?.global == nil && (picks?.folders.isEmpty ?? true) && (picks?.harnesses.isEmpty ?? true)
+    }
 
-    /// `_acpmux/new_chat_picks_set` params: `{lastAgent?, global?, folders}` (the newest 50 folders).
+    /// `_acpmux/new_chat_picks_set` params: `{lastAgent?, global?, folders, harnesses}` (the newest 50 folders;
+    /// `harnesses`: the model last picked on each harness, oldest first, so a phone's chat on a harness starts
+    /// on it, cmux#74125).
     var params: [String: Any] {
         var out: [String: Any] = [:]
         if let lastAgent { out["lastAgent"] = lastAgent }
         if let global = picks?.global { out["global"] = ["harness": global.harness, "model": global.model] }
         out["folders"] = (picks?.folders ?? []).suffix(AgentPaneLastPicks.maxFolders).map {
             ["folder": $0.folder, "harness": $0.harness, "model": $0.model]
+        }
+        out["harnesses"] = (picks?.harnesses ?? []).suffix(AgentPaneLastPicks.maxHarnesses).map {
+            ["harness": $0.harness, "model": $0.model]
         }
         return out
     }

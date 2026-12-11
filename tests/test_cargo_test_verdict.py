@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
+
 SCRIPT = ROOT / "scripts/ci/cargo_test_verdict.py"
 spec = importlib.util.spec_from_file_location("cargo_test_verdict", SCRIPT)
 verdict = importlib.util.module_from_spec(spec)
@@ -382,7 +385,8 @@ class BaseLogSave(unittest.TestCase):
         batch_calls_with_sha = re.search(r"uses: \./\.github/workflows/cmux-tui-spec\.yml\n    with:\n      sha: ", batch)
         steps = self.steps(text, "Save this push's test log for pull requests", "Save the base's last test log")
         for name, body in steps.items():
-            condition = re.search(r"^        if: \$\{\{(.*)\}\}$", body, re.M).group(1)
+            condition_line = next(line for line in body.splitlines() if line.startswith("        if: "))
+            condition = gh_expressions.STRIPPED.fullmatch(condition_line.split(":", 1)[1].strip()).group(1)
             with self.subTest(step=name):
                 if "- feat-cmux-next" not in push_branches:
                     self.assertTrue(batch_calls_with_sha, "the post-merge batch no longer calls cmux-tui-spec.yml with "

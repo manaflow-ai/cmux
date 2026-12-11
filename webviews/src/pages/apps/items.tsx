@@ -438,8 +438,10 @@ export function ShowsUpIn({ contributes, strings }: { contributes?: readonly App
  * from the scope's namespace, and the app's reason for each; optional ones say so. The scope id
  * itself is never on screen.
  */
-export function PermissionList({ scopes, strings }: { scopes: readonly ScopeRequest[]; strings: Strings }) {
+export function PermissionList({ scopes: all, strings }: { scopes: readonly ScopeRequest[]; strings: Strings }) {
   const { t } = strings;
+  // What the Install click grants, no more: the native card leaves the same rows off.
+  const scopes = all.filter((row) => row.granted_on_install !== false);
   return (
     <DetailSection title={t("store.detail.permissions")} section="permissions">
       {scopes.length === 0 ? (
