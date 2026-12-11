@@ -1,5 +1,5 @@
 import CmuxNextDesign
-public import CoreGraphics
+import CoreGraphics
 
 /// The sidebar document's blocks above the list's first row (Home's `sec_top`, the pins under it) and where that row
 /// started, as Rust `sidebar_rules::Lead` has them. A relaunch draws the saved rows before the document is back; its
