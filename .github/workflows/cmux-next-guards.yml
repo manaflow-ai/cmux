@@ -48,6 +48,10 @@ on:
         required: false
       BASE_RED_READ_TOKEN:
         required: false
+      # The ci-infra-overlay job below (RFD 0284). Optional: the overlay's public fetch needs no key, and a call from
+      # pr-router.yml already holds the router's upload.
+      CI_INFRA_DEPLOY_KEY:
+        required: false
   push:
     branches: [feat-cmux-next]
 
