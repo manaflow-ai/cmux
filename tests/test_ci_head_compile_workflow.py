@@ -47,14 +47,24 @@ class HeadCompileNoVerdictCancel(unittest.TestCase):
     def test_pool_tokens_are_minted_before_the_report_step(self):
         steps = report_steps()
         checkout_at, checkout = step_named(steps, "Check out the CI pool token helper")
+        lay_at, lay = step_named(steps, "Lay ci-stable scripts/ci")
         mint_at, mint = step_named(steps, "Mint the CI pool's tokens")
-        report_at, _ = step_named(steps, "Open, update or close the head's compile issue")
-        self.assertLess(checkout_at, mint_at)
+        report_at, report = step_named(steps, "Open, update or close the head's compile issue")
+        self.assertLess(checkout_at, lay_at)
+        self.assertLess(lay_at, mint_at)
         self.assertLess(mint_at, report_at)
-        for step in (checkout, mint):
+        for step in (checkout, lay):
             self.assertEqual(step.get("if"), NO_VERDICT_IF)
+        for step in (checkout, lay, mint):
             # A mint that cannot run must not turn the report red by itself.
             self.assertIs(step.get("continue-on-error"), True)
+        self.assertEqual(lay["id"], "ci_scripts")
+        self.assertEqual(
+            mint.get("if"),
+            NO_VERDICT_IF[:-3] + " && steps.ci_scripts.outcome == 'success' }}",
+        )
+        # A missing overlay skips the optional helper, preserving the native token fallback.
+        self.assertNotIn("if", report)
         self.assertIn("/scripts/ci/ci_pool_tokens.py", checkout["with"]["sparse-checkout"])
         self.assertIn("scripts/ci/ci_pool_tokens.py", mint["run"])
         self.assertEqual(mint["env"]["CI_POOL_PERMISSIONS"], '{"actions":"write"}')

@@ -647,8 +647,8 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           setSwitchFailed(false);
         } else {
           setSwitchFailed(true);
-          // The next open reads where the chat really is.
-          setList(undefined);
+          // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
+          setReloadTick((tick) => tick + 1);
         }
       }
       return ok;
@@ -656,10 +656,21 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     const targetFamily = list?.family ?? family;
     if (!targetFamily || !accounts.setDefault) return false;
     setPicked(true);
+    // Shown as picked at once; a failed switch reads the list again below.
+    setList((old) =>
+      old
+        ? {
+            ...old,
+            ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
+          }
+        : old,
+    );
     const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
     if (pickFor.current === forScope) {
       if (ok) {
         setSwitchFailed(false);
+        // Again after the switch: a list read that was running when the person picked can land in
+        // between with the old account active.
         setList((old) =>
           old
             ? {
@@ -670,7 +681,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
         );
       } else {
         setSwitchFailed(true);
-        setList(undefined);
+        setReloadTick((tick) => tick + 1);
       }
     }
     return ok;
