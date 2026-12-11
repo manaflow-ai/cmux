@@ -1,0 +1,47 @@
+# One of cmux-next-guards.yml tooling-tests' shards on a feat-cmux-next pull request (ci/steps.toml holds tooling-tests-1, 2 and 4 to 6;
+# 3 and 7 to 9 were parts of tooling-tests-2 and -5 until they outgrew their 300 s, 2026-12-06).
+[step.tooling-tests-8]
+job = "linux"
+timeout = 300
+title = "Tooling tests 8 (checkup, packaging and web routing scripts)"
+about = "cmux-next-guards.yml tooling-tests' steps tt-checkup-session-timing to tt-tip-test-compile, those the change reaches"
+inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
+run = '''
+# Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
+sel=all
+if [ -n "${CI_PATHS_FILE:-}" ]; then
+  out="$(mktemp)"
+  added=()
+  git diff --no-renames --name-only --diff-filter=AD HEAD^1 HEAD > "$out.ad" 2>/dev/null && added=(--added-deleted "$out.ad")
+  # --pr-scope, as the job passes it: a step only a wide reach selects is left to the post-merge batch
+  # (cmux-next-tooling-tests-batch.yml). `vars.CI_TOOLING_TESTS_PR_SCOPE` set to `0` runs the whole selection here again.
+  scope=(--pr-scope)
+  [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
+  if python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml --job tooling-tests \
+      --changed-files "$CI_PATHS_FILE" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
+      --github-output "$out" >/dev/null \
+      && grep -qx 'tooling_all=false' "$out"; then
+    sel="$(sed -n 's/^tooling_steps=//p' "$out")"
+  fi
+fi
+want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+status=0
+if want tt-checkup-session-timing; then python3 -I scripts/checkup/tests/session-timing.test.py || status=1; fi
+if want tt-checkup-configuration; then python3 -I scripts/checkup/tests/configuration.test.py || status=1; fi
+if want tt-console-session-hop; then bash scripts/ci/tests/console-session-hop.test.sh || status=1; fi
+if want tt-media-build-app-local-tui; then bash scripts/ci/tests/media-build-app-local-tui.test.sh || status=1; fi
+if want tt-media-merge-base; then bash scripts/ci/tests/media-merge-base.test.sh || status=1; fi
+if want tt-gallery-build; then bash scripts/ci/tests/gallery-build.test.sh || status=1; fi
+if want tt-media-tree-submodules; then bash scripts/ci/tests/media-tree-submodules.test.sh || status=1; fi
+if want tt-launch-ready-cases; then python3 scripts/measure/tests/launch-ready-summary.test.py && bash scripts/measure/tests/launch-ready-cases.test.sh || status=1; fi
+if want tt-next-pkg; then bash scripts/cmux-next/tests/next-pkg.test.sh || status=1; fi
+if want tt-install-zig; then python3 tests/test_install_zig_ci_reviewed_version.py || status=1; fi
+if want tt-normalize-pbxproj; then python3 tests/test_normalize_pbxproj.py || status=1; fi
+if want tt-web-validation; then python3 tests/test_web_validation.py || status=1; fi
+if want tt-tip-test-compile; then python3 tests/test_ci_tip_test_compile.py || status=1; fi
+exit "$status"
+'''

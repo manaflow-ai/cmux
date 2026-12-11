@@ -1,0 +1,38 @@
+# One of cmux-next-guards.yml tooling-tests' shards on a feat-cmux-next pull request (ci/steps.toml holds tooling-tests-1, 2 and 4 to 6;
+# 3 and 7 to 9 were parts of tooling-tests-2 and -5 until they outgrew their 300 s, 2026-12-06).
+[step.tooling-tests-7]
+job = "linux"
+# Alone in its shard: run-all.sh runs every measure test side by side and takes about its slowest one, 307 s in
+# cmux-next-guards tooling-tests (job 146079939132, 2026-12-06); beside the rest of the old tooling-tests-5 the step
+# ran past its 300 s on every pull request that changed scripts/measure.
+timeout = 360
+title = "Tooling tests 7 (every scripts/measure test, run-all.sh)"
+about = "cmux-next-guards.yml tooling-tests' step tt-measure-tests, when the change reaches it"
+inputs = ["**"]
+# pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
+# no pull request, so the tests of cmux-next-guards.yml's tooling-tests (skipped on a pull request) ran on none.
+# tooling_steps.py's own --pr-scope still picks only the tt- steps a changed file reaches.
+pr_scope = false
+run = '''
+# Only the tt- steps tooling_steps.py routes this change to (the old job's selection); every one with no list.
+sel=all
+if [ -n "${CI_PATHS_FILE:-}" ]; then
+  out="$(mktemp)"
+  added=()
+  git diff --no-renames --name-only --diff-filter=AD HEAD^1 HEAD > "$out.ad" 2>/dev/null && added=(--added-deleted "$out.ad")
+  # --pr-scope, as the job passes it: a step only a wide reach selects is left to the post-merge batch
+  # (cmux-next-tooling-tests-batch.yml). `vars.CI_TOOLING_TESTS_PR_SCOPE` set to `0` runs the whole selection here again.
+  scope=(--pr-scope)
+  [ "${CI_TOOLING_TESTS_PR_SCOPE:-1}" = 0 ] && scope=()
+  if python3 scripts/ci/tooling_steps.py route --workflow .github/workflows/cmux-next-guards.yml --job tooling-tests \
+      --changed-files "$CI_PATHS_FILE" ${added[@]+"${added[@]}"} --event pull_request ${scope[@]+"${scope[@]}"} \
+      --github-output "$out" >/dev/null \
+      && grep -qx 'tooling_all=false' "$out"; then
+    sel="$(sed -n 's/^tooling_steps=//p' "$out")"
+  fi
+fi
+want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+status=0
+if want tt-measure-tests; then bash scripts/measure/tests/run-all.sh || status=1; fi
+exit "$status"
+'''
