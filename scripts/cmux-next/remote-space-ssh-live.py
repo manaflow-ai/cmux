@@ -1190,10 +1190,11 @@ def two_windows_one_waits():
 
     def wait_then_enter_then_cli():
         down = wait(lambda: not linked(), "the link reads down", 5)
+        in_front = front()
         switched = act("space.switch", {"space": space}, target={"kind": "window", "id": waiting})
-        keys = {w.get("id"): w.get("is_key") for w in rpc("debug.focus").get("windows") or []}
-        return {"down": bool(down), "switch": switched, "is_key": keys, "listed_at_switch": sorted(set(workspaces()) - before),
-                "front": front(), "cli": cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])}
+        ran = cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])  # at once: no read between
+        return {"down": bool(down), "front": in_front, "switch": switched, "cli": ran,
+                "listed_after_cli": sorted(set(workspaces()) - before)}
     sample, _ = drop_carrier("R9", after=lambda: box.update(job=in_background(wait_then_enter_then_cli)))
     thread, reply = box["job"]
     thread.join(90)
@@ -1203,13 +1204,20 @@ def two_windows_one_waits():
     shows = {w.get("id"): w.get("workspace") for w in rpc("debug.focus").get("windows") or []}
     evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
+    # The race of the check: the waiting window's first workspace showed after the CLI's own claim (the app's log order).
+    shown = shown_before_press(on_host, got)
+    shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
+    good = len(on_host) == 2 and not here and shown_here
+    evidence["shown_before_cli"] = shown
     if got.get("front") != second:
         record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one at the CLI's run", **evidence)
-    elif not got.get("down") or got.get("listed_at_switch"):
-        record("reconnect", "R9", "UNVERIFIED", why="the window entered the Space while the link read live, or its first workspace listed at once", **evidence)
+    elif not good:
+        check("reconnect", "R9", False, **evidence)
+    elif not got.get("down") or shown is not False:
+        record("reconnect", "R9", "UNVERIFIED", why="two in all, but the waiting window showed its first workspace before the CLI's press "
+               "(or the link read live, or the log has no order): the race was not reached", **evidence)
     else:
-        shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
-        check("reconnect", "R9", len(on_host) == 2 and not here and shown_here, **evidence)
+        check("reconnect", "R9", True, **evidence)
     act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})  # kept for the next run (closeWindow closes the active one)
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": waiting})
 
