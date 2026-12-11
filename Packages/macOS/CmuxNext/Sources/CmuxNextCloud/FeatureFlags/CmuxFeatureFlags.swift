@@ -1,7 +1,8 @@
 public import Foundation
 
 /// A cmux-next feature flag evaluated by our Cloudflare Worker + PlanetScale backend
-/// (`POST /v1/flags/evaluate`, `backend/apps/api/src/feature-flags/`).
+/// (`POST /v1/flags/evaluate`, `backend/apps/api/src/feature-flags/`), read through the daemon's
+/// `cloud.owner.flags` (``CmuxFeatureFlagsTransport/daemon(machineIO:run:)``).
 ///
 /// Every flag declared here carries a structured flag metadata annotation checked by
 /// `scripts/lint-feature-flags.py`. Call sites read the typed static descriptors below instead of
@@ -171,20 +172,63 @@ public nonisolated struct CmuxFeatureFlagsSnapshot: Sendable, Equatable, Codable
     }
 }
 
-/// Network transport seam so tests never hit the live network.
-public nonisolated struct CmuxFeatureFlagsTransport: Sendable {
-    public var send: @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+/// One feature flag request: `route` (`evaluate`, `exposures` or `events`) with its JSON `body` to the API at `base`.
+public nonisolated struct CmuxFeatureFlagsCall: Sendable, Equatable {
+    public var base: URL
+    public var route: String
+    public var body: Data
+    /// The person's session, or empty signed out (the flags are read before sign-in): empty sends no Authorization.
+    public var credential: String
+    /// `x-cmux-client-version` (the app's version); nil sends none.
+    public var clientVersion: String?
 
-    public init(send: @escaping @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)) {
+    public init(base: URL, route: String, body: Data, credential: String, clientVersion: String? = nil) {
+        self.base = base
+        self.route = route
+        self.body = body
+        self.credential = credential
+        self.clientVersion = clientVersion
+    }
+}
+
+/// The flags' transport: the daemon's `cloud.owner.flags` (cmux-cloud-api `flags.rs`, through the bundled cmux's
+/// `cmux cloud api`) builds and sends the request, its headers and its 5 s deadline. A test passes its own.
+public nonisolated struct CmuxFeatureFlagsTransport: Sendable {
+    /// The HTTP status and the body as the API sent it; throws on a transport failure or past the deadline.
+    public var send: @Sendable (CmuxFeatureFlagsCall) async throws -> (status: Int, body: Data)
+
+    public init(send: @escaping @Sendable (CmuxFeatureFlagsCall) async throws -> (status: Int, body: Data)) {
         self.send = send
     }
 
-    public static let urlSession = CmuxFeatureFlagsTransport { request in
-        let (data, response) = try await URLSession.cloudNoStore.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
+    /// No bundled cmux: every call throws and the store keeps its cached or default flags.
+    public static let unavailable = CmuxFeatureFlagsTransport { _ in throw CloudAPIError.transport("cmux is not available") }
+
+    /// The deadline Rust holds each call to (the Swift requests' 5 s).
+    static let timeout: Duration = .seconds(5)
+
+    /// Each call as `cloud.owner.flags` through `machineIO`'s bundled cmux (read per call: it is set after launch).
+    /// `run` stands in for the `cmux cloud api` child (a test's); nil runs `machineIO`'s.
+    public static func daemon(
+        machineIO: @escaping @MainActor @Sendable () -> CloudMachineIO?,
+        run: CloudAccountAPI.Run? = nil
+    ) -> CmuxFeatureFlagsTransport {
+        CmuxFeatureFlagsTransport { call in
+            let io = await machineIO()
+            let credential = call.credential
+            let daemon = CloudDaemon.owner(baseURL: call.base, credential: { credential }, teamID: { nil },
+                                           machineIO: io, run: run)
+            var args: [String: any Sendable] = [
+                "route": call.route,
+                "body_json": String(decoding: call.body, as: UTF8.self),
+                "timeout_ms": Int(timeout / .milliseconds(1)),
+            ]
+            if let version = call.clientVersion { args["client_version"] = version }
+            struct Reply: Decodable { var status: Int; var body: String }
+            let data = try await daemon.daemon("owner.flags", args, timeout: CloudOwnerAPIClient.bound(timeout))
+            let reply = try CloudMachineRules().answer(data, as: Reply.self, context: "cloud.owner.flags")
+            return (reply.status, Data(reply.body.utf8))
         }
-        return (data, http)
     }
 }
 
@@ -238,19 +282,12 @@ nonisolated enum CmuxFeatureFlagsWire {
         transport: CmuxFeatureFlagsTransport
     ) async -> FetchedSnapshot? {
         guard let body = try? JSONEncoder().encode(payload) else { return nil }
-        var request = URLRequest(url: base.appending(path: "v1/flags/evaluate"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 5
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(payload.appVersion, forHTTPHeaderField: "X-Cmux-Client-Version")
-        if let token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = body
+        let call = CmuxFeatureFlagsCall(base: base, route: "evaluate", body: body, credential: token ?? "",
+                                        clientVersion: payload.appVersion)
         var fetched: FetchedSnapshot?
         do {
-            let (data, http) = try await transport.send(request)
-            if !Task.isCancelled, (200..<300).contains(http.statusCode) {
+            let (status, data) = try await transport.send(call)
+            if !Task.isCancelled, (200..<300).contains(status) {
                 let decoded = try JSONDecoder().decode(CmuxFeatureFlagsSnapshot.self, from: data)
                 let encoded = try? JSONEncoder().encode(decoded)
                 fetched = FetchedSnapshot(snapshot: decoded, encoded: encoded)
@@ -268,14 +305,6 @@ nonisolated enum CmuxFeatureFlagsWire {
         transport: CmuxFeatureFlagsTransport
     ) async {
         guard let body = try? JSONEncoder().encode(batch) else { return }
-        var request = URLRequest(url: base.appending(path: "v1/flags/exposures"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 5
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        request.httpBody = body
-        _ = try? await transport.send(request)
+        _ = try? await transport.send(CmuxFeatureFlagsCall(base: base, route: "exposures", body: body, credential: token ?? ""))
     }
 }
