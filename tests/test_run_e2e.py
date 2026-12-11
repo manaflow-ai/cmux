@@ -1962,7 +1962,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         steps = {step.get("name"): step for step in self.jobs["runner"]["steps"]}
         mark = steps["Mark a run on a persistent macOS pool"]
         # Attempt 2 of a full re-run is marked too, so the rescue can follow it.
-        self.assertEqual(mark["if"], "${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-')) && github.run_attempt <= 2 }}")
+        self.assertEqual(mark["if"], "${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-') || startsWith(steps.pool.outputs.label, 'cmux-mac')) && github.run_attempt <= 2 }}")
         # The sweeper's listing marker has one fixed name: attempt 1 only.
         self.assertEqual(steps["Upload the owned-pool watch marker"]["if"],
                          "${{ steps.marker.outputs.path != '' && github.run_attempt == 1 }}")

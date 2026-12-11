@@ -291,7 +291,7 @@ class WorkflowTests(unittest.TestCase):
     def test_only_an_owned_mac_moves_to_another_root_and_publishes_under_its_key(self) -> None:
         reuse = next(step for step in self.jobs["build"]["steps"] if step.get("id") == "reuse")
         self.assertEqual(reuse["env"]["CMUX_REUSE_SWITCH_ROOTS"],
-                         "${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) && '1' || '' }}")
+                         "${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) && '1' || '' }}")
         # A product taken from another root is sealed and published at that root.
         text = (ROOT / ".github/workflows/test-e2e.yml").read_text()
         self.assertNotIn("${{ steps.product-key.outputs.key }}", text)

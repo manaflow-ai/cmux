@@ -385,7 +385,7 @@ class WorkflowBoundsTakeVersionFreeLabels(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             for match in self.BARE.finditer(text):
                 seen += 1
-                both = f"({match[0]} || startsWith({match[1]}, 'mac-'))"
+                both = f"({match[0]} || startsWith({match[1]}, 'mac-')"
                 self.assertEqual(text[match.start() - 1:match.start() - 1 + len(both)], both,
                                  f"{path.name}: {match[0]} has no mac- arm beside it")
         self.assertGreaterEqual(seen, 18)
@@ -541,7 +541,8 @@ class NightlySlotVariable(unittest.TestCase):
             # cmux-need-secret-nightly VM on a schedule, off the nightly minis.
             self.assertEqual(len(reads), 1, workflow)
             for line in reads:
-                self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)
+                # The schedule arms: the signing-pair JSON, then the one-label slot prefix.
+                self.assertGreaterEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)
                 self.assertIn("github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, "
                               "'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER", line)
 

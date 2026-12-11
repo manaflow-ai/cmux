@@ -249,7 +249,7 @@ exit 97
         # takes glaeda's gui token just before them, and leaves them to the
         # `test` job when take-gui gives way (3) or times out (1).
         here = step('Run the selected tests here', 'build')
-        self.assertEqual(here['env']['OWNED'], "${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}")
+        self.assertEqual(here['env']['OWNED'], "${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}")
         run = here['run']
         self.assertIn('/Users/Shared/cmux-build-fleet/bin/glaeda-canonical-root', run)
         self.assertIn('take-gui --wait 300', run)
@@ -286,7 +286,7 @@ exit 97
         before, after = by_id('upload-product'), by_id('upload-product-after-tests')
         self.assertEqual(
             before['if'],
-            "${{ (vars.CI_E2E_TEST_IN_BUILD || '1') == '0' || !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}")
+            "${{ (vars.CI_E2E_TEST_IN_BUILD || '1') == '0' || !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}")
         self.assertEqual(step('Run the selected tests here', 'build')['if'],
                          "${{ (vars.CI_E2E_TEST_IN_BUILD || '1') != '0' }}",
                          'the deferral must defer exactly when this job tests')
@@ -528,7 +528,7 @@ exit 97
     def test_an_owned_mac_neither_restores_nor_saves_the_cache(self):
         # 8 owned builds on 2026-09-25 hit 0 to 6 entries (one outlier, 409)
         # while the transfers cost 1.5 to 3.5 min at the owned Macs' bandwidth.
-        owned = "!(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-'))"
+        owned = "!(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac'))"
         self.assertIn(owned, step('Restore E2E compilation cache')['if'])
         self.assertIn(owned, step('Bound E2E compilation cache')['if'])
         # The save only follows a bound that allowed it.

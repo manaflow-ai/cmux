@@ -190,6 +190,39 @@ def pool_order_reason(order: str) -> str | None:
     return None
 
 
+# cmuxterm-hq RFD 0185 section 5, the need vocabulary that replaces the glaeda-* labels (Leo, 2026-12-06: "Stop having
+# the Glaeda labels; we're retiring them in favour of better easier ones"): a Mac job asks `cmux-mac`, one size word and
+# capability words, as a JSON array. It mirrors scripts/ci/pr_runner_pool.py need_class().
+NEED_SIZE_WORDS = frozenset({"cmux-s", "cmux-m", "cmux-l", "cmux-xl", "cmux-hm"})
+NEED_CAPABILITY_WORDS = frozenset({"cmux-gui", "cmux-sim", "cmux-sign", "cmux-gateway", "cmux-secret", "cmux-docker",
+                                   "cmux-perf", "cmux-vm", "cmux-fleet"})
+
+
+def need_class_reason(value: str, *, needs: frozenset[str] = frozenset()) -> str | None:
+    """Why `value` is not a Mac need class asking every word in `needs`, or None when it is one: a JSON array of
+    `cmux-mac`, exactly one size word and capability words, each once."""
+    try:
+        words = json.loads(value)
+    except (TypeError, ValueError):
+        return "is not a JSON array of need words"
+    if not isinstance(words, list) or not all(isinstance(word, str) for word in words):
+        return "is not a JSON array of need words"
+    if len(set(words)) != len(words):
+        return "names a word twice"
+    if "cmux-mac" not in words:
+        return "does not ask cmux-mac"
+    rest = [word for word in words if word != "cmux-mac"]
+    if len([word for word in rest if word in NEED_SIZE_WORDS]) != 1:
+        return f"must ask exactly one size word ({', '.join(sorted(NEED_SIZE_WORDS))})"
+    unknown = [word for word in rest if word not in NEED_SIZE_WORDS | NEED_CAPABILITY_WORDS]
+    if unknown:
+        return f"`{unknown[0]}` is not an RFD 0185 need word"
+    missing = sorted(needs - set(words))
+    if missing:
+        return f"must ask {', '.join(missing)}"
+    return None
+
+
 SIDE_LANE_VARIABLE = "CI_SIDE_LANE_RUNNER"
 # The light minis' side label for the smallest side-lane jobs (attempt 1);
 # held to the same rule as CI_SIDE_LANE_RUNNER.
@@ -239,6 +272,12 @@ def side_lane_labels_reason(value: str) -> str | None:
     """Why a CI_SIDE_LANE_LABELS value is not allowed, or None when it is fine (empty is off)."""
     if not value.strip():
         return None
+    if value.strip().startswith('["cmux-mac"'):
+        # An RFD 0185 need class: shared Macs only, so no trust word.
+        reason = need_class_reason(value.strip())
+        if reason is None and {"cmux-sign", "cmux-secret", "cmux-gateway"} & set(json.loads(value)):
+            reason = "asks a trust word (cmux-sign, cmux-secret, cmux-gateway); a side lane runs pull request code"
+        return reason
     try:
         labels = json.loads(value)
     except (TypeError, ValueError):
@@ -300,6 +339,10 @@ def nightly_slot_reason(label: str) -> str | None:
     """
     if not label:
         return None
+    if label.startswith('["cmux-mac"'):
+        # RFD 0185 section 5.5: the nightly slot becomes `cmux-mac <size> cmux-sign`, which the canary and launch
+        # smoke take whole (fromJSON) behind a bound that asks for both words.
+        return need_class_reason(label, needs=frozenset({"cmux-sign"}))
     if label.startswith(NIGHTLY_SLOT_PREFIX) and _owned_pattern().fullmatch(
         "glaeda-" + label[len(NIGHTLY_SLOT_PREFIX):]
     ):

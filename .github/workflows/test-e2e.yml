@@ -217,7 +217,7 @@ jobs:
         id: marker
         # Attempt 2 of a rescue's full re-run too: the rescue follows that
         # attempt by its own marker (the name carries the attempt).
-        if: ${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-')) && github.run_attempt <= 2 }}
+        if: ${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-') || startsWith(steps.pool.outputs.label, 'cmux-mac')) && github.run_attempt <= 2 }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -489,7 +489,7 @@ jobs:
       # them).
       # An owned Mac's label (glaeda-<class>-xcode-<version>) names that same
       # pin, and a re-run of it takes a macOS 26 pool.
-      CMUX_CI_XCODE_APP: ${{ (contains(needs.runner.outputs.label, 'macos-26') || (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-'))) && vars.CMUX_CI_XCODE_APP_PR || '' }}
+      CMUX_CI_XCODE_APP: ${{ (contains(needs.runner.outputs.label, 'macos-26') || (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-') || startsWith(needs.runner.outputs.label, 'cmux-mac'))) && vars.CMUX_CI_XCODE_APP_PR || '' }}
       # Match the compile-admission contract so an E2E dispatch can adopt the
       # product a pull request already compiled for the same revision.
       # contract() hashes the Xcode and SDK that were selected, not the
@@ -643,7 +643,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          CMUX_REUSE_SWITCH_ROOTS: ${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) && '1' || '' }}
+          CMUX_REUSE_SWITCH_ROOTS: ${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) && '1' || '' }}
         run: python3 scripts/ci/reuse_app_host_products.py restore "$CMUX_DERIVED_DATA_PATH"
 
       # PR media tours (pr-media.yml) ask for CI's product and never pay for
@@ -704,7 +704,7 @@ jobs:
       # the store for a `keep` this job never runs.
       - name: Reuse this owned Mac's build state
         id: owned-state
-        if: ${{ steps.reuse.outputs.hit != 'true' && (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}
+        if: ${{ steps.reuse.outputs.hit != 'true' && (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}
         continue-on-error: true
         env:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -756,7 +756,7 @@ jobs:
       # to 134 s. Compile admission never restores it either. The directory
       # still exists, since its path is a compiler argument.
       - name: Restore E2E compilation cache
-        if: ${{ steps.reuse.outputs.hit != 'true' && !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}
+        if: ${{ steps.reuse.outputs.hit != 'true' && !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}
         id: compilation-cache-restore
         continue-on-error: true
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -984,7 +984,7 @@ jobs:
       # tests restore from the archive, not the upload.
       - name: Upload the compiled test product
         id: upload-product
-        if: ${{ (vars.CI_E2E_TEST_IN_BUILD || '1') == '0' || !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}
+        if: ${{ (vars.CI_E2E_TEST_IN_BUILD || '1') == '0' || !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: app-host-products-v1-${{ steps.reuse.outputs.product_key || steps.product-key.outputs.key }}-${{ github.run_attempt }}
@@ -1053,7 +1053,7 @@ jobs:
         id: compilation-cache-bound
         continue-on-error: true
         # An owned Mac neither restores nor saves the cache (see the restore).
-        if: ${{ always() && !cancelled() && steps.compilation-cache-key.outcome == 'success' && !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}
+        if: ${{ always() && !cancelled() && steps.compilation-cache-key.outcome == 'success' && !(startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}
         env:
           WORKFLOW_REF: ${{ github.ref }}
           # The tests run after the cache is saved, so what makes the cache
@@ -1152,7 +1152,7 @@ jobs:
         id: test-here
         if: ${{ (vars.CI_E2E_TEST_IN_BUILD || '1') != '0' }}
         env:
-          OWNED: ${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-')) }}
+          OWNED: ${{ (startsWith(env.CMUX_PRODUCT_RUNNER, 'glaeda-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'mac-') || startsWith(env.CMUX_PRODUCT_RUNNER, 'cmux-mac')) }}
         run: |
           set -uo pipefail
           helper=/Users/Shared/cmux-build-fleet/bin/glaeda-canonical-root
