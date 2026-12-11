@@ -577,9 +577,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(start, download)
         self.assertLess(download, join)
         self.assertLess(join, feed)
-        self.assertIn("background_build.py start", run_body(steps[start]))
+        self.assertRegex(run_body(steps[start]), r'background_build\.py"? start .* language-packs -- ')
         self.assertIn("publish-language-packs.sh", run_body(steps[start]))
-        self.assertIn("background_build.py join", run_body(steps[join]))
+        self.assertRegex(run_body(steps[join]), r'background_build\.py"? join .* language-packs')
         self.assertNotIn("continue-on-error", steps[join])
         self.assertEqual(steps[start].get("if"), steps[join].get("if"))
 
