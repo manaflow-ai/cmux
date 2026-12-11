@@ -1807,7 +1807,12 @@ export function ModelPicker(given: ModelPickerProps) {
       if (removingLastStar) {
         const fallback = current?.id ?? harness ?? railHarnesses[0]?.id;
         setSelectedHarness(fallback);
-        setActiveHarness(Math.max(0, railHarnesses.findIndex((entry) => entry.id === fallback)));
+        setActiveHarness(
+          Math.max(
+            0,
+            railHarnesses.findIndex((entry) => entry.id === fallback),
+          ),
+        );
         setOlderOpen(false);
         setActive(0);
       }
