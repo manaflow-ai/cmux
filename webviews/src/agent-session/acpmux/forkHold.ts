@@ -29,6 +29,9 @@ export type HeldFork = {
 };
 
 const held = new Map<string, HeldFork>();
+/// Per-chat, per-harness mode picks made while holding forks: restores each harness's chosen mode
+/// across round-trip switches even on remote/peer chats that write no local/cloud new-chat bucket.
+const rememberedModes = new Map<string, Map<string, string>>();
 const listeners = new Set<() => void>();
 
 function changed(): void {
@@ -51,11 +54,28 @@ export function holdFork(pick: HeldFork): void {
 export function holdForkMode(sessionId: string, harness: string, mode: string): boolean {
   const pick = held.get(sessionId);
   if (pick?.harness !== harness) return false;
+  let modes = rememberedModes.get(sessionId);
+  if (!modes) {
+    modes = new Map();
+    rememberedModes.set(sessionId, modes);
+  }
+  modes.set(harness, mode);
   if (pick.mode !== mode) {
     held.set(sessionId, { ...pick, mode });
     changed();
   }
   return true;
+}
+
+/// The mode last picked on `harness` while holding a fork in `sessionId`.
+export function rememberedForkMode(sessionId: string | undefined, harness: string | undefined): string | undefined {
+  return sessionId && harness ? rememberedModes.get(sessionId)?.get(harness) : undefined;
+}
+
+/// Drops per-harness fork mode memory for `sessionId` (leaving the chat or completing the fork).
+export function clearForkModes(sessionId: string | undefined): void {
+  if (!sessionId) return;
+  rememberedModes.delete(sessionId);
 }
 
 /// Drops the chat's held pick (a pick of its own harness again, a send that forked, leaving it).
@@ -108,6 +128,7 @@ export function sendHeldFork(
   }).then(
     (target) => {
       clearHeldFork(pick.sessionId);
+      clearForkModes(pick.sessionId);
       sent?.(pick.sessionId);
       return target;
     },

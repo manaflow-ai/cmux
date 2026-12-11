@@ -109,11 +109,15 @@ function PickerChips({
   const localSession = cloud !== undefined && !!snapshot.summary?.sessionId;
   const shown: AcpmuxSnapshot = cloud
     ? {
-        // The Cloud start has no session yet: a local session's id, options and modes are this Mac's.
+        // The Cloud/Auto start has no session yet: a local session's or local deferred switch's id,
+        // family, options and modes belong to This Mac's harness, never to `cloud.harness`.
         ...(localSession ? withoutSession(snapshot) : snapshot),
         summary: {
           ...snapshot.summary,
-          ...(localSession ? { sessionId: "", configOptions: undefined, modes: undefined } : {}),
+          sessionId: "",
+          family: undefined,
+          configOptions: undefined,
+          modes: undefined,
           harness: cloud.harness,
           model: cloud.model,
         } as AcpmuxSnapshot["summary"],
@@ -154,8 +158,9 @@ function PickerChips({
   // A pre-connect pick belongs to the page (heldModePick.ts), so a first send unmounting these chips
   // never loses it; the connect flushes it, reading the page's actions then.
   const onMode = (modeId: string, faceHarness?: string): Promise<unknown> => {
-    // Cloud picked: the pick waits for the Cloud send; this Mac starts nothing.
-    if (snapshot.startsOnCloud) {
+    // Cloud or Auto picked: the pick waits for the start in Cloud's per-harness bucket; this Mac
+    // starts nothing and no idle local session of another harness receives this mode.
+    if (snapshot.startsOnCloud || onCloud) {
       holdCloudModePick(shown.summary?.harness ?? faceHarness, modeId);
       return Promise.resolve();
     }
@@ -192,7 +197,9 @@ function PickerChips({
       // (Leo 2026-11-01: "i couldn't even pick a mode for this kind aqua
       // sandpaper one"); once its agent reports modes, their menu replaces this one.
       holdsStartMode={
-        (!startsChat && snapshot.origin === "remote" && !snapshot.summary?.sessionId) || snapshot.startsOnCloud === true
+        (!startsChat && snapshot.origin === "remote" && !snapshot.summary?.sessionId) ||
+        snapshot.startsOnCloud === true ||
+        onCloud
       }
       onModel={(modelId) => {
         const cloudHarness = onCloud ? shown.summary?.harness : undefined;
