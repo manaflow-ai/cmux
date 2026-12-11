@@ -298,7 +298,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
         self.assertTrue(any(c[0] == "ffi" for c in self.calls()))
         cache_ops = [c[1] for c in self.calls() if c[0] == "cache"]
-        self.assertEqual(cache_ops[:5], ["key", "restore", "probe", "build", "store"])
+        # The probe runs alongside the FFI build, so either worker may finish first.
+        self.assertEqual(cache_ops[:2], ["key", "restore"])
+        self.assertEqual(len(cache_ops), 5)
+        self.assertCountEqual(cache_ops[2:4], ["probe", "build"])
+        self.assertEqual(cache_ops[4], "store")
 
     def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
         # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or

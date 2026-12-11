@@ -8,6 +8,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-17, on a pinned image tab at the start of a pane's strip (Compact): "ensure top and left padding are
@@ -16,7 +17,7 @@ import Testing
 /// pane card's rounded corner. The end gap is now the pill's own top gap, on the screen's pixel grid: the same left and
 /// top to the pixel at 1x and 2x, in every chrome style and density, and the + button keeps that one gap after the last
 /// tab.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabStripFirstTabEvenGapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabStripFirstTabEvenGapTests {
     private func load(_ style: ChromeStyle?, density: Density) {
         MainPaneGutterSuites.pinsCornerFlushOff(style != nil)
         let appearance: JSONValue = style.map { .object(["chromeStyle": .string($0.rawValue)]) } ?? .object([:])
