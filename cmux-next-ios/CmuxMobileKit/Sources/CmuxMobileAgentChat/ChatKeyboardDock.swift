@@ -2191,6 +2191,20 @@ extension ChatTranscriptController {
             goesToTop: { [weak self] in self?.topIntent ?? false },
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
+            },
+            setZoomStep: { [weak self] step in
+                guard let self else { return }
+                ChatDisplayPreferences.shared.update(self.list.store.summary) { $0.zoomStep = step }
+            },
+            rotate: { [weak self] landscape in
+                guard let scene = self?.view.window?.windowScene else {
+                    ChatScrollBench.rotateRefused = "no window scene"
+                    return
+                }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait)) { @Sendable error in
+                    let message = String(describing: error)
+                    Task { @MainActor in ChatScrollBench.rotateRefused = message }
+                }
             })
     }
 
