@@ -15,6 +15,7 @@ python3 scripts/nightly-sim/sim.py -v scripts/nightly-sim/scenarios/normal-publi
 python3 scripts/nightly-sim/sim.py --json SCENARIO       # the whole report: jobs, annotations, stubbed calls
 python3 scripts/nightly-sim/sim.py --workflow /tmp/edited-nightly.yml --no-expect SCENARIO  # try an edit
 python3 scripts/nightly-sim/lint.py                      # needs/outputs/steps/scripts; --runners FILE for labels
+python3 scripts/nightly-sim/sim.py --graph --workflow .github/workflows/pr-router.yml
 python3 scripts/nightly-sim/lint.py --runners-gh         # labels against the repository's online runners (admin)
 python3 scripts/nightly-sim/lint.py --actionlint "$(command -v actionlint)"   # actionlint's findings beside ours
 python3 scripts/nightly-sim/test_expr.py                 # the expression rules

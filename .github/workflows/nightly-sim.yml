@@ -14,6 +14,10 @@ on:
       - ".github/workflows/nightly.yml"
       - ".github/workflows/nightly-*.yml"
       - ".github/workflows/nightly-sim.yml"
+      - ".github/workflows/pr-router.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/private-names.yml"
       # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
       - ".github/workflows/cmux-tui-artifacts.yml"
       - ".github/actions/**"
@@ -70,6 +74,20 @@ jobs:
 
       - name: Lint rules (script-before-checkout)
         run: python3 scripts/nightly-sim/test_lint.py
+
+      - name: Fast workflow graph rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_graph.py
+
+      # Walk the high-cost PR workflow graphs locally, so a bad route, edge,
+      # script or shared resource reaches this PR in seconds.
+      - name: Simulate high-cost PR workflow graphs
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          for workflow in pr-router.yml ci.yml pr-checks.yml private-names.yml; do
+            python3 scripts/nightly-sim/sim.py --graph --workflow ".github/workflows/$workflow"
+          done
 
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
         timeout-minutes: 2

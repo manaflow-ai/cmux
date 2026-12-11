@@ -59,6 +59,150 @@ def load_yaml(path: Path) -> dict:
     return yaml.safe_load(path.read_text())
 
 
+def _workflow_on(workflow: dict) -> dict:
+    """Return the workflow trigger map for both YAML 1.1 and 1.2 loaders."""
+    value = workflow.get("on", workflow.get(True, {}))
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        return {value: {}}
+    if isinstance(value, list):
+        return {event: {} for event in value}
+    return value if isinstance(value, dict) else {}
+
+
+def _job_needs(job: dict) -> list[str]:
+    value = job.get("needs") or []
+    return [value] if isinstance(value, str) else list(value)
+
+
+def _literal_resources(text: str) -> set[str]:
+    """Find explicit lock/output paths a workflow step gives to another job.
+
+    Runner workspaces and temporary directories are isolated per job, so only
+    concrete paths are considered. Environment-variable paths are included
+    when they carry an explicit resource suffix such as ``$RUNNER_TEMP/foo``.
+    """
+    paths: set[str] = set()
+    patterns = (
+        r"(?:--(?:lock(?:-file)?|log-dir|output-dir|cache-dir)|\b(?:lock|dir|output|workdir)\s*=)\s*[=:]?\s*['\"]?([^\s'\"]+)",
+        r"\b(?:flock|mkdir(?:\s+-p)?|working-directory:)\s+['\"]?([^\s'\"]+)",
+        r"\$\{(?:RUNNER_TEMP|GITHUB_WORKSPACE)\}/[A-Za-z0-9_.-]+",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            path = match.group(1) if match.lastindex else match.group(0)
+            path = path.rstrip("/,:;")
+            if path in {".", "./", "$RUNNER_TEMP", "$GITHUB_WORKSPACE", "/", "/bin", "/usr/bin",
+                        "/opt/homebrew/bin"}:
+                continue
+            if path.startswith("$") and "/" not in path:
+                continue
+            if any(token in path for token in ("GITHUB_WORKSPACE}/", "RUNNER_TEMP}/")):
+                paths.add(path)
+            elif path.startswith(("/", "$", "${")):
+                paths.add(path)
+    return paths
+
+
+def graph_findings(workflow: dict, root: Path) -> list[dict]:
+    """Validate a workflow's executable graph without starting a runner.
+
+    This is the fast, workflow-agnostic half of nightly-sim. The scenario
+    simulator below remains responsible for nightly's modeled side effects.
+    """
+    jobs = {name: job for name, job in (workflow.get("jobs") or {}).items()
+            if isinstance(job, dict)}
+    findings: list[dict] = []
+
+    def add(rule: str, job: str, message: str) -> None:
+        findings.append({"rule": rule, "job": job, "message": message})
+
+    triggers = _workflow_on(workflow)
+    if not triggers:
+        add("route-missing", "", "workflow has no trigger events")
+    else:
+        for event, config in triggers.items():
+            if not isinstance(event, str) or not event:
+                add("route-invalid", "", f"invalid trigger event {event!r}")
+                continue
+            # A trigger with no reachable job is a valid-looking workflow that
+            # reports no check. Literal false is the only statically provable
+            # unreachable job condition.
+            reachable = [name for name, job in jobs.items()
+                         if str(job.get("if", "")).strip().lower() not in {"false", "${{ false }}"}]
+            if jobs and not reachable:
+                add("route-empty", event, f"event {event!r} has no reachable job")
+            if isinstance(config, dict) and "types" in config and not isinstance(config["types"], list):
+                add("route-invalid", event, "trigger types must be a list")
+
+    # Needs must form a DAG and outputs may only read direct needs. lint.py
+    # supplies the expression-aware needs/output and script checks.
+    for name, job in jobs.items():
+        for need in _job_needs(job):
+            if need not in jobs:
+                add("needs-missing", name, f"needs {need!r}, which is not a job of this workflow")
+        visiting: set[str] = set()
+        done: set[str] = set()
+
+        def visit(node: str) -> None:
+            if node in done or node not in jobs:
+                return
+            if node in visiting:
+                add("needs-cycle", name, f"needs graph contains a cycle through {node!r}")
+                return
+            visiting.add(node)
+            for parent in _job_needs(jobs[node]):
+                visit(parent)
+            visiting.remove(node)
+            done.add(node)
+
+        visit(name)
+
+    # Jobs without a dependency can run together. Explicitly shared paths
+    # therefore need distinct names or a dependency edge.
+    resources: dict[str, list[str]] = {}
+    for name, job in jobs.items():
+        text = json.dumps(job, sort_keys=True)
+        for resource in _literal_resources(text):
+            resources.setdefault(resource, []).append(name)
+    ancestors: dict[str, set[str]] = {}
+
+    def parents(name: str) -> set[str]:
+        if name in ancestors:
+            return ancestors[name]
+        result: set[str] = set()
+        for parent in _job_needs(jobs.get(name, {})):
+            result.add(parent)
+            result.update(parents(parent))
+        ancestors[name] = result
+        return result
+
+    for resource, owners in resources.items():
+        for index, first in enumerate(owners):
+            for second in owners[index + 1:]:
+                if first not in parents(second) and second not in parents(first):
+                    add("concurrent-resource", first,
+                        f"shares {resource!r} with concurrent job {second!r}; add a unique path or needs edge")
+
+    # Keep the established expression and script scanners as the source of
+    # truth for the detailed needs/output and checkout-before-script rules.
+    import lint as workflow_lint  # noqa: PLC0415
+    for finding in workflow_lint.lint(workflow, root, None):
+        if finding["rule"].startswith(("needs-", "output-", "step-", "script-")):
+            # A caller job's outputs come from the reusable workflow it uses.
+            # lint.py cannot resolve those declarations while scanning the
+            # caller, so leave that cross-workflow lookup to its own scan.
+            if finding["rule"] == "output-undefined":
+                sources = re.findall(r"needs\.([A-Za-z0-9_-]+)\.outputs\.", finding["message"])
+                if any(str(jobs.get(source, {}).get("uses", "")).startswith("./.github/workflows/")
+                       for source in sources):
+                    continue
+            findings.append(finding)
+
+    return findings
+
+
 def deep_merge(base: Any, over: Any) -> Any:
     if isinstance(base, dict) and isinstance(over, dict):
         out = dict(base)
@@ -1066,11 +1210,21 @@ def main(argv=None) -> int:
     ap.add_argument("scenarios", nargs="*", help="scenario files (default: every scenarios/*.json)")
     ap.add_argument("--workflow", type=Path, default=DEFAULT_WORKFLOW)
     ap.add_argument("--root", type=Path, default=REPO, help="tree whose scripts the steps run (default: this repo)")
+    ap.add_argument("--graph", action="store_true", help="validate routes, dependencies and shared resources only")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--no-expect", action="store_true", help="report only; do not check the scenario's expect")
     args = ap.parse_args(argv)
     wf = load_yaml(args.workflow)
+    if args.graph:
+        findings = graph_findings(wf, args.root.resolve())
+        if args.json:
+            print(json.dumps({"workflow": str(args.workflow), "findings": findings}, indent=1))
+        else:
+            for finding in findings:
+                print(f"{finding['rule']}: [{finding['job']}] {finding['message']}")
+            print(f"nightly-sim graph: {len(findings)} finding(s) in {args.workflow}")
+        return 1 if findings else 0
     paths = [Path(p) for p in args.scenarios] or sorted(p for p in SCENARIOS.glob("*.json")
                                                          if not p.name.startswith("_"))
     failures = 0
