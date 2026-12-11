@@ -97,6 +97,13 @@ import Testing
         #expect(PhoneDriverWire.request(for: .button(.lock))?["button"] as? String == "lock")
         #expect(PhoneDriverWire.request(for: .button(.siri)) == nil)
         #expect(PhoneDriverWire.request(for: .appearance(.dark)) == nil)
+        // iPhone Use's inputs reach the runner too (they were missing from this switch after the merge).
+        #expect(PhoneDriverWire.request(for: .doubleTap(PhonePoint(x: 5, y: 6)))?["cmd"] as? String == "doubleTap")
+        #expect(PhoneDriverWire.request(for: .longPress(PhonePoint(x: 5, y: 6), seconds: 1))?["seconds"] as? Double == 1)
+        let drag = try #require(PhoneDriverWire.request(for: .drag(from: PhonePoint(x: 1, y: 2), to: PhonePoint(x: 3, y: 4), seconds: 0.5, hold: 0.2)))
+        #expect(drag["cmd"] as? String == "drag" && drag["hold"] as? Double == 0.2)
+        let key = try #require(PhoneDriverWire.request(for: .key(.delete, modifiers: [], repeat: 2)))
+        #expect(key["key"] as? String == "delete" && key["repeat"] as? Int == 2)
         #expect(PhoneDriverWire.key("a", modifiers: ["command"], repeat: 0)["repeat"] as? Int == 1)
         #expect(PhoneDriverWire.drag(from: PhonePoint(x: 0, y: 0), to: PhonePoint(x: 1, y: 1), seconds: 1, hold: 0.5)["hold"] as? Double == 0.5)
     }

@@ -41,8 +41,15 @@ public struct UsbmuxPacket {
     public static func length(ofHeader header: Data) -> Int? {
         guard header.count >= headerSize else { return nil }
         let bytes = [UInt8](header.prefix(headerSize))
-        let fields = (0..<4).map { index in
-            (0..<4).reduce(UInt32(0)) { $0 | UInt32(bytes[index * 4 + $1]) << (8 * UInt32($1)) }
+        // Four little-endian UInt32 fields: length, version, type, tag.
+        var fields = [UInt32](repeating: 0, count: 4)
+        for index in 0..<4 {
+            var value: UInt32 = 0
+            for byte in 0..<4 {
+                let part = UInt32(bytes[index * 4 + byte])
+                value |= part << UInt32(8 * byte)
+            }
+            fields[index] = value
         }
         guard fields[2] == 8, fields[0] >= UInt32(headerSize), fields[0] < 64 << 20 else { return nil }
         return Int(fields[0])

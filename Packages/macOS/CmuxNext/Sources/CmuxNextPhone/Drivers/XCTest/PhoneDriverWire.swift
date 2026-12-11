@@ -49,6 +49,10 @@ public struct PhoneDriverWire {
     public static func request(for input: PhoneInput) -> [String: Any]? {
         switch input {
         case .tap(let p): ["cmd": "tap", "x": p.x, "y": p.y]
+        case .doubleTap(let p): doubleTap(p)
+        case .longPress(let p, let seconds): longPress(p, seconds: seconds)
+        case .drag(let from, let to, let seconds, let hold): drag(from: from, to: to, seconds: seconds, hold: hold)
+        case .key(let key, let modifiers, let count): self.key(key.rawValue, modifiers: modifiers.names, repeat: count)
         case .swipe(let from, let to, let seconds):
             ["cmd": "swipe", "from_x": from.x, "from_y": from.y, "to_x": to.x, "to_y": to.y, "seconds": seconds]
         case .text(let text): ["cmd": "type", "text": text]

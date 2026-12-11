@@ -34,7 +34,7 @@ import Testing
             .commandFailed(command: "simctl boot", status: 149, stderr: "Unable to boot\nlong\ntrace"),
             .notRecording, .alreadyRecording, .notRunning("emu"), .missingTool(.xcode), .missingTool(.androidSDK),
             .outsideScreen, .unreadable(what: "x"), .driverNotReady(kind: .xctest, why: .needsSetup("Turn on Developer Mode")),
-            .iPhoneUseDenied(code: "iphone_use_off", message: "off"), .stoppedByPerson,
+            .iPhoneUseDenied(code: "iphone_use_off", message: "off"), .stoppedByPerson, .timedOut(what: "a tap"),
         ]
         for error in errors {
             let sentence = PhoneErrorCopy.sentence(error)
