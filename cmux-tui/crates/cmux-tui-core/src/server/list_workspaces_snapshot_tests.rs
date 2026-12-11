@@ -679,10 +679,11 @@ fn changes_past_the_ring_while_a_snapshot_is_held_still_end_in_a_catch_up() {
         );
         assert_eq!(catch_up["tree_revision"], json!(mux.tree_revision()));
         eprintln!(
-            "LIST-HELD-DELTAS {count} rows, {changes} changes: catch-up {} changed + {} removed, {} bytes",
+            "LIST-HELD-DELTAS {count} rows, {changes} changes: catch-up {} changed + {} removed, {} bytes; ring holds {} ids",
             catch_up["changed"].as_array().map_or(0, Vec::len),
             catch_up["removed"].as_array().map_or(0, Vec::len),
             catch_up.to_string().len(),
+            mux.workspace_delta.held_and_pins().0,
         );
         first_writer.list_snapshots.clear();
         mux.shutdown();
@@ -713,6 +714,84 @@ fn the_snapshots_cursor_is_the_tree_at_the_snapshot_not_the_rings_last_read() {
     assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
     assert_eq!(catch_up["changed"], json!([]), "nothing changed after the snapshot");
     assert_eq!(catch_up["removed"], json!([]));
+    mux.shutdown();
+}
+
+/// A snapshot pins the delta ring only while it is held: released (a new read on its
+/// connection, its age, more snapshots than are held), its pin goes with it.
+#[test]
+fn a_snapshots_pin_on_the_delta_ring_goes_with_the_snapshot() {
+    let (mux, _) = session("snapshot-pin-released", 12);
+    let pins = || mux.workspace_delta.held_and_pins().1;
+    let start = |writer: &MessageWriter| {
+        run_on(&mux, writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}))
+            ["snapshot"]
+            .clone()
+    };
+    assert_eq!(pins(), 0);
+    let (writer, _) = captured_writer();
+    start(&writer);
+    assert_eq!(pins(), 1);
+    // The connection's next read replaces its snapshot: one pin, not two.
+    let current = start(&writer);
+    assert_eq!(pins(), 1);
+    // Past its age, at the next page that names it.
+    writer.list_snapshots.age(SNAPSHOT_IDLE);
+    let page = run_on(
+        &mux,
+        &writer,
+        json!({"cmd": "list-workspaces", "limit": 4, "after": 4, "snapshot": current}),
+    );
+    assert_eq!(page["snapshot_expired"], json!(true));
+    assert_eq!(pins(), 0, "no snapshot held, no pin");
+    // More readers than snapshots held: as many pins as snapshots.
+    let writers = (0..=HELD_SNAPSHOTS).map(|_| captured_writer().0).collect::<Vec<_>>();
+    for writer in &writers {
+        start(writer);
+    }
+    assert_eq!(pins(), HELD_SNAPSHOTS);
+    for writer in &writers {
+        writer.list_snapshots.clear();
+    }
+    assert_eq!(pins(), 0);
+    mux.shutdown();
+}
+
+/// A catch-up longer than its byte bound is `since_stale` (the phone reads the list again as
+/// pages), never one reply near the frame cap; within the bound it is the delta.
+#[test]
+fn a_catch_up_past_its_byte_bound_is_since_stale() {
+    use crate::server::list_workspaces_delta::{
+        CATCH_UP_REPLY_BYTES, list_workspaces_reply_delta_within,
+    };
+    let (mux, ids) = session("snapshot-catch-up-bound", 40);
+    let (writer, _) = captured_writer();
+    let first =
+        run_on(&mux, &writer, json!({"cmd": "list-workspaces", "limit": 4, "snapshot": true}));
+    for (index, id) in ids.iter().enumerate() {
+        assert!(mux.rename_workspace(*id, format!("renamed {index} {}", "long ".repeat(40))));
+    }
+    let since: crate::workspace_delta::DeltaCursor =
+        serde_json::from_value(json!({"epoch": first["epoch"], "seq": first["seq"]})).unwrap();
+    let ask = |bytes: usize| {
+        list_workspaces_reply_delta_within(
+            &mux,
+            &since,
+            true,
+            tree_json::RowShape::default(),
+            Some(mux.tree_revision()),
+            bytes,
+        )
+        .unwrap()
+    };
+    let small = ask(4 * 1024);
+    assert_eq!(small["since_stale"], json!(true), "{small}");
+    assert_eq!(small["workspaces"], json!([]));
+    assert!(small["epoch"].is_string() && small["seq"].is_u64(), "{small}");
+    let whole = ask(CATCH_UP_REPLY_BYTES);
+    assert_eq!(whole["delta"], json!(true));
+    assert_eq!(whole["changed"].as_array().map(Vec::len), Some(40));
+    writer.list_snapshots.clear();
     mux.shutdown();
 }
 

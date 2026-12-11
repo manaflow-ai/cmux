@@ -7,8 +7,9 @@
 //! Every cell counts, against the Mac's list after the read: rows missing that existed before the
 //! read and still exist (gaps), rows read twice (duplicates), rows out of the Mac's order (the rows
 //! off its longest in-order run), rows closed or holding older values (stale), and whether the list
-//! is the Mac's, row for row (mismatch), and whether the catch-up was `since_stale` (a batch past
-//! the delta ring) so the list was read again. The snapshot path must be zero in every cell; the control
+//! is the Mac's, row for row (mismatch), and whether the catch-up was `since_stale` so the list was
+//! read again (before the ring kept a held snapshot's cursor, every batch past its 256 ids was).
+//! The snapshot path must be zero in every cell, that count included; the control
 //! shows what the snapshot removes (the phone's old path also replays the events it received while
 //! it read, which this daemon-side control does not; the phone's own matrix covers that).
 //!
@@ -505,6 +506,11 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
                     cell.stale,
                     cell.mismatch
                 );
+                // A batch past the unpinned ring (500 closes, 500 renames, the mixed 2,000) is
+                // held for the snapshot's cursor: the catch-up answers it, the list is read once.
+                if snapshot && reread > 0 {
+                    failures.push(format!("{change:?} {point:?}: the list was read again"));
+                }
                 if snapshot && !cell.clean() {
                     eprintln!("LIST-MATRIX differs: {}", first_difference(&held, &now));
                     failures.push(format!("{change:?} {point:?}: {cell:?}"));

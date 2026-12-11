@@ -9,7 +9,9 @@
 //! the first page was read, with no gap and no repeat. Each page says `snapshot` and
 //! `page_tree_revision`; the first page also says the delta cursor (`epoch`, `seq`) that a
 //! `since` catch-up after the last page starts from (list_workspaces_delta.rs), for what changed
-//! after the snapshot.
+//! after the snapshot. While the snapshot is held the delta ring keeps everything past that
+//! cursor (workspace_delta.rs, `DeltaPin`), so a read that took minutes over a dropping link
+//! still ends with a catch-up, not with `since_stale` and the whole list read again.
 //!
 //! The daemon holds the last [`HELD_SNAPSHOTS`] snapshots, each until [`SNAPSHOT_IDLE`] after
 //! its last use; a connection that takes a new one drops the one it took before. Serving the
@@ -40,7 +42,7 @@
 use super::*;
 use crate::TreeDecorations;
 use crate::panic_free::RecoverPoison as _;
-use crate::workspace_delta::DeltaCursor;
+use crate::workspace_delta::{DeltaCursor, DeltaPin};
 use std::sync::LazyLock;
 
 /// `snapshot` on `list-workspaces` with `limit`: every page of one read cut from one copy of
@@ -88,6 +90,9 @@ struct ListSnapshot {
     /// taken moves the daemon past it.
     tree_revision: String,
     cursor: DeltaCursor,
+    /// Keeps the delta ring answering `cursor` while this snapshot is held: what changes while
+    /// its pages are read, however much, is in the catch-up after them (workspace_delta.rs).
+    _pin: DeltaPin,
     used_at: Mutex<Instant>,
 }
 
@@ -303,8 +308,9 @@ impl ListSnapshot {
         mux.revalidate_git_heads();
         // Before the copy: a cursor or a revision older than the copy is a superset of what
         // changed after it.
-        let cursor =
-            mux.workspace_delta.cursor(|| mux.tree_revision(), || list_workspaces_reply(mux))?;
+        let (cursor, pin) = mux
+            .workspace_delta
+            .pinned_cursor(|| mux.tree_revision(), || list_workspaces_reply(mux))?;
         let tree_revision = mux.tree_revision();
         let order = SidebarOrder::read(mux)?;
         let (state, decorations) = mux.tree_state_and_decorations();
@@ -321,6 +327,7 @@ impl ListSnapshot {
             terminal_revision: mux.terminal_registry_revision()?,
             tree_revision,
             cursor,
+            _pin: pin,
             used_at: Mutex::new(now),
         })
     }
