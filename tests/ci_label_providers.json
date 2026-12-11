@@ -103,9 +103,9 @@
         "cmux-has-netem",
         "cmux-has-docker"
       ],
-      "what": "cmux-ci owned_elastic_runners.py on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-Nvcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits (cmux-has-netem through vmd.netem_hosts, cmux-has-docker).",
+      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-Nvcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits (cmux-has-netem through vmd.netem_hosts, cmux-has-docker).",
       "runs_on": [
-        "owned Linux hosts: cmux-ci owned-elastic-runners.service under systemd"
+        "owned Linux hosts: owned-elastic-runners.service under systemd"
       ]
     }
   },
