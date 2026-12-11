@@ -323,7 +323,7 @@ private struct BrowserDownloadPopupRow: View {
         }
         .padding(.horizontal, 8)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: Metrics.insetCornerRadius).fill(hovered ? model.colors.hover : Color.clear))
+        .background(RoundedRectangle(cornerRadius: PopupStyle.standard.rowCornerRadius, style: .continuous).fill(hovered ? model.colors.hover : Color.clear))
         .padding(.horizontal, 4)
         .onHover { inside in
             overRow = inside
@@ -361,9 +361,8 @@ private struct BrowserDownloadsFooterRow: View {
             .padding(.horizontal, 8)
             .frame(height: 28)
             .contentShape(Rectangle())
-            .background(RoundedRectangle(cornerRadius: Metrics.insetCornerRadius).fill(hovered ? colors.hover : Color.clear))
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(CmuxPressFillButtonStyle(rest: hovered ? colors.hover : nil, cornerRadius: PopupStyle.standard.rowCornerRadius))
         .padding(.horizontal, 4)
         .onHover { hovered = $0 }
     }

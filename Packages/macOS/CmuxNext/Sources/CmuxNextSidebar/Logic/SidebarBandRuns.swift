@@ -112,6 +112,38 @@ nonisolated struct SidebarBandRuns: Hashable, Sendable {
         runs.first { $0.items.contains(item) }
     }
 
+    // A RUN IN LINES: a dragged group's places are the gaps between the list's top-level blocks, and a run of pinned
+    // workspaces is one block, so a group had no place between two of them (user 2026-12-07: "reorder the pinned
+    // rows amongst each other in any way i want"). While a group is dragged the list cuts each run of item rows
+    // into lines: the run's first item keeps the run's block, and every later item draws alone in a block of its
+    // own right under it (`SidebarListBlocks.lined`).
+    private static let linePrefix = "line:"
+
+    /// The key of the block that draws `item` of `section` alone. It follows the key's form for a run after a
+    /// group, with a name no group has: the layout places such a run under the run before it.
+    static func lineKey(section: String, item: String) -> String {
+        key(section: section, after: linePrefix + item)
+    }
+
+    /// Whether `key` is a line's (``lineKey(section:item:)``).
+    static func isLine(_ key: String) -> Bool {
+        group(ofKey: key)?.hasPrefix(linePrefix) == true
+    }
+
+    /// These runs with each run of two items or more cut into lines: the first item in the run's own block, each
+    /// later one alone under its own key, in order. The section's sequence stays.
+    var lined: SidebarBandRuns {
+        var cut = self
+        cut.runs = runs.flatMap { run -> [Run] in
+            guard run.items.count > 1, !Self.isLine(run.key) else { return [run] }
+            let lines = run.items.dropFirst().map { item in
+                Run(key: Self.lineKey(section: section, item: item), after: Self.linePrefix + item, items: [item])
+            }
+            return [Run(key: run.key, after: run.after, items: [run.items[0]])] + lines
+        }
+        return cut
+    }
+
     /// The keys of the runs after the leading one, in order (`SidebarLayoutOptions.blockRuns`).
     var laterKeys: [String] { runs.dropFirst().map(\.key) }
 

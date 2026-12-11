@@ -49,6 +49,8 @@ final class NewTabSparePool {
     }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     var held = false
+    /// Runs with every ``paneLayoutDidChange(in:)``: another page that waits at this pane's size follows it too (Settings').
+    var onPaneLayoutChange: (() -> Void)?
     let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?
@@ -112,10 +114,10 @@ final class NewTabSparePool {
     let webKit = WebKitSetupGate()
     /// At launch: follow the key main window; park in the first visible one.
     func start() {
-        services.agentTabs.recycle = { [weak self] view in self?.recycle(view) ?? false }
+        services.agentTabs.recycle = { [weak self] view in self?.recycle(view, atRest: true) ?? false } // a release's own turn moves no page
         services.agentTabs.poolRole = { [weak self] view in self?.role(of: view) }
         // A closed page whose release never came left the window: the census closes it when no tab holds it.
-        returns.onExpired = { [weak tabs = services.agentTabs] in tabs?.scheduleOrphanSweep() }
+        parked.returns.onExpired = { [weak tabs = services.agentTabs] in tabs?.scheduleOrphanSweep() }
         // The first page of a new workspace (Cmd-N, an empty window's New Tab page) adopts the
         // spare too, so a cold Cmd-N shows a page that already loaded (cx-ec99).
         services.agentTabs.takeSpare = { [weak self] refill in
@@ -230,6 +232,7 @@ final class NewTabSparePool {
         observeWindows()
         if target == nil, let window { retarget(window) }
         let fits: (AgentPaneView) -> Bool = { view in size.map { abs(view.frame.width - $0.width) <= 1 && abs(view.frame.height - $0.height) <= 1 } ?? false }
+        if slot.count == 0 { parked.settleReturned() } // no page ready: a closed one that waits for its turn at rest is made the spare now
         guard let view = (serving.map { serves in slot.take(serving: serves, preferring: fits) } ?? slot.take(preferring: fits)) as AgentPaneView? else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         parked.acted() // no layout: a page a split prefetch left at a split's size is sized by its pane (`refit`)
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
@@ -256,36 +259,33 @@ final class NewTabSparePool {
     private var opening: [ObjectIdentifier: NSSize] = [:]
     let covers = AgentPaneSpareCovers()
     func openingSize(of view: AgentPaneView) -> NSSize? { opening.removeValue(forKey: ObjectIdentifier(view)) }
-    /// A closed new tab page that never became a chat or a terminal: reset to
-    /// the spare context (the page remounts its screen) and parked as the
-    /// spare, so the close does no teardown and the pool builds nothing (R81).
-    /// False when the slot holds its page and two closed ones already, or no page is likely.
     /// Why the last closed new tab page was not recycled (`debug.new_tab`).
     private(set) var lastRecycleRefusal: String?
 
-    func recycle(_ view: AgentPaneView) -> Bool {
-        lastRecycleRefusal = refusal(of: view)
+    /// A closed new tab page that never became a chat or a terminal comes back as a spare, so the close does no teardown and the pool builds nothing (R81). False when the slot holds its page and two closed ones already, or no page is likely.
+    /// `atRest` (the app's releases): the page stays where its pane left it, hidden, and a turn at rest makes it a spare (`AgentPaneParkedSpares.settleReturned`, then ``returned(_:)``); else at once.
+    func recycle(_ view: AgentPaneView, atRest: Bool = false) -> Bool {
+        lastRecycleRefusal = refusal(of: view) ?? (parked.released(view, atRest: atRest) ? nil : "not in the window")
         guard lastRecycleRefusal == nil else { slot.note("refused: \(lastRecycleRefusal ?? "")"); return false }
-        parked.acted() // a close's own turn: the page keeps its pane's size until a turn at rest
-        guard returns.arrived(view, in: parking, of: target) else { lastRecycleRefusal = "not in the window"; slot.note("refused: not in the window"); return false }
         opening.removeValue(forKey: ObjectIdentifier(view))
-        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.returned(view); view.parkOpenTiming() }
-        schedulePrepare(); parked.coversChanged(); scheduleWarm(); parked.surplus.returned() // over capacity it stays a while, then is closed at rest
         return true
     }
-    private let returns = AgentPaneSpareReturns()
-    /// Why the pool holds `view` (``AgentPageLiveness``): its spare, or a closed page waiting for its tab's release.
-    func role(of view: AgentPaneView) -> AgentPageRole? {
-        if slot.all.contains(where: { $0 === view }) { return .spare }
-        return returns.holds(view) ? .returning : nil
+    /// A closed page is back in the parking view: it takes the spare's context and its place in the queue. False (it is closed) when the pool may not hold it by now.
+    func returned(_ view: AgentPaneView) -> Bool {
+        guard refusal(of: view) == nil else { slot.note("refused at its turn"); return false }
+        BenchSpans.measure("pool.recycle") { view.clearOmnibarRowTab(); view.adoptNewTab(NewTabPage.sparePage(services)); slot.returned(view); view.parkOpenTiming() }
+        schedulePrepare(); scheduleWarm()
+        return true
     }
+    /// Why the pool holds `view` (``AgentPageLiveness``): its spare, or a closed page waiting for its tab's release or for its turn at rest.
+    func role(of view: AgentPaneView) -> AgentPageRole? { slot.all.contains { $0 === view } ? .spare : parked.returns.holds(view) ? .returning : nil }
     private func refusal(of view: AgentPaneView) -> String? { // memory pressure last: under it the question reads the level, once per close (a page `keepInWindow` let go is out of the window by `recycle`)
-        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.takesBack ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
+        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.takesBack(with: parked.returns.pending(besides: view)) ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
             : target == nil ? "no target window" : view.superview !== parking && view.window !== target ? "not in the window" : !memoryPressure.allowsWarming() ? "memory pressure" : nil
     }
-    /// A closed tab's page the pool can take back waits for `recycle` in the parking view, inside its window (`AgentPaneSpareReturns`).
-    func keepInWindow(_ view: NSView) -> Bool {
-        (view as? AgentPaneView).map { page in refusal(of: page) == nil && BenchSpans.measure("pool.park") { returns.keep(page, in: parking, of: target) } } ?? false
+    /// A closed tab's page the pool can take back waits for `recycle` inside its window (`AgentPaneSpareReturns`): where its pane left it, or, `leaving` (its pane goes away), in the parking view.
+    func keepInWindow(_ view: NSView, leaving: Bool = true) -> Bool {
+        (view as? AgentPaneView).map { page in (parked.returns.holds(page) || refusal(of: page) == nil) && BenchSpans.measure("pool.park") { parked.returns.keep(page, in: parking, of: target, moving: leaving) } } ?? false
     }
 
     func record(_ opening: Opening) {
@@ -298,7 +298,7 @@ final class NewTabSparePool {
         warm.cancel(); preparer.reset(); opening.removeAll()
         nativeSpare?.removeFromSuperview(); nativeSpare = nil
         for host in nativeAdoptions.values { host.removeFromSuperview() }; nativeAdoptions.removeAll()
-        returns.dropAll(in: parking)
+        parked.returns.dropAll(in: parking)
         for view in slot.dropAll() { covers.forget(view); view.removeFromSuperview(); view.close() }
         parked.forget()
     }
@@ -342,7 +342,7 @@ final class NewTabSparePool {
         let allowed = warm.reading { memoryPressure.allowsWarming() } // under pressure a read (the kernel's normal event can miss the app); normal ends every hold at once
         warmNative()
         guard services.agentTabs.canHostChat else { return }
-        returns.expire(after: AgentPaneSpareReturns.limit, in: parking)
+        parked.returns.expire(after: AgentPaneSpareReturns.limit, in: parking); parked.settleReturned() // a closed page that waits for its turn is the page this warm would make
         guard webKit.state == .ready else { slot.note("no make: web setup \(webKit.state)"); return webKit.probe { [weak self] in self?.scheduleWarm() } }
         guard wantsPage, allowed, !held, let content = target?.contentView else { if wantsPage { slot.note("no make: \(!allowed ? "memory pressure" : held ? "held" : "no window")") }; return }
         let start = ContinuousClock.now, page = NewTabPage.sparePage(services)

@@ -10,6 +10,20 @@ import Testing
 @MainActor
 @Suite(.paletteRanker, .closesItsWindows)
 struct PaletteFirstShowTests {
+    @Test func idlePreparationDoesNotCreateAnAppKitPanel() {
+        _ = NSApplication.shared
+        let palette = PaletteController(registry: ActionRegistry.standard(), sources: PaletteSources(), frecencyPersistence: nil)
+        defer { palette.closeForTest() }
+
+        #expect(palette.prepare(step: 0), "the first idle warm-up step stopped early")
+        #expect(!NSApp.windows.contains { palette.owns($0) }, "idle preparation created a palette panel")
+        #expect(!palette.prepare(step: 1), "the command-page warm-up did not finish")
+        #expect(!NSApp.windows.contains { palette.owns($0) }, "command-page warm-up created a palette panel")
+
+        palette.show(.commands)
+        #expect(palette.visiblePanel != nil, "the first explicit open did not create the palette panel")
+    }
+
     @Test(.timeLimit(.minutes(1))) func theFirstOpenRunsTheWorkOnceAfterItAndNothingBefore() async {
         _ = NSApplication.shared
         let palette = PaletteController(registry: ActionRegistry.standard(), sources: PaletteSources(), frecencyPersistence: nil)

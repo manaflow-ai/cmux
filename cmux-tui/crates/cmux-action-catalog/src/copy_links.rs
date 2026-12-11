@@ -155,13 +155,6 @@ pub const COPY_LINKS: &[CopyLink] = &[
     CopyLink { object: LinkObject::PullRequest, source: Source::String {
         menu: "sessionInfoPullRequest", file: "webviews/src/agent-session/acpmux/Localizable.xcstrings.d/sessionInfo.changes.copyLink.xcstrings",
         key: "sessionInfo.changes.copyLink", sentence_case: false } },
-    // The sidebar Team section's row menu (CloudTeamFeature+Menu.swift), by the row's kind.
-    CopyLink { object: LinkObject::CloudChat, source: Source::String {
-        menu: "cloudTeamRow", file: "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Resources/CloudTeam.xcstrings",
-        key: "cloudTeam.copyChatLink", sentence_case: false } },
-    CopyLink { object: LinkObject::CloudWorkspace, source: Source::String {
-        menu: "cloudTeamRow", file: "Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Resources/CloudTeam.xcstrings",
-        key: "cloudTeam.copyWorkspaceLink", sentence_case: false } },
     // A Home message's menu (MessagesLabHome PaneMenu.swift).
     CopyLink { object: LinkObject::Message, source: Source::String {
         menu: "homeMessage", file: "Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Resources/CmuxHome.xcstrings",

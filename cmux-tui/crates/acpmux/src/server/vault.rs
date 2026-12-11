@@ -33,7 +33,7 @@ pub(crate) fn reply(
     store: &str,
     result: &Result<crate::vault::pull::Outcome, crate::vault::pull::Failure>,
 ) -> Value {
-    use crate::cli::host_vault::outcome_json;
+    use crate::host_vault::outcome_json;
     match result {
         Ok(outcome) => json!({"store": store, "outcome": outcome_json(outcome)}),
         Err(failure) => json!({

@@ -42,8 +42,30 @@ public struct AgentPagePicture {
             cover.addSubview(drawn)
         }
         drawn.layer?.contentsGravity = .topLeft
-        drawn.layer?.contentsScale = image.recommendedLayerContentsScale(scale)
+        // Counted pixels only: a picture drawn on demand (a drawing handler, a PDF) has none and keeps the recommended scale.
+        let pixelsWide = image.representations.filter { !($0 is NSCustomImageRep) && !($0 is NSPDFImageRep) }.map(\.pixelsWide).max() ?? 0
+        drawn.layer?.contentsScale = wholeScale(pixelsWide: pixelsWide, pointsWide: image.size.width) ?? image.recommendedLayerContentsScale(scale)
         drawn.layer?.contents = image.layerContents(forContentsScale: drawn.layer?.contentsScale ?? scale)
+    }
+
+    /// The whole number of pixels a point a picture holds, when its pixels at that number are within a point of its
+    /// declared width; nil for a picture at another scale, or with no pixels to count.
+    ///
+    /// A layer's recommended scale comes from a picture's pixels against its declared points, both axes together. A
+    /// picture declared part of a point off its pixels (a page in a pane of half-point size, which Chromium sizes in
+    /// whole points; before 2026-12-08, every picture of a page that fills its view) got a scale a fraction off a whole
+    /// one and was drawn that fraction smaller or larger than the page it stood in for: the page moved when the live
+    /// one arrived, most on its right side. At its whole scale a picture's pixels lie one to one from its top-left
+    /// corner, as the live page's do.
+    ///
+    /// - Parameters:
+    ///   - pixelsWide: The picture's width in pixels.
+    ///   - pointsWide: The width the picture is declared at, in points.
+    static func wholeScale(pixelsWide: Int, pointsWide: CGFloat) -> CGFloat? {
+        guard pixelsWide > 0, pointsWide > 0 else { return nil }
+        let whole = (CGFloat(pixelsWide) / pointsWide).rounded()
+        guard whole >= 1, abs(CGFloat(pixelsWide) / whole - pointsWide) < 1 else { return nil }
+        return whole
     }
 }
 

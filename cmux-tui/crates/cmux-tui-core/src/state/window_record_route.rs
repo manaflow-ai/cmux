@@ -26,9 +26,9 @@ pub(super) fn dispatch(
     ensure_session(mux, &request.selectors)?;
     let install_id = string(fields, "install_id").unwrap_or_default();
     let window_id = string(fields, "window_id").unwrap_or_default();
-    match operation {
+    match (operation, fields.get("patch")) {
         // With `part`: one page of that list of one record.
-        Op::WindowRecordList => {
+        (Op::WindowRecordList, _) => {
             let Some(part) = string(fields, "part") else {
                 return read(mux, window_record_store::record_snapshots).map(Value::Array);
             };
@@ -45,19 +45,22 @@ pub(super) fn dispatch(
                     return Ok(Value::Array(Vec::new()));
                 };
                 let mut snapshot = stored.snapshot;
-                snapshot["record"] = parts::record_page(
+                // A stored record that is not an object (a damaged row) has
+                // no lists: its page is empty, as a list it never had is.
+                let page = parts::record_page(
                     connection,
                     &install_id,
                     &window_id,
-                    &snapshot["record"],
+                    snapshot.get("record").unwrap_or(&Value::Null),
                     &part,
                     after.as_deref(),
                     limit,
                 )?;
+                window_record_store::set_field(&mut snapshot, "record", page)?;
                 Ok(Value::Array(vec![snapshot]))
             })
         }
-        Op::WindowRecordPut if fields.get("patch").is_some() => {
+        (Op::WindowRecordPut, Some(patch)) => {
             if fields.get("record").is_some() {
                 return Err(ResourceError::validation_invalid(
                     None,
@@ -71,7 +74,7 @@ pub(super) fn dispatch(
                     &install_id,
                     &window_id,
                     expected_revision(fields)?,
-                    &fields["patch"],
+                    patch,
                 )
                 .map_err(state_error)?;
             state_result(mux, commit)

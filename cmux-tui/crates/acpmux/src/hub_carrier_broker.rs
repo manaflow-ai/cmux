@@ -97,6 +97,10 @@ const FIRST_LINE_MAX: usize = 4 * 1024 * 1024;
 /// (a slot is only taken once the line is read, so an idle stream costs no budget).
 const FIRST_LINE_WAIT: Duration = Duration::from_secs(60);
 
+/// How long a stream's caller side may stay open after the broker's side has ended (its answer
+/// is out and it closed) before the stream ends and its slot goes back.
+const ANSWERED_GRACE: Duration = Duration::from_secs(5);
+
 /// The longest a `lane` field is kept as a budget key (longer is cut), so the table's keys stay
 /// small whatever a machine sends.
 const LANE_KEY_MAX: usize = 128;
@@ -129,7 +133,19 @@ const CHEAP_TOOLS: &[&str] = &[
     "land_outcomes",
     "rest_breakdown",
     "slack_read",
+    // Control reads: a few hundred bytes that gate other work. `content_pause` is asked before
+    // every queued PR create and `now_keys` before every key lookup; as bulk calls they waited
+    // behind the same machine's routine state syncs and fetches, and a machine whose bulk slots
+    // stayed full never learned the pause was off, so its creates queued for hours.
+    "content_pause",
+    "now_keys",
 ];
+
+/// Creates: a call to one is bulk, but it may take a slot of the machine's `create_reserve`
+/// past `bulk_slots`, so a queued PR create never waits behind the machine's routine state syncs
+/// and fetches. A create queued for 9 h is worth more than a state sync (2026-12-10: a machine's
+/// outbox held 65 creates while its bulk slots were full of routine calls).
+const CREATE_TOOLS: &[&str] = &["pr_create", "pr_reopen", "issue_create"];
 
 /// A call's cost lane. Each lane has slots of its own on a machine, so one never waits on the
 /// other.
@@ -168,6 +184,8 @@ pub struct Limits {
     pub caller_cheap_per_min: usize,
     /// Bulk calls one `(machine, lane)` may start in a minute.
     pub caller_bulk_per_min: usize,
+    /// Bulk slots past `bulk_slots` that only a create ([`CREATE_TOOLS`]) may take.
+    pub create_reserve: usize,
 }
 
 impl Default for Limits {
@@ -179,6 +197,7 @@ impl Default for Limits {
             caller_bulk_inflight: 3,
             caller_cheap_per_min: 1200,
             caller_bulk_per_min: 120,
+            create_reserve: 2,
         }
     }
 }
@@ -334,6 +353,21 @@ impl Budget {
         self.admit_in(machine, lane, cost, None, now)
     }
 
+    /// [`Self::admit_in`] for a call that is a create ([`CREATE_TOOLS`]) when `create`: a bulk
+    /// create may also take the machine's `create_reserve` slots.
+    pub fn admit_call(
+        self: &Arc<Self>,
+        machine: &str,
+        lane: &str,
+        cost: Cost,
+        fetch: Option<&str>,
+        create: bool,
+        now: Instant,
+    ) -> Result<Admitted, Busy> {
+        let extra = if create && cost == Cost::Bulk { self.limits.create_reserve } else { 0 };
+        self.admit_with(machine, lane, cost, fetch, extra, now)
+    }
+
     /// [`Self::admit`] for a call that is part of `fetch` (its `fetch_id`): the first call of a
     /// fetch in a window counts toward the caller's minute, the rest of it do not. Every call
     /// still holds a slot while it runs, so the in-flight caps are unchanged.
@@ -343,6 +377,18 @@ impl Budget {
         lane: &str,
         cost: Cost,
         fetch: Option<&str>,
+        now: Instant,
+    ) -> Result<Admitted, Busy> {
+        self.admit_with(machine, lane, cost, fetch, 0, now)
+    }
+
+    fn admit_with(
+        self: &Arc<Self>,
+        machine: &str,
+        lane: &str,
+        cost: Cost,
+        fetch: Option<&str>,
+        extra_slots: usize,
         now: Instant,
     ) -> Result<Admitted, Busy> {
         let l = &self.limits;
@@ -373,7 +419,7 @@ impl Budget {
             Some(Busy { why: Refused::CallerRate, retry_after_s: (wait as u64).max(1) })
         } else if row.inflight >= inflight_cap {
             Some(Busy { why: Refused::CallerInflight, retry_after_s: BUSY_RETRY_AFTER_S })
-        } else if held >= slots {
+        } else if held >= slots.saturating_add(extra_slots) {
             Some(Busy { why: Refused::MachineSlots, retry_after_s: BUSY_RETRY_AFTER_S })
         } else {
             None
@@ -408,13 +454,15 @@ pub struct Classified {
     pub lane: String,
     /// The `fetch_id` the call names (git-remote-lanegh sends one per git fetch), if any.
     pub fetch: Option<String>,
+    /// Whether the call is a create ([`CREATE_TOOLS`]).
+    pub create: bool,
 }
 
 /// Classify a first request line: `{"op":"ping"}` and a `call` of a [`CHEAP_TOOLS`] tool are
 /// cheap; every other op, tool or line that does not parse is bulk.
 pub fn classify(first: &[u8]) -> Classified {
     let Ok(v) = serde_json::from_slice::<serde_json::Value>(first) else {
-        return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None };
+        return Classified { cost: Cost::Bulk, lane: String::new(), fetch: None, create: false };
     };
     let lane = v.get("lane").and_then(|l| l.as_str()).unwrap_or_default().to_owned();
     let fetch =
@@ -426,7 +474,9 @@ pub fn classify(first: &[u8]) -> Classified {
         }
         _ => false,
     };
-    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane, fetch }
+    let create = v.get("op").and_then(|o| o.as_str()) == Some("call")
+        && v.get("tool").and_then(|t| t.as_str()).is_some_and(|t| CREATE_TOOLS.contains(&t));
+    Classified { cost: if cheap { Cost::Cheap } else { Cost::Bulk }, lane, fetch, create }
 }
 
 /// Read the stream until its first newline (the bytes read, including any past it), or `None`
@@ -460,8 +510,10 @@ where
 {
     let Some(first) = read_first_line(&mut client).await else { return };
     let line = first.split(|b| *b == b'\n').next().unwrap_or_default();
-    let Classified { cost, lane, fetch } = classify(line);
-    let _admitted = match budget.admit_in(&machine, &lane, cost, fetch.as_deref(), Instant::now()) {
+    let Classified { cost, lane, fetch, create } = classify(line);
+    let admitted =
+        budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
+    let _admitted = match admitted {
         Ok(admitted) => admitted,
         Err(busy) => {
             tracing::warn!(
@@ -493,7 +545,32 @@ where
     if broker.write_all(&first).await.is_err() {
         return;
     }
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut broker).await;
+    // Each way on its own, so the slot goes back once the broker's side is done: the broker
+    // answers and closes, and the caller's side gets ANSWERED_GRACE to end. With
+    // copy_bidirectional a caller whose stream never ended (its process gone, its circuit
+    // dropped without a close reaching here) held its slot for the daemon's life; a machine's 8
+    // bulk slots filled that way while it had no call at the broker at all, and its creates
+    // queued for hours behind "all of this machine's bulk slots are held" (2026-12-10).
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let (mut broker_read, mut broker_write) = broker.into_split();
+    let up = async move {
+        let _ = tokio::io::copy(&mut client_read, &mut broker_write).await;
+        let _ = broker_write.shutdown().await;
+    };
+    let down = async move {
+        let _ = tokio::io::copy(&mut broker_read, &mut client_write).await;
+        let _ = client_write.shutdown().await;
+    };
+    tokio::pin!(up);
+    tokio::pin!(down);
+    tokio::select! {
+        () = &mut down => {
+            let _ = tokio::time::timeout(ANSWERED_GRACE, &mut up).await;
+        }
+        () = &mut up => {
+            down.await;
+        }
+    }
 }
 
 /// No unix sockets: no broker to reach.
@@ -530,6 +607,9 @@ impl LaneGhBrokerGate for ConfiguredBrokerGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         let configured = hub.config.read().await.lane_gh_broker.clone();
+        // A machine a read dropped a moment ago waits for the reads to list it again
+        // (`Hub::mesh_book_machine_settled`), as every gate on the book does.
+        let _ = hub.mesh_book_machine_settled(from).await;
         let socket = admit(configured.as_deref(), &hub.mesh_book_machines(), from)?;
         // The broker makes a machine's socket only for a machine in its config; none is a
         // machine it does not serve, said as such rather than as a failed connect.

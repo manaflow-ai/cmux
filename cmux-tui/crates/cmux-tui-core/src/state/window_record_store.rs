@@ -192,17 +192,25 @@ pub(crate) fn record_snapshots(connection: &Connection) -> anyhow::Result<Vec<Va
         .map(|row| {
             let (install_id, window_id) = (row.0.clone(), row.1.clone());
             let mut snapshot = stored(row)?.snapshot;
-            if snapshot.get("record").is_some_and(parts::in_parts) {
-                snapshot["record"] = parts::readable_record(
-                    connection,
-                    &install_id,
-                    &window_id,
-                    &snapshot["record"],
-                )?;
+            if let Some(head) = snapshot.get("record").filter(|record| parts::in_parts(record)) {
+                let record = parts::readable_record(connection, &install_id, &window_id, head)?;
+                set_field(&mut snapshot, "record", record)?;
             }
             Ok(snapshot)
         })
         .collect()
+}
+
+/// Set `field` of `value`: a snapshot or a change, which the daemon builds
+/// as a JSON object. The write is checked, not indexed: a value that is not
+/// an object is an error of the request that met it, never a panic of the
+/// daemon.
+pub(crate) fn set_field(value: &mut Value, field: &str, to: Value) -> anyhow::Result<()> {
+    let Some(fields) = value.as_object_mut() else {
+        anyhow::bail!("window record: no field {field} in a value that is not a JSON object");
+    };
+    fields.insert(field.to_string(), to);
+    Ok(())
 }
 
 /// Write one record at `revision` (insert or replace) and return its
