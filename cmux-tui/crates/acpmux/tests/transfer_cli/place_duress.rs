@@ -570,11 +570,23 @@ async fn duress_b_source_dies_while_the_move_waits_for_the_turn() {
         )
         .await;
     report(n, "place_set_state", &set["state"]);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !verbs(rig.scratch.path()).iter().any(|v| v == "vm new") && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    // Die once the daemon has kept the move as waiting for the turn (its machine up), not a fixed
+    // 2 s after the stand-in `cmux` logged `vm new`: that call logs as it starts and then takes
+    // `vm_delay` (1 s), so on a loaded host the kill landed while the move was still `starting`,
+    // which a restart ends as failed ("stopped while its Cloud machine started") and the move
+    // is rightly not resumed.
+    let kept = rig.source.home.join("place-moves").join(format!("{id}.json"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !std::fs::read_to_string(&kept).is_ok_and(|s| s.contains("\"stage\":\"waiting\""))
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        std::fs::read_to_string(&kept).is_ok_and(|s| s.contains("\"stage\":\"waiting\"")),
+        "the move never reached waiting for the turn: {:?}",
+        std::fs::read_to_string(&kept)
+    );
     drop(src);
     let vars: Vec<(String, String)> =
         rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
