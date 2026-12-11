@@ -46,6 +46,7 @@ import UIKit
 /// into the rows above, a jump to the top and back; the run's `counts` say how many rows went in at
 /// estimates (`lateRows`), how many of them took their height while on screen (`lateLanded`,
 /// `resizedOnScreenPt`), and `truth` what moved;
+/// `lateseek` drags the indicator to four far places, each a page opened at its first turns;
 /// `disclose` taps disclosures of rows on screen (a "Worked for" line, a tool row, a group, a thought)
 /// open and closed again, following and reading above, idle and beside a stream; `showall` taps
 /// "Show all N lines" on code cards (run it with `CMUX_MOBILE_STRESS_RICH=1`); each such phase's
@@ -610,6 +611,16 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
                     Step(pass: name, name: "afterJumpToBottom", drive: .rest, seconds: 2.5),
                 ]
+                continue
+            }
+            if name == "lateseek" {
+                // The indicator dragged to far places: each opens a page of the chat at its first turns
+                // (a seek), and its rows go in past the measure bound when the bound is small.
+                for place in [0.5, 0.15, 0.8, 0.35] {
+                    steps.append(Step(pass: name, name: "seekTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
+                    steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 2.5))
+                }
+                steps += toNewest
                 continue
             }
             if name == "textsize" || name == "width" {
