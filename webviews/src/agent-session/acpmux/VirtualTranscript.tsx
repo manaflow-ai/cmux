@@ -149,6 +149,7 @@ import {
   turnOpener,
   type ReferenceScope,
   type ReferenceScopeCache,
+  setReferenceChat,
 } from "./conversation/bareReferences";
 import { stopReadingAloud } from "./conversation/readAloud";
 import { heightFoldInFlight, heightFoldPlaying, settleFoldsIn } from "./conversation/fold";
@@ -685,9 +686,15 @@ export type VirtualTranscriptProps = Omit<React.ComponentProps<typeof Transcript
 
 /// The bare `#N` scopes of `source` (referenceScopes), kept as the last value while every scope is
 /// unchanged: same reading of every earlier row, same scope for the last row's turn.
-function useTranscriptReferences(source: readonly AcpmuxRow[]): TranscriptReferences {
+function useTranscriptReferences(
+  source: readonly AcpmuxRow[],
+  chat: string | undefined,
+  folder: string | undefined,
+): TranscriptReferences {
   const cache = useRef<ReferenceScopeCache>(undefined as unknown as ReferenceScopeCache);
   cache.current ??= newReferenceScopeCache();
+  // The chat whose evidence its rows are read into, and its folder's remote (githubRefsStore.ts).
+  setReferenceChat(cache.current, chat, folder);
   const held = useRef<
     | {
         source: readonly AcpmuxRow[];
@@ -754,7 +761,11 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
   delete stable.extraTopInset;
   const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
   delete stable.sourceRows;
-  const references = useTranscriptReferences(source);
+  const references = useTranscriptReferences(
+    source,
+    stable.sessionId as string | undefined,
+    stable.githubRepository as string | undefined,
+  );
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
@@ -827,6 +838,7 @@ function TranscriptView({
   anchorNow,
   placeNow,
   inViewNow,
+  onScreenNow,
   onSeenRows,
   heldWorkedClosing,
   rowsAreCopy = false,
@@ -884,6 +896,9 @@ function TranscriptView({
   /// Ids of the rows in the reader's view now, or null while following the latest message (a turn's
   /// end keeps those rows open, conversation/turnEndHold.ts).
   inViewNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
+  /// Ids of the rows on screen now, with no overscan, following the latest message or not (a turn's
+  /// end keeps them in place for a followed reader too, conversation/turnEndKeep.ts).
+  onScreenNow?: React.MutableRefObject<(() => readonly string[] | null) | undefined>;
   /// The rows truly on screen, with no overscan, whenever the visible layout range changes.
   onSeenRows?: (rows: readonly AcpmuxRow[]) => void;
   /// Set by the pane when the next rows close a turn's Worked for held open while the reader was
@@ -6398,6 +6413,23 @@ function TranscriptView({
     });
     return () => fillRef(inViewNow, undefined);
   }, [inViewNow]);
+  useEffect(() => {
+    if (!onScreenNow) return;
+    fillRef(onScreenNow, () => {
+      const node = ref.current;
+      if (!node || node.clientHeight === 0) return null;
+      const { layout: placed, rows: shown } = latestLayout.current;
+      const view = visibleLayoutRange(placed, layoutScrollTop(node), node.clientHeight, 0);
+      // Only rows that take height: a row the live turn lays out with none (folded under its
+      // "Working for") is not on screen, and the end must not draw it as if the reader saw it.
+      const geometry = layoutGeometry(placed);
+      const ids: string[] = [];
+      for (let index = view.first; index < view.last; index += 1)
+        if (geometry.heightAt(index) > 0) ids.push(shown[index]!.id);
+      return ids;
+    });
+    return () => fillRef(onScreenNow, undefined);
+  }, [onScreenNow]);
   // The send's motion tokens, read in a quiet moment ahead of the send: read in its commit they each
   // recalculated page style (13.5 ms of a 99 ms Enter at 2,001 rows,
   // cmuxterm-hq docs/findings/2026-11-23-agent-pane-send-paint.md). motionTokens.ts keeps them per page and theme.
