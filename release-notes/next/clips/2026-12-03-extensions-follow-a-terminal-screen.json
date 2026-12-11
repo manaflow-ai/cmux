@@ -1,0 +1,163 @@
+{
+  "caption": "An extension follows a terminal's screen: print some lines and its sidebar section shows the cursor's new row.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "New workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "Tour"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Show the Tour workspace",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "focus"
+      ],
+      "shot": false
+    },
+    {
+      "title": "Save an extension that follows the terminal's cursor",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "clear; D=\"$CMUX_CUSTOMIZE_DIR\"; [ -n \"$D\" ] && mkdir -p \"$D\" && echo Ly8gRm9sbG93cyB0aGUgdGVybWluYWwncyBzY3JlZW4gKGNtdXgudGVybWluYWwuYXR0YWNoKSBhbmQgc2hvd3Mgd2hlcmUgaXRzIGN1cnNvciBpcywgbGl2ZS4KY29uc3QgW3doZXJlLCBzZXRXaGVyZV0gPSBzaWduYWwoIldhaXRpbmcgZm9yIHRoZSB0ZXJtaW5hbCIpCgpmdW5jdGlvbiByZW5kZXJTZWN0aW9uKCkgewogIHJldHVybiBWU3RhY2soWwogICAgUGFuZWwoeyB0aXRsZTogIlRlcm1pbmFsIGN1cnNvciIgfSwgWwogICAgICBUZXh0KCgpID0+IHdoZXJlKCkpLmZvbnQoImhlYWRsaW5lIiksCiAgICAgIFJvdyh7IHRpdGxlOiAiUmVhZCBmcm9tIHRoZSB0ZXJtaW5hbCdzIHNjcmVlbiBhcyBpdCBjaGFuZ2VzIiwgc3ltYm9sOiAidGVybWluYWwiLCB0aW50OiBjbXV4LnRoZW1lLnRleHQuc2Vjb25kYXJ5IH0pCiAgICBdKQogIF0pCn0KCmFzeW5jIGZ1bmN0aW9uIGZvbGxvdygpIHsKICBjb25zdCBsaXN0ZWQgPSBhd2FpdCBjbXV4LnRlcm1pbmFsLmxpc3Qoe30pCiAgY29uc3QgdGVybWluYWwgPSAoQXJyYXkuaXNBcnJheShsaXN0ZWQpID8gbGlzdGVkIDogW10pWzBdCiAgaWYgKCF0ZXJtaW5hbCkgcmV0dXJuCiAgYXdhaXQgY211eC50ZXJtaW5hbC5hdHRhY2goeyB0ZXJtaW5hbDogdGVybWluYWwuaWQgfSwgKGl0ZW0pID0+IHsKICAgIGNvbnN0IGN1cnNvciA9IGl0ZW0ucmVuZGVyICYmIGl0ZW0ucmVuZGVyLmN1cnNvcgogICAgaWYgKGN1cnNvcikgc2V0V2hlcmUoYFJvdyAke2N1cnNvci55ICsgMX0sIGNvbHVtbiAke2N1cnNvci54ICsgMX1gKQogIH0pCn0KZm9sbG93KCkKCmdsb2JhbFRoaXMuX19jbXV4QXBwRXhwb3J0cyA9IHsgcmVuZGVyU2VjdGlvbiB9Cg== | base64 -d > \"$D/main.js\" && echo ewogICJtYW5pZmVzdFZlcnNpb24iOiAyLAogICJpZCI6ICJsb2NhbC9jdXN0b21pemUiLAogICJuYW1lIjogIk15IHZpZXdzIiwKICAidmVyc2lvbiI6ICIxLjAuMCIsCiAgImRlc2NyaXB0aW9uIjogIlNob3dzIHdoZXJlIHRoZSB0ZXJtaW5hbCdzIGN1cnNvciBpcy4iLAogICJlbmdpbmVzIjogeyAiY211eCI6ICJeMi4wIiB9LAogICJydW50aW1lIjogeyAibWFpbiI6ICJtYWluLmpzIiB9LAogICJhY3RpdmF0aW9uIjogWyJvblN0YXJ0dXAiXSwKICAic2NvcGVzIjogeyAidGVybWluYWw6cmVhZCI6ICJGaW5kIHRoZSB0ZXJtaW5hbC4iLCAidGVybWluYWw6ZXhlY3V0ZSI6ICJGb2xsb3cgdGhlIHRlcm1pbmFsJ3Mgc2NyZWVuIGFuZCBjdXJzb3IuIiB9LAogICJpbXBsZW1lbnRzIjogewogICAgImNtdXguc2VjdGlvbi8xIjogeyAiZXhwb3J0IjogInJlbmRlclNlY3Rpb24iLCAidGl0bGUiOiAiVGVybWluYWwgY3Vyc29yIiwgInN5bWJvbCI6ICJ0ZXJtaW5hbCIsICJvcHRpb25zIjogeyAiZGVmYXVsdFJlZ2lvbiI6ICJ0b3AiIH0gfQogIH0KfQo= | base64 -d > \"$D/cmux-app.json\" && echo saved\r"
+      ],
+      "wait": 6
+    },
+    {
+      "title": "Open the extension's permissions",
+      "cmux": [
+        "app",
+        "store",
+        "--app",
+        "local/customize",
+        "--tab",
+        "installed"
+      ],
+      "wait": 6
+    },
+    {
+      "title": "Allow it to follow the terminal",
+      "rpc": {
+        "method": "debug.page",
+        "params": {
+          "page": "cmux.apps",
+          "action": "click",
+          "selector": ".apps-grants button[role=switch][aria-checked=\"false\"]"
+        }
+      },
+      "wait": 1.5
+    },
+    {
+      "title": "Confirm on the card",
+      "rpc": {
+        "method": "debug.dialog",
+        "params": {
+          "press": "confirm"
+        }
+      },
+      "wait": 3
+    },
+    {
+      "title": "Close the App Store tab",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "close"
+      ],
+      "wait": 1
+    },
+    {
+      "title": "Back to the terminal",
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "focus"
+      ],
+      "wait": 1.5
+    },
+    {
+      "title": "A clean screen",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "clear\r"
+      ],
+      "wait": 6
+    },
+    {
+      "title": "Print thirty lines",
+      "daemon": true,
+      "cmux": [
+        "workspace",
+        "name:Tour",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "seq 30\r"
+      ],
+      "wait": 3.5,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [
+    0.0,
+    0.0,
+    0.45,
+    1.0
+  ],
+  "settings": {
+    "labs": {
+      "appStore": true
+    }
+  }
+}

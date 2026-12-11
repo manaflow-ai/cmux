@@ -335,6 +335,30 @@ fn current_defaults() -> Document {
     document
 }
 
+/// A home workspace pinned or moved into a section while the Chief was off the sidebar (it listed as a "home" row,
+/// Leo 2026-12-10) comes out once; every other item, the Chief's own among them, stays.
+#[test]
+fn stray_home_workspace_items_come_out_and_nothing_else() {
+    let mut document = current_defaults();
+    document.sections[0].items.push(Item::new("itm_home_ws", workspace("local:ws_home"), true));
+    document.sections[0].items.push(Item::new("itm_other_ws", workspace("local:ws_other"), true));
+    let home = [workspace("local:ws_home"), workspace("local:ws_window_home")];
+    let ops = stray_home_item_ops(&document, &home);
+    assert_eq!(ops, vec![Op::ItemRemove { id: "itm_home_ws".into() }]);
+    let cleaned = apply_all(&document, &ops);
+    assert_eq!(items_of(&cleaned, &cleaned.sections[0].id.clone()), {
+        let mut ids = items_of(&current_defaults(), &current_defaults().sections[0].id.clone());
+        ids.push("itm_other_ws".into());
+        ids
+    });
+    assert!(stray_home_item_ops(&cleaned, &home).is_empty(), "a second launch removes nothing");
+    assert!(stray_home_item_ops(&current_defaults(), &[]).is_empty());
+    let reply = respond(&serde_json::from_value(json!({
+        "plan": "stray_home_items", "document": document, "home_refs": [{"kind": "workspace", "value": "local:ws_home"}],
+    })).expect("request"));
+    assert_eq!(reply.ops, Some(ops));
+}
+
 #[test]
 fn the_rail_default_migrates_to_the_current_default() {
     let rail = Document { revision: 7, sections: rail_defaults() };
@@ -407,19 +431,20 @@ fn built_in_home_and_app_store_become_apps_keeping_id_place_and_span() {
 }
 
 #[test]
-fn the_app_ref_migration_keeps_a_label_and_newer_keys() {
-    let mut home = item("itm_home", "built_in", "home", true, None);
+fn the_app_ref_migration_re_adds_the_item_fresh_like_the_app() {
+    // The app's migration builds `LayoutItem(id:ref:showsLabel:span:)`, so a
+    // stored label and keys from a newer client are dropped.
+    let mut home = item("itm_home", "built_in", "home", false, Some(3));
     home.extra.insert("label".into(), json!("Home"));
     home.extra.insert("future".into(), json!({"k": 1}));
     home.reference.extra.insert("future_ref".into(), json!(true));
     let mut top = Section::new("sec_top", Region::Top, Look::BuiltIn, Content::Items);
-    top.items = vec![home.clone()];
+    top.items = vec![home];
     let document = doc(vec![top, defaults().sections[1].clone()]);
     let migrated = apply_all(&document, &app_ref_migration_ops(&document));
     let moved = &section(&migrated, "sec_top").unwrap().items[0];
-    assert!(moved.reference.same(&ItemRef::new("app", "cmux/home")));
-    assert_eq!(moved.reference.extra, home.reference.extra);
-    assert_eq!(moved.extra, home.extra);
+    assert_eq!(*moved, item("itm_home", "app", "cmux/home", false, Some(3)));
+    assert!(moved.extra.is_empty() && moved.reference.extra.is_empty());
 }
 
 #[test]

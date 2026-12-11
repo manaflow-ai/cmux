@@ -71,25 +71,68 @@ def _mask(text: str) -> str:
     return _MASK_TOKEN.sub(blank, text)
 
 
+# A test-only attribute: `#[cfg(test)]`, or `#[cfg(all(..., test, ...))]` with `test` one of all's own predicates
+# (cmux#66007 sharded acpmux's test modules behind `#[cfg(all(test, acpmux_tests_cli))]` and the like; a predicate
+# may hold one level of parentheses, `all(test, not(target_os = "linux"))`). `any(test, ...)` and `not(test)` are not.
+_CFG_PREDICATE = r"(?:[^(),]|\([^()]*\))+"
+RUST_TEST_CFG = re.compile(
+    r"#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*(?:" + _CFG_PREDICATE + r",\s*)*test\s*(?:,\s*" + _CFG_PREDICATE
+    + r")*,?\s*\))\s*\)\s*\]"
+)
+_WHERE = re.compile(r"\bwhere\b")
+
+
+def _test_item_end(masked: str, start: int) -> int | None:
+    """The index of the last character of the item a test-only attribute ending at START gates, never past it: its
+    `;` when it ends with one at the top level (`mod tests;`, a `use`, a `const`); its `,` (a struct field, an enum
+    variant, a struct literal's field; not a `where` clause's); the character before a `}` that closes the scope
+    around it (the last field, with no comma); else the `}` closing its first block. Before, a `#[cfg(test)] mod
+    tests;` blanked everything up to the end of the next block, so the production code after it (agent_login.rs's
+    URL_WAIT, login_env.rs's TIMEOUT) was never scanned. Only a `,` waits out a generic's `<...>` (`impl<A, B>`;
+    a comparison's or an arrow's `<`/`>` is not one: rustfmt spaces a comparison, and `->`, `=>`, `>=`), so a
+    misread `<` can at most end the item at its next `;` or block, never later."""
+
+    depth = 0
+    angles = 0
+    for i in range(start, len(masked)):
+        char = masked[i]
+        before = masked[i - 1] if i > 0 else " "
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth = max(depth - 1, 0)
+        elif char == "<" and (before.isalpha() or before in "_:"):
+            angles += 1
+        elif char == ">" and angles and not before.isspace() and before not in "-=" and masked[i + 1 : i + 2] != "=":
+            angles -= 1
+        elif depth:
+            continue
+        elif char == ";":
+            return i
+        elif char == "," and not angles and not _WHERE.search(masked, start, i):
+            return i
+        elif char == "}":
+            return i - 1
+        elif char == "{":
+            braces = 0
+            for j in range(i, len(masked)):
+                if masked[j] == "{":
+                    braces += 1
+                elif masked[j] == "}":
+                    braces -= 1
+                    if braces == 0:
+                        return j
+            return None
+    return None
+
+
 def _strip_rust_test_modules(masked: str) -> str:
-    """Blank ``#[cfg(test)] mod ... { ... }`` blocks in already-masked Rust."""
+    """Blank each test-only item (``#[cfg(test)] mod ... { ... }``, ``#[cfg(all(test, ...))] fn ...``) in
+    already-masked Rust."""
 
     out = list(masked)
-    marker = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
-    for match in reversed(list(marker.finditer(masked))):
-        opening = masked.find("{", match.end())
-        if opening < 0:
-            continue
-        depth = 0
-        closing = None
-        for i in range(opening, len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    closing = i
-                    break
+    for match in reversed(list(RUST_TEST_CFG.finditer(masked))):
+        closing = _test_item_end(masked, match.end())
         if closing is None:
             continue
         for i in range(match.start(), closing + 1):
@@ -113,8 +156,21 @@ def _rust_test_file(rel: str) -> bool:
     return rel.endswith("_tests.rs") or any(f == "tests" or f.endswith("_tests") for f in folders)
 
 
+# Past the line above, a reason may sit higher in the comment or attribute block right above the hit: one that
+# wraps onto a second line, or sits above `#[cfg(...)]` or a Swift `@attribute`, still belongs to the timeout.
+_COMMENT_OR_ATTRIBUTE = re.compile(r"^\s*(?://|/\*|\*|#\[|#!\[|@\w)")
+
+
 def _commented(lines: list[str], line: int) -> bool:
-    return any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines))
+    # The hit's own line, and the line above whatever it holds (a call's first line can carry the reason).
+    if any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines)):
+        return True
+    above = line - 1
+    while 0 <= above < len(lines) and _COMMENT_OR_ATTRIBUTE.match(lines[above]):
+        if TIMEOUT_COMMENT.search(lines[above]):
+            return True
+        above -= 1
+    return False
 
 
 def _hit(hits: list[dict], pattern: str, line: int, source: str, lines: list[str]) -> None:

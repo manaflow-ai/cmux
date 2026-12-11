@@ -1,4 +1,4 @@
-public import CmuxInstallAuthCore
+public import CMUXAuthCore
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CmuxNextWakeups
@@ -31,6 +31,7 @@ public actor MacInstallIdentity {
     private let transport: any InstallAuthTransport
     private let deviceName: String
     private let clientVersion: String?
+    private let buildSpace: CMUXBuildSpaceState
     private var client: InstallAuthClient?
     private var user: String?
     private var generation: UInt64 = 0
@@ -50,7 +51,10 @@ public actor MacInstallIdentity {
     /// Callers of ``installToken()`` waiting on the running mint, each until its answer or Rust's bound.
     private var mintWaiters: [UUID: MintWaiter] = [:]
 
+    /// `buildSpace`: the build's cloud data space (``CloudConfiguration/buildSpace``): a tagged dev build's header is
+    /// in ``requestHeaders``; a misconfigured dev build mints no install token (``installToken()`` throws).
     public init(store: MacInstallStore, transport: any InstallAuthTransport, deviceName: String, clientVersion: String?,
+                buildSpace: CMUXBuildSpaceState = .nightly,
                 now: @escaping @Sendable () -> Date = Date.init,
                 clock: any Clock<Duration> = ContinuousClock()) {
         self.now = now
@@ -59,6 +63,7 @@ public actor MacInstallIdentity {
         self.transport = transport
         self.deviceName = deviceName
         self.clientVersion = clientVersion
+        self.buildSpace = buildSpace
     }
 
     /// The user signed in: binds them and registers (or reuses) the install
@@ -70,8 +75,12 @@ public actor MacInstallIdentity {
     }
 
     /// The headers every install-token request carries (the client
-    /// version, so the owner can refuse a too-old app).
-    public nonisolated var requestHeaders: [String: String] { InstallAuthClient.headers(clientVersion: clientVersion) }
+    /// version, so the owner can refuse a too-old app, and a tagged dev
+    /// build's `X-Cmux-Build-Space`). A misconfigured dev build has no header here, and never gets a token to send
+    /// with these: ``installToken()`` refuses first.
+    public nonisolated var requestHeaders: [String: String] {
+        InstallAuthClient.headers(clientVersion: clientVersion).merging(buildSpace.space?.headers ?? [:]) { $1 }
+    }
 
     /// The `team` claim of an install token (the owner's own token over
     /// TLS; read for consistency, never trusted as a credential). Nil when
@@ -81,11 +90,20 @@ public actor MacInstallIdentity {
         return CloudStartCore().call("cloud_identity_token", ["token": token], as: Claims.self)?.team
     }
 
+    /// The backend team of ``installToken()`` (``team(ofToken:)``): the install's own team, where the app makes its Cloud
+    /// machines. Nil when there is no token or it names no team.
+    public func installTeam() async -> String? {
+        (try? await installToken()).flatMap(Self.team(ofToken:))
+    }
+
     /// A valid install token for the signed-in user. Rust's lease (cmux-cloud-config `signin`, op
     /// `cloud_auth_install_token_lease`) decides: the held token answers and is renewed beside it at 2/3 of its
     /// life, so a stalled renewal never holds a Cloud call; with no usable token a caller waits on one mint at
-    /// most its bound, then gets ``MintStalled`` naming the step, never "the cmux API did not answer".
+    /// most its bound, then gets ``MintStalled`` naming the step, never "the cmux API did not answer". A
+    /// misconfigured dev build gets none (``CMUXBuildSpaceError``): a token already held would otherwise reach
+    /// nightly's data through every install-token caller (the relay, the feed, `cmux link`, the host replica).
     public func installToken() async throws -> String {
+        try buildSpace.check()
         guard let client else { throw Failure.signedOut }
         // Each round answers or waits on one mint at most Rust's bound, so the second round has a token, the mint's
         // error or the stall refusal; the third covers a token that lapsed in between.
@@ -253,6 +271,7 @@ public actor MacInstallIdentity {
     /// A fresh token for one backend team, using this install's existing signer and grant.
     /// The personal client stays bound to its own scope; team refusals never rotate its key.
     public func installToken(team: String) async throws -> String {
+        try buildSpace.check()
         guard let client, let stackUser = user else { throw Failure.signedOut }
         let bound = generation
         _ = try await client.installToken()

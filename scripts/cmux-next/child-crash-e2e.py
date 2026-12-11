@@ -19,6 +19,7 @@ socket; the script never launches or quits it.
 Usage: child-crash-e2e.py --socket <path> [--app-pid PID] [--only renderer,gpu,webkit,agent]
 """
 import argparse, functools, http.server, json, os, signal, socket, subprocess, sys, tempfile, threading, time
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 
@@ -181,12 +182,12 @@ def main():
         if check("agent: an agent page reports its WebContent process", bool(page), reply):
             os.kill(int(page), signal.SIGKILL)
             safe_print(f"killed agent WebContent {int(page)}", flush=True)
-            time.sleep(1.0)  # test harness wait: WebKit reports the process ended
-            check("agent: app still runs", alive(pid))
+            # WebKit reports the process ended: the page names a new WebContent process.
             fresh = wait(lambda: (lambda p: p if p and p != page else None)((rpc("debug.agent_pane", {"action": "pid", "pane": pane}) or {}).get("pid")), 30)
+            check("agent: app still runs", alive(pid))
             check("agent: the page reloads in a new WebContent process", bool(fresh), fresh)
-            # A page that keeps crashing stops reloading (PageCrashReloads: 3 reloads in 10 minutes)
-            # and offers Reload instead; Reload starts it again.
+            # A page that keeps crashing (3 retries in 60 s) shows the notice, a line with no Reload
+            # button, and still loads again by itself every 30 s (AgentPageCrashBudget.noticeRetryDelay).
             notice, current = None, fresh
             for crash in range(2, 6):
                 if not current:
@@ -199,13 +200,12 @@ def main():
                 current = wait(lambda: (lambda p: p if p and p != previous else None)((rpc("debug.agent_pane", {"action": "pid", "pane": pane}) or {}).get("pid")), 30)
             safe_print(f"agent: notice after crash {crash}", flush=True)
             texts = (notice or {}).get("texts") or []
-            check("agent: a page that keeps crashing shows the crashed page with Reload", len(texts) == 2 and all(texts), texts)
+            check("agent: a page that keeps crashing shows the crash notice with no button", len(texts) == 1 and all(texts), texts)
             check("agent: app still runs after repeated crashes", alive(pid))
             if notice:
-                pressed = (rpc("debug.agent_pane", {"action": "crash_notice", "pane": pane, "press": "reload"}) or {}).get("pressed")
-                back = pressed and wait(lambda: (lambda p: p if p and p != current else None)((rpc("debug.agent_pane", {"action": "pid", "pane": pane}) or {}).get("pid")), 30)
-                gone = not (rpc("debug.agent_pane", {"action": "crash_notice", "pane": pane}) or {}).get("shown")
-                check("agent: Reload starts the page again", bool(back) and gone, f"pressed={pressed} pid={back}")
+                back = wait(lambda: (lambda p: p if p and p != current else None)((rpc("debug.agent_pane", {"action": "pid", "pane": pane}) or {}).get("pid")), 45)
+                gone = back and wait(lambda: not (rpc("debug.agent_pane", {"action": "crash_notice", "pane": pane}) or {}).get("shown"), 15)
+                check("agent: a crash loop still loads the page again by itself", bool(back) and bool(gone), f"pid={back}")
 
     cef_tab = None
     if only & {"renderer", "gpu"}:
@@ -224,9 +224,9 @@ def main():
                 for gpu in gpus:
                     os.kill(gpu, signal.SIGKILL)
                 safe_print(f"killed gpu-process {gpus}", flush=True)
-                time.sleep(2.0)  # test harness wait: Chromium notices the GPU process ended
-                check("gpu: app still runs", alive(pid))
+                # Chromium notices the GPU process ended: a new GPU process runs.
                 restarted = wait(lambda: set(children(pid, "gpu-process")) - set(gpus), 20)
+                check("gpu: app still runs", alive(pid))
                 check("gpu: Chromium starts a new GPU process", bool(restarted), children(pid, "gpu-process"))
                 if status(cef_tab).get("gone") == "1":
                     sad_tab_reloads("gpu", cef_tab, pid)

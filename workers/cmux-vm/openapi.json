@@ -270,6 +270,133 @@
         "summary": "Retire a VM permanently"
       }
     },
+    "/v1/vms/{vmId}/idle-timeout": {
+      "post": {
+        "tags": [
+          "vms"
+        ],
+        "operationId": "vms.setVmIdleTimeout",
+        "parameters": [
+          {
+            "name": "vmId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "x-cmux-team-id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "description": "a string at most 128 character(s) long",
+              "title": "maxLength(128)",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "description": "a string at most 128 character(s) long"
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "VmIdleTimeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VmIdleTimeout"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not match the expected schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpApiDecodeError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BadRequest"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFound"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "QuotaExceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExceeded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Set an existing VM's idle timeout. Requires the vm:write scope. Sets the provider idle timeout of a VM that already exists, under the same rules as a create's idleTimeoutSeconds (dev/test tenants 1 to 300; -1 is never). Never starts, wakes or pauses the VM: a running VM keeps running until it has had no network traffic for that long. Retrying is safe; 503 can mean the change applied but was not confirmed. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
+        "summary": "Set an existing VM's idle timeout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetIdleTimeoutRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/v1/vms/{vmId}/resize": {
       "post": {
         "tags": [
@@ -554,6 +681,29 @@
             },
             "required": false,
             "description": "a string at most 255 character(s) long"
+          },
+          {
+            "name": "x-cmux-create-priority",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "background"
+              ]
+            },
+            "required": false
+          },
+          {
+            "name": "x-cmux-create-deadline",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "description": "a string at most 20 character(s) long",
+              "title": "maxLength(20)",
+              "maxLength": 20
+            },
+            "required": false,
+            "description": "a string at most 20 character(s) long"
           }
         ],
         "security": [
@@ -660,7 +810,7 @@
             }
           }
         },
-        "description": "Create a VM. Requires the vm:write scope. Refused with 402 when the tenant's plan does not include VMs and 429 at the tenant's VM quota. Dev/test tenants may not ask for an idle timeout over 300 seconds and default to 300; other tenants default to -1 (never pause for idleness). When no Idempotency-Key is supplied, the API issues a public creationKey and journals the allocation. Save this handle and use it as Idempotency-Key for retries; a separate request without a key is a new intent. GET /v1/vm-creations can recover a lost server-issued handle. Unconfirmed allocations retain quota until reconciliation or verified cancellation. Server-issued handles never expire into permission to allocate again. A retry with the same Idempotency-Key returns the first VM instead of creating another; the same key with a different body is 409. Keys with a resource allowlist cannot create. initialNetwork additionally requires vm:network; proxy destinations must be enabled by the deployment. When initialNetwork is requested, its receipt confirms the accepted policy. A missing receipt means the API does not support that request; do not assume the policy was applied. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
+        "description": "Create a VM. Requires the vm:write scope. Refused with 402 when the tenant's plan does not include VMs and 429 at the tenant's VM quota. Dev/test tenants may not ask for an idle timeout over 300 seconds and default to 300; other tenants default to -1 (never pause for idleness). When no Idempotency-Key is supplied, the API issues a public creationKey and journals the allocation. Save this handle and use it as Idempotency-Key for retries; a separate request without a key is a new intent. GET /v1/vm-creations can recover a lost server-issued handle. Unconfirmed allocations retain quota until reconciliation or verified cancellation. Server-issued handles never expire into permission to allocate again. A retry with the same Idempotency-Key returns the first VM instead of creating another; the same key with a different body is 409. Keys with a resource allowlist cannot create. initialNetwork additionally requires vm:network; proxy destinations must be enabled by the deployment. When initialNetwork is requested, its receipt confirms the accepted policy. A missing receipt means the API does not support that request; do not assume the policy was applied. meshId additionally requires mesh:write and names a mesh of the caller's team; the VM joins that mesh's private network at creation and still needs PUT /v1/meshes/{meshId}/vms/{vmId} to become reachable. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
         "summary": "Create a VM",
         "requestBody": {
           "content": {
@@ -1573,6 +1723,17 @@
             },
             "required": false,
             "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "x-cmux-create-priority",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "background"
+              ]
+            },
+            "required": false
           }
         ],
         "security": [
@@ -1693,6 +1854,17 @@
             },
             "required": false,
             "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "x-cmux-create-priority",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "background"
+              ]
+            },
+            "required": false
           }
         ],
         "security": [
@@ -1813,6 +1985,17 @@
             },
             "required": false,
             "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "x-cmux-create-priority",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "background"
+              ]
+            },
+            "required": false
           }
         ],
         "security": [
@@ -1933,6 +2116,17 @@
             },
             "required": false,
             "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "x-cmux-create-priority",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "background"
+              ]
+            },
+            "required": false
           }
         ],
         "security": [
@@ -3384,6 +3578,299 @@
         "summary": "List a directory in a VM"
       }
     },
+    "/v1/vms/{vmId}/files/search": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "files.searchFiles",
+        "parameters": [
+          {
+            "name": "vmId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "x-cmux-team-id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "description": "a string at most 128 character(s) long",
+              "title": "maxLength(128)",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/GuestPath"
+            },
+            "required": true
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "A literal, case-sensitive substring, matched line by line.",
+              "title": "maxLength(256)",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "required": true,
+            "description": "A literal, case-sensitive substring, matched line by line."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "a string to be decoded into a number"
+            },
+            "required": false,
+            "description": "a string to be decoded into a number"
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "FileSearch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not match the expected schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpApiDecodeError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BadRequest"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "QuotaExceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExceeded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Search the text of files under a folder in a VM. Requires the vm:files scope. One request instead of a listing and a read per file. On a paused VM it never wakes the guest: it answers from the replica seeded at pause (POST files/replica) while the VM is unchanged since, and otherwise reads the saved disk and keeps what it read as the replica. On a running VM it reads the disk. Folders named .git, node_modules, target, .cache, .venv, __pycache__, .next, dist and build are skipped; binary files are not matched. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
+        "summary": "Search the text of files under a folder in a VM"
+      }
+    },
+    "/v1/vms/{vmId}/files/replica": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "operationId": "files.seedFileReplica",
+        "parameters": [
+          {
+            "name": "vmId",
+            "in": "path",
+            "schema": {
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "name": "x-cmux-team-id",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "description": "a string at most 128 character(s) long",
+              "title": "maxLength(128)",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "required": false,
+            "description": "a string at most 128 character(s) long"
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/GuestPath"
+            },
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "FileReplica",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileReplica"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request did not match the expected schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HttpApiDecodeError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BadRequest"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Unauthorized"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forbidden"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotFound"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conflict"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "QuotaExceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaExceeded"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "ServiceUnavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceUnavailable"
+                }
+              }
+            }
+          }
+        },
+        "description": "Seed a paused VM's read replica. Requires the vm:files scope. Reads the text under the path from the paused VM's saved disk once and keeps it off the VM, so later searches under it answer in one read with no wake. Call it right after a pause. Replaces the previous replica. A VM that is not paused is 409. The replica answers only while the VM is unchanged; a resume makes it stale. Another tenant's resource is always 404; a tenant's per-minute rate limit answers 429.",
+        "summary": "Seed a paused VM's read replica"
+      }
+    },
     "/v1/snapshot-creations": {
       "get": {
         "tags": [
@@ -4156,7 +4643,7 @@
         ],
         "responses": {
           "201": {
-            "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. Whether the guest kernel's random number generator is reseeded, and whether the machine id, hostname and clock change on restore, is not documented by the platform and is not yet verified: assume every VM booted from one snapshot starts with identical RNG state, machine id and hostname, and reseed, regenerate and resync them in the guest when that matters.",
+            "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. On the cmux VM image, cmux-host sees the new instance id on the first boot of a restore or fork and, before any role starts, reseeds the kernel RNG, writes a new machine id and SSH host key (the inherited RSA, ECDSA and DSA host keys are removed), makes new per-machine install and WireGuard keys, and drops remote session state; the one-time bind token is spent and removed. The hostname and the clock are not changed. On any other image none of this runs: assume every VM booted from one snapshot starts with identical RNG state, machine id, host keys and hostname, and reseed, regenerate and resync them in the guest when that matters.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4246,7 +4733,7 @@
             }
           }
         },
-        "description": "Snapshot a running or paused VM. Requires the snapshot:write scope. Each capture is journaled before sending. A key permanently identifies one capture; use a fresh key for a new capture. Retained failures return pendingSnapshotId. Inspect, reconcile or cancel it at /v1/snapshot-creations/:snapshotId; reconcile never captures again. Omitted-key requests are separate captures; recover a lost handle from GET /v1/snapshot-creations. Unknown outcomes retain quota. A VM booted from a snapshot resumes from the captured memory. Whether the guest kernel's random number generator is reseeded, and whether the machine id, hostname and clock change on restore, is not documented by the platform and is not yet verified: assume every VM booted from one snapshot starts with identical RNG state, machine id and hostname, and reseed, regenerate and resync them in the guest when that matters.",
+        "description": "Snapshot a running or paused VM. Requires the snapshot:write scope. Each capture is journaled before sending. A key permanently identifies one capture; use a fresh key for a new capture. Retained failures return pendingSnapshotId. Inspect, reconcile or cancel it at /v1/snapshot-creations/:snapshotId; reconcile never captures again. Omitted-key requests are separate captures; recover a lost handle from GET /v1/snapshot-creations. Unknown outcomes retain quota. A VM booted from a snapshot resumes from the captured memory. On the cmux VM image, cmux-host sees the new instance id on the first boot of a restore or fork and, before any role starts, reseeds the kernel RNG, writes a new machine id and SSH host key (the inherited RSA, ECDSA and DSA host keys are removed), makes new per-machine install and WireGuard keys, and drops remote session state; the one-time bind token is spent and removed. The hostname and the clock are not changed. On any other image none of this runs: assume every VM booted from one snapshot starts with identical RNG state, machine id, host keys and hostname, and reseed, regenerate and resync them in the guest when that matters.",
         "summary": "Snapshot a running or paused VM",
         "requestBody": {
           "content": {
@@ -4454,7 +4941,7 @@
         ],
         "responses": {
           "200": {
-            "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. Whether the guest kernel's random number generator is reseeded, and whether the machine id, hostname and clock change on restore, is not documented by the platform and is not yet verified: assume every VM booted from one snapshot starts with identical RNG state, machine id and hostname, and reseed, regenerate and resync them in the guest when that matters.",
+            "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. On the cmux VM image, cmux-host sees the new instance id on the first boot of a restore or fork and, before any role starts, reseeds the kernel RNG, writes a new machine id and SSH host key (the inherited RSA, ECDSA and DSA host keys are removed), makes new per-machine install and WireGuard keys, and drops remote session state; the one-time bind token is spent and removed. The hostname and the clock are not changed. On any other image none of this runs: assume every VM booted from one snapshot starts with identical RNG state, machine id, host keys and hostname, and reseed, regenerate and resync them in the guest when that matters.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5622,7 +6109,7 @@
             }
           }
         },
-        "description": "Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes.",
+        "description": "Issue an agent key. Requires the vm:write scope, from a credential that is not itself an agent key or limited to specific resources. The key reaches only VMs labelled cmux.agent=<its id> (plus any labels the issuer is confined to); every VM it creates gets those labels. Defaults: scopes vm:read, vm:write, vm:exec, ttlSeconds 14400 (at most 86400, never past the issuer's expiry), maxVms 5 (at most 20), maxUsdPerHour 2 (at most 50). When it expires or is revoked, its VMs and their client sessions are deleted within minutes; a VM a client still holds a live client session for is kept up to 24 hours longer, then deleted.",
         "summary": "Issue an agent key",
         "requestBody": {
           "content": {
@@ -5735,7 +6222,7 @@
             }
           }
         },
-        "description": "Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.",
+        "description": "Revoke an agent key at once, then delete its VMs and their client sessions (the background cleanup finishes anything left). A VM a client still holds a live client session for is kept up to 24 hours, then deleted; revoke that session to free it sooner. Allowed for the credential that issued it, an admin key or team admin, and the agent key itself. Anything else is 404.",
         "summary": "Revoke an agent key and delete its VMs"
       }
     },
@@ -10646,6 +11133,22 @@
             "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
             "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
           },
+          "retryAfterMs": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NonNegativeInt"
+              }
+            ],
+            "description": "Only when a create waited for the service's provider create queue and got no slot: the estimated wait for one, in ms. The same Idempotency-Key may be retried."
+          },
+          "queueAhead": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NonNegativeInt"
+              }
+            ],
+            "description": "With retryAfterMs: how many creates are ahead of this one in that queue."
+          },
           "_tag": {
             "type": "string",
             "enum": [
@@ -10659,6 +11162,12 @@
         "type": "string",
         "description": "Server-issued recovery handle; use as Idempotency-Key. Not an authentication credential.",
         "pattern": "^vcr_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
+      },
+      "NonNegativeInt": {
+        "type": "integer",
+        "description": "an integer",
+        "title": "int",
+        "minimum": 0
       },
       "NotFound": {
         "type": "object",
@@ -10710,7 +11219,7 @@
           },
           "budget": {
             "type": "string",
-            "enum": [
+            "x-extensible-enum": [
               "snapshots",
               "vms",
               "rate",
@@ -10724,7 +11233,10 @@
               "enrollmentCode.perMeshPerHour",
               "address.perDevice",
               "agent_vms",
-              "agent_usd_per_hour"
+              "agent_usd_per_hour",
+              "agent_running_vms",
+              "agent_usd_per_day",
+              "agent_usd_per_month"
             ]
           },
           "_tag": {
@@ -10765,6 +11277,67 @@
             "type": "boolean",
             "enum": [
               true
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetIdleTimeoutRequest": {
+        "type": "object",
+        "required": [
+          "idleTimeoutSeconds"
+        ],
+        "properties": {
+          "idleTimeoutSeconds": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Seconds without network activity before the VM pauses itself (memory kept; start or resume continues it). Only network traffic to or from the VM counts as activity: CPU work and disk I/O alone do not keep it awake. A long job without traffic needs -1 or a larger value. -1 never pauses for idleness. Dev/test tenants: 1 to 300, default 300. Other tenants: default -1 (the cmux app pauses product machines itself).",
+            "title": "between(-1, 604800)",
+            "minimum": -1,
+            "maximum": 604800
+          }
+        },
+        "additionalProperties": false
+      },
+      "VmIdleTimeout": {
+        "type": "object",
+        "required": [
+          "id",
+          "idleTimeoutSeconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "a string matching the pattern ^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
+            "pattern": "^vm_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
+          },
+          "idleTimeoutSeconds": {
+            "$ref": "#/components/schemas/Int"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BadRequest": {
+        "type": "object",
+        "required": [
+          "message",
+          "_tag"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "creationKey": {
+            "$ref": "#/components/schemas/VmCreationKey"
+          },
+          "pendingSnapshotId": {
+            "type": "string",
+            "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
+            "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
+          },
+          "_tag": {
+            "type": "string",
+            "enum": [
+              "BadRequest"
             ]
           }
         },
@@ -10824,6 +11397,7 @@
           "idleTimeoutSeconds",
           "maxRunSeconds",
           "autoDeleteSeconds",
+          "ttlSeconds",
           "createdAt",
           "updatedAt"
         ],
@@ -10895,6 +11469,17 @@
             ],
             "description": "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never."
           },
+          "ttlSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -10941,33 +11526,6 @@
         },
         "additionalProperties": false
       },
-      "BadRequest": {
-        "type": "object",
-        "required": [
-          "message",
-          "_tag"
-        ],
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "creationKey": {
-            "$ref": "#/components/schemas/VmCreationKey"
-          },
-          "pendingSnapshotId": {
-            "type": "string",
-            "description": "a string matching the pattern ^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$",
-            "pattern": "^snap_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
-          },
-          "_tag": {
-            "type": "string",
-            "enum": [
-              "BadRequest"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "Conflict": {
         "type": "object",
         "required": [
@@ -10981,9 +11539,10 @@
           "code": {
             "type": "string",
             "enum": [
-              "mesh.device.intent_revoked"
+              "mesh.device.intent_revoked",
+              "creation.intent_refused"
             ],
-            "description": "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again."
+            "description": "mesh.device.intent_revoked: the enroll's intentId was revoked (or its device deleted); this intent never makes a device again. creation.intent_refused: this Idempotency-Key's recorded create refuses this attempt (its intent changed, it was cancelled or completed, or its reservation expired); retrying the same key never creates it."
           },
           "creationKey": {
             "$ref": "#/components/schemas/VmCreationKey"
@@ -11124,8 +11683,20 @@
             "minimum": -1,
             "maximum": 31536000
           },
+          "ttlSeconds": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
+            "title": "between(-1, 31536000)",
+            "minimum": -1,
+            "maximum": 31536000
+          },
           "labels": {
             "$ref": "#/components/schemas/Labels"
+          },
+          "meshId": {
+            "type": "string",
+            "description": "Create the VM on this mesh's private network, so it is on the network from its first boot. Needs the mesh:write scope and a mesh of the caller's team (404 otherwise). The VM is reachable only after PUT /v1/meshes/{meshId}/vms/{vmId}, which applies the mesh's access rules; that call is still required, and is faster for a VM created this way. Omit to create the VM on no network.",
+            "pattern": "^mesh_[0123456789abcdefghjkmnpqrstvwxyz]{26}$"
           }
         },
         "additionalProperties": false,
@@ -11173,6 +11744,9 @@
             "description": "an array of at most 8 item(s)",
             "title": "maxItems(8)",
             "maxItems": 8
+          },
+          "egress": {
+            "$ref": "#/components/schemas/VmEgressAllowlist"
           }
         },
         "additionalProperties": false,
@@ -11218,6 +11792,46 @@
         "maxProperties": 16,
         "writeOnly": true
       },
+      "VmEgressAllowlist": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "allowlist"
+            ]
+          },
+          "presets": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "a string at most 32 character(s) long",
+              "title": "maxLength(32)",
+              "maxLength": 32
+            },
+            "description": "Named groups of exact host names: anthropic, openai, openrouter, opencode, github, npm, pypi, rust.",
+            "title": "maxItems(16)",
+            "maxItems": 16
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "a string at most 253 character(s) long",
+              "title": "maxLength(253)",
+              "maxLength": 253
+            },
+            "description": "Exact host names (no wildcard, no address), reached over HTTPS on 443 only.",
+            "title": "maxItems(48)",
+            "maxItems": 48
+          }
+        },
+        "additionalProperties": false,
+        "description": "The VM reaches no public address: only these exact HTTPS names (plus the names every cmux VM needs: its CLI downloads and GitHub releases), and its HTTPS proxies. Conflicts with publicEgress true."
+      },
       "RequestedResources": {
         "type": "object",
         "required": [],
@@ -11258,6 +11872,7 @@
           "idleTimeoutSeconds",
           "maxRunSeconds",
           "autoDeleteSeconds",
+          "ttlSeconds",
           "createdAt",
           "updatedAt"
         ],
@@ -11329,6 +11944,17 @@
             ],
             "description": "Deletes the VM once it has gone this long without running; each start resets the clock. Null: never."
           },
+          "ttlSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Deletes the VM this many seconds after it was created, whatever it is doing; nothing resets it. Null: never."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -11369,6 +11995,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "allowedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Present for an allowlist create: every exact HTTPS name the VM may reach besides its proxies."
           }
         },
         "additionalProperties": false,
@@ -11491,6 +12124,13 @@
           "autoDeleteSeconds": {
             "$ref": "#/components/schemas/Int",
             "description": "Delete the VM once it has gone this many seconds without running; each start resets the clock, and a running VM is never deleted for this. 0 deletes it as soon as it stops. -1 or omitted: never.",
+            "title": "between(-1, 31536000)",
+            "minimum": -1,
+            "maximum": 31536000
+          },
+          "ttlSeconds": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Delete the VM this many seconds after it is created, whether it is running, paused or stopped. A deadline, not an idle window: nothing resets it, not even a start. -1 or omitted: never.",
             "title": "between(-1, 31536000)",
             "minimum": -1,
             "maximum": 31536000
@@ -11969,6 +12609,110 @@
         },
         "additionalProperties": false
       },
+      "FileSearch": {
+        "type": "object",
+        "required": [
+          "source",
+          "complete",
+          "scanned",
+          "matches"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "replica",
+              "disk"
+            ],
+            "description": "replica: answered from the copy of the text seeded while this VM has been paused, in one read. disk: read from the saved disk file by file (no replica, or the VM changed since it was seeded)."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False when a bound (5000 files, 2000 folders, 16 MiB) left files under the path unread, or the limit cut the matches."
+          },
+          "scanned": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Files under the path that were searched.",
+            "title": "nonNegative",
+            "minimum": 0
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchMatch"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SearchMatch": {
+        "type": "object",
+        "required": [
+          "path",
+          "line",
+          "text"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "$ref": "#/components/schemas/Int",
+            "description": "a positive number",
+            "title": "positive",
+            "exclusiveMinimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "The matching line, at most 400 characters."
+          }
+        },
+        "additionalProperties": false
+      },
+      "FileReplica": {
+        "type": "object",
+        "required": [
+          "root",
+          "complete",
+          "files",
+          "bytes",
+          "truncated",
+          "seedMs"
+        ],
+        "properties": {
+          "root": {
+            "$ref": "#/components/schemas/GuestPath"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "files": {
+            "$ref": "#/components/schemas/Int",
+            "description": "a non-negative number",
+            "title": "nonNegative",
+            "minimum": 0
+          },
+          "bytes": {
+            "$ref": "#/components/schemas/Int",
+            "description": "a non-negative number",
+            "title": "nonNegative",
+            "minimum": 0
+          },
+          "truncated": {
+            "$ref": "#/components/schemas/Int",
+            "description": "Files over 256 KiB: only their first 256 KiB are searched.",
+            "title": "nonNegative",
+            "minimum": 0
+          },
+          "seedMs": {
+            "$ref": "#/components/schemas/Int",
+            "description": "a non-negative number",
+            "title": "nonNegative",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
       "SnapshotCreationList": {
         "type": "object",
         "required": [
@@ -12253,7 +12997,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. Whether the guest kernel's random number generator is reseeded, and whether the machine id, hostname and clock change on restore, is not documented by the platform and is not yet verified: assume every VM booted from one snapshot starts with identical RNG state, machine id and hostname, and reseed, regenerate and resync them in the guest when that matters."
+        "description": "A VM's memory and disk, captured. A VM booted from a snapshot resumes from the captured memory. On the cmux VM image, cmux-host sees the new instance id on the first boot of a restore or fork and, before any role starts, reseeds the kernel RNG, writes a new machine id and SSH host key (the inherited RSA, ECDSA and DSA host keys are removed), makes new per-machine install and WireGuard keys, and drops remote session state; the one-time bind token is spent and removed. The hostname and the clock are not changed. On any other image none of this runs: assume every VM booted from one snapshot starts with identical RNG state, machine id, host keys and hostname, and reseed, regenerate and resync them in the guest when that matters."
       },
       "SnapshotList": {
         "type": "object",

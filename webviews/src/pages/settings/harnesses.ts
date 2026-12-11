@@ -1,6 +1,7 @@
 // What Settings > Agents reads from the harnesses' health (cx-ny85): shared by the Harnesses card
 // and the section list's badge, so the list does not load the card.
 import type { HarnessRow, HarnessesState, ProviderAccount } from "./ops";
+import { intl } from "../../ui/intl";
 
 /** Rows the page can update with one click (outdated, no sudo needed, a channel the owner runs). */
 export function updatable(state: HarnessesState | null | undefined): HarnessRow[] {
@@ -52,29 +53,140 @@ export function primaryAccount(accounts: ProviderAccount[] | null): ProviderAcco
   return accounts?.find((account) => account.builtin) ?? null;
 }
 
+// Each provider's plan ids, as its sign-in reports them, by the name the provider shows.
+// ChatGPT: codex-rs PlanType (`chatgpt_plan_type`), named as Codex's `/status` names them.
+// Claude: `subscriptionType`, `rateLimitTier`, `organizationType` and team seat tiers.
+// Google (Antigravity, Gemini CLI): Code Assist tier ids. Copilot: `copilot_plan` and
+// `access_type_sku`. Cursor: `membershipType`. Grok: `subscription_tier`. Kimi: `membership.level`.
+const CHATGPT_PLANS: Record<string, string> = {
+  free: "ChatGPT Free",
+  go: "ChatGPT Go",
+  plus: "ChatGPT Plus",
+  prolite: "ChatGPT Pro 100",
+  pro: "ChatGPT Pro 200",
+  promax: "ChatGPT Pro 500",
+  team: "ChatGPT Business",
+  business: "ChatGPT Business",
+  self_serve_business_prolite: "ChatGPT Business Premium",
+  self_serve_business_usage_based: "ChatGPT Business",
+  enterprise: "ChatGPT Enterprise",
+  enterprise_cbp_usage_based: "ChatGPT Enterprise",
+  enterprise_cbp_automation: "ChatGPT Enterprise",
+  hc: "ChatGPT Enterprise",
+  hc_consumption: "ChatGPT Enterprise",
+  ent26: "ChatGPT Enterprise",
+  law: "ChatGPT Enterprise",
+  finserv: "ChatGPT Enterprise",
+  edu: "ChatGPT Edu",
+  education: "ChatGPT Edu",
+  edu_plus: "ChatGPT Edu Plus",
+  edu_pro: "ChatGPT Edu Pro",
+  sci: "ChatGPT Academic Researchers",
+  sci_plus: "ChatGPT Academic Researchers Plus",
+};
+
+const GOOGLE_PLANS: Record<string, string> = {
+  "free-tier": "Gemini Code Assist Free",
+  "legacy-tier": "Gemini Code Assist Legacy",
+  "standard-tier": "Gemini Code Assist Standard",
+  "g1-plus-tier": "Google AI Plus",
+  "g1-pro-tier": "Google AI Pro",
+  "g1-ultra-lite-tier": "Google AI Ultra",
+  "g1-ultra-tier": "Google AI Ultra",
+};
+
 const PLAN_NAMES: Record<string, Record<string, string>> = {
-  codex: {
-    free: "ChatGPT Free",
-    plus: "ChatGPT Plus",
-    pro: "ChatGPT Pro",
-    team: "ChatGPT Team",
-    business: "ChatGPT Business",
-    enterprise: "ChatGPT Enterprise",
-    edu: "ChatGPT Edu",
-  },
+  codex: CHATGPT_PLANS,
+  chatgpt: CHATGPT_PLANS,
   claude: {
     free: "Claude Free",
     pro: "Claude Pro",
+    claude_pro: "Claude Pro",
+    default_claude_pro: "Claude Pro",
     max: "Claude Max",
+    claude_max: "Claude Max",
+    max_5x: "Claude Max",
+    default_claude_max_5x: "Claude Max",
+    ultra: "Claude Ultra",
+    max_20x: "Claude Ultra",
+    default_claude_max_20x: "Claude Ultra",
+    default_claude_ultra: "Claude Ultra",
     team: "Claude Team",
+    claude_team: "Claude Team",
+    team_standard: "Claude Team Standard",
+    team_tier_1: "Claude Team Premium",
     enterprise: "Claude Enterprise",
+    claude_enterprise: "Claude Enterprise",
+  },
+  antigravity: GOOGLE_PLANS,
+  gemini: GOOGLE_PLANS,
+  copilot: {
+    free_limited_copilot: "Copilot Free",
+    free: "Copilot Free",
+    free_educational_quota: "Copilot Student",
+    individual_edu: "Copilot Student",
+    individual: "Copilot Pro",
+    individual_pro: "Copilot Pro+",
+    individual_max: "Copilot Max",
+    business: "Copilot Business",
+    enterprise: "Copilot Enterprise",
+  },
+  cursor: {
+    free: "Cursor Free",
+    hobby: "Cursor Hobby",
+    free_trial: "Cursor Pro Trial",
+    pro: "Cursor Pro",
+    pro_student: "Cursor Pro",
+    pro_plus: "Cursor Pro+",
+    ultra: "Cursor Ultra",
+    team: "Cursor Teams",
+    enterprise: "Cursor Enterprise",
+    express: "Cursor Start",
+  },
+  grok: {
+    supergrok: "SuperGrok",
+    supergrok_heavy: "SuperGrok Heavy",
+    x_premium_plus: "X Premium+",
+  },
+  kimi: {
+    level_free: "Kimi Adagio",
+    level_trial: "Kimi Andante",
+    level_basic: "Kimi Moderato",
+    level_intermediate: "Kimi Allegretto",
+    level_advanced: "Kimi Allegro",
   },
 };
 
-/** A plan as its product names it (`pro` from a Codex token is "ChatGPT Pro"); other text as given. */
+/** The product word before a plan name the map does not know ("ChatGPT" for Codex). */
+const PLAN_BRANDS: Record<string, string> = {
+  codex: "ChatGPT",
+  chatgpt: "ChatGPT",
+  claude: "Claude",
+  copilot: "Copilot",
+  cursor: "Cursor",
+  kimi: "Kimi",
+};
+
+/**
+ * A plan as its product names it (`plus` from a Codex token is "ChatGPT Plus", `g1-pro-tier` is
+ * "Google AI Pro"). A plan id the map does not know still reads as a name: its words capitalized,
+ * after the product's own word ("some_new_plan" from Codex is "ChatGPT Some New Plan"). Text that
+ * is already a name (it has a space or a capital) is kept as given.
+ */
 export function planName(family: string, plan: string | null | undefined): string | null {
-  if (!plan) return null;
-  return PLAN_NAMES[family]?.[plan.toLowerCase()] ?? plan;
+  const raw = plan?.trim();
+  if (!raw) return null;
+  const id = raw.toLowerCase().replace(/^unified_/, "");
+  const known = PLAN_NAMES[family]?.[id];
+  if (known) return known;
+  if (/\s/.test(raw) || (/[A-Z]/.test(raw) && /[a-z]/.test(raw))) return raw;
+  const words = id
+    .replace(/^(claude|level)_/, "")
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1));
+  const brand = PLAN_BRANDS[family];
+  return [...(brand && words[0]?.toLowerCase() !== brand.toLowerCase() ? [brand] : []), ...words].join(" ");
 }
 
 /** When acpmux last checked any harness (ms since the epoch), or null. */
@@ -90,7 +202,7 @@ export function newestCheck(state: HarnessesState | null | undefined): number | 
 export function agoText(then: number, now: number, locale: string): string | null {
   const minutes = Math.floor((now - then) / 60_000);
   if (minutes < 1) return null;
-  const format = new Intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
+  const format = intl.RelativeTimeFormat(locale, { numeric: "always", style: "short" });
   if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.floor(minutes / 60);
   if (hours < 24) return format.format(-hours, "hour");
