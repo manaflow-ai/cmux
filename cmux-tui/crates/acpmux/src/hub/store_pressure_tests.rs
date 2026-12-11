@@ -192,6 +192,17 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
             };
             store.append(id, &record).unwrap();
         }
+        // Keep a real prompt through compaction for the held archive candidate.
+        if id == "closed-b" {
+            store.append(id, &crate::store::EventRecord {
+                seq: 4,
+                at: 3,
+                dir: "mux".into(),
+                kind: "user_message".into(),
+                msg: json!({"text": "keep this prompt"}),
+                host_seq: None,
+            }).unwrap();
+        }
         store.close_log(id);
     }
     drop(store);
@@ -212,11 +223,21 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     let cfg2 = store_cfg.clone();
     let (report, next_report, retry_report) = tokio::task::spawn_blocking(move || {
         let mut archive = ArchivePressure::default();
+        // A recently read closed chat must stay whole on the first pass.
+        relieve.cold_recent.lock().unwrap().note("closed-b", now_ms());
         let report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        assert!(!relieve.store.is_cold("closed-b"), "recently read chat was archived");
         let next_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
-        // Advance the archive-pass clock without a real-time sleep.
+        assert!(!relieve.store.is_cold("closed-b"));
+        // Expire the in-memory hold and advance the pass clock without sleeping
+        // or writing to the store. The same breach must now make progress.
+        relieve.cold_recent.lock().unwrap().note(
+            "closed-b",
+            now_ms().saturating_sub(crate::hub::cold_archive::REARCHIVE_HOLD_MS),
+        );
         archive.last_pass = Instant::now().checked_sub(STUCK_CHECK_MAX);
         let retry_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        assert!(relieve.store.is_cold("closed-b"), "eligible chat was never archived");
         (report, next_report, retry_report)
     })
     .await
@@ -224,7 +245,9 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     let report = report.expect("a pass ran");
     assert_eq!(report["coldArchiveRan"], json!(true));
     assert_eq!(next_report.expect("still over the cap")["coldArchiveRan"], json!(false));
-    assert_eq!(retry_report.expect("steady breach gets another pass")["coldArchiveRan"], json!(true));
+    let retry_report = retry_report.expect("steady breach gets another pass");
+    assert_eq!(retry_report["coldArchiveRan"], json!(true));
+    assert!(retry_report["coldArchived"].as_u64().is_some_and(|n| n >= 1));
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
