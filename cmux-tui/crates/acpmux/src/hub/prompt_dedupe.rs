@@ -70,7 +70,7 @@ impl PromptDedupeIndex {
 
     fn records_for(&self, prompt_id: &str, kinds: &[&str]) -> Vec<EventRecord> {
         let mut prompts = HashSet::from([prompt_id.to_owned()]);
-        let mut turns = HashSet::new();
+        let mut turns: HashSet<String> = HashSet::new();
         let mut seen_prompts = HashSet::new();
         let mut seen_turns = HashSet::new();
         let mut selected = HashSet::new();
