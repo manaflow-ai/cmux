@@ -3,8 +3,8 @@
 //! (`peers/<name>.json`, `peer_cache.rs`), and a list, a watch, a lookup and a cache save no longer
 //! walk them. Its retries are hourly by then (`Link::retry_delay`).
 //!
-//! Leo, 2026-12-04: "if 983 aren't fucking running why the fuck is it traacking 983". On
-//! cosmic-gray that morning the NIGHTLY's daemon held 8,284 rows, 6,626 of them the last-known
+//! Leo, 2026-12-04, asked why the daemon tracks 983 chats that are not running. On
+//! one Mac that morning the NIGHTLY's daemon held 8,284 rows, 6,626 of them the last-known
 //! chats of 99 machines whose links were down (91 of them for 18 to 22 hours), and every
 //! `_acpmux/sessions`, `bg/list`, `info` and `status` walked or copied them: 3.5 cores and
 //! 1.4 to 2.3 GB resident. A dead machine's chats are not running; this daemon keeps only what it

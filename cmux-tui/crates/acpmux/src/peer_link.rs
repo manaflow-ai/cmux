@@ -810,7 +810,7 @@ pub const PARK_AFTER_MS: u64 = 24 * 60 * 60 * 1_000;
 /// How long a link stays down before it goes cold: its automatic retries are hourly
 /// (`Link::retry_delay`) and its rows leave memory for its cache file (`hub/peer_cold.rs`).
 /// Before, a dead machine was redialed about once a minute (an ssh login each) for a whole day:
-/// on cosmic-gray (2026-12-04) 91 peers dead for 18 to 22 hours were each dialed 450 to 600
+/// on one Mac (2026-12-04) 91 peers dead for 18 to 22 hours were each dialed 450 to 600
 /// times in one daemon's 7 hours, and their 6,626 last-known rows were 80% of the 8,284 the
 /// daemon held (Leo: "if 983 aren't fucking running why the fuck is it traacking 983").
 pub const COLD_AFTER_MS: u64 = 30 * 60 * 1_000;

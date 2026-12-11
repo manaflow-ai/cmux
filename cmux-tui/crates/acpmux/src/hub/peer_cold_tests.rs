@@ -163,7 +163,7 @@ fn rss_bytes() -> u64 {
 }
 
 /// The cost this bound removes, on one harness before and after: a daemon holding 90 dead
-/// machines' last-known rows (70 each, about 4 KB a row: cosmic-gray's shape on 2026-12-04) and
+/// machines' last-known rows (70 each, about 4 KB a row: one Mac's shape on 2026-12-04) and
 /// 20 live ones, its whole list built 20 times. `ACPMUX_COLD_BENCH=off` measures it as before
 /// (no sweep), anything else after; each in its own process, so resident memory compares. Run
 /// with `--ignored --nocapture`.
