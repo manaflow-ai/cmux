@@ -220,10 +220,15 @@ fn file_id(_meta: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// A log line's seq, read from its first bytes; None for a blank line or one whose seq does not
-/// read (no read gives such a line).
+/// A log line's seq, read from its canonical prefix or by parsing an older layout; None for a
+/// blank line or one whose seq does not read (no read gives such a line).
 pub fn line_seq(line: &[u8]) -> Option<u64> {
-    if line.iter().all(u8::is_ascii_whitespace) { None } else { record_seq(line) }
+    if line.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        record_seq(line)
+            .or_else(|| super::log_line::parse_record(line).ok().map(|record| record.seq))
+    }
 }
 
 impl LocalStore {
@@ -660,6 +665,7 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
         let mut reader = BufReader::with_capacity(64 * 1024, &mut segment.file);
         let mut offset = start;
         let mut head = Vec::with_capacity(HEAD);
+        let mut slow = None;
         let mut length = 0u64;
         loop {
             let buffer = reader.fill_buf()?;
@@ -669,16 +675,36 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
             }
             let newline = buffer.iter().position(|b| *b == b'\n');
             let upto = newline.map_or(buffer.len(), |at| at + 1);
+            let head_before = head.len();
+            let had_slow = slow.is_some();
             if head.len() < HEAD {
                 let room = HEAD - head.len();
                 head.extend_from_slice(buffer.get(..upto.min(room)).unwrap_or_default());
-                // A line whose first bytes name a seq at or past `from`: it is the one, whole
-                // or not yet whole, as a read from its start decides.
-                if (head.len() == HEAD || newline.is_some())
-                    && line_seq(&head).is_some_and(|seq| seq >= from)
-                {
-                    break offset;
+                if head.len() == HEAD && record_seq(&head).is_none() {
+                    slow = Some(head.clone());
                 }
+            }
+            if let Some(slow) = slow.as_mut() {
+                let start = if had_slow {
+                    0
+                } else {
+                    let already = head_before.min(upto);
+                    let copied =
+                        (HEAD.saturating_sub(head_before)).min(upto.saturating_sub(already));
+                    already.saturating_add(copied)
+                };
+                slow.extend_from_slice(buffer.get(start..upto).unwrap_or_default());
+            }
+            // A line whose first bytes name a seq at or past `from`: it is the one, whole
+            // or not yet whole, as a read from its start decides. Noncanonical lines are
+            // parsed only after their complete bytes are available.
+            let seq = if newline.is_some() {
+                slow.as_deref().and_then(line_seq).or_else(|| line_seq(&head))
+            } else {
+                None
+            };
+            if seq.is_some_and(|seq| seq >= from) {
+                break offset;
             }
             length += upto as u64;
             reader.consume(upto);
@@ -686,6 +712,7 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
                 offset += length;
                 length = 0;
                 head.clear();
+                slow = None;
             }
         }
     };

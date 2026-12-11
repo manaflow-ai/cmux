@@ -640,7 +640,8 @@ impl Hub {
         cap: u64,
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
-        let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
+        let (mut last, mut digest) = (after, String::new());
+        let mut cursor = after.saturating_add(1);
         let mut marks = LogMarks::default();
         let mut bytes = Vec::new();
         let mut capped = false;
@@ -650,7 +651,7 @@ impl Hub {
         // `display_logged` would leave it unchanged, parsing only lines that need rewriting.
         let mut again = Vec::new();
         loop {
-            let from = last.saturating_add(1);
+            let from = cursor;
             let stamp = self.store.log_stamp(&session.id)?;
             let chunk = self.store.read_log(
                 &session.id,
@@ -709,17 +710,15 @@ impl Hub {
                     out.write_all(b"\n")?;
                     Ok(())
                 })();
-                if let Err(e) = step {
-                    failed = Some(e);
-                }
-                let more = failed.is_none() && !at_end;
-                if more && out.1 >= cap {
+                step?;
+                if !at_end && out.1 >= cap {
                     capped = true;
                     ended = false;
                     break;
                 }
             }
-            if failed.is_some() || capped || ended || last < from {
+            cursor = chunk.next;
+            if capped || ended || cursor <= from {
                 break;
             }
         }
