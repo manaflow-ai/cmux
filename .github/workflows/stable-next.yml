@@ -712,6 +712,7 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
@@ -769,6 +770,7 @@ jobs:
           path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
