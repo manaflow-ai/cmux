@@ -48,7 +48,7 @@
 //!   rank has a backlog here, every connection of a worse rank sends no
 //!   fresh data.
 //! - Ranks past [`STRICT_RANKS`] share what the strict ones leave, by weight
-//!   ([`weight_of`]: 600 / rank, so ranks 75, 100 and 200 share 8 : 6 : 3).
+//!   ([`weight_of`]: 600 / rank, so ranks 100 and 200 share 6 : 3).
 //!   Each has a virtual time, its bytes sent over its weight; the one that
 //!   is ahead of another that could send now waits for it. A connection
 //!   that had nothing to send banks no credit, and one its own delay window
@@ -107,7 +107,7 @@ pub const UNRANKED: u8 = 100;
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
 /// Ranks up to this one are strict; the ranks past it share by weight.
-pub const STRICT_RANKS: u8 = 50;
+pub const STRICT_RANKS: u8 = 75;
 /// Virtual time per byte at weight 1.
 const VTIME_SCALE: u64 = 64;
 /// How far ahead in virtual time a connection may be of one that could send: about one

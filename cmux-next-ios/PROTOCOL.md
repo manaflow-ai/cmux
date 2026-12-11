@@ -1278,13 +1278,14 @@ channels of their own, but on the main stream too. Two more lanes:
      flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
   2. Among connections with a backlog, each end ranks them (lower first):
      input 25 (by the phone's port of that connection), `chat` 50, `list` 75,
-     main 100, `body` 200. Input and `chat` are strict: while one of them has
-     a backlog queued, a worse rank sends no new data.
-  3. The ranks after `chat` share what the strict ones leave, by weight
-     600/rank: `list` 8, main 6, `body` 3. With all three busy that is about
-     47%, 35% and 18% of the rest; with two busy, the two weights' ratio (main
-     and `body`: two thirds and one third). A rank with nothing to send banks
-     no credit: it joins at the others' current share when it starts.
+     main 100, `body` 200. Input, `chat` and `list` are strict: while one of
+     them has a backlog queued, a worse rank sends no new data. (The list is
+     strict because a list load is short and ends; sharing by weight made it
+     21.6 s instead of 13.0 s beside busy chats under 2% loss.)
+  3. The ranks after `list` share what the strict ones leave, by weight
+     600/rank: main 6, `body` 3, so two thirds and one third while both are
+     busy. A rank with nothing to send banks no credit: it joins at the
+     other's current share when it starts.
   4. No rank is starved: a connection held by a strict rank still sends its
      ACKs and resends at once, and one data packet each 250 ms (about
      38 kbit/s), and its weighted share as soon as the strict backlog is gone.

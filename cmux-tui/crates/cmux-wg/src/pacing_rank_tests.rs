@@ -120,26 +120,49 @@ fn an_unranked_port_waits_for_a_strict_rank_and_shares_with_a_worse_one() {
     assert!((190..=210).contains(&plain), "{plain} of 300 were the unranked stream's");
 }
 
-/// The weighted ranks share by weight while each has a backlog: 8 to 6 to 3 for ranks 75,
-/// 100 and 200, whichever queued first and however long each queue is.
+/// The list's rank (75) is strict, as the open chat's is: its backlog leaves before any new
+/// data of the unranked stream or the body stream, and after the open chat's.
+#[test]
+fn the_lists_rank_is_strict_over_the_weighted_ranks_and_under_the_open_chats() {
+    let now = Instant::now();
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 300, now);
+    push(&mut pacer, PLAIN, 0, 300, now);
+    push(&mut pacer, LIST, 0, 200, now);
+    push(&mut pacer, CHAT, 0, 20, now);
+    let order = drain(&mut pacer, now);
+    assert_eq!(order.len(), 820, "everything left");
+    assert!(last_of(&order, CHAT) < first_of(&order, LIST), "{order:?}");
+    let list_done = last_of(&order, LIST);
+    assert!(list_done < first_of(&order, PLAIN) && list_done < first_of(&order, BODY), "{order:?}");
+}
+
+/// The ranks past the strict ones share by weight while each has a backlog: 6 to 3 for
+/// ranks 100 and 200, whichever queued first and however long each queue is, once the
+/// list's backlog is gone.
 #[test]
 fn weighted_ranks_share_by_weight() {
     let now = Instant::now();
     let mut pacer = ranked();
     push(&mut pacer, BODY, 0, 1500, now);
     push(&mut pacer, PLAIN, 0, 1000, now);
-    push(&mut pacer, LIST, 0, 900, now);
+    push(&mut pacer, LIST, 0, 100, now);
     let order: Vec<u16> =
-        (0..1700).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
-    assert_eq!(order.len(), 1700);
-    let count = |port: u16| order.iter().filter(|left| **left == port).count();
-    assert!((780..=820).contains(&count(LIST)), "list {}", count(LIST));
-    assert!((580..=620).contains(&count(PLAIN)), "unranked {}", count(PLAIN));
-    assert!((280..=320).contains(&count(BODY)), "body {}", count(BODY));
-    // Evenly, not in runs: in any 100 packets in a row the worst-off stream has its share.
-    for window in order.windows(100).step_by(50) {
+        (0..1000).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
+    assert_eq!(order.len(), 1000);
+    assert!(
+        order.iter().take(100).all(|port| *port == LIST),
+        "the list first: {:?}",
+        &order[..110]
+    );
+    let shared = &order[100..];
+    let count = |port: u16| shared.iter().filter(|left| **left == port).count();
+    assert!((585..=615).contains(&count(PLAIN)), "unranked {}", count(PLAIN));
+    assert!((285..=315).contains(&count(BODY)), "body {}", count(BODY));
+    // Evenly, not in runs: in any 100 packets in a row the worse stream has its share.
+    for window in shared.windows(100).step_by(50) {
         let body = window.iter().filter(|left| **left == BODY).count();
-        assert!((12..=24).contains(&body), "{body} of 100 were the body stream's");
+        assert!((26..=40).contains(&body), "{body} of 100 were the body stream's");
     }
 }
 
