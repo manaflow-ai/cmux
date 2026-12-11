@@ -115,6 +115,62 @@ import Testing
         backend.close()
     }
 
+    /// With a bytes channel, a photo's reads and an upload's pieces go over it and the conversation's
+    /// own channel carries none of them; the message that names the upload goes on the conversation's.
+    @Test func attachmentBytesGoOverTheirOwnChannel() async throws {
+        let daemon = FakeDaemon()
+        _ = daemon.seedChiefPhoto(tinyPNG, hash: sha256(tinyPNG))
+        let main = Commands()
+        let bytes = Commands()
+        let link = MockMacLink { _, request in
+            main.note(request)
+            return daemon.respond(request)
+        }
+        let bytesLink = MockMacLink { _, request in
+            bytes.note(request)
+            return daemon.respond(request)
+        }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes()) {
+            DaemonClient(channel: try await bytesLink.openChannel(service: ChiefDaemonBackend.service, args: [:]))
+        }
+        var events = backend.events().makeAsyncIterator()
+        _ = await events.next()
+        let page = try await backend.newestPage(limit: ChiefDaemonBackend.newestPageSize)
+        let shown = try #require(page.messages.first { !$0.attachments.isEmpty })
+        var drawn = false
+        while !drawn, let event = await events.next() {
+            if case .message(let message, _) = event, message.id == shown.id, message.attachments.first?.localData != nil { drawn = true }
+        }
+        let other = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        let uploaded = try await backend.uploadImage(other, mimeType: "image/png")
+        _ = try await backend.send(ConversationOutgoingDraft(clientMessageID: "p-1", text: "", replyToID: nil, attachmentIDs: [uploaded.id]))
+        #expect(bytes.all.contains("conversation-attachment-read"))
+        #expect(bytes.all.filter { $0 == "conversation-attachment-upload" }.count == 3)
+        #expect(!main.all.contains { $0.hasPrefix("conversation-attachment") })
+        #expect(main.all.contains("conversation-op"))
+        #expect(!bytes.all.contains("conversation-op"))
+        backend.close()
+    }
+
+    /// A bytes channel that does not open leaves bytes on the conversation's own channel.
+    @Test func bytesFallBackToTheConversationsChannel() async throws {
+        let daemon = FakeDaemon()
+        let link = MockMacLink { _, request in daemon.respond(request) }
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
+        let backend = ChiefDaemonBackend(client: DaemonClient(channel: channel), conversationID: "conv_chief",
+                                         keptBytes: ChiefAttachmentBytes()) {
+            throw LinkError(code: "refused", message: "no second channel")
+        }
+        var events = backend.events().makeAsyncIterator()
+        _ = await events.next()
+        let uploaded = try await backend.uploadImage(tinyPNG, mimeType: "image/png")
+        #expect(uploaded.localData == tinyPNG)
+        #expect(daemon.commands.filter { $0 == "conversation-attachment-upload" }.count == 3)
+        backend.close()
+    }
+
     /// The connection's snapshot is the store's first page only while both ask for as many messages.
     @Test @MainActor func theConnectionReadsTheStoresPage() {
         #expect(ChiefDaemonBackend.newestPageSize == ConversationStore.defaultPageSize)
@@ -139,4 +195,17 @@ import Testing
         kept.removeAll()
         #expect(kept.byteCount == 0)
     }
+}
+
+/// The commands one channel carried.
+private final class Commands: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seen: [String] = []
+
+    func note(_ request: Data) {
+        let cmd = (try? JSONSerialization.jsonObject(with: request.dropLast()) as? [String: Any])?["cmd"] as? String
+        lock.withLock { if let cmd { seen.append(cmd) } }
+    }
+
+    var all: [String] { lock.withLock { seen } }
 }

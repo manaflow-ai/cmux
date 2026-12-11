@@ -1472,8 +1472,19 @@ extension LiveCoordinator {
             useChiefCloudCopy(macName: owner.name)
         }
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            // Chief's conversation rides the link's input lane (its own stream, as the Workspaces
+            // list's pages do): a send and a reply never wait behind another chat's stream or a file.
+            // Photo bytes go over a second channel on the bulk stream, opened when first needed.
+            // `devswitch.chief.lane` = "off": one channel on the bulk stream, as before.
+            let ownLane = link.hasInputLane && UserDefaults.standard.string(forKey: "devswitch.chief.lane") != "off"
+            let channel = ownLane
+                ? try await link.openInputChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+                : try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
             let client = ChiefDaemonBackend.client(on: channel)
+            let bytesChannel: ChiefDaemonBackend.BytesChannel? = !ownLane ? nil : { [link] in
+                ChiefDaemonBackend.client(on: try await link.openChannel(service: ChiefDaemonBackend.service,
+                                                                           args: ChiefDaemonBackend.channelArgs))
+            }
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
@@ -1504,7 +1515,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation, bytesChannel: bytesChannel))
             chiefLive = true
             chiefStatus = nil
         } catch {
