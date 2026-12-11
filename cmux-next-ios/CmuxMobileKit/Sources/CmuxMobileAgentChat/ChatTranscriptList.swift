@@ -531,6 +531,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
         didLayout?()
         #if DEBUG
         laidOut?()
+        openLaidOut?()
         #endif
     }
 
@@ -538,6 +539,8 @@ final class ChatTranscriptCollectionView: UICollectionView {
     /// After each layout pass, the controller's placing included: the rows are where the offset has
     /// them (`ChatShiftRecorder` reads them here; nil unless it runs).
     var laidOut: (() -> Void)?
+    /// The same moment, for the transcript controller's trace of a chat's open (`chat.openTrace`).
+    var openLaidOut: (() -> Void)?
 
     // Every move of the offset that the reader's finger does not drive, with its callers, in the
     // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat

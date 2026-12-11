@@ -202,6 +202,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         /// A second of display frames after the rows: the gap from the newest row's bottom to the stack's top.
         var token: FrameClock.Token?
         var firstGap: CGFloat?
+        /// The gap as the last layout pass left it, not yet taken by a display frame.
+        var pendingGap: CGFloat?
         var gapMin = CGFloat.greatestFiniteMagnitude
         var gapMax = -CGFloat.greatestFiniteMagnitude
         var hidden = 0
@@ -1040,22 +1042,31 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         openTrace.stackAtRows = stackHeight
         openTrace.placedEmpty = positionedInitially
         openTrace.token = FrameClock.shared.subscribe { [weak self] _ in self?.openTraceFrame() }
+        scrollView.openLaidOut = { [weak self] in self?.openTracePass() }
     }
 
+    /// A layout pass of the transcript ended: where the newest row's bottom is against the stack's top as the
+    /// stack last said it. The content gap when the rows rest on the stack; more is a gap over it, less is rows
+    /// under it. Read here, not at the display's tick: between a reload and its layout pass the offset is new and
+    /// the content is not.
+    private func openTracePass() {
+        guard openTrace.rowsAt != nil, !openTrace.sent, let top = surface.bottomStackTop, view.window != nil else { return }
+        let stackTop = view.convert(CGPoint(x: 0, y: top), from: nil).y
+        let rowsBottom = scrollView.frame.minY + scrollView.contentSize.height - scrollView.contentOffset.y
+        openTrace.pendingGap = stackTop - rowsBottom
+    }
+
+    /// The display's tick: what the passes since the last one left is the frame it takes.
     private func openTraceFrame() {
         guard let rows = openTrace.rowsAt else { return }
         if scrollView.alpha <= 0.01 {
             openTrace.hidden += 1
-        } else if let top = surface.bottomStackTop, view.window != nil {
-            // The stack's top as it last said it, against the newest row's bottom: the content gap when the rows
-            // rest on the stack, more when a gap shows over it, less when rows are under it.
-            let stackTop = view.convert(CGPoint(x: 0, y: top), from: nil).y
-            let rowsBottom = scrollView.frame.minY + min(contentHeight, scrollView.contentSize.height) - scrollView.contentOffset.y
-            let gap = stackTop - rowsBottom
+        } else if let gap = openTrace.pendingGap {
             if openTrace.firstGap == nil { openTrace.firstGap = gap }
             openTrace.gapMin = min(openTrace.gapMin, gap)
             openTrace.gapMax = max(openTrace.gapMax, gap)
         }
+        openTrace.pendingGap = nil
         if CACurrentMediaTime() >= rows + 1 { sendOpenTrace() }
     }
 
@@ -1070,6 +1081,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         openTrace.sent = true
         if let token = openTrace.token { FrameClock.shared.unsubscribe(token) }
         openTrace.token = nil
+        scrollView.openLaidOut = nil
         let zero = openTrace.rowsAt ?? openTrace.began
         var before: [String] = [], after: [String] = []
         for change in openTrace.stack {
