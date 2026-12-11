@@ -929,6 +929,15 @@ fn run_try(
     let base = live::files_base();
     let t = Instant::now();
     let live = read_live(&commit, &base);
+    // A landed commit CI built no live file of its own for (its window's build was a later commit):
+    // the oldest later build that contains it, so `cmux app try SHA` of any landed commit goes live.
+    let (live, nearest_live) = match live {
+        Live::Missing => match resolve::nearest_live(&commit, &base) {
+            Some((sha, found)) => (found, Some(sha)),
+            None => (Live::Missing, None),
+        },
+        other => (other, None),
+    };
     phases.add("plan", t);
     let mut plan = choose(&commit, app_commit.as_deref(), &live, None, &base);
     if live_only && !matches!(plan, Plan::Live { .. }) {
@@ -1037,12 +1046,19 @@ fn run_try(
         let source = copy::Source::Pull(number);
         return copy::run(global, &source, named, copy::Action::Run, dry_run);
     }
-    let planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    let mut planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        set(&mut planned, "nearest_live", json!(sha));
+    }
     let mut receipt = json!({
         "schema": 1, "action": "try", "target": target, "commit": commit,
         "path": plan.path(), "app": app.to_string_lossy(), "app_commit": app_commit,
         "at": now(),
     });
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        // The bin files are this later commit's: the receipt names it beside the one asked for.
+        set(&mut receipt, "nearest_live", json!(sha));
+    }
     if let Plan::Live { scope, .. } = &plan {
         // The receipt never says the app is at `commit` when only its daemon is.
         set(&mut receipt, "scope", json!(scope.name()));
@@ -1060,6 +1076,15 @@ fn run_try(
             }
         }
         if global.output == OutputMode::Human {
+            if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+                println!(
+                    "{}",
+                    messages
+                        .plan_live_nearest
+                        .replace("{commit}", short(&commit))
+                        .replace("{built}", short(sha))
+                );
+            }
             println!("{}", plan_human(&plan, &commit, &app, app_commit.as_deref()));
             if dry_run {
                 println!("{}", messages.dry_run);

@@ -139,7 +139,7 @@ pub(super) async fn one(
     }
     .await;
     if let Err(e) = result {
-        row.daemon_gone = crate::cli::output::daemon_closed_error(&e);
+        row.daemon_gone = crate::output::daemon_closed_error(&e);
         row.error = Some(format!("{e:#}"));
     }
     row

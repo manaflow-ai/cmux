@@ -1,0 +1,14 @@
+[step.claude-vs-acpmux]
+job = "linux"
+timeout = 120
+title = "Test agent latency measurement receipts"
+about = "Reject incomplete measurements and keep benchmark discovery and GUI receipt checks covered."
+inputs = [
+  "scripts/measure/claude-vs-acpmux.py",
+  "scripts/measure/claude-vs-acpmux.sh",
+  "scripts/bench/benches/claude_vs_acpmux.py",
+  "scripts/bench/tests/test_claude_vs_acpmux.py",
+  "tests/test_bench_claude_vs_acpmux.py",
+  "tests/test-execution.d/bench.toml",
+]
+run = "python3 -I tests/test_bench_claude_vs_acpmux.py"

@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import Testing
 #if os(iOS)
+import SwiftUI
 import UIKit
 #endif
 
@@ -185,4 +186,38 @@ import UIKit
         }
     }
 }
+/// A composer field SwiftUI dismantles while focused clears the focus after the teardown, never
+/// during it: the focus state belongs to the view being torn down (New Task closing on Don't
+/// Start), and writing it then aborts the app on iOS 26.
+@MainActor
+@Suite struct ChatComposerFieldTeardownTests {
+    final class FocusState {
+        var value = true
+        var writes: [Bool] = []
+    }
+
+    static func coordinator(_ state: FocusState) -> ChatComposerField.Coordinator {
+        let focus = Binding(get: { state.value }, set: { state.value = $0; state.writes.append($0) })
+        let field = ChatComposerField(text: .constant(""), placeholder: "", isFocused: focus, onSend: {})
+        return ChatComposerField.Coordinator(parent: field)
+    }
+
+    @Test func aFocusedFieldTornDownLeavesNoFocusAfterTheTeardown() async {
+        let state = FocusState()
+        ChatComposerField.dismantleUIView(ChatComposerTextView(), coordinator: Self.coordinator(state))
+        #expect(state.writes.isEmpty, "nothing is written while SwiftUI tears the view down")
+        for _ in 0..<100 where state.writes.isEmpty { await Task.yield() }
+        #expect(state.writes == [false], "the focus is cleared once the teardown is over")
+        #expect(state.value == false)
+    }
+
+    @Test func aFieldTornDownWithoutFocusWritesNothing() async {
+        let state = FocusState()
+        state.value = false
+        ChatComposerField.dismantleUIView(ChatComposerTextView(), coordinator: Self.coordinator(state))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(state.writes.isEmpty)
+    }
+}
+
 #endif
