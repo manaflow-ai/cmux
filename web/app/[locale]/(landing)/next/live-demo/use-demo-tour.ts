@@ -77,7 +77,7 @@ export type TourDriver = {
   openPalette: (query: string) => void;
   openBackgroundPicker: () => void;
   previewBackground: (id: DemoBackgroundId | null, selIdx?: number) => void;
-  closePalette: () => void;
+  selectBackground: (id: DemoBackgroundId) => void;
   completeAuditTurn: () => void;
 };
 
@@ -359,6 +359,7 @@ async function runDragChapter(ctx: StepCtx): Promise<boolean> {
 const BG_TOUR_WALK: Array<{ id: DemoBackgroundId; idx: number; fallback: [number, number] }> = [
   { id: "monet-sunrise", idx: 2, fallback: [560, 326] },
   { id: "dahl-clouds", idx: 3, fallback: [560, 368] },
+  { id: "starry-night", idx: 4, fallback: [560, 410] },
 ];
 
 async function walkBackgroundOptions(ctx: StepCtx): Promise<boolean> {
@@ -371,17 +372,17 @@ async function walkBackgroundOptions(ctx: StepCtx): Promise<boolean> {
     ctx.driver.previewBackground(stop.id, stop.idx);
     if (!(await ctx.sleep(780))) return false;
   }
-  const finalPt = await ctx.moveToTarget("[data-tour='cp-bg-bierstadt-rockies']", [560, 410], {
+  const finalPt = await ctx.moveToTarget("[data-tour='cp-bg-bierstadt-rockies']", [560, 452], {
     fx: 0.48,
     durationMs: 380,
   });
   if (!finalPt) return false;
-  ctx.driver.previewBackground("bierstadt-rockies", 4);
+  ctx.driver.previewBackground("bierstadt-rockies", 5);
   if (!(await ctx.sleep(560))) return false;
   return ctx.clickAt(
     "[data-tour='cp-bg-bierstadt-rockies']",
-    [560, 410],
-    () => ctx.driver.closePalette(),
+    [560, 452],
+    () => ctx.driver.selectBackground("bierstadt-rockies"),
     { fx: 0.48, durationMs: 140 },
   );
 }
