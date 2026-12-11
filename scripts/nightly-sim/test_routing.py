@@ -68,6 +68,35 @@ class Routing(unittest.TestCase):
                 if expected is None:
                     self.assertIn("known RAM >= 16 GiB", jobs["typecheck"].why)
 
+    def test_two_jobs_cannot_book_the_same_runner_slot(self):
+        workflow = {"jobs": {"a": {"runs-on": "linux"}, "b": {"runs-on": "linux"}}}
+        scenario = {
+            "runs": [{"id": "pr", "event": "push", "sha": "a" * 40}],
+            "runners": {"hosts": [
+                {"served_labels": ["wrong"], "slots": 9},
+                {"served_labels": ["linux"], "slots": 1, "ram_gib": 4},
+            ], "ram_gib_by_job": {"a": 2, "b": 2}},
+            "durations": {"a": 5, "b": 3},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        jobs = replay.runs[0].jobs
+        self.assertEqual([(jobs[k].start, jobs[k].end) for k in ("a", "b")], [(0, 5), (5, 8)])
+
+    def test_cancelling_a_running_job_returns_its_slot(self):
+        workflow = {"concurrency": {"group": "pr", "cancel-in-progress": True},
+                    "jobs": {"compile": {"runs-on": "linux"}}}
+        scenario = {
+            "runs": [{"id": "old", "event": "push", "sha": "a" * 40},
+                     {"id": "new", "at": 2, "event": "push", "sha": "b" * 40}],
+            "runners": {"hosts": [{"served_labels": ["linux"], "slots": 1}]},
+            "durations": {"compile": 10},
+        }
+        replay = sim.Sim(workflow, scenario, HERE.parents[1])
+        replay.simulate()
+        old, new = [r.jobs["compile"] for r in replay.runs]
+        self.assertEqual((old.result, old.end, new.start, new.end), ("cancelled", 2, 2, 12))
+
     def test_ram_expectations_fail_fast_on_typos_or_invalid_capacity(self):
         workflow = {"jobs": {"typecheck": {"runs-on": "linux"}}}
         for runners in (

@@ -203,7 +203,11 @@ class Sim:
         unknown_jobs = self.ram_by_job.keys() - self.jobs.keys()
         if unknown_jobs:
             raise ValueError(f"runner ram_gib_by_job names unknown jobs: {', '.join(sorted(unknown_jobs))}")
+        self.runner_claims: dict[int, dict] = {}
         for host in self.runner_hosts or []:
+            if "slots" in host and (type(host["slots"]) is not int or host["slots"] < 1):
+                raise ValueError("runner slots must be a positive integer")
+            host["occupied"] = 0
             if "ram_gib" in host:
                 host["ram_gib"] = self._positive_ram_gib(host["ram_gib"], "runner host")
             ready = self._vcpu_number(host.get("available_at", 0))
@@ -329,6 +333,7 @@ class Sim:
             for js in run.jobs.values():
                 if js.state == "running" and js.end is not None and js.end <= t:
                     js.state = "done"
+                    self._release_runner(js)
                     if js.group:
                         self._release(js.group)
                     self._after_job(run, js, t)
@@ -401,8 +406,14 @@ class Sim:
             if js.state == "running":
                 js.state, js.result, js.end = "done", "cancelled", t
                 js.why = reason
+                self._release_runner(js)
                 if js.group:
                     self._release(js.group)
+
+    def _release_runner(self, js: JobState) -> None:
+        host = self.runner_claims.pop(id(js), None)
+        if host is not None:
+            host["occupied"] -= 1
 
     def _job_status(self, run: Run, name: str) -> dict:
         anc = self.ancestors[name]
@@ -431,14 +442,16 @@ class Sim:
             js.state, js.result, js.end = "done", "cancelled", t
             js.why = run.cancel_reason
             return True
-        if js.state == "new" or (waiting_for_runner and js.why.startswith("queued: eligible runner")):
+        host = None
+        if not waiting_for_runner or js.why.startswith("queued: eligible runner"):
             labels, resolution = self._resolve_labels(run, name, job, ev)
-            route_reason = self._route_failure(run, name, job, ev, labels, t)
+            host, route_reason = self._runner_route(name, job, run, ev, labels, t)
             if route_reason:
                 changed = js.state != "waiting" or js.why != route_reason
                 js.state, js.why = "waiting", route_reason
                 return changed
-            js.why = resolution
+            if js.state == "new" or waiting_for_runner:
+                js.why = resolution
         elif waiting_for_runner:
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
@@ -472,6 +485,9 @@ class Sim:
                 return True
         if js.why.startswith("waiting for concurrency group"):
             js.why = ""
+        if host is not None and "slots" in host:
+            host["occupied"] += 1
+            self.runner_claims[id(js)] = host
         js.state, js.start = "running", t
         duration = float(over.get("duration", self.sc.get("durations", {}).get(name, 1)))
         js.end = t + duration
@@ -700,7 +716,8 @@ class Sim:
             return True
         return required is None or capacity >= required
 
-    def _route_failure(self, run: Run, name: str, job: dict, ev, labels: list[str], t: float = 0) -> str | None:
+    def _runner_route(self, name: str, job: dict, run: Run, ev, labels: list[str],
+                      t: float) -> tuple[dict | None, str | None]:
         if self.runner_hosts is not None:
             rendered = self._runs_on_value(run, job, ev)
             required = self._required_vcpu(job, rendered, labels)
@@ -709,6 +726,7 @@ class Sim:
             matching_cpu = False
             ram = self.ram_by_job.get(name)
             next_ready = math.inf
+            busy = False
             for host in self.runner_hosts:
                 served = self._label_list(host.get("served_labels", host.get("labels", [])))
                 missing = [label for label in labels if not self._label_is_served(label, served)]
@@ -724,22 +742,27 @@ class Sim:
                     continue
                 ready = host["available_at"]
                 if ready <= t:
-                    return None
+                    if "slots" not in host or host["occupied"] < host["slots"]:
+                        return host, None
+                    busy = True
+                    continue
                 next_ready = min(next_ready, ready)
             if math.isfinite(next_ready):
-                return f"queued: eligible runner becomes available at simulated minute {next_ready:g}"
+                return None, f"queued: eligible runner becomes available at simulated minute {next_ready:g}"
+            if busy:
+                return None, "queued: eligible runner slots are busy"
             if matching_cpu and ram is not None:
-                return f"queued: no label- and vCPU-matched runner has known RAM >= {ram:g} GiB"
+                return None, f"queued: no label- and vCPU-matched runner has known RAM >= {ram:g} GiB"
             if labels and label_missing and not matching_labels:
                 missing = sorted(set(label_missing))
-                return f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
+                return None, f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
             if required is not None:
-                return f"queued: no live runner fits requested vCPU {required:g} (scenario hosts vcpu_fits)"
-            return f"queued: no live runner serves labels {labels} (scenario hosts served_labels)"
+                return None, f"queued: no live runner fits requested vCPU {required:g} (scenario hosts vcpu_fits)"
+            return None, f"queued: no live runner serves labels {labels} (scenario hosts served_labels)"
         if self.live_labels is not None and labels and not all(
                 any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
-            return f"queued: no live runner has label {labels} (scenario runners)"
-        return None
+            return None, f"queued: no live runner has label {labels} (scenario runners)"
+        return None, None
 
     def _after_job(self, run: Run, js: JobState, t: float) -> None:
         if js.name in PUBLISHERS and published(js):
