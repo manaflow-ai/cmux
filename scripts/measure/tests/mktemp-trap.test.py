@@ -47,19 +47,9 @@ HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
 def code_lines(text):
-    """The lines bash runs as this script: no comment, and no heredoc body (a wrapper the script writes out, with
-    its own `exec`, is another program; cloud-api-idle-spawns.sh's gh wrapper)."""
-    ending = None
     for number, line in enumerate(text.splitlines(), 1):
-        if ending is not None:
-            if line.strip() == ending:
-                ending = None
-            continue
         if not line.lstrip().startswith("#"):
             yield number, line
-            start = HEREDOC.search(line)
-            if start:
-                ending = start.group(3)
 
 
 def heredoc_body_lines(text):
