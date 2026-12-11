@@ -158,7 +158,7 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         steps = doc["jobs"]["changed-tests"]["steps"]
         lay = next(i for i, step in enumerate(steps) if step.get("name") == LAY_TESTS)
         restore = next((step for step in steps[lay + 1:]
-                        if step.get("name") == "Restore PR test files after ci-stable overlay"), None)
+                        if step.get("name") == "Restore changed test files from the pull request"), None)
         self.assertIsNotNone(restore)
         run = str((restore or {}).get("run", ""))
         self.assertIn('"$RUNNER_TEMP/changed-tests-paths"', run)
