@@ -78,7 +78,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .or_else(|| std::env::var(crate::acpmux_mcp::SESSION_ENV).ok())
                 .filter(|id| !id.trim().is_empty())
                 .ok_or_else(|| {
-                    crate::cli::errors::AppError::usage(
+                    crate::errors::AppError::usage(
                         "notices needs a session, or ACPMUX_SESSION_ID inside an agent session",
                     )
                 })?;
@@ -293,7 +293,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::LastMessage(crate::cli::command::LastMessageArgs { session, count }) => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            crate::cli::last_reply::print_slot(&client, &id, count, json_out).await
+            crate::last_reply::print_slot(&client, &id, count, json_out).await
         }
         Command::Pending => {
             let client = connect(true).await?;
@@ -668,7 +668,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     Ok(found) => break found,
                 }
             };
-            let id = crate::cli::resolve::routed_id(&v)?;
+            let id = crate::resolve::routed_id(&v)?;
             let session_id = v["sessionId"].as_str().unwrap_or_default();
             let session_id = v["peer"]
                 .as_str()
@@ -746,7 +746,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     let mut info = info.clone();
                     info["reused"] = json!(true);
                     info["prompted"] = json!(first.is_some());
-                    print_json(&crate::cli::output::session_record(info, args.full));
+                    print_json(&crate::output::session_record(info, args.full));
                 } else if first.is_some() {
                     println!(
                         "reused {name} ({}): it had no prompt yet, so its first prompt is queued",
@@ -757,7 +757,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         "reused {name} ({}): it already runs, so the prompt was not sent again; \
                          use `{} send {name}` to give it more",
                         session_id.get(..8).unwrap_or(session_id),
-                        crate::cli::entry::program()
+                        crate::program_name::program()
                     );
                 }
                 return Ok(());
@@ -821,7 +821,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 if let Some(a) = v.pointer("/_meta/acpmux/admission") {
                     info["admission"] = a.clone();
                 }
-                print_json(&crate::cli::output::session_record(info, args.full));
+                print_json(&crate::output::session_record(info, args.full));
             } else if !one_shot {
                 let folder = v.pointer("/_meta/acpmux/cwd").and_then(Value::as_str);
                 let line = crate::cli::session_folder::created_line(
@@ -870,11 +870,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         // A restart during the turn closed this connection, and the turn went on
                         // in the next daemon: the purge goes there, or the session stays for good.
                         if let Err(e) = &killed
-                            && crate::cli::output::daemon_closed_error(e)
+                            && crate::output::daemon_closed_error(e)
                             && let Ok(next) = before_deadline(
                                 deadline,
                                 route_id,
-                                crate::cli::output::reconnect_after_update(),
+                                crate::output::reconnect_after_update(),
                             )
                             .await
                         {
@@ -997,9 +997,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             // from...").
             (prompt_id.from_agent, prompt_id.sender_harness) =
                 crate::sender_harness::of_this_send(from.or(relayed));
-            prompt_id.from_harness =
-                crate::cli::sender::harness_of_this_process().map(str::to_owned);
-            prompt_id.cli_host = crate::cli::sender::person_host(prompt_id.from_agent.is_some());
+            prompt_id.from_harness = crate::sender::harness_of_this_process().map(str::to_owned);
+            prompt_id.cli_host = crate::sender::person_host(prompt_id.from_agent.is_some());
             // This host's sender token, which proves a named sender is one the owner set up
             // (`sender_token.rs`). Read before connecting, so a missing file fails the send at once.
             prompt_id.sender_token =
@@ -1015,7 +1014,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             (prompt_id.pr, prompt_id.thread) = (inbox.pr, inbox.thread);
             prompt_id.relay = relay_fields(relay);
             // An agent's send and a message (--no-wait) steer; the person's waiting send queues.
-            let agent = crate::cli::sender::from_an_agent(prompt_id.from_agent.is_some());
+            let agent = crate::sender::from_an_agent(prompt_id.from_agent.is_some());
             // An agent's send, or one with --class, goes to this daemon's outbox and returns
             // once it is on disk there; the daemon delivers it however slow the peer or loaded
             // the machine (`send_queues`).
@@ -1038,14 +1037,14 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 no_wait: no_wait || gather,
                 wait: wait || quiet || timeout.is_some(),
                 classed,
-                agent: agent || crate::cli::sender::in_an_agent_harness(),
+                agent: agent || crate::sender::in_an_agent_harness(),
             });
             // The sender this send goes out as: printed, so an agent knows who the receiver
             // will answer (a subagent sent as its lead's chat before the hook marked it).
-            let harness_agent = agent || crate::cli::sender::in_an_agent_harness();
+            let harness_agent = agent || crate::sender::in_an_agent_harness();
             if harness_agent {
                 prompt_id.subagent =
-                    crate::cli::sender::subagent_of_this_process().map(|s| s.to_value());
+                    crate::sender::subagent_of_this_process().map(|s| s.to_value());
             }
             let announce = harness_agent && !json_out;
             // An agent that waits for the reply asks a question, which wakes an idle receiver
@@ -1099,18 +1098,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 return Ok(());
             }
             // A target nobody here resolves goes to the configured relay, if any (`send_relay.rs`).
-            let relay = crate::cli::send_relay::configured();
+            let relay = crate::send_relay::configured();
             let relaying = relay.is_some();
-            let relay_from = crate::cli::send_relay::sender(prompt_id.from_agent.as_deref(), |k| {
+            let relay_from = crate::send_relay::sender(prompt_id.from_agent.as_deref(), |k| {
                 std::env::var(k).ok()
             });
             // The Claude Code subagent this shell runs for (the Bash hook's mark), a label only.
-            let relay_sub = crate::cli::sender::subagent_of_this_process().map(|s| s.to_value());
-            let relay_from = crate::cli::send_relay::RelayMetadata::new(
-                relay_from,
-                relay_sub.as_ref(),
-                relay_class,
-            );
+            let relay_sub = crate::sender::subagent_of_this_process().map(|s| s.to_value());
+            let relay_from =
+                crate::send_relay::RelayMetadata::new(relay_from, relay_sub.as_ref(), relay_class);
             let (relay_session, relay_text, attaching) =
                 (session.clone(), text.clone(), !attach.is_empty());
             // A send that waits, to a name nobody here resolves, goes to this daemon's outbox once
@@ -1131,7 +1127,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     Some(note);
                 if harness_agent {
                     let named = prompt_id.from_agent.as_deref();
-                    let sender = crate::cli::sender::sending_as_on(&client, named).await;
+                    let sender = crate::sender::sending_as_on(&client, named).await;
                     // A Codex subagent is told by its thread, which only the daemon can compare
                     // with the session's own (`cli/sender.rs` `codex_thread_in`).
                     if let Some(sub) = &sender.subagent {
@@ -1151,7 +1147,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                         eprintln!("{line}");
                     }))
                     .await
-                        .map_err(|e| crate::cli::send_relay::attach_error(e, relaying, &session))?;
+                        .map_err(|e| crate::send_relay::attach_error(e, relaying, &session))?;
                 }
                 // A sub-session's send to its parent steers like any agent's, as its send_message
                 // does (`hub/subsession_send.rs`): a busy parent reads it at its next tool step.
@@ -1250,10 +1246,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let through_hub = hub_reached.load(std::sync::atomic::Ordering::SeqCst);
             match (sent, relay) {
                 (Err(e), Some(relay))
-                    if crate::cli::send_relay::no_such_session(&e)
+                    if crate::send_relay::no_such_session(&e)
                         && !hub_send_first(through_hub, no_wait, attaching) =>
                 {
-                    crate::cli::send_relay::send_with_deadline(
+                    crate::send_relay::send_with_deadline(
                         &relay,
                         &relay_session,
                         &relay_text,
@@ -1266,7 +1262,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 (Err(e), relay)
                     if !no_wait
                         && !attaching
-                        && crate::cli::send_relay::no_such_session(&e)
+                        && crate::send_relay::no_such_session(&e)
                         && (relay.is_none() || hub_send_first(through_hub, no_wait, attaching))
                         && crate::mesh_http::configured() =>
                 {
@@ -1289,7 +1285,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 (Err(e), _)
                     if !no_wait
                         && !attaching
-                        && crate::cli::errors::classify(&e).detail == "peer_unreachable" =>
+                        && crate::errors::classify(&e).detail == "peer_unreachable" =>
                 {
                     eprintln!(
                         "acpmux: {relay_session}'s machine is unreachable; queued here instead of waiting for the reply (an ssh machine gets it over ssh)"
@@ -1337,7 +1333,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     }
                 }
                 if let Some(next) = value.get("next").and_then(Value::as_u64) {
-                    let program = crate::cli::entry::program();
+                    let program = crate::program_name::program();
                     let verb = if program == "cmux agent" { "team-inbox" } else { "inbox" };
                     println!("More: {program} {verb} --before {next}");
                 }
@@ -1395,7 +1391,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     if let Some(next) = value.get("next").and_then(Value::as_u64) {
                         println!(
                             "More: {} listen read {address} --before {next}",
-                            crate::cli::entry::program()
+                            crate::program_name::program()
                         );
                     }
                 }
@@ -1449,7 +1445,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::Board => super::board::run(json_out).await,
         Command::Process(args) => crate::cli::process::run_args(args, json_out).await,
         #[cfg(unix)]
-        Command::Gc { apply } => crate::cli::process_census::gc(apply, json_out).await,
+        Command::Gc { apply } => crate::process_census::gc(apply, json_out).await,
         #[cfg(not(unix))]
         Command::Gc { .. } => Err(anyhow::anyhow!("acpmux gc: not supported on this platform")),
         Command::Worktree(cmd) => crate::cli::worktree::run(cmd, json_out),
@@ -1470,11 +1466,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             }
             crate::tui_entry::run(client, id).await
         }
-        Command::ResumeHere { session, print } => {
-            crate::cli::resume_here::run(connect(true).await?, &session, print, json_out).await
+        Command::ResumeHere { session, print, stop_background: bg } => {
+            crate::cli::resume_here::run(connect(true).await?, &session, print, json_out, bg).await
         }
         Command::Tail { session, last, follow, since } => {
-            crate::cli::session_tail::tail(
+            crate::session_tail::tail(
                 connect(true).await?,
                 &session,
                 last,
@@ -1498,7 +1494,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let v = match crate::cli::slow_notice::noted("the session's details", read).await {
                 Ok(record) => record,
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
-                Err(e) => match crate::cli::send_relay::relayed_row(&e) {
+                Err(e) => match crate::send_relay::relayed_row(&e) {
                     Some(row) => row.clone(),
                     None => return Err(e),
                 },
@@ -1529,7 +1525,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 .and_then(Value::as_str)
                 .map(|why| format!("  (respawn pending: {why})"))
                 .unwrap_or_default();
-            println!("status:    {}{respawn}", g("status"));
+            let moved = moved_note(&v).map(|n| format!("  ({n})")).unwrap_or_default();
+            println!("status:    {}{respawn}{moved}", g("status"));
             // Its CPU class now and the time it spent demoted (`hub/cpu_pressure.rs`).
             if let Some(line) = cpu_class_line(&v) {
                 println!("cpu:       {line}");
@@ -1689,11 +1686,10 @@ fn announce_machine_wake_value(info: &Value) {
     }
 }
 
+/// config.json's `machineWake` alone: a whole load cost each send 0.4-0.7 s (`file_section.rs`).
 fn machine_wake_enabled() -> bool {
-    crate::config::Config::load()
-        .ok()
-        .and_then(|config| config.machine_wake)
-        .is_some_and(|config| config.enabled)
+    let wake = crate::config::Config::section::<Option<crate::config::MachineWakeConfig>>;
+    wake("machineWake").flatten().is_some_and(|config| config.enabled)
 }
 
 async fn dispatch(client: Arc<Client>, args: DispatchArgs, json_out: bool) -> Result<()> {
@@ -1967,7 +1963,7 @@ fn held_messages(sessions: &[Value]) -> Vec<Value> {
             row.set("sessionId", id.clone());
             row.set("answer", json!(format!(
                 "Claude Code holds it for approval (it expires); acpmux cannot release it. Have the sender send it again with {} send",
-                crate::cli::entry::program()
+                crate::program_name::program()
             )));
             out.push(row);
         }
@@ -2035,7 +2031,7 @@ fn team_receipt_line(receipt: &Value) -> String {
     let id = receipt.get("messageId").and_then(Value::as_str).unwrap_or("?");
     format!(
         "{state} to {canonical}; startWork={decision} ({} send --status mesh:{id})",
-        crate::cli::entry::program()
+        crate::program_name::program()
     )
 }
 
@@ -2094,7 +2090,7 @@ fn print_listen(listen: &Value) {
     let expires = listen
         .get("expiresAt")
         .and_then(Value::as_u64)
-        .map_or_else(|| "?".to_owned(), |at| crate::cli::ls_table::ago(at, crate::store::now_ms()));
+        .map_or_else(|| "?".to_owned(), |at| crate::ls_table::ago(at, crate::store::now_ms()));
     println!("{}\t{}\t{}\t{expires}", field("id"), field("teamAddress"), field("listener"));
 }
 
@@ -2123,3 +2119,28 @@ pub(crate) fn cpu_class_line(v: &Value) -> Option<String> {
 #[cfg(test)]
 #[path = "standard_tests.rs"]
 mod tests;
+
+/// What a chat's `movedTo` says in `session info`: this copy reads `closed` because its
+/// conversation runs on another machine now, and a prompt sent to this name is delivered there.
+/// 2026-12-10: a moved lane read `closed` while its prompt ran on its new machine.
+pub(crate) fn moved_note(row: &Value) -> Option<String> {
+    let to = row.get("movedTo").filter(|m| m.is_object())?;
+    let host = to.get("host").and_then(Value::as_str).unwrap_or("another machine");
+    Some(format!(
+        "moved to {host}: prompts sent to this name are delivered there; this copy stays closed"
+    ))
+}
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod moved_note_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_moved_copy_says_where_it_runs() {
+        let row = json!({"status": "closed", "movedTo": {"host": "mini-1", "sessionId": "x"}});
+        assert!(moved_note(&row).unwrap().contains("moved to mini-1"));
+        assert!(moved_note(&json!({"status": "closed", "movedTo": null})).is_none());
+        assert!(moved_note(&json!({"status": "ready"})).is_none());
+    }
+}

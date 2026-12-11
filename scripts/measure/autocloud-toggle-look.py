@@ -226,8 +226,13 @@ def main() -> int:
     lkr.wait_for(lambda: find_chip(pid)[0], 45, step=1.5)
     lkr.shoot(pid, shots, "00-chat")
 
-    # 1 the chip, beside the chat's other controls
-    chip, _ = find_chip(pid)
+    # 1 the chip, beside the chat's other controls. An outline with no elements at all is the rig gone blind,
+    # not the app missing its chip (run 46770743635: an empty outline, a window shot with the chip in it).
+    chip, outline = find_chip(pid)
+    if not outline:
+        receipt["error"] = "the accessibility outline came back empty, so this rig cannot see the app (not a product verdict)"
+        lkr.say(f"ATL rig: {receipt['error']}")
+        return finish(receipt, out, 3)
     near = neighbours(pid)
     receipt["neighbours"] = near
     others_near = [n for n in near if CHIP_LABEL not in n.lower()]

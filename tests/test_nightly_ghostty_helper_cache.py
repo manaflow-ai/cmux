@@ -27,6 +27,13 @@ import unittest
 from pathlib import Path
 import sys
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 import workflow_jobs  # noqa: E402
@@ -244,7 +251,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(helper["if"].startswith("!cancelled() && "), helper["if"])
         self.assertIn("needs.resolve-nightly-ghostty-cli-helper.result == 'success'", helper["if"])
         # Every step that can fail is a miss, and a hit needs this run's own artifact.
-        for step in lookup["steps"]:
+        # The ci-stable overlay stops no job on a token or fetch failure (its own script); workflow_jobs drops it.
+        for step in workflow_jobs.without_ci_stable_overlay(lookup["steps"]):
             # The token step runs only on a Mac (runner.os == 'macOS'); this job runs on Linux, so it never runs here.
             if step.get("if") == "runner.os == 'macOS'" and step["name"].startswith("Give git this job's token"):
                 continue

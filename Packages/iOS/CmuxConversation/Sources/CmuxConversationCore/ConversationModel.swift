@@ -140,6 +140,9 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         case audio
         /// Any other file (a document, archive, text...). See `ConversationFileInfo`.
         case file
+        /// A video: drawn as its poster with a play glyph and its length, played full screen.
+        /// `file` names it and `video` holds its length, size and poster.
+        case video
     }
 
     public let id: String
@@ -152,10 +155,13 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
     public var localData: Data?
     /// Audio only: the recording's metadata. See `ConversationAudioInfo`.
     public var audio: ConversationAudioInfo?
-    /// File only: the document's name, type and size. See `ConversationFileInfo`.
+    /// File and video: the file's name, type and size. See `ConversationFileInfo`.
     public var file: ConversationFileInfo?
+    /// Video only: its length, size and poster. See `ConversationVideoInfo`.
+    public var video: ConversationVideoInfo?
 
-    public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil, file: ConversationFileInfo? = nil) {
+    public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil,
+                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil) {
         self.id = id
         self.kind = kind
         self.width = width
@@ -164,6 +170,7 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         self.localData = localData
         self.audio = audio
         self.file = file
+        self.video = video
     }
 
     public var aspectRatio: Double {
@@ -262,9 +269,17 @@ public enum ConversationDelivery: Sendable, Hashable, Codable {
     case delivered
     case read(Date?)
     case failed(String)
+    /// Not out yet: the link to the other side dropped and the send waits for it to come back
+    /// (``ConversationSendOutbox``). The text is what the row says ("Waiting for Studio…").
+    case waiting(String)
 
     public var isFailed: Bool {
         if case .failed = self { return true }
+        return false
+    }
+
+    public var isWaiting: Bool {
+        if case .waiting = self { return true }
         return false
     }
 }
@@ -321,10 +336,6 @@ public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {
     /// Markdown as its words ("Table: Before / After", "2 images"), made where the
     /// Markdown is read. Nil when the quote is `text`.
     public var previewText: String?
-    /// Local only: how much of a sending message's attachments has uploaded
-    /// (0...1), while ``ConversationUploadProgress`` reports it. Nil when
-    /// nothing reported (a text send, or a backend without progress).
-    public var uploadProgress: Double?
 
     public init(
         id: String,

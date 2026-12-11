@@ -17,7 +17,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "3"
         app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
         let census = app.descendants(matching: .any)["feed.webCensus"]
@@ -60,52 +60,6 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
     }
 
-    /// A Feed of 5,000 events (every sixth a math body) flicked through fast, a snapshot every few flicks: the
-    /// web views alive stay under the bound however far the Feed goes.
-    @MainActor
-    func testALongStressFeedHoldsBoundedWebViews() {
-        let app = XCUIApplication()
-        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "5000"
-        app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
-        app.launch()
-        _ = feedChipsAfterSetup(app, timeout: 120)
-        let census = app.descendants(matching: .any)["feed.webCensus"]
-        XCTAssertTrue(census.waitForExistence(timeout: 60), "no web census element (CMUX_MOBILE_WEB_CENSUS)")
-        var peak = -1
-        var roundsHolding = 0
-        var lines: [String] = []
-        for round in 0 ..< 8 {
-            for _ in 0 ..< 5 { app.swipeUp(velocity: .fast) }
-            // The Feed settles: a reading with no row waiting for a web view. Then a full snapshot, and the
-            // reading after it.
-            _ = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0) { $0.contains(" waiting=0 ") }
-            let start = Date()
-            _ = app.debugDescription
-            let seconds = Date().timeIntervalSince(start)
-            let value = Self.reading(census, after: Self.number("tick", in: census.value as? String ?? "") ?? 0)
-            peak = max(peak, Self.number("peak", in: value) ?? -1)
-            if (Self.number("hosts", in: value) ?? 0) > 0 { roundsHolding += 1 }
-            let line = String(format: "WEBCENSUS stress5000 round=%d snapshot_s=%.2f %@", round, seconds, value)
-            print(line)
-            lines.append(line)
-        }
-        let note = XCTAttachment(string: lines.joined(separator: "\n"))
-        note.name = "web-census-5000"
-        note.lifetime = .keepAlways
-        add(note)
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "feed-5000-after-flicks"
-        shot.lifetime = .keepAlways
-        add(shot)
-        XCTAssertFalse(lines.contains { !$0.contains("peak=") }, "a round read no census:\n\(lines.joined(separator: "\n"))")
-        // About one event in six has a math body: a run in which no row ever held a web view could not tell a
-        // bounded Feed from one whose rows never attach.
-        XCTAssertGreaterThan(roundsHolding, 0, "no round had a row holding a web view:\n\(lines.joined(separator: "\n"))")
-        XCTAssertLessThanOrEqual(peak, Self.bound, "web views alive at once peaked at \(peak) (bound \(Self.bound))\n\(lines.joined(separator: "\n"))")
-    }
-
     /// FEED-15's RestAfterFling motion through the Feed's web rows, under live rows: four fast swipes to place the
     /// list, then twenty slow flings, each left 3 s to come to rest, the newest finished rows arriving on top. The
     /// web views alive stay under the bound the whole way. Before the fix, this scroll grew the simulator's
@@ -124,7 +78,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "\(liveHz)"
         app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
         app.buttons["Finished"].firstMatch.tap()

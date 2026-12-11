@@ -60,6 +60,10 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=scripts/ci/github-egress-direct.sh
 source "$script_dir/github-egress-direct.sh"
 github_egress_probe
+# The shared SwiftPM fetch classifier and retry delays (swiftpm__network_fetch_failure,
+# CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS); sourcing it defines functions only.
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$script_dir/swiftpm-binary-module-guard.sh"
 
 set +e
 collect_process_tree() {
@@ -167,7 +171,29 @@ mkfifo "$output_fifo"
 tee "$output_log" <"$output_fifo" &
 tee_pid=$!
 
-"$@" >"$output_fifo" 2>&1 &
+# Xcode 27.2's build service aborts (bad_optional_access in
+# swift::FileSpecificDiagnosticConsumer::subconsumerForLocation, under
+# replayCachedDiagnostics) when it replays the cached diagnostics of a batch
+# Swift job; nightly-next builds hit it and then rebuilt without the cache.
+# One file per Swift job replays cleanly (a 60-file repro on 27.2: batch mode
+# crashed on the second cached build, batch off passed with cache hits; #77461
+# sets the same for compile admission on main). So a build that turns the
+# compilation cache on compiles Swift one file per job, unless the caller
+# chose batch mode itself. Only the command that runs gets it: the crash rerun
+# below rebuilds from the caller's own arguments.
+run_cmd=("$@")
+cache_on=0
+batch_given=0
+for arg in "$@"; do
+  [[ "$arg" == COMPILATION_CACHE_ENABLE_CACHING=YES ]] && cache_on=1
+  [[ "$arg" == SWIFT_ENABLE_BATCH_MODE=* ]] && batch_given=1
+done
+if (( cache_on && ! batch_given )); then
+  run_cmd+=(SWIFT_ENABLE_BATCH_MODE=NO)
+  echo "xcodebuild: compilation cache on, so Swift compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO; Xcode 27.2 crashes replaying a cached batch job)"
+fi
+
+"${run_cmd[@]}" >"$output_fifo" 2>&1 &
 child_pid=$!
 interrupted_signal=0
 handle_signal() {
@@ -203,8 +229,8 @@ trap 'handle_signal 15' TERM
     [[ "$stall_seconds" -gt 0 ]] || continue
     size="$(wc -c <"$output_log" 2>/dev/null | tr -d ' ')"
     snapshot="$(build_tree_snapshot)"
-    pids="$(awk '{ print $1 }' <<<"$snapshot" | paste -sd, -)"
-    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' <<<"$snapshot")"
+    pids="$(awk '{ print $1 }' < <(printf '%s\n' "$snapshot") | paste -sd, -)"
+    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' < <(printf '%s\n' "$snapshot"))"
     if [[ "$size" != "$idle_size" || "$pids" != "$idle_pids" ]] \
       || awk -v c="$cpu" -v b="$idle_cpu" -v m="$stall_cpu_seconds" 'BEGIN { exit !(c - b >= m) }'; then
       idle_since="$now_epoch"
@@ -268,6 +294,26 @@ if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]
   rm -rf "$output_dir"
   clear_result_bundle "$@"
   exec "$script_dir/$(basename "$0")" -- "$@"
+fi
+
+# A package or binary-target download that failed on the network (timed out, reset, a 5xx) is the host's
+# network, not the commit: the golden compile went red when Sentry's and GhosttyNextKit's downloads timed out
+# ("The request timed out.", run 48471380662, 2026-12-09). The build runs again after each delay of
+# CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS (default "5 20": three tries), the bound and classifier `swift package
+# resolve` uses (swiftpm-binary-module-guard.sh). CMUX_XCODEBUILD_RESOLVE_TRY counts the tries across the reruns.
+# A process substitution, not a here-string: a here-string can hang bash 5.3 on macOS 27 (tests/test_shell_no_here_strings.py).
+read -r -a resolve_retry_delays < <(printf "%s\n" "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}")
+resolve_try="${CMUX_XCODEBUILD_RESOLVE_TRY:-1}"
+if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
+  && [[ "$resolve_try" =~ ^[0-9]+$ ]] && (( resolve_try <= ${#resolve_retry_delays[@]} )) \
+  && grep -qE 'Could not resolve package dependencies|Failed to resolve dependencies' "$output_log" 2>/dev/null \
+  && swiftpm__network_fetch_failure "$output_log"; then
+  resolve_delay="${resolve_retry_delays[resolve_try - 1]}"
+  echo "::warning::xcodebuild: a package download failed on the network (status=$status, try $resolve_try of $(( ${#resolve_retry_delays[@]} + 1 ))); building again in ${resolve_delay}s"
+  sleep "$resolve_delay"
+  rm -rf "$output_dir"
+  clear_result_bundle "$@"
+  CMUX_XCODEBUILD_RESOLVE_TRY=$(( resolve_try + 1 )) exec "$script_dir/$(basename "$0")" -- "$@"
 fi
 
 # Xcode's build service can crash mid-build and xcodebuild then ends with

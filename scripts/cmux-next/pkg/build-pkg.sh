@@ -17,6 +17,7 @@
 # arguments (--cmux-prewarm-launch, --cmux-prewarm-chromium): an older build would start for real on them.
 # Nothing here runs the bundle's code. Tools can be replaced for tests: PKGBUILD, PRODUCTBUILD, PLUTIL, XCRUN.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKGBUILD="${PKGBUILD:-pkgbuild}"
@@ -127,12 +128,14 @@ notarized=no
 if [ "$notarize" = 1 ]; then
   # shellcheck source=../../ci/lib/notary-auth.sh
   source "$HERE/../../ci/lib/notary-auth.sh"
+  # shellcheck source=../../ci/lib/staple-retry.sh
+  source "$HERE/../../ci/lib/staple-retry.sh"
   mkdir -p "$work/notary"
   notary_auth_init "$work/notary" || die "no notarization credentials"
   result="$("$XCRUN" notarytool submit "$out" "${NOTARY_AUTH_ARGS[@]}" --wait --timeout "${CMUX_PKG_NOTARY_TIMEOUT:-40m}" 2>&1)" || true
   echo "$result"
-  grep -qE '^ *status: Accepted' <<<"$result" || die "Apple did not accept $out"
-  "$XCRUN" stapler staple "$out" || die "stapling $out failed"
+  grep -qE '^ *status: Accepted' < <(printf '%s\n' "$result") || die "Apple did not accept $out"
+  staple_with_retry "$XCRUN" "$out" || die "stapling $out failed"
   notarized=yes
 fi
 echo "build-pkg: wrote $out ($app_name $version ($build), ${identity:+signed by $identity}${identity:-unsigned}, notarized $notarized)"

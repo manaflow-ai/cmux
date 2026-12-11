@@ -8,6 +8,10 @@ import { MOVES } from "../../place/fixtures";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { environmentSection, type EnvironmentInput } from "./environment";
 import { NativeInfoActions } from "./model";
+import { setChatDisplay } from "../../chatDisplay";
+
+// AutoCloud is behind its feature flag (`labs.autoCloud`, default off); these tests draw it on.
+setChatDisplay({ "labs.autoCloud": true });
 
 const cloud = (extra: Partial<SessionInfoCloudControl> = {}): SessionInfoCloudControl => ({
   view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
@@ -21,7 +25,11 @@ const CLOUD_SUMMARY = { sessionId: "s", hostKind: "cloud", host: "swift-otter", 
 function rows(input: Partial<EnvironmentInput>) {
   return (
     environmentSection(
-      { summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }, machineName: "Studio Mac", ...input },
+      {
+        summary: { sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" },
+        machineName: "Studio Mac",
+        ...input,
+      },
       new NativeInfoActions(),
       translate,
     )?.rows ?? []
@@ -29,7 +37,7 @@ function rows(input: Partial<EnvironmentInput>) {
 }
 
 test("no plan: Cloud and AutoCloud are greyed in the machine row's menu, Local stays, and the gate row offers Subscribe", () => {
-  const all = rows({ cloud: cloud({ blocked: { why: "no-plan" } }) });
+  const all = rows({ cloud: cloud({ blocked: { why: "no-plan" } }), machineMoves: true });
   const machine = all.find((row) => row.id === "machine");
   expect(machine?.menu?.map((item) => item.disabled === true)).toEqual([false, true, true]);
   const gate = all.find((row) => row.id === "place-gate");
@@ -55,7 +63,11 @@ test("a Cloud chat's card: the size and state, its meters, and Wake machine when
         name: "swift-otter",
         specs: { cpu: 4, memoryGB: 16, diskGB: 64 },
         status: "awake",
-        usage: { kind: "readings", load: { load: 1, cores: 4, fraction: 0.25 }, memory: { freeGB: 8, totalGB: 16, fraction: 0.5 } },
+        usage: {
+          kind: "readings",
+          load: { load: 1, cores: 4, fraction: 0.25 },
+          memory: { freeGB: 8, totalGB: 16, fraction: 0.5 },
+        },
       },
     },
   });
@@ -73,4 +85,31 @@ test("a Cloud chat's card: the size and state, its meters, and Wake machine when
 test("the machine row's choices alone keep Remote Control's row", () => {
   const all = rows({ cloud: cloud(), remoteControl: { on: false, set: () => undefined } });
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
+test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
+  const all = rows({
+    cloud: cloud({ blocked: { why: "no-plan" } }),
+    machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+  });
+  const machine = all.find((row) => row.id === "machine");
+  expect(machine?.menu).toBeUndefined();
+  expect(machine?.menuLabel).toBeUndefined();
+  expect(all.some((row) => row.id === "runsOn")).toBe(false);
+  expect(all.some((row) => row.id === "place-gate")).toBe(false);
+});
+
+test("the machine row names the machine and says This Mac or Cloud at its end", () => {
+  const local = rows({}).find((row) => row.id === "machine");
+  expect(local?.title).toBe("Studio Mac");
+  expect(local?.trailing).toBe(translate("place.thisMac"));
+  const onCloud = rows({ summary: CLOUD_SUMMARY, machineTitle: "machine-3" }).find((row) => row.id === "machine");
+  expect(onCloud?.title).toBe("machine-3");
+  expect(onCloud?.trailing).toBe(translate("composer.cloud"));
+});
+
+test("a move under way still shows its line with Cancel while the row offers no move", () => {
+  const moving = rows({ cloud: cloud({ move: MOVES.moving }) }).find((row) => row.id === "place-move");
+  expect(moving?.buttons?.map((button) => button.label)).toEqual([translate("place.move.cancel")]);
 });

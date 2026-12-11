@@ -1,0 +1,43 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": [
+      "bun"
+    ],
+    "lib": [
+      "ESNext",
+      "DOM"
+    ],
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "paths": {
+      "@cloud-ts/protocol": [
+        "./packages/protocol/src/index.ts"
+      ],
+      "@cloud-ts/protocol/ext": [
+        "./packages/protocol/src/ext/index.ts"
+      ],
+      "@cloud-ts/protocol/ext/*": [
+        "./packages/protocol/src/ext/*.ts"
+      ],
+      "@cloud-ts/client": [
+        "./packages/client/src/index.ts"
+      ]
+    }
+  },
+  "include": [
+    "packages",
+    "apps",
+    "server",
+    "bench",
+    "test",
+    "e2e"
+  ]
+}

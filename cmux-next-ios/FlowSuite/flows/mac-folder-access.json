@@ -1,0 +1,30 @@
+{
+  "id": "mac-folder-access",
+  "title": "New Workspace > Browse Folders… shows the note \"“cmux” Can See Folders on “<Mac>”\" the first time for each Mac (one OK button that opens the folders; T45 made it inform-only), remembers it per Mac across launches, and lists every folder of the Mac (.ssh and Library too), folders macOS protects locked without Full Disk Access, hidden items on request, a folder opening as a new terminal workspace; Don't Allow chosen in Settings and an older Mac keep today's menu; the Mac's switch off says which setting to turn on; Settings > Folders on Macs shows and changes each Mac's choice and Allow All Macs (light, dark, largest text)",
+  "source": ["request:aziz-2026-12-04-mac-folders"],
+  "kit": [
+    "CmuxMobileModelTests/MacFolderAccessTests",
+    "CmuxMobileModelTests/MacFolderBrowsingTests"
+  ],
+  "ui": ["MacFolderAccessUITests"],
+  "scripts": ["cd cmux-next-ios/rust && cargo test --locked -p cmux-mobile-host folders"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacFolderAccess.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacFolderBrowsing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockMacFolders.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveMacFolders.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/MacFolderBrowser.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/FolderAccessPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/MacFolderDemo.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/folders.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/services.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/control.rs",
+    "cmux-tui/crates/acpmux/data/protected-folders.json",
+    "cmux-next-ios/UITests/MacFolderAccessUITests.swift"
+  ]
+}

@@ -458,3 +458,46 @@ async fn a_turn_a_full_disk_cut_waits_for_free_space_then_goes_on_once() {
     assert_eq!(after["lastTurn"]["status"], "completed", "{after}");
     assert_eq!(after["retry"], Value::Null, "{after}");
 }
+
+/// Once the continuation's model answers, capacity is back: every watcher hears the row drop its
+/// `capacityWait` then, while that turn still runs, not when it ends. Lawrence, 2026-12-07: "we
+/// have capacity now but the error message still exists". The row read `capacityWait: null`
+/// from the answer on (#76600), but the answer is the agent's own stream, which tells no row, so
+/// the TUI line, the list's "paused for capacity" and every other row reader kept the wait until
+/// the turn ended.
+#[tokio::test]
+async fn watchers_hear_the_wait_end_when_the_continuations_model_answers() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![50]);
+    let id = new_session(&mut c, "cap-answered").await;
+    let mut w = connect(&hub).await;
+    w.request(method::MUX_WATCH, json!({"enabled": true})).await.unwrap();
+    let r = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "cap-fail-then-hold: build it"}], "_meta": {"acpmux": {"promptId": "p-held"}}}),
+        )
+        .await;
+    assert!(r.unwrap_err().contains("no non-exhausted"));
+    let cut_turn = records(&hub, &id, "user_message")[0]["turnId"].clone();
+    // The continuation starts: its turn runs and the row still waits (its model has not answered).
+    let started = w
+        .wait_for(method::MUX_SESSION_CHANGED, |p| {
+            p["sessionId"] == id
+                && p["session"]["turn"].is_object()
+                && p["session"]["turn"]["turnId"] != cut_turn
+        })
+        .await;
+    assert!(started["session"]["capacityWait"].is_object(), "{started}");
+    // Its model answers: the watcher hears the wait end while the turn runs.
+    let answered = w
+        .wait_for(method::MUX_SESSION_CHANGED, |p| {
+            p["sessionId"] == id
+                && p["session"]["turn"].is_object()
+                && p["session"]["capacityWait"].is_null()
+        })
+        .await;
+    assert_ne!(answered["session"]["turn"]["turnId"], cut_turn, "{answered}");
+    assert!(records(&hub, &id, "turn_result").len() < 2, "the continuation still runs");
+    c.request(method::SESSION_CANCEL, json!({"sessionId": id})).await.unwrap();
+}

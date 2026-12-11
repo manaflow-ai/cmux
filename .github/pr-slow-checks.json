@@ -1,0 +1,81 @@
+{
+  "about": "PR checks whose job run time p50 is over 300 s (5 min), measured on pull requests (seg pr) from the controller's ci-timing feed, 2026-12-02 to 2026-12-09. Leo, 2026-12-05: \"any full wall time <5min for prs i think is maybe ok if it's specific ones, and to have them run even after merge\". class gate_allowed: a named check that may keep a PR over 5 min, bounded by budget_p90_s. class post_merge: a check that should not hold a PR; it runs after the merge and the base-red owner reverts or fixes forward (RFD 0013 merge tiers). class must_shrink: neither allowed nor movable yet; owner shrinks it. status moved: listed in .github/post-merge-checks.json merge_tier.post_merge; status queued: the move is owed by owner. tests/test_ci_pr_slow_checks.py keeps this honest. Whole-run PR wall, same window: pr router p50 495 s, p90 2868 s, p95 3980 s (n=11451); cmux-next p50 104 s, p90 1162 s, p95 1728 s (n=10927).",
+  "threshold_s": 300,
+  "checks": {
+    "transcript-replay per-kind (report only)": {
+      "class": "post_merge",
+      "status": "queued",
+      "workflow": "transcript-replay-perf-report.yml",
+      "p50_s": 316,
+      "p90_s": 1055,
+      "n": 88,
+      "why": "its header says it never fails a pull request and perf never blocks a merge; nightly perf benches keep the series",
+      "owner": "rfd-lead-ci-v2",
+      "after_merge": "push to feat-cmux-next for the same paths (transcript-replay-perf-report.yml push trigger); pr_router.json post_merge_only keeps it off pull requests: landed in manaflow-ai/cmux-infra#2939, here with the next ci-infra pin bump, then status moved"
+    },
+    "cmux-next fast gates / compile (changed cmux-tui crates)": {
+      "class": "gate_allowed",
+      "p50_s": 1080,
+      "p90_s": 1976,
+      "n": 1359,
+      "budget_p90_s": 2400,
+      "why": "the Rust compile gate that stops a base red; runs only for changed crates"
+    },
+    "cmux-next / cmux-next fast tier (cargo)": {
+      "class": "gate_allowed",
+      "p50_s": 870,
+      "p90_s": 1539,
+      "n": 70,
+      "budget_p90_s": 1800,
+      "why": "cargo tests of the changed crates"
+    },
+    "cmux-next fast gates / compile (Swift app, build fleet)": {
+      "class": "gate_allowed",
+      "p50_s": 578,
+      "p90_s": 1055,
+      "n": 10,
+      "budget_p90_s": 1800,
+      "why": "the Swift compile gate"
+    },
+    "pr web pipeline / web-browser": {
+      "class": "gate_allowed",
+      "p50_s": 739,
+      "p90_s": 1154,
+      "n": 80,
+      "budget_p90_s": 1800,
+      "why": "browser tests of web changes"
+    },
+    "ui shells build / ui shells build (build fleet)": {
+      "class": "must_shrink",
+      "p50_s": 718,
+      "p90_s": 1319,
+      "n": 159,
+      "why": "a build on every UI change; a cache key by source should make it seconds",
+      "owner": "rfd-lead-ci-v2"
+    },
+    "first run decisions check / first run decisions app (build fleet)": {
+      "class": "must_shrink",
+      "p50_s": 646,
+      "p90_s": 691,
+      "n": 199,
+      "why": "an app build for one decision check; reuse the app build",
+      "owner": "rfd-lead-ci-v2"
+    },
+    "CI / web / react-apps-check": {
+      "class": "must_shrink",
+      "p50_s": 3200,
+      "p90_s": 4300,
+      "n": 100,
+      "why": "shards run 37 to 64 min at p50 on the PRs that reach them; the slowest PR of the last hour was 44.5 min",
+      "owner": "rfd-lead-ci-v2"
+    },
+    "iOS link FFI on Linux / iPhone link vs NIGHTLY Mac host": {
+      "class": "gate_allowed",
+      "p50_s": 304,
+      "p90_s": 440,
+      "n": 398,
+      "budget_p90_s": 600,
+      "why": "kept on the PR: it already runs on the push too, but cmux#62170 and cmux#65536 each landed a break only this check catches (tests/test_ci_ios_link_ffi_route.py); p90 7.3 min, so a gate"
+    }
+  }
+}

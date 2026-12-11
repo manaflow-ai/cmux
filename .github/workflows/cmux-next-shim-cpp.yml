@@ -49,6 +49,8 @@ on:
       - scripts/cmux-next/test-shim-file-dialog-cpp.sh
       - scripts/cmux-next/test-shim-helper-signals-cpp.sh
       - scripts/cmux-next/test-shim-webstore-cpp.sh
+      - scripts/cmux-next/test-shim-cookie-import-cpp.sh
+      - scripts/cmux-next/test-shim-frame-identifier-cpp.sh
       - scripts/cmux-next/lib/cxx.sh
       - tests/test_cmux_next_shim_cpp_linux.py
       - .github/workflows/cmux-next-shim-cpp.yml
@@ -60,7 +62,7 @@ permissions:
 
 concurrency:
   group: cmux-next-shim-cpp-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -70,7 +72,7 @@ jobs:
   shim-downloads-cpp:
     name: CEF shim download state (C++)
     # Header-only C++ with no CEF and no Apple SDK: Linux, off the Mac pools.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -153,3 +155,9 @@ jobs:
       - name: The Web Store gets the brand and headers that drop its Switch to Chrome banner
         if: ${{ !cancelled() }}
         run: ./scripts/cmux-next/test-shim-webstore-cpp.sh
+      - name: CHIPS partitioned cookie import routes to API 44 or fails closed
+        if: ${{ !cancelled() }}
+        run: ./scripts/cmux-next/test-shim-cookie-import-cpp.sh
+      - name: A page's frames name its renderer's client id (hex frame identifiers)
+        if: ${{ !cancelled() }}
+        run: ./scripts/cmux-next/test-shim-frame-identifier-cpp.sh

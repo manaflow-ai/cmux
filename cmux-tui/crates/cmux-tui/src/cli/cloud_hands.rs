@@ -1,4 +1,4 @@
-//! `cmux cloud hands`: the macOS app's Chief hands engine (docs/chief-hands.md,
+//! `cmux cloud hands`: the macOS app's Chief hands engine (cmuxterm-hq docs/design/chief-hands.md,
 //! bead cx-om025). The app runs one for its life and keeps only what views
 //! observe and what needs its keys: the install key's and the Secure
 //! Enclave presence key's signatures. Everything else is here: the user

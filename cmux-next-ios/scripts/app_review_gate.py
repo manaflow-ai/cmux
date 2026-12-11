@@ -151,8 +151,36 @@ COLLECTED_DATA_TYPES = {f"NSPrivacyCollectedDataType{name}" for name in (
 COLLECTED_DATA_PURPOSES = {f"NSPrivacyCollectedDataTypePurpose{name}" for name in (
     "ThirdPartyAdvertising", "DeveloperAdvertising", "Analytics", "ProductPersonalization", "AppFunctionality",
     "Other")}
+# 5.1.1 / ITMS-90683 from a built app: the bytes that mean a binary links the
+# microphone or speech recognition API. Release builds compile voice out (I56)
+# and carry neither key; a binary with any of these needs its key.
+VOICE_BINARY_MARKERS = {
+    "NSMicrophoneUsageDescription": (b"_OBJC_CLASS_$_AVAudioRecorder", b"_OBJC_CLASS_$_AVAudioApplication",
+                                     b"requestRecordPermission"),
+    "NSSpeechRecognitionUsageDescription": (b"_OBJC_CLASS_$_SFSpeechRecognizer",),
+}
+# 5.1.1: each Info.plist purpose string -> (the API that asks for it, what the prompt is for).
+# Both ways: an API the app links needs its key (privacy.purpose-string), and a key the
+# shipping code never asks for is a feature App Review cannot find (privacy.purpose-string-unused).
+# A purpose string missing here is one nobody can prove is used (privacy.purpose-string-unknown).
+PURPOSE_STRING_APIS = {
+    "NSCameraUsageDescription": (r"AVCaptureDevice|AVCaptureSession|DataScannerViewController|sourceType = \.camera\b", "camera"),
+    "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
+    "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
+    "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
+    # The share sheet's Save Image adds an image to Photos and asks for this key.
+    "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest|"
+                                          r"UIActivityViewController\(activityItems: \[[^\]]*\bimage\b", "saving photos"),
+    "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
+    "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
+    "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),
+    "NSBluetoothAlwaysUsageDescription": (r"CBCentralManager|CBPeripheralManager", "Bluetooth"),
+    "NSFaceIDUsageDescription": (r"LAContext|evaluatePolicy\(\.deviceOwnerAuthentication|\.biometry(Any|CurrentSet)\b|kSecAccessControlBiometry", "Face ID"),
+    "NSUserTrackingUsageDescription": (r"ATTrackingManager", "tracking"),
+    "NSLocalNetworkUsageDescription": (r"NWBrowser|NWListener|NetServiceBrowser|_udp|Bonjour", "local network"),
+}
 # 2.5.4: a UIBackgroundModes value the app declares must be used for its
-# purpose. Each mode -> the API that uses it (in any source the app links).
+# purpose. Each mode -> the API that uses it (in the code a shipping build compiles).
 BACKGROUND_MODE_APIS = {
     "audio": r"\.playback\b|\.playAndRecord\b|AVAudioSession\.Category\.(playback|playAndRecord)",
     "location": r"\bCLLocationManager\b",
@@ -167,7 +195,9 @@ BACKGROUND_MODE_APIS = {
     "push-to-talk": r"\bPTChannelManager\b",
 }
 # 2.5.1 (and the "unused entitlements" rejection): a capability the shipping
-# entitlements grant must be one the app uses. Entitlement -> the API that uses it.
+# entitlements grant must be one the app uses. Entitlement -> the API that uses it
+# (in the code a shipping build compiles). A key in neither this map nor
+# SIGNING_ENTITLEMENTS is one nobody can prove is used (entitlement.unknown).
 ENTITLEMENT_APIS = {
     "com.apple.developer.healthkit": r"\bHKHealthStore\b",
     "com.apple.developer.homekit": r"\bHMHomeManager\b",
@@ -186,7 +216,14 @@ ENTITLEMENT_APIS = {
     "com.apple.developer.devicecheck.appattest-environment": r"\bDCAppAttestService\b",
     "com.apple.developer.ClassKit-environment": r"\bCLSDataStore\b",
     "com.apple.security.application-groups": r"suiteName:|forSecurityApplicationGroupIdentifier",
+    # Universal links: the app opens the https links the domains hand it.
+    "com.apple.developer.associated-domains": r"NSUserActivityTypeBrowsingWeb|\.webpageURL\b",
+    "keychain-access-groups": r"\bkSecAttrAccessGroup\b",
 }
+# The entitlements code signing writes for every App Store build (the App ID, the team, the
+# debugger switch, TestFlight's beta reports): no capability, no API.
+SIGNING_ENTITLEMENTS = frozenset({"application-identifier", "com.apple.developer.team-identifier",
+                                  "get-task-allow", "beta-reports-active"})
 # ATS keys that weaken App Transport Security and need a written reason in App
 # Store Connect (NSAllowsArbitraryLoads itself is a blocker above).
 ATS_EXCEPTION_KEYS = ("NSAllowsArbitraryLoadsInWebContent", "NSAllowsArbitraryLoadsForMedia",
@@ -213,6 +250,44 @@ REVIEW_NOTES_BY_LANE = {"internal-submission": "cmux-next-ios/AppStoreReview/rev
 # (CmuxMobileBilling's BillingPurchaseAvailability): their plans screen is
 # read-only, with no purchase, restore, manage or renewal-terms control.
 APPS_WITHOUT_SUBSCRIPTIONS = re.compile(r"\bappsWithoutSubscriptions\s*:\s*Set<String>\s*=\s*\[([^\]]*)\]")
+# The app's one billing switch (CmuxMobileModel's BillingGate.billingEnabled). While it is false
+# (v1, Aziz 2026-12-03: "We are not getting billing into the first version of our iOS app") the
+# app shows no plan, price, purchase, restore or manage control and calls no StoreKit API: the
+# review notes and the store listing promise none, and the selling rules do not apply.
+BILLING_ENABLED = re.compile(r"\bstatic\s+let\s+billingEnabled\s*=\s*(true|false)\b")
+# What review notes or a listing must not promise while billing is off: a selling control, the
+# Sandbox, or an "In-app purchases:" section. Saying the purchases are removed (the 2.1(b) reply)
+# promises none.
+BILLING_OFF_PROMISES = re.compile(r'"Subscribe"|"Restore Purchases"|"Manage Subscription"|"Plans?"|\bSandbox\b|^In-app purchases?:', re.I | re.M)
+# 4.2.7 (remote desktop clients): what a submission's notes must say, each by a pattern. cmux is
+# a client for cmux on the user's own Macs, signed in to the same account, not a remote desktop or
+# a thin client for a cloud service, and it reaches the Mac directly or through a relay (T3 Code
+# audit, 2026-12-05: a mirror of specific software must otherwise be LAN-only under 4.2.7(a)).
+REMOTE_DESKTOP_NOTES = (
+    ("the guideline (4.2.7)", r"\b4\.2\.7\b"),
+    ("the user's own Macs, signed in to the same cmux account", r"(?i)\bsame cmux account\b"),
+    ("not a remote desktop or cloud thin client", r"(?i)\bnot a remote desktop\b[^.]*\bthin client\b"),
+    ("how it connects: directly, or through a relay", r"(?i)\brelay\b"),
+)
+# The one place each unfinished feature is gated (CmuxMobileModel's UnfinishedFeature). Screen
+# Sharing streams the Mac's whole screen: shown in a Release build, it makes the app a remote
+# desktop client that the 4.2.7 answer in the notes says it is not.
+UNFINISHED_FEATURES = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/UnfinishedFeatures.swift"
+# 2.3.6: the age rating answers App Store Connect holds, recorded in the repository
+# (asc_review_package.py preflight compares them with App Store Connect before a submission).
+AGE_RATING_FILE = "cmux-next-ios/AppStoreReview/age-rating.json"
+# The answers the record must give: App Store Connect's ageRatingDeclarations attributes.
+AGE_RATING_KEYS = (
+    "advertising", "ageAssurance", "gambling", "healthOrWellnessTopics", "lootBox", "messagingAndChat",
+    "parentalControls", "socialMedia", "unrestrictedWebAccess", "userGeneratedContent",
+    "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons",
+    "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
+    "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
+    "violenceRealisticProlongedGraphicOrSadistic",
+)
+# A web view with an address bar: the browser tab opens any website, which the questionnaire
+# calls unrestricted web access.
+WEB_BROWSER = re.compile(r"\bWKWebView\b")
 # Blockers the app already had when pushes and pull requests started failing on
 # new ones; a fix removes its entry, and nothing is ever added to dodge a red.
 KNOWN_BLOCKERS_FILE = "cmux-next-ios/AppStoreReview/known-blockers.json"
@@ -223,7 +298,7 @@ APPSTORE_BUNDLE_ID = "com.cmux.app"
 # Each lane's shipping configuration and the bundle its binary must carry: the
 # appstore lane is the public app, the internal lane TestFlight's cmux INTERNAL.
 # internal-submission is cmux INTERNAL's build judged as an App Store
-# submission (Leo, 2026-11-22: "i NEED this shit on THE FUCKING APP STORE"):
+# submission (Leo, 2026-11-22: "i NEED this stuff on the app store"):
 # the TestFlight configuration and bundle, held to the appstore lane's
 # strictness (configuration and bundle in project.yml, signed entitlements,
 # the VPN API, asc validate). The ordinary internal lane stays as it was.
@@ -244,6 +319,15 @@ APPSTORE_ENTITLEMENTS = (
 )
 UITEST_DIR = "cmux-next-ios/UITests"
 STORE_RULES = "scripts/cmux-next/check-app-store-rules.py"
+
+
+def billing_enabled(texts: dict[Path, str]) -> bool | None:
+    """BillingGate.billingEnabled in the app's sources; None for a tree without the gate."""
+    for text in texts.values():
+        match = BILLING_ENABLED.search(text)
+        if match:
+            return match.group(1) == "true"
+    return None
 
 
 def apps_without_subscriptions(texts: dict[Path, str]) -> set[str]:
@@ -273,6 +357,7 @@ class Lint:
         self.findings: list[Finding] = []
         self.checked: list[str] = []
         self._texts: dict[Path, str] | None = None
+        self._shipped: dict[Path, str] | None = None
 
     def texts(self) -> dict[Path, str]:
         if self._texts is None:
@@ -576,15 +661,18 @@ class Lint:
                 self.add("ai.consent", "5.1.2(i)", "blocker",
                          "the app sends messages to third-party AI models with no consent asked first "
                          "(ChiefAIConsent: name the providers, Agree before the first send, a way to withdraw)", APP_DIR)
-            elif not re.search(r"defaultValue: \"[^\"\n]*Anthropic[^\"\n]*OpenAI", joined):
+            elif not all(re.search(r"defaultValue: \"" + name + r" \(", joined) for name in ("Anthropic", "OpenAI")):
+                # The question names the company of the engine Chief runs on (ChiefAIProviders):
+                # Anthropic for Claude Code, Chief's default, and OpenAI for Codex.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question does not name the providers (Anthropic, OpenAI)", APP_DIR)
-            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted", joined):
+                         "the AI sharing question does not name the providers (Anthropic (Claude), OpenAI (Codex))", APP_DIR)
+            elif not re.search(r"\.sendGate\s*=\s*\{[^}]*ChiefAIConsent\.isGranted\(for:", joined):
                 # The Send button is one of several send paths (Return, the effect picker, voice,
-                # polls, Send Now); the conversation's sendGate sees them all.
+                # polls, Send Now); the conversation's sendGate sees them all. The agreement is
+                # checked for the services of Chief's current engine: another company asks again.
                 self.add("ai.consent", "5.1.2(i)", "blocker",
-                         "the AI sharing question is not asked on every send path "
-                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted)", APP_DIR)
+                         "the AI sharing question is not asked on every send path, or not for Chief's engine "
+                         "(set ConversationViewController.sendGate to check ChiefAIConsent.isGranted(for:))", APP_DIR)
             # 1.2 / 4.7.1: chatbots and user-generated content need a way to report content.
             if not re.search(r"ChiefReport\.open\(", joined):
                 self.add("ugc.report", "1.2", "blocker",
@@ -643,6 +731,15 @@ class Lint:
         notes = notes_path.read_text(errors="ignore") if notes_path.is_file() else ""
         notes = "\n".join(line for line in notes.splitlines() if not line.startswith("##"))
         bundle = LANE_BUNDLE_ID.get(self.lane, APPSTORE_BUNDLE_ID)
+        if billing_enabled(texts) is False:
+            # Billing is off in every build (BillingGate): the code is linked but nothing
+            # reaches it, so the reviewer is sent looking for no plan, purchase or restore.
+            promised = sorted({m.group(0) for m in BILLING_OFF_PROMISES.finditer(notes)})
+            if promised:
+                self.add("iap.review-notes", "2.1(b)", "blocker",
+                         f"the review notes ({notes_rel}) promise {', '.join(promised)}, but billing is off "
+                         "(BillingGate.billingEnabled = false): the app shows no plan, purchase or restore", notes_rel)
+            return
         if self.strict and bundle in apps_without_subscriptions(texts):
             # The app itself offers no purchase in this bundle, so the reviewer
             # must not be sent looking for one (2.1): the notes name the "Plan"
@@ -773,34 +870,55 @@ class Lint:
 
     # --------------------------------------------------------------- plist
 
-    def check_info_plist(self, plist: dict, where: str) -> None:
+    def shipped_texts(self) -> dict[Path, str]:
+        """``linked_texts`` as a shipping build compiles them: no comments, no DEBUG-only code
+        (check-app-store-rules.py's ``shipped_swift``). The iPhone app keeps voice in DEBUG
+        code only (I56), so its microphone and speech keys follow that code, not the source
+        tree. A judged source without the filter keeps every line, which only asks for more."""
+        if self._shipped is None:
+            rules = self.store_rules()
+            shipped = getattr(rules, "shipped_swift", None)
+            linked = self.linked_texts()
+            self._shipped = linked if shipped is None else {path: shipped(text) for path, text in linked.items()}
+        return self._shipped
+
+    def check_info_plist(self, plist: dict, where: str, binaries: list[Path] | None = None) -> None:
+        """Purpose strings, both ways (PURPOSE_STRING_APIS). An API the app links needs its key;
+        a key needs an API the code a shipping build compiles uses. From a built app
+        (``binaries``), the microphone and speech keys follow what the binaries link
+        (VOICE_BINARY_MARKERS): a Release build with voice compiled out carries neither (I56)."""
         self.ran("info-plist")
-        usage = {
-            "NSCameraUsageDescription": (r"AVCaptureDevice|AVCaptureSession|DataScannerViewController", "camera"),
-            "NSMicrophoneUsageDescription": (r"AVAudioRecorder|AVAudioEngine|requestRecordPermission|AVAudioApplication\.requestRecordPermission", "microphone"),
-            "NSSpeechRecognitionUsageDescription": (r"SFSpeechRecognizer", "speech recognition"),
-            "NSPhotoLibraryUsageDescription": (r"PHPhotoLibrary\.(requestAuthorization|shared)", "photo library"),
-            "NSPhotoLibraryAddUsageDescription": (r"UIImageWriteToSavedPhotosAlbum|PHAssetChangeRequest", "saving photos"),
-            "NSLocationWhenInUseUsageDescription": (r"CLLocationManager", "location"),
-            "NSContactsUsageDescription": (r"CNContactStore", "contacts"),
-            "NSCalendarsUsageDescription": (r"EKEventStore", "calendars"),
-            "NSBluetoothAlwaysUsageDescription": (r"CBCentralManager|CBPeripheralManager", "Bluetooth"),
-            "NSFaceIDUsageDescription": (r"LAContext|evaluatePolicy\(\.deviceOwnerAuthentication|\.biometry(Any|CurrentSet)\b|kSecAccessControlBiometry", "Face ID"),
-            "NSUserTrackingUsageDescription": (r"ATTrackingManager", "tracking"),
-            "NSLocalNetworkUsageDescription": (r"NWBrowser|NWListener|NetServiceBrowser|_udp|Bonjour", "local network"),
-        }
         linked = self.linked_texts()
         joined = "\n".join(linked.values())
-        for key, (pattern, label) in usage.items():
-            uses = re.search(pattern, joined) is not None
+        shipped = "\n".join(self.shipped_texts().values())
+        for key, (pattern, label) in PURPOSE_STRING_APIS.items():
+            if key in VOICE_BINARY_MARKERS and binaries is not None:
+                uses = ships = any(marker in data for data in (b.read_bytes() for b in binaries if b.is_file())
+                                   for marker in VOICE_BINARY_MARKERS[key])
+            elif key in VOICE_BINARY_MARKERS:
+                uses = ships = re.search(pattern, shipped) is not None
+            else:
+                # Missing: any linked source asks (DEBUG code too). Unused: only shipped code counts.
+                uses = re.search(pattern, joined) is not None
+                ships = re.search(pattern, shipped) is not None
             value = plist.get(key)
             if uses and not value:
                 self.add("privacy.purpose-string", "5.1.1", "blocker",
                          f"the app uses the {label} API but {key} is missing", where)
-            elif value and (len(value) < 25 or re.fullmatch(r"(?i).*\b(needs?|requires?|wants?) (to )?(access|permission|use)\b.*", value)
+            elif value and not ships:
+                # 2.1 / 5.1.1: App Review looks for the feature a purpose string names
+                # (the "redundant permission" rejection).
+                self.add("privacy.purpose-string-unused", "5.1.1", "blocker",
+                         f"{key} is declared but no code a shipping build compiles uses the {label} API "
+                         f"({pattern}): remove the key, or ship the feature", where)
+            if value and (len(value) < 25 or re.fullmatch(r"(?i).*\b(needs?|requires?|wants?) (to )?(access|permission|use)\b.*", value)
                             or re.fullmatch(r"(?i)\s*(this app|the app|cmux) (uses|accesses|would like)\b.*", value)):
                 self.add("privacy.purpose-string-vague", "5.1.1", "warning",
                          f"{key} is too generic for App Review: {value!r}", where)
+        for key in sorted(k for k in plist if re.fullmatch(r"NS\w+UsageDescription", k) and k not in PURPOSE_STRING_APIS):
+            self.add("privacy.purpose-string-unknown", "5.1.1", "blocker",
+                     f"{key} is declared but the gate knows no API that asks for it: add it to "
+                     "PURPOSE_STRING_APIS with that API, or remove the key", where)
         # NSBonjourServices lists the service types the app browses or
         # advertises; dialing a LAN address (or a localhost NWListener) needs
         # only the purpose string, so the key is asked for only when Bonjour is.
@@ -904,14 +1022,21 @@ class Lint:
                          "(ATTrackingManager)", rel)
 
     def check_entitlements_used(self, ents: dict, where: str) -> None:
-        """Every capability the shipping entitlements grant is one the app uses
-        (an unused HealthKit, iCloud or Apple Pay capability is a rejection)."""
+        """Every capability the shipping entitlements grant is one the code a shipping build
+        compiles uses (an unused HealthKit, iCloud or Apple Pay capability is a rejection), and
+        every key is one the gate knows (ENTITLEMENT_APIS, SIGNING_ENTITLEMENTS)."""
         self.ran("entitlements-used")
-        joined = "\n".join(self.linked_texts().values())
-        for key, pattern in ENTITLEMENT_APIS.items():
-            if key in ents and not re.search(pattern, joined):
+        shipped = "\n".join(self.shipped_texts().values())
+        for key in ents:
+            pattern = ENTITLEMENT_APIS.get(key)
+            if pattern is None:
+                if key not in SIGNING_ENTITLEMENTS:
+                    self.add("entitlement.unknown", "2.5.1", "blocker",
+                             f"{key} is granted but the gate knows no API that uses it: add it to "
+                             "ENTITLEMENT_APIS with that API, or drop it", where)
+            elif not re.search(pattern, shipped):
                 self.add("entitlement.unused", "2.5.1", "blocker",
-                         f"{key} is granted but no source the app links uses it ({pattern})", where)
+                         f"{key} is granted but no code a shipping build compiles uses it ({pattern})", where)
 
     def check_common_rejection_rules(self, plist: dict) -> None:
         """The common rejections (common-rejections.json) a source tree can
@@ -921,13 +1046,7 @@ class Lint:
         self.ran("common-rejection-rules")
         texts = self.linked_texts()
         joined = "\n".join(texts.values())
-        # 2.5.4: every background mode is used for its purpose.
-        for mode in plist.get("UIBackgroundModes") or []:
-            pattern = BACKGROUND_MODE_APIS.get(mode)
-            if pattern and not re.search(pattern, joined):
-                self.add("background.unused-mode", "2.5.4", "blocker",
-                         f"UIBackgroundModes declares {mode!r} but no source the app links uses it ({pattern})",
-                         PROJECT_YML)
+        self.check_background_modes(plist, PROJECT_YML)
         # ITMS-90809 / 2.5.1: UIWebView is no longer accepted.
         for path, text in texts.items():
             for lineno, line in enumerate(text.splitlines(), 1):
@@ -950,14 +1069,17 @@ class Lint:
                              f"keywords name {match.group(0)!r}, another company's name or trademark", rel)
         # 2.3.1: a build that sells nothing has no listing that says it sells in the app.
         bundle = LANE_BUNDLE_ID.get(self.lane)
-        if self.strict and bundle in apps_without_subscriptions(texts):
-            claim = re.compile(r"(?i)\b(bought|buy|purchase[ds]?|subscribe)\b[^.]{0,40}\bin (the )?app\b|\bin-app purchase")
+        billing_off = billing_enabled(texts) is False
+        if self.strict and (billing_off or bundle in apps_without_subscriptions(texts)):
+            claim = re.compile(r"(?i)\b(bought|buy|purchase[ds]?|subscribe)\b[^.]{0,40}\bin (the )?app\b|\bin-app purchase"
+                               + (r"|\bsubscriptions?\b|\bcmux (Go|Pro|Max)\b" if billing_off else ""))
             for rel, body in meta.items():
                 description = body.get("description") if isinstance(body, dict) else None
                 if isinstance(description, str) and rel.endswith("en-US.json") and claim.search(description):
-                    self.add("metadata.iap-claim", "2.3.1", "warning",
-                             f"{bundle} sells nothing in the app, but the store description says "
-                             f"{claim.search(description).group(0)!r}", rel)
+                    # Billing off (BillingGate) is a blocker: the listing would sell what no build has.
+                    self.add("metadata.iap-claim", "2.3.1", "blocker" if billing_off else "warning",
+                             f"{bundle} sells nothing in the app{' (BillingGate.billingEnabled = false)' if billing_off else ''}, "
+                             f"but the store description says {claim.search(description).group(0)!r}", rel)
         # 2.1: the reviewer gets sign-in steps (a demo account) in the notes.
         if self.strict:
             notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)
@@ -966,6 +1088,64 @@ class Lint:
             if not re.search(r"\{\{DEMO_ACCOUNT_[A-Z_]+\}\}|(?i:demo account)", text):
                 self.add("review-notes.sign-in", "2.1", "blocker",
                          "the App Review notes give no demo account or sign-in steps", notes_rel)
+
+    def check_review_precautions(self) -> None:
+        """The precautions from the T3 Code audit (2026-12-05) a source tree can prove: the notes
+        answer 4.2.7, Screen Sharing stays out of Release builds, and the age rating answers are
+        recorded and say what the app does."""
+        self.ran("review-precautions")
+        # 4.2.7: Screen Sharing's one Release switch is off (every lane: a TestFlight build is a Release one).
+        path = self.root / UNFINISHED_FEATURES
+        text = path.read_text(errors="ignore") if path.is_file() else ""
+        if not re.search(r"\bcase screenSharing\b", text) or not re.search(r"\bvar releaseEnabled: Bool \{\s*false\s*\}", text):
+            self.add("appstore.screen-sharing-hidden", "4.2.7", "blocker",
+                     "Screen Sharing is not held off in Release builds (UnfinishedFeature.releaseEnabled is not `{ false }` "
+                     "with a screenSharing case): the Mac's whole screen on the iPhone makes the app the remote desktop "
+                     "client the review notes say it is not. Ship it only with a new 4.2.7 answer, and update this check",
+                     UNFINISHED_FEATURES)
+        if not self.strict:
+            return
+        # 4.2.7: the notes say what the app is and how it reaches the Mac.
+        notes_rel = REVIEW_NOTES_BY_LANE.get(self.lane, REVIEW_NOTES)
+        notes = self.root / notes_rel
+        said = notes.read_text(errors="ignore") if notes.is_file() else ""
+        said = re.sub(r"^##.*(?:\n|$)", "", said, flags=re.M)
+        missing = [what for what, pattern in REMOTE_DESKTOP_NOTES if not re.search(pattern, said)]
+        if missing:
+            self.add("review-notes.remote-desktop", "4.2.7", "blocker",
+                     "the App Review notes do not answer 4.2.7 (remote desktop clients); they never say "
+                     + "; ".join(missing), notes_rel)
+        # 2.3.6: the age rating answers are recorded and match what the app does.
+        record_path = self.root / AGE_RATING_FILE
+        try:
+            record = json.loads(record_path.read_text())
+            answers = record["answers"]
+            assert isinstance(answers, dict)
+        except (OSError, ValueError, KeyError, TypeError, AssertionError) as exc:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     f"no readable age rating record ({type(exc).__name__}): record App Store Connect's answers in "
+                     f"{AGE_RATING_FILE} (asc age-rating view --app <id>)", AGE_RATING_FILE)
+            return
+        unanswered = [key for key in AGE_RATING_KEYS if key not in answers]
+        if unanswered:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     f"the age rating record gives no answer for {', '.join(unanswered)}", AGE_RATING_FILE)
+        browser = next((p for p, t in self.linked_texts().items() if WEB_BROWSER.search(t)), None)
+        if browser is not None and answers.get("unrestrictedWebAccess") is not True:
+            self.add("metadata.age-rating", "2.3.6", "blocker",
+                     "the app has a web browser that opens any website, but the age rating record answers "
+                     "unrestrictedWebAccess false", f"{AGE_RATING_FILE} ({self.rel(browser)})")
+
+    def check_background_modes(self, plist: dict, where: str) -> None:
+        """2.5.4: every background mode is used for its purpose by the code a shipping build
+        compiles (DEBUG-only voice code keeps no `audio` mode in a Release build)."""
+        shipped = "\n".join(self.shipped_texts().values())
+        for mode in plist.get("UIBackgroundModes") or []:
+            pattern = BACKGROUND_MODE_APIS.get(mode)
+            if pattern and not re.search(pattern, shipped):
+                self.add("background.unused-mode", "2.5.4", "blocker",
+                         f"UIBackgroundModes declares {mode!r} but no code a shipping build compiles uses it ({pattern})",
+                         where)
 
     def check_common_rejections(self) -> list[dict]:
         """Every entry of the common-rejections mapping is either gated by a
@@ -1048,7 +1228,10 @@ class Lint:
                 self.add("binary.source-commit", "2.1", "blocker",
                          f"the binary was built from {built or 'an unrecorded commit'}, not {expect_commit}: "
                          "it is not the build being judged", f"{app.name}/Info.plist")
-        self.check_info_plist(info, f"{app.name}/Info.plist")
+        binaries = [app / info.get("CFBundleExecutable", app.stem)]
+        binaries += sorted(p / p.stem for p in (app / "Frameworks").glob("*.framework")) if (app / "Frameworks").is_dir() else []
+        self.check_info_plist(info, f"{app.name}/Info.plist", binaries)
+        self.check_background_modes(info, f"{app.name}/Info.plist")
         if info.get("CmuxMobileAppleSignIn") not in ("YES", "1", True, "true"):
             self.add("binary.apple-sign-in", "4.8", "blocker",
                      f"CmuxMobileAppleSignIn is {info.get('CmuxMobileAppleSignIn')!r}: this binary hides Sign in with Apple "
@@ -1056,7 +1239,10 @@ class Lint:
         self.check_store_rules(app)
         if not any(app.rglob("PrivacyInfo.xcprivacy")):
             self.add("privacy.manifest", "5.1.2", "blocker", "no PrivacyInfo.xcprivacy in the bundle (required-reason APIs)", app.name)
-        self.check_entitlements(self.entitlements(app), f"{app.name} (signed entitlements)")
+        signed = self.entitlements(app)
+        self.check_entitlements(signed, f"{app.name} (signed entitlements)")
+        if self.strict:
+            self.check_entitlements_used(signed, f"{app.name} (signed entitlements)")
         for appex in sorted((app / "PlugIns").glob("*.appex")) if (app / "PlugIns").is_dir() else []:
             if not (appex / "PrivacyInfo.xcprivacy").is_file():
                 self.add("privacy.manifest", "5.1.2", "blocker",
@@ -1419,6 +1605,7 @@ def cmd_lint(args: argparse.Namespace) -> int:
         lint.check_privacy_manifests()
         lint.check_store_rules()
         lint.check_common_rejection_rules(lint.project_info())
+        lint.check_review_precautions()
         for rel in APPSTORE_ENTITLEMENTS:
             if lint.strict and (root / rel).is_file():
                 ents = plistlib.loads((root / rel).read_bytes())
@@ -1620,6 +1807,11 @@ def asc_validated_version(path: Path) -> str:
 
 
 def guideline_for_asc(code: str) -> str:
+    # asc_review_package.py preflight's checks (asc-preflight.json).
+    if code.startswith("age_rating"):
+        return "2.3.6"
+    if code.startswith("review.demo_account"):
+        return "2.1"
     if code.startswith("privacy"):
         return "5.1.1"
     if code.startswith(("screenshots", "metadata")):

@@ -10,9 +10,10 @@ public import AppKit
 /// it, Ghostty's defaults lose to it (cmux.json > the user's Ghostty config > cmux defaults >
 /// Ghostty defaults, with no forced tier; Lawrence 2026-10-20).
 ///
-/// - Cmd-Shift-] / [ are aliases for Next / Previous Tab in Pane (`nextSurface` /
-///   `prevSurface`, catalog keys Ctrl-Tab / Ctrl-Shift-Tab), as Ghostty's `next_tab` /
-///   `previous_tab` defaults and the shipping cmux.
+/// - Cmd-] / [ are aliases for Next / Previous Tab in Pane (`nextSurface` /
+///   `prevSurface`) on content surfaces outside a browser, while Cmd-Shift-] / [ remain
+///   the all-surface aliases (catalog keys Ctrl-Tab / Ctrl-Shift-Tab). A browser page keeps
+///   Cmd-[ / Cmd-] for its own history.
 /// - Ctrl-Cmd arrows are aliases for the pane-resize actions (Ghostty's
 ///   `resize_split` defaults); their catalog keys are Ctrl-Shift H/J/K/L.
 /// - Ctrl-Cmd H/J/K/L are aliases for pane focus, whose catalog keys are
@@ -35,8 +36,9 @@ public nonisolated struct KeyBindingDefaults {
 
     public static let notTerminal = WhenClause.notEquals(KeyContext.surfaceKind, .string("terminal"))
 
-    /// Cmd-Shift-] / [ step the focused pane's tabs (Lawrence 2026-10-15: switching
-    /// workspaces on them is "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
+    /// Cmd-] / [ step the focused pane's tabs outside a browser page, and Cmd-Shift-] / [
+    /// step them everywhere (Lawrence 2026-10-15: switching workspaces on them is
+    /// "extremely bad"); Ctrl-Tab / Ctrl-Shift-Tab are the catalog keys.
     public static let tabCycleAliases: [KeyBinding] = RustActionCatalog.shared.bindings["tab_cycle_aliases"] ?? []
 
     /// Workspaces as tabs (the `sidebar.workspacesAsTabs` setting or Debug tunable, off; Leo, relayed
@@ -148,13 +150,11 @@ public nonisolated struct KeyBindingDefaults {
     /// unbinds that action.
     public static let paneFocusAliases: [KeyBinding] = RustActionCatalog.shared.bindings["pane_focus_aliases"] ?? []
 
-    /// Cmd-[ / Cmd-] are focus history Back / Forward everywhere but a web
-    /// page, as in the shipping cmux (chief decision, cx-442;
-    /// plans/cmux-next/terminal-shortcuts.md). In a terminal they win over
-    /// Ghostty's default `goto_split:previous/next`; a `super+[` keybind in the
-    /// user's Ghostty config still wins over them. In a web page, the Markdown
-    /// viewer and other surfaces with their own Back / Forward, the more
-    /// specific catalog entry on the same key comes later and wins.
+    /// Go Back / Go Forward's keys beside their catalog Opt-Cmd-, / Opt-Cmd-.. Cmd-[ / Cmd-] are not
+    /// among them (Lawrence 2026-12-02: "get rid of cmd[] shortcuts for navigating history, only
+    /// allow cmd opt <>"; they were from cx-442, 7756faca26b): they are a web page's and the Markdown
+    /// viewer's own Back / Forward and do nothing elsewhere (`BrowserChordTable.browserOnlyActions`).
+    /// Opt-Cmd-[ / ] stay Previous / Next Space (``spaceAliases``).
     ///
     /// Ctrl-- / Ctrl-Shift-- (VS Code's Go Back / Forward, the catalog keys before Opt-Cmd-, /
     /// Opt-Cmd-.) stay everywhere but a focused terminal, where Ctrl-_ is readline/emacs undo.

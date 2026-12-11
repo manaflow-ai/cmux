@@ -1,0 +1,19 @@
+{
+  "id": "chief-message-box-side-tab-bar",
+  "title": "Chief's message box is on screen wherever the system puts the tab bar: inside the window, hittable and clear of the bar on every iPhone (a bar along the bottom lifts it), on iPhone Duo's cover display (a side bar adds nothing), and after the person turns the device",
+  "source": [
+    "regression:chief-message-box-side-tab-bar"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefTabTests"
+  ],
+  "ui": [
+    "ChiefTabUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefTabTests.swift",
+    "cmux-next-ios/UITests/ChiefTabUITests.swift"
+  ]
+}
