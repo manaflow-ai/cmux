@@ -49,6 +49,7 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 | `newest-wins.json` | three pushes, signer busy: the middle one's pending job is cancelled, first and newest publish |
 | `two-signers.json` | two signer Macs: the older build's gate refuses it, the feed never goes backwards |
 | `signer-missing.json` | no live runner with the signing label: the publish job queues, named in the report |
+| `routing-capabilities.json` | the focused fixture covers workflow/job runs-on expressions, controller key-label fallback, served-label rejection and a too-small vCPU host |
 | `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the whole Mac for signing" exits 127 |
 | `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
 | `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
@@ -57,9 +58,14 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 
 A scenario: `runs` (event, sha, `at` minute, inputs, run_id, per-run `steps`/`jobs`/`missing_files`), `state`
 (`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
-`vars`, `runners.labels` (globs; absent: every label is live), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or
-name": {"outcome", "exit", "outputs", "env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs`
-states, `why_contains`; `violations`).
+`vars`, `runners.labels` (globs; absent: every label is live), `runners.hosts` (host objects with `name`,
+`served_labels`, and `vcpu_fits`), `controller_key_labels` (the labels used when a rendered workflow/job `runs-on`
+value is empty), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or name": {"outcome", "exit", "outputs",
+"env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs` states, `why_contains`; `violations`).
+A job's `runs-on` takes precedence over the workflow-level `runs-on`. Both values use `expr.py`. When `runners.hosts`
+is present, every requested label must be in a host's `served_labels` and that host's `vcpu_fits` must accept the
+job's requested vCPU count. The legacy `runners.labels` form remains glob matching, and omitting `runners` keeps every
+label live.
 
 ## Invariants
 
