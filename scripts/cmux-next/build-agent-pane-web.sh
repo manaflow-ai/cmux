@@ -57,6 +57,12 @@ if [ -n "$REPORT_DIR" ]; then mkdir -p "$REPORT_DIR"; fi
 # build-web-bundles.sh ran the full gen-strings already (CMUX_WEB_BUNDLES_PREPARED): a rerun here would
 # rewrite tables the builders beside it read.
 [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || bun scripts/pages/gen-strings.mjs agentPane
+# githubRefsStore.ts's wasm (webviews/src/githubRefs.wasm.ts, gitignored build output from cmux-tui crate
+# cmux-github-refs), made here and not only by install or build-web-bundles.sh: a builder run alone on a tree
+# whose node_modules is already there (the dev build's workers) never runs postinstall, so the bundle failed
+# with `Could not resolve "./githubRefs.wasm"` (dev build bld_bc1289e3cdb44a00, 2026-12-11). A current file
+# costs one hash of a few files. tests/test_web_build_generators.py keeps every bundle builder making it.
+bun scripts/gen-github-refs-wasm.mjs
 LOADER="$(bun scripts/pages/split-strings.mjs "$SRC/acpmux/generated/strings.json" "$WORK/locales" __cmuxPaneStrings --loader-file --defer)"
 
 # `shiki` resolves to a trimmed copy (acpmux/shiki): the JavaScript regex engine and

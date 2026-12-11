@@ -41,6 +41,12 @@ fi
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
 build_app() {
+  # githubRefsStore.ts's wasm (webviews/src/githubRefs.wasm.ts, gitignored build output from cmux-tui crate
+  # cmux-github-refs), made here and not only by install or build-web-bundles.sh: a builder run alone on a tree
+  # whose node_modules is already there (the dev build's workers) never runs postinstall, so the bundle failed
+  # with `Could not resolve "./githubRefs.wasm"` (dev build bld_bc1289e3cdb44a00, 2026-12-11). A current file
+  # costs one hash of a few files. tests/test_web_build_generators.py keeps every bundle builder making it.
+  bun scripts/gen-github-refs-wasm.mjs
   if [ "$SKIP_TYPECHECK" = 1 ]; then
     bun run verify:tanstack-router
     bun run vp build
