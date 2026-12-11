@@ -1006,7 +1006,10 @@ def run(args: argparse.Namespace) -> int:
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
+# CmuxNext links local packages from both Packages/macOS and Packages/Shared. A
+# change in either package tree can change the app compile, even when the changed
+# file is outside the app package itself (the target graph's package closure).
+SWIFT_COMPILE_PATHS = r"^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.

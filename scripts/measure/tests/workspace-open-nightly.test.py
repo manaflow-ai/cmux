@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
+from argparse import Namespace
 from collections import deque
 import importlib.util
 import json
 from pathlib import Path
 from queue import Queue
+from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -34,6 +37,49 @@ class RelaunchLogTest(unittest.TestCase):
         self.assertEqual(events.get_nowait(), paint)
         self.assertTrue(events.empty())
         self.assertTrue(ready.is_set())
+
+    def test_paint_timestamp_accepts_unified_log_offsets(self):
+        expected = bench.datetime.fromisoformat("2026-12-10T15:18:31.888271+00:00").timestamp()
+        for timestamp in (
+            "2026-12-10 15:18:31.888271+0000",
+            "2026-12-10 15:18:31.888271+00:00",
+            "2026-12-10 07:18:31.888271-0800",
+        ):
+            with self.subTest(timestamp=timestamp):
+                events = Queue()
+                events.put({
+                    "eventMessage": "chat-open painted ms=1 seen=true session=fixture",
+                    "timestamp": timestamp,
+                })
+
+                paint = bench.wait_for_paint(events, "fixture", expected - 1, monotonic() + 1)
+
+                self.assertEqual(paint["status"], "painted")
+                self.assertEqual(paint["paint_epoch"], expected)
+
+
+class EarlyFailureReportTest(unittest.TestCase):
+    @patch.object(bench, "measure_copy", side_effect=RuntimeError("fixture could not start"))
+    def test_failure_report_is_written_only_when_measurement_left_no_report(self, measure_copy):
+        with TemporaryDirectory() as directory:
+            report = Path(directory) / "workspace-open-nightly.json"
+            args = Namespace(side=None, report=report, build="1234", source=None, sha256=None)
+            with self.assertRaisesRegex(RuntimeError, "fixture could not start"):
+                bench.run_measurement(args)
+
+            saved = json.loads(report.read_text())
+            self.assertEqual(saved["status"], "failed")
+            self.assertEqual(saved["requested_build"], "1234")
+            self.assertEqual(saved["error"]["type"], "RuntimeError")
+            self.assertEqual(saved["error"]["message"], "fixture could not start")
+            self.assertIn("RuntimeError: fixture could not start", saved["error"]["traceback"])
+
+            samples = '{"samples": [{"status": "missing_paint"}]}\n'
+            report.write_text(samples)
+            with self.assertRaisesRegex(RuntimeError, "fixture could not start"):
+                bench.run_measurement(args)
+            self.assertEqual(report.read_text(), samples)
+            self.assertEqual(measure_copy.call_args_list, [call(args), call(args)])
 
 
 class NativeWorkspaceFrameTest(unittest.TestCase):
