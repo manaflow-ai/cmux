@@ -108,7 +108,9 @@ def test_ci_group_has_one_authoritative_dag_owner() -> None:
     ci = yaml.safe_load(CI_WORKFLOW.read_text(encoding="utf-8"))
     fast = ci["jobs"]["fast-guards"]
     assert fast["name"] == "CI fast guards"
-    assert "needs" not in fast
+    # It starts beside routing and static checks: its one need is ci-infra-overlay, which lays cmux-infra's
+    # ci-stable scripts/ci its guards run (RFD 0284 step 2, #78543); no guard, route or build job gates it.
+    assert fast.get("needs") in ("ci-infra-overlay", ["ci-infra-overlay"]), fast.get("needs")
     assert any(
         step.get("run", "").startswith("scripts/ci/guards-local.sh --no-stamp --jobs 8")
         for step in fast["steps"]
