@@ -28,6 +28,7 @@ pub(super) use prompt_sender::person_admitted;
 use prompt_sender::{app_pane_unproven, owner_terminal};
 mod presets;
 mod queued;
+mod search;
 mod session_new;
 mod session_open;
 mod session_resources;
@@ -2975,24 +2976,8 @@ async fn dispatch_method(
             hub.lane_report_history_read(conn.caller(), &s.id, &turns);
             Ok(json!({"sessionId": s.id, "turns": turns}))
         }
-        method::MUX_SESSION_SEARCH => {
-            let s = hub.resolve(session_key(&params)?)?;
-            let query = crate::session_search::Query::from_params(&params)
-                .map_err(RpcError::invalid_params)?;
-            // A first search of a long log reads it whole: off the runtime.
-            let hub = Arc::clone(hub);
-            tokio::task::spawn_blocking(move || hub.session_search(&s.id, &query))
-                .await
-                .map_err(|e| RpcError::internal(format!("session search stopped: {e}")))?
-        }
-        // Every chat's transcript is its person's (C5): the local socket, the app, and the
-        // person's own peer daemons (whose fan-out this is) only.
-        method::MUX_TRANSCRIPT_SEARCH => {
-            if !matches!(conn.origin, Origin::Local | Origin::LocalApp | Origin::Peer) {
-                return Err(RpcError::method_not_found(method::MUX_TRANSCRIPT_SEARCH));
-            }
-            hub.transcript_search(&params, conn.origin == Origin::Peer).await
-        }
+        method::MUX_SESSION_SEARCH => search::session(hub, &params).await,
+        method::MUX_TRANSCRIPT_SEARCH => search::transcripts(hub, &params, conn.origin).await,
         // Only the person writes the library: an agent's or a remote client's save could
         // replace a prompt the person types, or shadow one from `agentPane.savedPrompts`.
         method::MUX_PROMPTS_SAVE | method::MUX_PROMPTS_DELETE if !conn.is_person() => {
