@@ -17,13 +17,14 @@ import Foundation
 /// - The text leaves the field at once (the field is empty in the tap's own frame) and flies to
 ///   where the message rests, on screen: the top of the transcript's view, trailing side. It keeps
 ///   its size and its colour. Across, it follows `flightX` (0.29 s, most of the way in the first
-///   0.1 s); up, `flightY` (0.5 s, starting 13 ms later, slow to start): so it leaves sideways and
-///   arrives from below, on an arc. Each is a cubic Bezier easing fitted within 1.3 px RMS
-///   (across) and 4.1 px RMS (up) of the recording; a spring fitted worse (4.3 and 6.1 px).
-/// - Its bubble fades in around it while it flies: from 66 ms after the tap, `bubbleFade` over
-///   0.36 s. Nothing else of it fades or scales.
+///   0.1 s); up, `flightY` (0.51 s, starting 15 ms later, slow to start): so it leaves sideways and
+///   arrives from below, on an arc. Each is one cubic Bezier easing fitted to all three sends at
+///   once: within 0.43 pt RMS (2.2 pt at worst) across and 1.3 pt RMS (6.0 pt at worst, in the
+///   flight's first frame) up. A spring fitted the way up worse (2.1 pt RMS, 8.4 pt at worst).
+/// - Its bubble fades in around it while it flies: from 65 ms after the tap, `bubbleFade` over
+///   0.36 s (within 0.8% of the recorded grey level, RMS). Nothing else of it fades or scales.
 /// - The transcript scrolls so the message rests at the top, room for the answer under it, on a
-///   critically damped spring of response 0.303 s (fitted within 0.35 px RMS; `scrollResponse`).
+///   critically damped spring of response 0.303 s (fitted within 0.12 pt RMS; `scrollResponse`).
 ///   The older turns leave over the top. The message's flight is on screen, not in the content: it
 ///   was the same curve with no scroll (the empty chat) as with 163 pt and 171 pt of it.
 /// - The keyboard goes down in its own (system) animation, the composer riding it.
@@ -85,11 +86,11 @@ public enum ChatSendMotion {
     }
 
     /// The message's move across the screen.
-    public static let flightX = Easing(0.262, 1.073, 0.372, 0.970, duration: 0.288)
+    public static let flightX = Easing(0.259, 1.086, 0.381, 0.969, duration: 0.290)
     /// The message's move up the screen.
-    public static let flightY = Easing(0.275, 0.593, 0.074, 1.0, duration: 0.498, delay: 0.013)
+    public static let flightY = Easing(0.271, 0.634, 0.083, 1.0, duration: 0.506, delay: 0.015)
     /// The bubble's fade in around the flying text.
-    public static let bubbleFade = Easing(0.287, 0.814, 0.348, 0.903, duration: 0.356, delay: 0.066)
+    public static let bubbleFade = Easing(0.262, 0.784, 0.354, 0.913, duration: 0.360, delay: 0.065)
     /// The transcript's scroll to where the message rests: a critically damped spring's response,
     /// seconds (`ChatFollowChase.Mode.send`).
     public static let scrollResponse: Double = 0.303
