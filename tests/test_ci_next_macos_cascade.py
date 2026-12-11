@@ -1354,6 +1354,17 @@ class Rerun(unittest.TestCase):
                     for name in ("swift-test", "daemon-test", "generated-files"):
                         self.assertEqual(evaluate(runs_on_of(workflow["jobs"][name]), context), expected, name)
 
+    def test_a_failed_placement_sends_the_heavy_jobs_to_mac_std_not_the_gui_pool(self):
+        """note-123, run 48652172796 (12-10): the placement step failed and set only placed_attempt, so every job fell
+        to its runs-on last resort; daemon tests on mac-gui took a mini's only GUI listener and were refused for disk
+        (cmux#79844). swift-test and daemon-test now fall to mac-std; generated-files keeps the GUI last resort."""
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        context = self.route_context("1", "teamleaderleo")
+        context["github"]["event_name"] = "workflow_dispatch"
+        context["needs"] = {"macos-placement": {"outputs": {"placed_attempt": "1"}}}
+        for name, want in (("swift-test", "mac-std"), ("daemon-test", "mac-std"), ("generated-files", GUI_LAST_RESORT)):
+            self.assertEqual(evaluate(runs_on_of(workflow["jobs"][name]), context), want, name)
+
     def test_a_rerun_of_failed_jobs_never_takes_a_carried_blacksmith_reading(self):
         """Run 40398277457 (2026-10-26, #25446): the rescue re-ran the failed jobs as attempt 2 by
         github-actions[bot], so macos-placement was carried from attempt 1 (started 20:44:52) with its
