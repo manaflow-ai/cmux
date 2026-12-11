@@ -1,4 +1,0 @@
-{
-  "agent": "settable",
-  "why": "Whether a running turn's line shows its token count (looks only)."
-}
