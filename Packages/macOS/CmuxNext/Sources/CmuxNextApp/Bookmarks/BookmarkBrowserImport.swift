@@ -44,7 +44,7 @@ struct BookmarkBrowserImport {
     /// readable, blocked by Full Disk Access (Safari), or exported by the
     /// browser itself. Only browsers and enterprise browsers are listed.
     nonisolated static func sources(environment: ImportEnvironment) -> [BrowserSource] {
-        BrowserSourceDetector(environment: environment).detect(ImportBrowser.allCases.filter(\.listsForBookmarks)).compactMap { source in
+        BrowserSourceDetector(environment: environment).detect(ImportBrowser.offered.filter(\.listsForBookmarks)).compactMap { source in
             var source = source
             source.profiles = source.profiles.filter { $0.availability(of: .bookmarks) != .absent }
             return source.profiles.isEmpty ? nil : source
@@ -146,8 +146,9 @@ struct BookmarkBrowserImport {
     /// one undo step on `target`'s bookmarks.
     func run(_ profiles: [BrowserSourceProfile], target: String) async -> Outcome {
         var outcome = Outcome()
+        let reader = services.browserDataReader
         for profile in profiles {
-            let read = await Task.detached { () -> [ImportedBookmark]? in try? BrowserImporter.readBookmarks(profile) }.value
+            let read = try? await reader.bookmarks(profile)
             guard let bookmarks = read else {
                 outcome.failed.append(Self.pickerTitle(profile))
                 continue

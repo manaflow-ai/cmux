@@ -18,7 +18,8 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play } from "../../../gallery/play";
 import type { ChatUiFont } from "../chatUiFont";
 import type { AcpmuxPermission } from "../model";
-import { CardFontCaption, fontMeasured, PAIRED_UI_FONTS, useCardFont } from "../permissions/cardFontGallery";
+import { CardFontCaption } from "../permissions/CardFontCaption";
+import { fontMeasured, PAIRED_UI_FONTS, useCardFont } from "../permissions/cardFontGallery";
 import type { AgentQuestion, QuestionReply } from "./model";
 import { questionPreviewLayout } from "./previewLayout.experiment";
 import { QuestionCard } from "./QuestionCard";
@@ -69,7 +70,8 @@ function QuestionCardInPane({ otherText, look, answeredLook, uiFont, ...props }:
       style={{ flexDirection: "column", justifyContent: "flex-end", paddingTop: 16, ...font.style }}
     >
       <div className="acpmux-permission">
-        <div className="acpmux-asks-stack" ref={stack}>
+        {/* As App.tsx's: its card's tooltips may leave it (ui/titleTooltips.ts). */}
+        <div className="acpmux-asks-stack" ref={stack} data-tooltip-escape="">
           <QuestionCard {...props} />
         </div>
       </div>
@@ -108,6 +110,57 @@ const fenced = (question: AgentQuestion): AgentQuestion => ({
     ),
   })),
 });
+
+/// Three questions of very different lengths in one ask (cmux#56534): a long title with two short
+/// options, a one-line title with four options and their details, and a short one with no Other whose
+/// options carry previews. The
+/// card keeps one size, and its rows, last row and buttons one place, on every page.
+const pagingUneven: AgentQuestion = {
+  ...(pending4 as unknown as AgentQuestion),
+  id: "perm_toolu_paging",
+  items: [
+    {
+      id: "p0",
+      header: "Migration",
+      prompt:
+        "The settings migration rewrites every saved workspace layout on first launch, and a layout written by the new build cannot be read by the old one. Should the first launch keep a backup of the old file so a downgrade can restore it, even though that doubles the file on disk for a release?",
+      options: [
+        { id: "backup", label: "Keep a backup" },
+        { id: "none", label: "No backup" },
+      ],
+      multiSelect: false,
+      allowsOther: true,
+    },
+    {
+      id: "p1",
+      header: "Platforms",
+      prompt: "Which platforms first?",
+      options: [
+        { id: "macOS", label: "macOS", detail: "Native AppKit app, the one the team dogfoods every day." },
+        { id: "iOS", label: "iOS", detail: "iPhone and iPad, through the paired Mac." },
+        { id: "Linux", label: "Linux", detail: "Terminal client only, no GUI." },
+        { id: "Web", label: "Web", detail: "Read-only viewer in the browser." },
+      ],
+      multiSelect: true,
+      allowsOther: true,
+    },
+    {
+      id: "p2",
+      header: "Flag",
+      prompt: "Ship behind a flag?",
+      options: [
+        {
+          id: "yes",
+          label: "Yes",
+          preview: { format: "markdown", text: "Settings\n  Labs\n    [x] New layouts\n  Restart to apply" },
+        },
+        { id: "no", label: "No", preview: { format: "markdown", text: "Settings\n  (no Labs entry)" } },
+      ],
+      multiSelect: false,
+      allowsOther: false,
+    },
+  ],
+} as AgentQuestion;
 
 /// A Claude Code AskUserQuestion of a sub-session, answered by the session that started it
 /// (acpmux `subsession_answer.rs`): the record names that session, never a person.
@@ -220,16 +273,37 @@ const folderTrust: AgentQuestion = {
       header: "Folder trust",
       prompt: "split-importer wants to work in /Users/you/src/vendor-sdk. Do you trust this folder?",
       options: [
-        {
-          id: "trust",
-          label: "Trust folder",
-          detail: "cmux stops asking about this folder. Your permission rules still apply.",
-        },
-        {
-          id: "not_now",
-          label: "Not now",
-          detail: "The sub-session does not start, and the agent is told you declined.",
-        },
+        { id: "trust", label: "Trust folder" },
+        { id: "not_now", label: "Not now" },
+      ],
+      multiSelect: false,
+      allowsOther: false,
+    },
+  ],
+  state: { kind: "pending" },
+};
+
+/// acpmux's move ask (hub/move_ask.rs `card`): an agent asked to move its chat to Cloud
+/// (`cmux chat move --on cloud`, `cmux vm move`); only the person moves it (Leo 2026-12-04:
+/// "but i didnt see an approval dialogue").
+const moveToCloud: AgentQuestion = {
+  id: "move-ask-mv-1a2",
+  source: {
+    harness: "acp",
+    session: "sess_claude_1",
+    permission: "move-ask-mv-1a2",
+    agentName: "cmux",
+    answerOption: "move",
+    rejectOption: "not_now",
+  },
+  items: [
+    {
+      id: "q0",
+      header: "Move chat",
+      prompt: "The agent asks to move this chat to Cloud: the full test suite needs more cores than this Mac has free.",
+      options: [
+        { id: "move", label: "Move to Cloud" },
+        { id: "not_now", label: "Not now" },
       ],
       multiSelect: false,
       allowsOther: false,
@@ -354,6 +428,10 @@ export default componentEntry({
       folderTrust,
       "An agent's sub-session waits in an untrusted folder: a consent like ChatGPT's, the question, what Trust does, Not now (esc) and Trust folder (↩).",
     ),
+    "move-to-cloud": variant(
+      moveToCloud,
+      'An agent asked to move its chat to Cloud: acpmux asks the person on the chat (Move to Cloud, Not now) and the agent\'s command answers "asked; approve in cmux (ask ID)".',
+    ),
     "folder-trust-hover": {
       ...variant(folderTrust, "The pointer on Trust folder."),
       play: (ctx) => ctx.hover({ selector: ".acpmux-question-submit" }),
@@ -373,6 +451,10 @@ export default componentEntry({
       "Previews sent inside a Markdown fence: the box stands for the fence, so no backticks show.",
     ),
     "pending-4-questions": variant(pending4, "Four questions in one ask."),
+    "pending-paging-uneven": variant(
+      pagingUneven,
+      "Three questions of very different lengths: the card is as tall as the tallest on every page, and Next moves nothing.",
+    ),
     "codex-user-input": variant(
       codexUserInput,
       "A Codex user-input request: two questions, the second free text only (no options).",

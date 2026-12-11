@@ -1,18 +1,23 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 
 /// The window keeps the outgoing workspace (`WindowRootView.show`, `PanePaintHold`) until this one's first frame is its
 /// content (`WorkspaceFirstFrame`): its shown pages that never painted (a cold or new workspace's chat or New Tab page),
-/// and, shown again at another size than it was parked at, its chats at the new size (Leo 2026-10-20: "we shouldn't be
-/// having these wild-ass layout shifts"). Shown again at the size it was parked at, every page painted, it shows at once.
+/// and any child surface whose committed size/scale mismatches the target reveal rect or whose volatile frame was purged
+/// (including views deferred via `WindowEntryHandoff`). Shown again at its committed size/scale with live frames, it shows at once.
 extension WorkspaceContentView: PaneFirstPaintGated {
     var awaitsFirstPaint: Bool {
-        let resized = isHidden && superview.map { frame.size != $0.bounds.size } == true
-        return WorkspaceFirstFrame(of: self).awaits(resized: resized, prerendered: !isHidden && isParkedOffScreen) // Cmd-N's reserved view
+        let targetSize = pendingRevealTarget?.size ?? superview?.bounds.size
+        let sizeChanged = targetSize.map { $0.width >= 1 && $0.height >= 1 && (abs(frame.width - $0.width) > 0.5 || abs(frame.height - $0.height) > 0.5) } ?? false
+        let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
+        let firstFrame = WorkspaceFirstFrame(of: self)
+        let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
+        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {
-        WorkspaceFirstFrame(of: self).whenReady { [weak self] in // lays out, now or in the window's pass
+        WorkspaceFirstFrame(of: self).whenReady { [weak self] in
             if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
         }
     }

@@ -25,8 +25,11 @@ import Foundation
     /// The tab that preloads the default match (`BrowserOmniboxPreloading`, Chrome's omnibox
     /// preconnect and prerender); nil for a page that does not preload.
     private(set) weak var preloader: (any BrowserOmniboxPreloading)?
-    /// The last request sent: an unchanged one (a caret move, a hover) is not sent again.
+    /// The last request sent: an unchanged one (a caret move, a hover, or a
+    /// post-background-open interaction) is not sent again.
     private(set) var lastPreload: OmnibarPreloadRequest?
+    /// True while `lastPreload` has an active unended preload on `preloader`.
+    private var preloadActive = false
     /// What the tab answered for `lastPreload` (`debug.omnibar`'s `preload`).
     private(set) var lastPreloadAction: OmniboxPreloadAction?
     /// The last end sent: the opened URL and whether the predictor learned from it (`debug.omnibar`).
@@ -39,8 +42,9 @@ import Foundation
     /// The omnibar now belongs to `tab`'s page: the page it leaves forgets an edit in progress unlearned.
     func setPreloader(_ tab: (any BrowserOmniboxPreloading)?) {
         guard tab !== preloader else { return }
-        if lastPreload != nil { preloader?.omniboxPreloadEnded(opened: nil, learn: false) }
+        if preloadActive { preloader?.omniboxPreloadEnded(opened: nil, learn: false) }
         lastPreload = nil
+        preloadActive = false
         preloader = tab
         debugPageTiming = nil
     }
@@ -52,6 +56,8 @@ import Foundation
     /// A tab switch's resting state that came while a step ran (`restore`): put back once the step ends.
     private var restoreAfterRun: OmnibarState?
     private var queryTask: Task<Void, Never>?
+    /// Monotonic floor across tab switches so an older tab's late suggestion delivery can never match a restored tab's generation.
+    private var nextGenerationFloor: UInt64 = 0
 
     init(
         field: any OmnibarFieldSurface,
@@ -108,33 +114,127 @@ import Foundation
     }
 
     /// Puts back a resting state another tab left (`BrowserChromeTabState`): no input, no effects;
-    /// the field and the bar show it at once. Only a state with no focus is put back. A switch made by an
-    /// omnibar step (a "switch to tab" row) puts it back when that step ends, and the leaving tab's queued
-    /// inputs are dropped.
-    func restore(_ resting: OmnibarState) {
-        guard !resting.hasFocus else { return }
+    /// the field and the bar show it at once. Any non-idle state is normalized to resting so a tab
+    /// switch never drops the restore and leaves another tab's omnibar text on screen. A switch made
+    /// by an omnibar step (a "switch to tab" row) puts it back when that step ends, and the leaving
+    /// tab's queued inputs are dropped.
+    func restore(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
+        let normalized = restingState(from: resting)
         guard !isRunning else {
             queue.removeAll()
-            restoreAfterRun = resting
+            restoreAfterRun = normalized
             return
         }
-        put(resting)
+        put(normalized, forceChromeUpdate: forceChromeUpdate)
+    }
+
+    /// Ends any active edit, cancels in-flight queries, dismisses the suggestion card, and returns
+    /// the exact resting state to save for the leaving tab. Safe even when called re-entrantly while
+    /// a reducer step is running (e.g. a Switch to Tab row click or Enter).
+    @discardableResult
+    func endEditingForTabSwitch() -> OmnibarState {
+        if !isRunning, state.hasFocus {
+            send(.focusLost)
+        }
+        queryTask?.cancel()
+        queryTask = nil
+        if isRunning {
+            let (resting, effects) = restingStateWithEffects(from: state)
+            if preloadActive {
+                preloader?.omniboxPreloadEnded(opened: nil, learn: false)
+                preloadActive = false
+            }
+            lastPreload = nil
+            queue.removeAll()
+            for effect in effects {
+                if case .keywordEnded = effect { onEffect?(effect) }
+            }
+            if restoreAfterRun == nil { restoreAfterRun = resting }
+            return resting
+        }
+        if isAlreadyResting(state) { return state }
+        let resting = restingState(from: state)
+        if resting != state {
+            state = resting
+            nextGenerationFloor = max(nextGenerationFloor, state.generation)
+            gate.begin(state.generation)
+            isApplying = true
+            applier.apply(OmnibarPresentation(state))
+            isApplying = false
+            onStep?()
+        }
+        return resting
+    }
+
+    /// True when the controller is completely idle, empty, and has no in-flight work or popup residue.
+    var isCleanEmptyIdle: Bool {
+        !isRunning && queryTask == nil && isAlreadyResting(state)
+            && state.pageURL == nil && state.retainedText == nil && state.keyword == nil
+    }
+
+    /// Fast O(1) check avoiding state copy & equality scans on already-idle tab switches.
+    private func isAlreadyResting(_ source: OmnibarState) -> Bool {
+        source.phase == .idle && source.popup == .init() && source.mouse == nil && source.doubleClickWord == nil
+            && !source.elided && source.undo.isEmpty && source.redo.isEmpty && source.lastEditKind == nil
+            && source.edit == .init()
+    }
+
+    /// Normalizes any `OmnibarState` into a resting `.idle` snapshot with no open popup or mouse press.
+    private func restingState(from source: OmnibarState) -> OmnibarState {
+        restingStateWithEffects(from: source).state
+    }
+
+    private func restingStateWithEffects(from source: OmnibarState) -> (state: OmnibarState, effects: [OmnibarEffect]) {
+        var resting: OmnibarState
+        var effects: [OmnibarEffect] = []
+        if source.hasFocus {
+            let stepResolver = resolverForInput?(.focusLost) ?? resolver()
+            let transition = OmnibarReducer.reduce(source, .focusLost, resolver: stepResolver)
+            resting = transition.state
+            effects = transition.effects
+        } else if case .committing = source.phase {
+            resting = OmnibarState(pageURL: source.pageURL)
+            resting.showsFullURLs = source.showsFullURLs
+            resting.generation = source.generation
+        } else {
+            resting = source
+        }
+        resting.popup = .init()
+        resting.mouse = nil
+        resting.doubleClickWord = nil
+        resting.elided = false
+        resting.edit = .init()
+        resting.undo = []
+        resting.redo = []
+        resting.lastEditKind = nil
+        return (resting, effects)
     }
 
     /// A restore made inside a step goes back before the inputs queued after it (they are the new tab's).
+    /// Always forces `onStep?()` because `step(_:)` deferred its chrome update to this point.
     private func putRestored() {
         guard let resting = restoreAfterRun else { return }
         restoreAfterRun = nil
-        put(resting)
+        put(resting, forceChromeUpdate: true)
     }
 
-    private func put(_ resting: OmnibarState) {
+    private func put(_ resting: OmnibarState, forceChromeUpdate: Bool = false) {
         queryTask?.cancel()
         queryTask = nil
-        state = resting
-        isApplying = true
-        applier.apply(OmnibarPresentation(state))
-        isApplying = false
+        var restored = resting
+        nextGenerationFloor = max(nextGenerationFloor, restored.generation) &+ 1
+        restored.generation = nextGenerationFloor
+        var comparable = restored
+        comparable.generation = state.generation
+        let unchanged = comparable == state
+        state = restored
+        gate.begin(state.generation)
+        guard !unchanged || forceChromeUpdate else { return }
+        if !unchanged {
+            isApplying = true
+            applier.apply(OmnibarPresentation(state))
+            isApplying = false
+        }
         onStep?()
     }
 
@@ -142,17 +242,22 @@ import Foundation
     /// query's last delivery reached the reducer.
     var pendingQuery: Task<Void, Never>? { queryTask }
 
+    /// Optional input-aware resolver override (lets `AddressBarView` skip synchronous Chromium extension
+    /// keyword lookups on inputs that cannot start a keyword session, such as focus or page URL updates).
+    var resolverForInput: ((OmnibarInput) -> OmniboxResolver)?
+
     @discardableResult
     private func step(_ input: OmnibarInput) -> Bool {
         probe?("step.begin")
         defer { probe?("step.end") }
         let popupWasOpen = state.isPopupOpen
-        let transition = OmnibarReducer.reduce(state, input, resolver: resolver())
+        let transition = OmnibarReducer.reduce(state, input, resolver: resolverForInput?(input) ?? resolver())
         #if DEBUG
         let next = transition.state
         note("\(Self.traceLabel(input)) -> \(next.phase) elided \(next.elided) \(next.fieldText.debugDescription) \(next.edit.selection)")
         #endif
         state = transition.state
+        nextGenerationFloor = max(nextGenerationFloor, state.generation)
         gate.begin(state.generation)
         isApplying = true
         applier.apply(OmnibarPresentation(state))
@@ -161,7 +266,7 @@ import Foundation
         // Enter's navigation then activates a prerender of it.
         preload(after: input, effects: transition.effects, popupWasOpen: popupWasOpen)
         for effect in transition.effects { run(effect) }
-        onStep?()
+        if restoreAfterRun == nil { onStep?() }
         return transition.handled
     }
 
@@ -169,22 +274,27 @@ import Foundation
     private func preload(after input: OmnibarInput, effects: [OmnibarEffect], popupWasOpen: Bool) { // perf-hot: 2ms omnibar-key (every typed key)
         guard let preloader else { return }
         if let ending = OmnibarPreloadRequest.ending(effects, input: input, popupWasOpen: popupWasOpen) {
-            if lastPreload != nil || ending.opened != nil {
+            if preloadActive || ending.opened != nil {
                 preloader.omniboxPreloadEnded(opened: ending.opened, learn: ending.learn)
                 lastPreloadEnd = ending
             }
-            lastPreload = nil
+            preloadActive = false
+            if state.phase != .editing { lastPreload = nil }
             return
         }
-        if lastPreload != nil, state.phase != .editing {
-            // The edit ended with no end effect: Escape reverted the typed text (Chrome's OnRevert counts
-            // every match as missed), or the field left editing some other way (forgotten unlearned).
-            preloader.omniboxPreloadEnded(opened: nil, learn: input == .key(.escape))
+        if state.phase != .editing {
+            if preloadActive {
+                // The edit ended with no end effect: Escape reverted the typed text (Chromium's OnRevert counts
+                // every match as missed), or the field left editing some other way (forgotten unlearned).
+                preloader.omniboxPreloadEnded(opened: nil, learn: input == .key(.escape))
+                preloadActive = false
+            }
             lastPreload = nil
             return
         }
         guard let request = OmnibarPreloadRequest.current(state), request != lastPreload else { return }
         lastPreload = request
+        preloadActive = true
         lastPreloadAction = preloader.omniboxPreload(text: request.text, matches: request.matches)
     }
 
@@ -214,7 +324,7 @@ import Foundation
         case .cancelQuery:
             queryTask?.cancel()
             queryTask = nil
-        case .beep, .began, .ended, .deleteSuggestion, .typedNavigation, .typedHTTPSUpgrade, .hostTypoFixed, .copyAnswer, .keywordStarted, .keywordEnded:
+        case .beep, .began, .ended, .openedInBackground, .keywordOpenedInBackground, .deleteSuggestion, .typedNavigation, .typedHTTPSUpgrade, .hostTypoFixed, .copyAnswer, .keywordStarted, .keywordEnded:
             onEffect?(effect)
         }
     }

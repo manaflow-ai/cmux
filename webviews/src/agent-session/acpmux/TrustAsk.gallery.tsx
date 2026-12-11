@@ -45,6 +45,7 @@ function GalleryTrustAsk({ initialAsk }: Props) {
           onTrustRepo={() => answer("trusted", answerFolder(current, "repo"))}
           onDistrust={() => answer("untrusted", answerFolder(current, "repo"))}
           onContinueWithoutFolder={() => undefined}
+          onContinueReadOnly={() => undefined}
           onUndo={() => setCurrent({ cwd: current.cwd, ...(current.repo ? { repo: current.repo } : {}), state: "ask" })}
         />
       </div>
@@ -94,7 +95,7 @@ export default componentEntry<Props>({
   widths: { narrow: 360, normal: 520, wide: 720 },
   anchors: [{ selector: "[data-trust-fixture]" }],
   covers: ["agent-session/acpmux/TrustAsk.tsx#TrustAsk"],
-  styles: () => import("./styles.css"),
+  styles: () => Promise.all([import("./styles.css"), import("../../theme/askCards.css")]),
   load: async () => GalleryTrustAsk,
   variants: {
     "grid-ask": {

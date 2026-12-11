@@ -175,9 +175,10 @@ Control socket:
 | Method | Does |
 | --- | --- |
 | `debug.desync` | counts, report paths and summaries; `check: true` runs the world check now; `report: true` captures a report when something is broken (`force: true` always); `full: true` returns the latest report; `clear: true` |
-| `debug.journal` | stats and the last `last` entries (default 200); `marker: "<text>"` appends a marker; `clear: true` |
+| `debug.journal` | stats and the last `last` entries (default 200); `marker: "<text>"` appends a marker; `clear: true`. An entry the encoder refuses comes back in its place as `{seq, window, encodeError}` (the encoder's error, which names the field), never as a null page |
 | `debug.replay` | replays the in-memory journal (`source: "report"`: the latest report's) against the reducers (section 5) |
 | `debug.mouse` (DEBUG) | synthesized mouse input (below) |
+| `debug.input_dispatch` (DEBUG) | what reached the app's input dispatch since launch (`dispatched`: scrolls, key-downs, clicks, others), whether a scroll or any input is under way, whether the interactivity policy holds background work for input, and the focus moves counted as the person's. A bench reads it around the input it synthesizes (below) |
 
 `debug.mouse` posts mouse events to the app's own event queue, so they take the real path:
 `CmuxApplication.sendEvent` (journal), local monitors (the layout's focus-on-mouse-down), the
@@ -187,6 +188,53 @@ window's `sendEvent`, hit testing and tracking loops. Params: `window`, a point 
 `button` (`left`, `right`), `modifiers`. The user's pointer never moves. A click lands in a
 Chromium page window only when the page window is under the point in AppKit's hit test; clicks
 at a page's position in the parent reach the parent's host view.
+A `scroll` is sent, not posted: it goes through the application's `sendEvent` before the verb
+replies, so a caller reads the result at once.
+
+### Where each synthesized-input verb's event enters
+
+A person's event enters at `CmuxApplication.sendEvent`: the journal, the input dispatch context
+(`InputDispatchContext`, which the app asks before it runs background work under input), then
+`NSApplication.sendEvent`, which runs every local event monitor (the hover cards' dismissal, the
+interactivity policy, the layout's strip and row scrolls) before the window gets the event. A verb
+that hands its event to a view skips all of that, and a bench that drives the app with it measures
+an app that does not know a person is acting: the wheel verbs did so until 2026-12, and a hover card
+stayed up through every wheel event of a scroll run and was laid out again on each (10 to 17 ms an
+event against 1.5 ms). A verb for a bench enters where a real event does; the table says which do.
+A new verb that synthesizes input gets a row here.
+
+| Verb | Its event | Enters at | App `sendEvent` | Local monitors | Dispatch context | Hover cards' monitor |
+| --- | --- | --- | --- | --- | --- | --- |
+| `debug.sidebar_wheel` | a scroll per `count`, addressed to the window (`SyntheticInput.send`) | `NSApp.sendEvent`, before the reply (`routes: ["app"]`) | yes | yes | yes | yes |
+| `debug.mouse` `scroll`, also with `target: page` | one scroll, addressed to the window or the page window | `NSApp.sendEvent`, before the reply | yes | yes | yes | yes |
+| `perf.drive.scroll` | a scroll per display tick, addressed to the key or main window | `NSApp.sendEvent` | yes | yes | yes | yes |
+| `debug.mouse` `click`, `double_click`, `down`, `up`, `drag`, `move` | mouse events, posted | the app's event queue, after the reply | yes | yes | yes | yes |
+| `debug.key` with `sequence`, `perf.drive.keys` | key events, posted | the app's event queue, after the reply | yes | yes | yes | yes |
+| `debug.key` (one key), and through it `debug.action_stages` with `key`, `debug.new_tab` with `text`, `debug.view_key` | one key-down, routed by the verb as AppKit routes a key (key router, key equivalents, main menu, responder chain) | the key window: `NSApp.sendEvent`. Any other window (an app that is never activated has no key window, and AppKit gives a key to no other): the verb's own routing, with the application marked as handling an event | key window only | key window only; the agent panes' gesture monitors always | yes | key window only |
+| `debug.mouse` `hover`, `leave`; `debug.pointer_hover`, `debug.pointer_sweep`, `debug.hover_sweep` | enter, move and exit, for the views that track the pointer | those views' handlers (AppKit sends no tracking events for a pointer that does not move) | no | no | no | not an event it watches |
+| `debug.mouse` click with `target: page` | a press and a release | the page view's `mouseDown` and `mouseUp` | no | no | no | no |
+| `debug.action_stages` with `run`, `action.run` | none: the action registry runs the action | not input: the app sees an agent's action | no | no | no | no |
+| `debug.burst`, `perf.input_latency` | none: they record the input that arrives | | | | | |
+| One view's proof: `debug.agent_pane` click with `path: view`, `debug.agent_cursor.click_tag`, `debug.omnibar_mouse`, `debug.page` click and drag, `debug.chief_pet`, `debug.home.drive`, the tab strip's drag proof | mouse events, or none (the view's own method) | that view's handlers, or its window's `sendEvent` | no | no | no | no |
+
+Before 2026-12 `debug.sidebar_wheel` called the view's `scrollWheel`, `debug.mouse` `scroll` called
+the layout's scroll handler and then the view (inside the dispatch context, past the application and
+every monitor), and `perf.drive.scroll` called the window's `sendEvent`: a number measured with them
+before then is of an app that was not told about the scroll.
+
+A scroll made in the process names no window (`NSEvent(cgEvent:)` reads none from a synthesized
+event) and carries a screen point, and `NSApplication.sendEvent` routes a scroll to the event's own
+window. `SyntheticInput.send` writes the window, its number and the point in the window's
+coordinates into the event, each only when the field has the layout this code knows, and says when
+it could not: `debug.sidebar_wheel` then gives the event to the view under the point inside the
+dispatch context and answers `routes: ["hit"]`, and `debug.mouse` answers an error, so no run takes
+the short way unseen. A window that was never ordered in gets no scroll from the application.
+
+`debug.key` for a window that is not key stays the verb's own routing: only the key window gets a key
+from AppKit. A lane that needs every local monitor to see its keys plays them as a `sequence` with
+`key_window`, which gives a window the keyboard first. In an app that is not active no window becomes
+key, and the verb answers an error; `address_when_inactive: true` then addresses each key to that
+window, and the keys pass the application and every monitor all the same.
 
 ## 5. Replay
 

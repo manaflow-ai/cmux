@@ -60,7 +60,9 @@ fi
 if [ "$#" -gt 0 ]; then
   PKGS=("$@")
 else
-  mapfile -t PKGS < <(git ls-files 'Packages/*Package.swift' | xargs -n1 dirname | sort -u)
+  # A read loop, not mapfile: this runs on macOS too (SA_PERIPHERY_XCODE=1), where /bin/bash is 3.2.
+  PKGS=()
+  while IFS= read -r pkg; do PKGS+=("$pkg"); done < <(git ls-files 'Packages/*Package.swift' | xargs -n1 dirname | sort -u)
 fi
 
 : >"$OUT"

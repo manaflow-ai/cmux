@@ -1,5 +1,5 @@
 // l10n-allow-file: sample transcript and media labels, not shipped UI.
-// Leo: "when I'm Control-Fing ... the chat shouldn't keep fucking jumping me back ... keeps
+// Leo: "when I'm Control-Fing ... the chat shouldn't keep jumping me back ... keeps
 // taking me back to where I originally started". A Find match becomes the reader's new place.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";

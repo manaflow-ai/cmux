@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextWakeups
+import CmuxVisibleRows
 import QuartzCore
 /// Scrollable document view that renders the sidebar tree.
 ///
@@ -17,19 +18,29 @@ typealias SidebarListViewComponents = SidebarListView
 
 final class SidebarListView: NSView {
     let model: SidebarModel
-    var displayed = SidebarLayout.empty
+    /// Every new layout (a reload, an apply, a drag's look) reads the row height for the pool's limit again
+    /// (`poolRowHeight`): a density change lays the rows out again, so the cached height never outlives it.
+    var displayed = SidebarLayout.empty { didSet { poolRowHeight = nil } }
+    /// The row height `fitToClip` sized the pool's limit with, read once per `displayed`: a window resize changes only
+    /// the clip's height, and reading `metrics` there (every density token) was most of `fitToClip` per resize step.
+    var poolRowHeight: CGFloat?
     /// The model revision and options `displayed` is the full layout of (a plain reload): a one-row insert splices onto
     /// it (`spliceInsertion`). Nil after any other apply.
     var spliceBase: (revision: UInt64, options: SidebarLayoutOptions)?
     /// The spaces the person left, each as the list drew it: a space shown again lays out no row (`SidebarSpacePage`).
     var spacePages = SidebarSpacePages()
-    /// The row the apply running now splices in (`spliceInsertion`): its only new row, nothing else added or removed.
-    var splicedRow: SidebarRowKey?
-    /// The row the apply running now takes out, or moves (`spliceRemoval`): its only change, no row new to the list.
-    var splicedOut: (key: SidebarRowKey, moved: Bool)?
+    /// The rows the apply running now splices in, takes out and moves (`spliceInsertion`, `spliceRemoval`,
+    /// `spliceEdits`; none for `spliceHeights`): its only change, no other row added or removed.
+    var splice: SidebarListSplice?
+    /// Rows whose new content changed their height since the last reload (`patchRowsNow`), with that content, and the
+    /// full layout they change (`spliceBase` then): the next reload moves the rows below them, no row is laid out
+    /// again. Nil `base`: a change no splice shows (a folded parent's roll-up), laid out in full.
+    var pendingHeights: (base: (revision: UInt64, options: SidebarLayoutOptions)?, rows: [SidebarRowKey: WorkspaceRowContent])?
     /// Each layout `apply` draws, in order (a test records every frame the list shows, a one-hop glitch too).
     var onApply: ((SidebarLayout) -> Void)?
     var rowViews: [SidebarRowKey: SidebarRowView] = [:]
+    /// The rows this list configured, laid out and walked (the visible-rows contract, `SidebarListView+VisibleRows`).
+    let listWork = ListWorkMeter()
     var workspaces: [WorkspaceID: SidebarWorkspace] = [:]
     var groups: [GroupID: SidebarGroup] = [:]
     /// What placed groups draw in under the gradient palette (`SidebarGroup.drawnTints`), set with `groups`; empty
@@ -41,11 +52,19 @@ final class SidebarListView: NSView {
     /// The rails before the nested-groups prototype (a capture's "before"); off draws the subtree rails.
     var legacyNestedRails = false
     var sections: [SectionID: SidebarSection] = [:]
-    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document.
-    var blocks: SidebarListBlocks? {
-        // A held drag hit-tests a geometry built at its begin: new blocks rebuild it at the next move.
-        didSet { if blocks != oldValue { drag?.docGeometry = nil } }
+    /// The sections the list draws in their own arrangement (tiles, a grid, a line, item rows) on the sidebar document,
+    /// as the sidebar gave them. The list draws `blocks`: these, or these in lines (`SidebarListView+LineBlocks`).
+    var givenBlocks: SidebarListBlocks? {
+        didSet { if givenBlocks != oldValue { givenBlocksChanged() } }
     }
+    /// `givenBlocks` with each run of item rows cut into lines, from a group's lift until its card has landed
+    /// (`SidebarListView+LineBlocks`); nil at any other time.
+    var lineBlocks: SidebarListBlocks?
+    /// The sections whose runs did not go into lines at the group's lift (their rows did not add up to their block).
+    var lineSkips: Set<String> = []
+    /// Each block's height in the shown layout, as the last reload made it (its options' `blockHeights`): an in-place
+    /// block patch keeps exactly these (`patchBlocks`). Nil after a reload under a drag, whose layout is the drag's own.
+    var drawnBlockHeights: [String: CGFloat]?
     /// The selected top item, drawn active in its block (`SidebarRegionView.activeItem`): a selection
     /// change repaints the old and new item only, with no list reload (perf-speed-of-light I6).
     var activeTopItem: LayoutItemID? {
@@ -67,8 +86,8 @@ final class SidebarListView: NSView {
     var settling: SidebarSettlingDrop?
     /// The drag whose look the list shows: the running one, else the settling one.
     var shownDrag: Drag? { drag ?? settling?.drag }
-    /// The drag whose card is flying to its slot (the motion probe's card after the settle ended).
-    var landing: Drag?
+    var landing: Drag? // the drag whose card is flying to its slot (the motion probe's card after the settle ended)
+    let pinFlights = SidebarPinFlights() // a Pin's wait for its other half, and its card's deadline (SidebarListView+PinFlight)
     /// The apply running now adopts a drag's look (a drop, a refusal, a settle's end, a model change
     /// under a held drag): rows spring from where they are on the drag's one additive spring, new rows
     /// appear in their slot with no opening, so frames the drag already shows move nothing.
@@ -86,14 +105,14 @@ final class SidebarListView: NSView {
     /// The drag gap CALayer, under the rows.
     let decorations = SidebarDecorationView()
     /// Open groups' members' lines, under the rows, moving with them.
-    let groupLineViews = SidebarGroupLineViews()
+    lazy var groupLineViews = SidebarGroupLineViews(ceiling: stuckVeil)
     /// The session tree's chat history (Pinned and Earlier), in the gaps the layout leaves for them.
     let chatHistory = SidebarChatHistoryViews()
     /// Recycled row views by class; only rows near the viewport have views.
     var rowPool = SidebarRowViewPool()
     /// Keeps spare workspace row views (SidebarListView+SpareRow): the sidebar's list does, a space page's does not.
-    var keepsSpareRow = false
-    var spareRowScheduled = false
+    var keepsSpareRow = false, spareRowScheduled = false
+    var framesFollow: @MainActor () -> Bool = { NSApp?.isRunning ?? false } // the app's event loop runs, so frames follow this pass: a held drag leaves row views to them only then (`showLookRows`). Tests inject an answer.
     /// Whether `window` shows its lists now (spares are made only then): on screen and not fully covered. Tests inject an answer.
     var windowShowsRows: @MainActor (NSWindow) -> Bool = { $0.isVisible && $0.occlusionState.contains(.visible) }
     /// Runs work once the current pass committed its frame (`AfterFrameCommit`).
@@ -116,7 +135,7 @@ final class SidebarListView: NSView {
     let middleClick = SidebarMiddleClick()
     /// A click on a group's name waits out the double-click interval before it folds.
     let groupNameClick = SidebarGroupNameClick()
-    var drag: Drag?
+    var drag: Drag? { didSet { if drag !== oldValue { heldDrag.runs(drag, asked: model.userIntentAt) } } }
     /// The rect the shown group lines were made for (`lineWindow`; nil: the whole list): a scroll past it makes the
     /// lines it reaches.
     var lineCover: NSRect?
@@ -133,6 +152,7 @@ final class SidebarListView: NSView {
     var pointerIsOverList: @MainActor (SidebarListView) -> Bool = { $0.pointerIsOverVisibleRows }
     /// A model change held while the pointer was over the list; it shows when the pointer leaves (`releaseHeldModelChange`).
     var holdsModelChange = false
+    var heldDrag = SidebarHeldDragChange() // The held drag's standing through row changes (`SidebarListView+HeldDragChange`).
     /// The sections the list lays out. The drag's hit geometry and the shown rows use the same ones.
     var listSections: [SidebarSection] { model.sections }
     /// Workspaces a pin drop took to the band: out of the list until its card lands (cx-odqn).
@@ -167,6 +187,8 @@ final class SidebarListView: NSView {
     var onStuckHeaderChange: ((Bool) -> Void)?
     /// What the stuck header stands on (`SidebarStuckVeilView`), above the rows, under the header.
     let stuckVeil = SidebarStuckVeilView()
+    /// The rows the stuck header covers, out of VoiceOver and the key view loop (`updateVeiledRows`).
+    var veiledRows: Set<SidebarRowKey> = []
     /// Inline rename of a workspace row (a group's name is edited in `groupEditor`).
     let inlineRename = SidebarInlineRename()
     /// The group editor bubble (SidebarListView+GroupEditor) and its App-filled rows.
@@ -197,8 +219,13 @@ final class SidebarListView: NSView {
     var revealedActive: SidebarRowKey?
     /// The row that stands for the selection (`SidebarLayout.selectedRowKey`).
     internal(set) var selectedRowKey: SidebarRowKey?
+    /// The selected row's frame in the window as last reported to the window's chrome (`flush-goo`,
+    /// `reportGooeySelection`), and whether a chrome took the report.
+    var reportedGooeyRow: CGRect?
+    var reportedGooeyLanded = false
     /// The anchor step moves the offset; rows wait for the new layout.
     var isShiftingViewport = false
+    var scrollTick = SidebarScrollTick() // what one clip move has already done (SidebarListView+ScrollTick.swift)
     /// The clip has had a height (`revealFirstViewport`): the first one goes to the selection before any row is realized.
     var hasViewport = false
     /// The rect a list outside a scroll view shows (a space page, `SidebarSpacePaging`): rows are
@@ -226,11 +253,12 @@ final class SidebarListView: NSView {
     /// (`onHoverTab`, `onHoverWorkspace`). A scroll moves the hover to a new row almost every frame,
     /// and each forward is cross-process work (a `chat.prefetch` script into the chat page on screen,
     /// a hibernation hover intent), so forwarding every row the scroll passed cost every scroll frame
-    /// (Leo 2026-11-10, ask-7778f8202e: "our fucking thing is too slow to scroll through the side bar").
+    /// (Leo 2026-11-10, ask-7778f8202e: "our thing is too slow to scroll through the side bar").
     /// Chromium holds hover during a scroll and sends one fake mouse move after it settles; so does this.
     /// The hover pill still follows the rows at once; only the forward waits.
     var scrollHoverSettle: Duration = .milliseconds(100)
     let scrollHoverForward = DemandTimer(owner: "SidebarListView.scrollHoverForward")
+    let relativeTimesTick = DemandTimer(owner: "SidebarListView.relativeTimes") // `scheduleRelativeTimesTick`
     /// The newest scheduled or cancelled scroll forward: a fire the timer already claimed when a later
     /// scroll frame or a pointer move replaced it does nothing, so the rested row is forwarded once.
     var scrollHoverGeneration: UInt64 = 0
@@ -324,6 +352,8 @@ final class SidebarListView: NSView {
     // MARK: - Window occlusion
     private var observedWindow: NSWindow?
     private var occlusionObserver: (any NSObjectProtocol)?
+    /// Each motion-setting change (the system's Reduce Motion too) starts or stops the rows' needs-you glow breath.
+    private var needsYouMotion: MotionSubscription?
     private var faviconObserver: (any NSObjectProtocol)?
     private var settleObservers: [any NSObjectProtocol] = []
     private var focusObservers: [any NSObjectProtocol] = []
@@ -361,6 +391,7 @@ final class SidebarListView: NSView {
             if let drag { abandonDrag(drag) }
             press = nil
         }
+        needsYouMotion = window == nil ? nil : Motion.changes.subscribe { [weak self] _ in self?.needsYouMotionChanged() }
         // queue: .main (inline for AppKit's post on main); a selector into this main-actor view trapped off main.
         occlusionObserver = window.map { center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: $0, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.windowOcclusionChanged() } // main-proof: observer on queue: .main
@@ -385,7 +416,21 @@ final class SidebarListView: NSView {
         // then on capturing ones in Release).
         var pending: [NSView] = subviews.reversed()
         while let view = pending.popLast() {
-            if let indicator = view as? StatusIndicatorView { indicator.isWindowVisible = visible } else { pending.append(contentsOf: view.subviews.reversed()) }
+            (view as? WorkspaceRowView)?.isNeedsYouWindowVisible = visible // its glow's breath (WorkspaceRowView+NeedsYouGlow)
+            if let indicator = view as? StatusIndicatorView {
+                indicator.isWindowVisible = visible
+            } else if let beam = view as? SidebarAgentBeamView {
+                beam.setWindowVisible(visible) // `experiments.agentBadges` beam: no lap in a covered window
+            } else {
+                pending.append(contentsOf: view.subviews.reversed())
+            }
+        }
+    }
+    /// Loops turned on or off: each glowing row's breath starts or stops (WorkspaceRowView+NeedsYouGlow).
+    private func needsYouMotionChanged() {
+        var pending: [NSView] = subviews.reversed()
+        while let view = pending.popLast() {
+            if let row = view as? WorkspaceRowView { row.updateNeedsYouGlowMotion() } else { pending.append(contentsOf: view.subviews.reversed()) }
         }
     }
     nonisolated override var isFlipped: Bool { true }
@@ -396,20 +441,16 @@ final class SidebarListView: NSView {
     override func updateLayer() {}
     override var acceptsFirstResponder: Bool { true }
     var metrics: SidebarLayoutMetrics { .standard }
-    var inset: CGFloat { SidebarStyle.horizontalInset }
+    var geometryPass = RowGeometryPass() // the inset and row geometry: SidebarListView+RowGeometry.swift
     // MARK: - Hover
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(
-            rect: .zero,
-            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self
-        ))
+        keepHoverArea()
     }
-    override func mouseMoved(with event: NSEvent) { updateHover(event.locationInWindow) }
-    override func mouseEntered(with event: NSEvent) { updateHover(event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { pointerEvent(event) }
+    override func mouseEntered(with event: NSEvent) { pointerEvent(event) }
     override func mouseExited(with event: NSEvent) {
+        forgetStillPointer()
         setHovered(nil)
         hoverCards.pointerMoved(to: window.map { $0.convertPoint(toScreen: event.locationInWindow) })
         // Onto the row's hover card: rows hold still until the pointer leaves the card too.
@@ -445,7 +486,8 @@ final class SidebarListView: NSView {
         // The stuck header covers the rows under it (`SidebarListView+StickyHeader`).
         if let stuck = stuckHit(at: point) { return stuck }
         return displayed.hoverRow(at: point, current: hoveredKey, frame: frame(for:),
-                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1), inset: Metrics.space1)
+                           cornerRadius: Metrics.cornerRadius(nestedIn: SidebarStyle.rowCornerRadius, inset: -Metrics.space1),
+                           inset: Metrics.space1, horizontalInset: SidebarStyle.horizontalInset)
     }
     /// The row a click at `point` acts on: the hovered row when the pointer
     /// hovers one, so a click never lands on a row other than the lit one;

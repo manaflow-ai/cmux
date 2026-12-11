@@ -15,6 +15,7 @@
 #               (wifi-away-schedule.jsonl here is `schedule wifi-away 900`, made with macOS /usr/bin/python3).
 #   wifi-short, wifi-long, wifi-loss   ablations of wifi-away on the same schedule: only its short holds
 #               (no loss), only its long holds (no loss), only its 2% loss (no holds)
+#   wifi-loss-1 wifi-loss at 1% random loss (no holds): the loss the Reassembly row is read under
 # How a hold queues and then bursts: dummynet queues are capped (100 slots / 1 MB, ~170 ms at 48 Mbps), so
 # a zero-bandwidth hold would drop. Its delay line has no cap, and each packet's exit time is fixed when it
 # enters (FIFO). So during a hold of H ms the delay steps down from 4+H ms (every 10 ms for holds under
@@ -24,10 +25,21 @@
 set -u
 ANCHOR="com.apple/rd-synth-stall"
 PIPE=7730
-ST=/var/tmp/rd-synth-stall
-PY=${MAC_HOLDS_PY:-/usr/bin/python3}
-DNCTL=${MAC_HOLDS_DNCTL:-dnctl}   # tests put a stub here
-PROFILES="stall wifi-away wifi-short wifi-long wifi-loss"
+# Root-safe: a Mac may let its login user run a root-owned copy of this script without a password (a sudoers.d
+# rule for `/bin/bash /usr/local/libexec/cmux/mac-holds.sh start|holds|clear|show ...`, INSTALLED in
+# screen-share-vs.py), so as root it takes nothing from that user but its arguments: the state lives under /var/run (only root writes there; a
+# user could plant a symlink at a /var/tmp name and have root write through it), the env overrides below are ignored,
+# the test verbs are refused, and every argument is checked (a known profile, MAX_S a whole number of seconds up to
+# MAX_S_CAP, IPv4 peers).
+ST=/var/run/rd-synth-stall
+MAX_S_CAP=14400
+if [ "$(id -u)" -eq 0 ]; then
+  PY=/usr/bin/python3 DNCTL=/usr/sbin/dnctl
+else
+  PY=${MAC_HOLDS_PY:-/usr/bin/python3}
+  DNCTL=${MAC_HOLDS_DNCTL:-dnctl}   # tests put a stub here
+fi
+PROFILES="stall wifi-away wifi-short wifi-long wifi-loss wifi-loss-1"
 BASE_DELAY_MS=4
 # Never configure a dummynet pipe with a delay under 1 ms. A zero-delay pipe reinjects packets inside
 # the network stack; five such pipes behind pf probability rules, with rd traffic, overflowed the kernel
@@ -77,7 +89,7 @@ time.sleep(max(0.0, t_base + max_s - time.monotonic()))
 PYEOF
 }
 
-plr_of() { case "$1" in wifi-away|wifi-loss) echo 0.02 ;; *) echo 0 ;; esac; }
+plr_of() { case "$1" in wifi-away|wifi-loss) echo 0.02 ;; wifi-loss-1) echo 0.01 ;; *) echo 0 ;; esac; }
 # A recorded pid may be stale (a killed watchdog, a reboot): act on it only while it still runs this
 # script's watchdog, its hold loop or a dnctl the loop started.
 ours() {
@@ -88,6 +100,7 @@ ours() {
   return 1
 }
 known() { case " $PROFILES " in *" $1 "*) return 0 ;; esac; echo "unknown profile $1 (one of: $PROFILES)" >&2; return 1; }
+max_ok() { [[ "$1" =~ ^[0-9]{1,5}$ ]] && [ "$1" -ge 1 ] && [ "$1" -le "$MAX_S_CAP" ] && return 0; echo "MAX_S '$1' is not a whole number of seconds from 1 to $MAX_S_CAP" >&2; return 1; }
 
 schedule() {  # PROFILE MAX_S: one {"start_s", "hold_ms", "kind"} line per hold, in order
   "$PY" -I - "$1" "$2" <<'PYEOF'
@@ -111,7 +124,7 @@ elif prof.startswith("wifi-"):
             holds.append((s, rng.uniform(50.0, 100.0), "short"))
         k += 1
     holds += [(ls, lh, "long") for ls, lh in longs]
-    keep = {"wifi-short": ("short",), "wifi-long": ("long",), "wifi-loss": ()}.get(prof, ("short", "long"))
+    keep = {"wifi-short": ("short",), "wifi-long": ("long",), "wifi-loss": (), "wifi-loss-1": ()}.get(prof, ("short", "long"))
     holds = sorted(h for h in holds if h[2] in keep)
 for start, hold, kind in holds:
     if start <= max_s:
@@ -129,9 +142,18 @@ clear_all() {
 case "${1:-}" in
   schedule)
     known "${2:-}" || exit 2
-    schedule "$2" "${3:?MAX_S}"
+    max_ok "${3:-}" || exit 2
+    schedule "$2" "$3"
     exit
     ;;
+  _plr_of)       # PROFILE: its random loss (tests)
+    known "${2:-}" || exit 2; plr_of "$2"; exit
+    ;;
+  _pipe_config|_hold_loop)
+    [ "$(id -u)" -ne 0 ] || { echo "$1 is a test verb; refused as root" >&2; exit 2; }
+    ;;
+esac
+case "${1:-}" in
   _pipe_config)  # DELAY_MS PLR (tests: with MAC_HOLDS_DNCTL set to a stub)
     pipe_config "$2" "$3"; exit
     ;;
@@ -139,12 +161,16 @@ case "${1:-}" in
     hold_loop "$2" "$3" "$4" "$5" "$6"; exit
     ;;
 esac
-mkdir -p "$ST"; chmod 700 "$ST"
+[ "$(id -u)" -eq 0 ] || { echo "mac-holds.sh ${1:-}: needs root (sudo -n, or fleet-sudo HOST /bin/bash mac-holds.sh ...)" >&2; exit 1; }
+[ -L "$ST" ] && { echo "$ST is a symlink: refused" >&2; exit 1; }
+mkdir -p "$ST" && [ -O "$ST" ] && [ ! -L "$ST" ] || { echo "$ST is not a root-owned directory: refused" >&2; exit 1; }
+chmod 700 "$ST"
 
 case "${1:-}" in
   start)
-    prof=$2 max=$3; shift 3
+    prof=${2:-} max=${3:-}; shift $(( $# < 3 ? $# : 3 ))
     known "$prof" || exit 2
+    max_ok "$max" || exit 2
     [ "$#" -ge 1 ] || { echo "no peer address given" >&2; exit 2; }
     for p in "$@"; do
       [[ "$p" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "not an IPv4 address: $p" >&2; exit 2; }
@@ -166,7 +192,8 @@ case "${1:-}" in
     echo "started $prof token $tok watchdog $(cat "$ST/watchdog.pid") holds $(wc -l < "$ST/schedule.jsonl") peers { $* }"
     ;;
   _watchdog)
-    prof=$2 max=$3
+    prof=${2:-} max=${3:-}
+    known "$prof" && max_ok "$max" || exit 2
     trap '[ -s "$ST/py.pid" ] && kill -TERM "$(cat "$ST/py.pid")" 2>/dev/null; clear_all; rm -f "$ST/watchdog.pid" "$ST/py.pid"; exit 0' TERM INT HUP
     # The hold loop runs in Python for its timing and the monotonic clock.
     hold_loop "$(plr_of "$prof")" "$ST/schedule.jsonl" "$ST/holds.jsonl" "$max" "$BASE_DELAY_MS" &
@@ -190,7 +217,8 @@ case "${1:-}" in
     [ -n "$wp" ] && stop_pid "$wp"
     rm -f "$ST/py.pid" "$ST/watchdog.pid"
     clear_all
-    sleep 0.5
+    # Until no dnctl is running (one still running could create the pipe again), 5 s; then check the pipe.
+    for _ in $(seq 50); do pgrep -x dnctl >/dev/null 2>&1 || break; sleep 0.1; done
     dnctl list 2>/dev/null | grep -q "^0$PIPE:" && { echo "pipe came back; clearing again" >&2; clear_all; }
     for p in $pp $wp; do ours "$p" && echo "still running: $p" || echo "exited: $p"; done
     echo "holds: $(wc -l < "$ST/holds.jsonl" 2>/dev/null || echo 0)"

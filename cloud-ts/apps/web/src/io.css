@@ -1,0 +1,32 @@
+/* Terminals and files (terminal.tsx, files.tsx). Uses the page's --line / --muted / --accent variables. */
+.io-terms { border-top: 1px solid var(--line); display: flex; flex-direction: column; height: 340px; min-height: 0; }
+.io-tabs { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.io-tabs button { padding: 0 6px; font-size: 12px; }
+.io-tab { padding: 2px 4px 2px 8px; border-radius: 6px; cursor: pointer; color: var(--muted); white-space: nowrap; }
+.io-tab.sel { color: inherit; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.io-tab button { border: 0; margin-left: 4px; color: var(--muted); }
+.io-term { position: relative; flex: 1; min-height: 0; height: 100%; }
+.io-term-host { position: absolute; inset: 0; padding: 4px 0 0 6px; overflow: hidden; }
+.io-term-badge { position: absolute; top: 6px; right: 12px; font: 11px ui-monospace, monospace; padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 25%, var(--bg)); color: var(--fg); }
+.io-term-badge.error { background: #d33; color: #fff; }
+
+.io-files { display: flex; flex-direction: column; min-height: 0; height: 100%; font-size: 13px; }
+.io-files.drop { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.io-bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.io-bar button { padding: 2px 8px; font-size: 12px; }
+.io-crumbs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, monospace; }
+.io-crumbs a { cursor: pointer; color: var(--accent); }
+.io-list { flex: 1; overflow: auto; min-height: 0; }
+.io-file { display: grid; grid-template-columns: 1fr 90px 150px auto; gap: 8px; align-items: center; padding: 3px 10px; cursor: default; }
+.io-file:hover, .io-file.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.io-file .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.io-file .meta { color: var(--muted); font-size: 11px; text-align: right; white-space: nowrap; }
+.io-file .acts { visibility: hidden; white-space: nowrap; }
+.io-file:hover .acts { visibility: visible; }
+.io-file .acts button, .io-file .acts a { border: 0; padding: 0 4px; font-size: 11px; color: var(--muted); text-decoration: none; cursor: pointer; }
+.io-preview { border-top: 1px solid var(--line); max-height: 45%; overflow: auto; margin: 0; padding: 8px 10px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; word-break: break-all; }
+.io-note { padding: 6px 10px; color: var(--muted); font-size: 12px; }
+.io-note.error { color: #d33; }
+
+.io-preview-bar { border-top: 1px solid var(--line); }
+textarea.io-edit { width: 100%; min-height: 220px; resize: vertical; border: 0; outline: 0; background: transparent; color: inherit; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; box-sizing: border-box; }

@@ -4,7 +4,7 @@
    with a fade, on the house settle, so the composer moves with it in one transition; motion off or
    Reduce Motion shows and hides it at once. */
 .acpmux-cloud-hint-fold {
-  --acpmux-cloud-hint-fill: color-mix(in srgb, var(--agent-text) 5%, transparent);
+  --acpmux-cloud-hint-fill: var(--ds-surface-card);
   --acpmux-cloud-hint-fill-strong: color-mix(in srgb, var(--agent-text) 9%, transparent);
   --acpmux-cloud-hint-fill-hover: color-mix(in srgb, var(--agent-text) 13%, transparent);
   display: grid;
@@ -72,6 +72,17 @@
   letter-spacing: var(--text-detail--letter-spacing);
   line-height: 16px;
 }
+/* In a chat pane the strip stands in the composer's column (ApprovedPlanBand.css, TaskGoalStrip.css): on the
+   composer card's two edges, less the stack's outset, never the pane's width nor a width of its own (Austin
+   2026-12-06: "this width should adapt and it should always be less than the chat component thing"). */
+.acpmux-dock .acpmux-cloud-hint-fold {
+  margin: 0
+    calc(var(--cv-inset-end, var(--cv-inset, max(18px, calc((100% - 760px) / 2)))) - var(--acpmux-stack-outset, 0px))
+    0 calc(var(--cv-inset, max(18px, calc((100% - 760px) / 2))) - var(--acpmux-stack-outset, 0px));
+}
+.acpmux-dock .acpmux-cloud-hint {
+  max-width: none;
+}
 .acpmux-cloud-hint-icon {
   display: inline-flex;
   flex: none;
@@ -131,6 +142,55 @@
   outline-offset: 1px;
 }
 
+/* The line inside the strip (cardFit.css): the cloud, the sentence, then Use Cloud and the X. In a
+   narrow pane the sentence keeps its place beside the cloud and the actions take the line under it,
+   starting where the sentence starts. */
+.acpmux-cloud-hint-row {
+  flex: 1 1 auto;
+  column-gap: var(--ds-space-2, 8px);
+}
+.acpmux-cloud-hint-actions.cv-fit-actions {
+  gap: var(--ds-space-2, 8px);
+}
+@container (max-width: 359.98px) {
+  .acpmux-cloud-hint.cv-fit .acpmux-cloud-hint-row > .acpmux-cloud-hint-text {
+    flex-basis: 0;
+  }
+  .acpmux-cloud-hint.cv-fit .acpmux-cloud-hint-row > .acpmux-cloud-hint-actions {
+    box-sizing: border-box;
+    flex-basis: 100%;
+    padding-inline-start: calc(14px + var(--ds-space-2, 8px));
+  }
+}
+
+/* IncludedZdrHint.tsx: one line at every width. The sentence where it fits, its short form in a narrower
+   strip, and that cut with an ellipsis in a narrower one still; See how and the X stay on the line at their
+   size (Austin 2026-12-06, on the wrapped row: "this as well should be better"). */
+.acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-body[data-form="short"] {
+  display: none;
+}
+.acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-row {
+  flex-wrap: nowrap;
+}
+.acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-row > .acpmux-cloud-hint-text {
+  flex: 1 1 0;
+}
+.acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-row > .acpmux-cloud-hint-actions {
+  flex: none;
+  flex-wrap: nowrap;
+  margin-inline-start: auto;
+  padding-inline-start: 0;
+  max-width: none;
+}
+@container (max-width: 519.98px) {
+  .acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-body[data-form="full"] {
+    display: none;
+  }
+  .acpmux-cloud-hint.cv-fit[data-fit="line"] .acpmux-cloud-hint-body[data-form="short"] {
+    display: block;
+  }
+}
+
 /* Card: a title over the sentence on a taller block, the actions on the right. */
 .acpmux-cloud-hint[data-look="card"] {
   align-items: center;
@@ -147,6 +207,11 @@
   margin-inline: auto;
   padding: var(--ds-space-1, 4px) var(--ds-space-1, 4px) var(--ds-space-1, 4px) var(--ds-space-2, 8px);
   gap: var(--ds-space-1, 4px);
+}
+.acpmux-cloud-hint[data-look="chip"] .acpmux-cloud-hint-row,
+.acpmux-cloud-hint[data-look="chip"] .acpmux-cloud-hint-actions {
+  flex-wrap: nowrap;
+  column-gap: var(--ds-space-1, 4px);
 }
 .acpmux-cloud-hint[data-look="chip"] .acpmux-cloud-hint-use {
   background: transparent;

@@ -3,8 +3,9 @@
 //! full tool list (daemon operations, browser host, agents, app actions)
 //! stays the API: `cmux_docs` searches it and a `cmux_exec` script calls
 //! it through the same `Server::call` path, so a script has exactly the
-//! rights of a direct tool call and nothing else. 638 tool schemas were
-//! about 208k tokens in every agent turn; these two are about 1k.
+//! rights of a direct tool call and nothing else. When code mode came in,
+//! 638 tool schemas (well over a thousand now) were about 208k tokens in
+//! every agent turn; these two are about 1k.
 //!
 //! A script runs in an embedded QuickJS engine on its own thread. The engine
 //! has no file system, network, process or timer access: its only host
@@ -14,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -58,8 +60,6 @@ impl Default for Limits {
     }
 }
 
-/// Calls and docs searches in one script.
-const MAX_CALLS: usize = 2_000;
 /// Calls a result lists one by one; the rest are only counted.
 const MAX_CALL_RECORDS: usize = 200;
 /// The longest tool name a script may call (the longest real one is under 60).
@@ -107,6 +107,8 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
     // agent only through `cmux.docs`, and a Codex chat has no hook to steer its shell.
     let bg = if tools.iter().any(|t| t["name"] == BG_START) { BG_STEER } else { "" };
     let github = if tools.iter().any(|t| t["name"] == GITHUB_STATUS) { GITHUB_STEER } else { "" };
+    let settings =
+        if tools.iter().any(|t| t["name"] == SETTINGS_ASK) { SETTINGS_STEER } else { "" };
     let wrap_up = if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(WRAP_UP)) {
         WRAP_UP_STEER
     } else {
@@ -188,6 +190,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
+             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
+             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
+             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
+             natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -200,7 +206,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              inputSchema}}], more: [names]}}; a tool's exact name finds it first. \
              app_* tools are the app's menu actions. A failed call throws an Error whose `cmux` \
              field has the error, its state and its idempotency key; its message names the fix. \
-             A failed script reports the calls that already ran. Families: {families}.{bg}{github}{wrap_up}{offers}{send}"
+             A failed script reports the calls that already ran. Families: {families}.{bg}{github}{settings}{wrap_up}{offers}{send}"
         ),
         "inputSchema": {
             "type": "object",
@@ -242,6 +248,17 @@ const GITHUB_STEER: &str = " When the person asks about their GitHub (can you se
     they are connected through cmux; an organization account is the one their cmux team \
     connected, not the person.";
 
+/// acpmux's `settings_ask` behind this server (acpmux `acpmux_mcp_settings_ask.rs`): a card or
+/// link that opens one setting or GitHub connection. Its steer was only in acpmux's server
+/// instructions, which a code-mode chat sees only after a `cmux.docs` search, so a NIGHTLY chat
+/// asked "Do you have a settings_ask tool (acpmux_settings_ask)?" said no (cmux ask
+/// c-073fa3e7ff, 2026-11-27).
+const SETTINGS_ASK: &str = "acpmux_settings_ask";
+const SETTINGS_STEER: &str = " To get a GitHub connection or any setting from the person, call \
+    `cmux.acpmux_settings_ask({target, why})` (target connection:github[:ORG[/REPO]], \
+    setting:SECTION[/KEY] or a cmux://settings/... link): it opens that one control as a card or \
+    link, instead of telling them to open Settings.";
+
 /// acpmux's `wrap_up` behind this server (acpmux `acpmux_mcp_wrap_up.rs`): the next-step box the
 /// person sees under the answer. Its `call_log` record carries what it showed (`shown`), which
 /// the agent pane reads to draw the box (webviews `conversation/wrapUp.ts`). The steer goes in
@@ -249,16 +266,17 @@ const GITHUB_STEER: &str = " When the person asks about their GitHub (can you se
 /// asked for "your next-step box" reached for AskUserQuestion instead (2026-11-04), and the
 /// server's instructions carried a second copy until `cmux_exec` stopped being deferred.
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
-pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, call \
-    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as its last step: it draws the \
-    next-step box under your answer. recap says in two or three plain sentences what changed and \
-    where things stand, including what is not done or not verified. Add ask (one short question) \
-    and actions (one or two answers, your pick first) only when a decision waits on the person, \
-    in place of AskUserQuestion or a question in prose; their click comes back as their next \
-    message. When the person corrected you this turn, or a command failed and a later one \
-    worked, add learned: at most three one-line facts about this project for its instructions \
-    file (\"Use pnpm, not npm.\"); leave it out otherwise. Then end the turn without repeating the \
-    recap.";
+pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
+    with two or three plain sentences on what changed and where things stand, including what is \
+    not done or not verified. When a decision waits on the person at the end of a turn, call \
+    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
+    question in prose: it draws the question box under your answer and does not block, so end the \
+    turn right after and their click comes back as their next message (for a question that must \
+    wait for an answer before you continue, use your blocking question tool instead). recap is one \
+    line and is not shown; ask is one short question, actions one or two answers, your pick first. \
+    When the person corrected you this turn, or a command failed and a later one worked, call it \
+    with learned: at most three one-line facts about this project for its instructions file \
+    (\"Use pnpm, not npm.\"). Then end the turn.";
 
 /// acpmux's `offer_session` behind this server (acpmux `offer_mcp.rs`, its upstream `cmux-sessions`
 /// folds as `sessions`): a new chat the agent suggests, which the agent pane draws as a card with
@@ -465,6 +483,11 @@ fn search(tools: &[Value], query: &str, limit: usize) -> Value {
     if !guides.is_empty() {
         answer.set("guides", json!(guides));
     }
+    // The cmux NEXT guide pages that answer it, read in a terminal with `cmux docs guide SLUG`.
+    let pages = super::super::docs::guide_pages(query);
+    if !pages.is_empty() {
+        answer.set("pages", json!(pages));
+    }
     answer
 }
 
@@ -621,6 +644,18 @@ fn exec_mode(
     for message in &from_script {
         match message {
             ToServer::Request(request, reply) => {
+                // The wrap-up's box, for the agent pane to draw from the transcript: built from
+                // the call's own input, because its answer no longer echoes it back to the agent
+                // (`acpmux_mcp_wrap_up.rs`, RFD 0087).
+                let drawn = match &request {
+                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
+                        acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
+                    }
+                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                        super::render_tool::shown(arguments)
+                    }
+                    _ => None,
+                };
                 let name = match &request {
                     Request::Call { name, .. } => Some(name.clone()),
                     Request::ActivityStart { kind, .. } => Some(kind.clone()),
@@ -641,13 +676,8 @@ fn exec_mode(
                         if let Some(key) = answered["error"]["idempotency_key"].as_str() {
                             record.set("idempotency_key", json!(key));
                         }
-                        // The wrap-up's box, for the agent pane to draw from the transcript.
-                        if ok
-                            && name == WRAP_UP
-                            && let Some(shown) =
-                                answered.get("value").filter(|value| value.is_object())
-                        {
-                            record.set("shown", shown.clone());
+                        if ok && let Some(shown) = drawn {
+                            record.set("shown", shown);
                         }
                         records.push(record);
                     }
@@ -944,6 +974,31 @@ fn block_end(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// One script's engine. It is freed on drop unless its interrupt fired: QuickJS's error paths
+/// are not all sound when an interrupt lands inside a builtin (an interrupted
+/// `Array.prototype.find` frees an element twice, fixed upstream after the release rquickjs
+/// ships), and freeing such a runtime aborts the whole process in `JS_RunGC`
+/// (cmuxterm-hq#15405). A leaked engine costs at most its memory limit.
+struct Engine {
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if self.stopped.lock().map(|stopped| *stopped).unwrap_or(true) {
+            return;
+        }
+        // SAFETY: each field is dropped once, here, the context before its runtime, and the
+        // engine is not used afterwards.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// Runs one script on this (the engine) thread.
 fn run_script(
     script: &str,
@@ -984,26 +1039,22 @@ fn run_script(
         Ok(context) => context,
         Err(error) => return failed(format!("engine: {error}")),
     };
-    let calls = Rc::new(RefCell::new(0usize));
+    let engine = Engine {
+        context: ManuallyDrop::new(context),
+        runtime: ManuallyDrop::new(runtime),
+        stopped: stopped.clone(),
+    };
+    let (runtime, context) = (&*engine.runtime, &*engine.context);
     let mut workflow_poll: Option<Persistent<Function<'static>>> = None;
     let evaluated = context.with(|ctx| -> Result<(), String> {
         let native = Object::new(ctx.clone()).map_err(|e| e.to_string())?;
-        let count = calls.clone();
         let request = {
             let to_server = to_server.clone();
             let progress = progress.clone();
             move |request: Request| -> String {
-                let mut used = count.borrow_mut();
-                // The workflow journal counts fresh activities after replay
-                // lookup. Its budget resets per resume; only internal waits are free.
-                if !workflow_mode && *used >= MAX_CALLS {
-                    return failure(
-                        "script.too_many_calls",
-                        &format!("a script makes at most {MAX_CALLS} calls and docs searches"),
-                    );
-                }
-                *used += 1;
-                drop(used);
+                // No count limit: a call waits for its answer before the next, so the
+                // script's time and memory limits bound it, and past MAX_CALL_RECORDS a
+                // call is only counted.
                 if !workflow_mode && started.elapsed() > limits.total {
                     return failure(
                         "script.timeout",
@@ -1363,171 +1414,29 @@ fn from_content(content: &Value, images: &mut Vec<Value>, failed: bool) -> Value
 }
 
 #[cfg(test)]
-mod bg_steer_tests {
-    use super::*;
-
-    /// A chat whose tools include acpmux's `bg_start` is told in `cmux_exec`'s own description
-    /// to run long commands there; one without it is not (acpmux docs/hibernation.md).
-    #[test]
-    fn the_exec_description_steers_long_commands_to_bg_start_only_where_it_is() {
-        let with = descriptors(&[json!({"name": BG_START}), json!({"name": "pane_split"})], false);
-        let text = with[0]["description"].as_str().unwrap();
-        assert!(text.contains("cmux.acpmux_bg_start({command, cwd})"), "{text}");
-        assert!(text.contains("hibernates after 2 idle minutes"), "{text}");
-        // The parallel-work rule is the first-turn context's (`CONCURRENT_WORK_RULE`), sent once
-        // per chat; the tool description does not say it a second time.
-        assert!(!text.contains("one batch of independent tool calls"), "{text}");
-        let without = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(!without[0]["description"].as_str().unwrap().contains("acpmux_bg_start"));
-    }
-}
+#[path = "code_mode_bg_steer_tests.rs"]
+mod bg_steer_tests;
 
 #[cfg(test)]
-mod stable_description_tests {
-    use super::*;
-
-    /// `cmux_exec` is always loaded, so its description is part of every turn's cached prefix:
-    /// an app action added or removed mid-chat (`action.catalog.changed` re-lists the tools) must
-    /// leave it byte for byte the same, or the next turn writes the whole prompt to the cache
-    /// again. A family that appears or goes away still shows.
-    #[test]
-    fn the_exec_description_does_not_move_when_a_family_gains_a_tool() {
-        let before =
-            descriptors(&[json!({"name": "app_new_tab"}), json!({"name": "pane_split"})], false);
-        let after = descriptors(
-            &[
-                json!({"name": "app_new_tab"}),
-                json!({"name": "app_close_tab"}),
-                json!({"name": "pane_split"}),
-            ],
-            false,
-        );
-        assert_eq!(before[0]["description"], after[0]["description"]);
-        let text = before[0]["description"].as_str().unwrap();
-        assert!(text.contains("Families: app, pane."), "{text}");
-        let fewer = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(fewer[0]["description"].as_str().unwrap().contains("Families: pane."));
-    }
-}
+#[path = "code_mode_stable_description_tests.rs"]
+mod stable_description_tests;
 
 #[cfg(test)]
-mod github_steer_tests {
-    use super::*;
-
-    /// A chat with acpmux's `github_status` is told when to call it in `cmux_exec`'s own
-    /// description; one without it is not.
-    #[test]
-    fn the_exec_description_names_github_status_only_where_it_is() {
-        let with = descriptors(&[json!({"name": GITHUB_STATUS})], false);
-        let text = with[0]["description"].as_str().unwrap();
-        assert!(text.contains("cmux.acpmux_github_status({})"), "{text}");
-        let without = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(!without[0]["description"].as_str().unwrap().contains("github_status"));
-    }
-}
+#[path = "code_mode_github_steer_tests.rs"]
+mod github_steer_tests;
 
 #[cfg(test)]
-mod send_steer_tests {
-    use super::*;
-
-    /// A chat with acpmux's `send` folded in is told in `cmux_exec`'s description to message
-    /// other sessions with it, not the CLI in a shell; one without it is not.
-    #[test]
-    fn the_exec_description_names_the_send_tool_only_where_it_is() {
-        let with =
-            descriptors(&[json!({"name": SEND}), json!({"name": "acpmux_inbox_reply"})], false);
-        let text = with[0]["description"].as_str().unwrap();
-        assert!(text.contains("cmux.acpmux_send({to, text})"), "{text}");
-        assert!(text.contains("not `acpmux send` in a shell"), "{text}");
-        assert!(text.contains("cmux.acpmux_inbox_reply({thread, text})"), "{text}");
-        let without = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(!without[0]["description"].as_str().unwrap().contains("acpmux_send"));
-    }
-}
+#[path = "code_mode_send_steer_tests.rs"]
+mod send_steer_tests;
 
 #[cfg(test)]
-mod wrap_up_steer_tests {
-    use super::*;
-
-    /// A chat with acpmux's `wrap_up` is told to end a turn with it in `cmux_exec`'s own
-    /// description, since code mode shows no other tool; one without it is not.
-    #[test]
-    fn the_exec_description_names_wrap_up_only_where_it_is() {
-        let with = descriptors(&[json!({"name": WRAP_UP})], false);
-        let text = with[0]["description"].as_str().unwrap();
-        assert!(text.contains("cmux.acpmux_wrap_up({recap, ask, actions})"), "{text}");
-        let without = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(!without[0]["description"].as_str().unwrap().contains("wrap_up"));
-    }
-
-    /// A chat with the cmux-sessions server folded in is told to suggest side work as a new chat
-    /// (`sessions_offer_session`) in `cmux_exec`'s description; one without it is not.
-    #[test]
-    fn the_exec_description_names_the_session_offer_only_where_it_is() {
-        let with = descriptors(
-            &[json!({"name": OFFER}), json!({"name": "sessions_suggest_tasks"})],
-            false,
-        );
-        let text = with[0]["description"].as_str().unwrap();
-        assert!(text.contains("cmux.sessions_offer_session({title, prompt, worktree?})"), "{text}");
-        let without = descriptors(&[json!({"name": "pane_split"})], false);
-        assert!(!without[0]["description"].as_str().unwrap().contains("offer_session"));
-    }
-}
+#[path = "code_mode_wrap_up_steer_tests.rs"]
+mod wrap_up_steer_tests;
 
 #[cfg(test)]
-mod block_end_tests {
-    use super::*;
-
-    /// Braces inside strings, template literals and comments are skipped; a block that never
-    /// closes, or a string, escape or comment cut off at the end, is `None`, not a panic.
-    #[test]
-    fn block_end_skips_quoted_and_commented_braces_and_stops_at_the_end() {
-        let script = "{ \"}\" '}' `}` /* } */ // }\n }";
-        assert_eq!(block_end(script, 0), Some(script.len() - 1));
-        for cut in ["{ \"open", "{ 'a\\", "{ /* never closed", "{ // to the end", "{ {", "{ /"] {
-            assert_eq!(block_end(cut, 0), None, "{cut:?}");
-        }
-    }
-
-    /// Only the descriptor's own reads change: a cmux tool keeps its required list,
-    /// read-only and destructive hints in the compact form.
-    #[test]
-    fn compact_keeps_required_and_hints() {
-        let tool = json!({
-            "name": "pane_close",
-            "description": "Close a pane (cmux.protocol/2 `pane.close`).",
-            "inputSchema": {"type": "object", "properties": {"pane": {"type": "string"}}, "required": ["pane"]},
-            "annotations": {"readOnlyHint": false, "destructiveHint": true},
-        });
-        let out = compact(&tool);
-        assert_eq!(out["inputSchema"]["required"], json!(["pane"]));
-        assert_eq!(out.get("destructive"), Some(&json!(true)));
-        assert_eq!(out.get("readOnly"), None);
-    }
-}
+#[path = "code_mode_block_end_tests.rs"]
+mod block_end_tests;
 
 #[cfg(test)]
-mod outline_tests {
-    use super::*;
-
-    /// A Computer Use result's outline blocks go back in their place for a
-    /// script; an unmarked second text block (another tool's) is left as content.
-    #[test]
-    fn computer_use_outlines_return_to_their_place() {
-        let mut out = acpmux::computer_use::ToolOutput::ok(json!({
-            "route": "ax_press",
-            "state": {"unchanged": false, "tree": "~ [3] button \"Save\" (was: disabled)"},
-        }));
-        out.png_base64 = Some("AAAA".into());
-        let mut images = Vec::new();
-        let value = from_content(&out.to_mcp()["content"], &mut images, false);
-        assert_eq!(value["state"]["tree"], "~ [3] button \"Save\" (was: disabled)");
-        assert_eq!(value["route"], "ax_press");
-        assert_eq!(images.len(), 1);
-        let other =
-            json!([{"type": "text", "text": "{\"a\": 1}"}, {"type": "text", "text": "notes"}]);
-        let value = from_content(&other, &mut images, false);
-        assert!(value.get("tree").is_none() && value["content"].is_array(), "{value}");
-    }
-}
+#[path = "code_mode_outline_tests.rs"]
+mod outline_tests;

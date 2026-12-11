@@ -29,6 +29,9 @@ struct AgentCursorEvent: Equatable, Sendable {
     /// Refused: the session's Computer Use ended with it (the person's Stop): the cursor shows
     /// the caption, then hides.
     var ends = false
+    /// The target macOS window (`CGWindowID`) the agent is acting on, when known: the cursor
+    /// panel is placed on that window's layer directly above it (behind foreground apps).
+    var windowID: CGWindowID?
 
     init(kind: Kind, session: String, label: String = "", at: CGPoint? = nil, text: String = "") {
         self.kind = kind
@@ -52,6 +55,12 @@ struct AgentCursorEvent: Equatable, Sendable {
         scroll = CGVector(dx: dx.isFinite ? dx : 0, dy: dy.isFinite ? dy : 0)
         from = Self.point(object["from"])
         ends = object["ends"] as? Bool ?? false
+        if let rawID = object["window_id"] as? String, let parsed = UInt32(rawID), parsed > 0 {
+            windowID = parsed
+        } else if let rawNum = object["window_id"] as? NSNumber, CFGetTypeID(rawNum) != CFBooleanGetTypeID(),
+                  rawNum.int64Value > 0, rawNum.int64Value <= Int64(UInt32.max) {
+            windowID = UInt32(rawNum.int64Value)
+        }
         if let r = object["rect"] as? [String: Any],
            let x = (r["x"] as? NSNumber)?.doubleValue, let y = (r["y"] as? NSNumber)?.doubleValue,
            let w = (r["width"] as? NSNumber)?.doubleValue, let h = (r["height"] as? NSNumber)?.doubleValue,

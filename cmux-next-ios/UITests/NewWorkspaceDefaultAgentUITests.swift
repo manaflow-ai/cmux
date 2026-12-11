@@ -30,10 +30,10 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
     private func menuTerminal(_ look: String) {
         let app = launch(look: look)
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
-        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
+        new.tap()
         let terminal = app.descendants(matching: .any)["workspaces.newTerminal"].firstMatch
-        XCTAssertTrue(terminal.waitForExistence(timeout: 5), "New Terminal Workspace in the menu\n\(app.debugDescription)")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 5), "New Terminal Workspace in the compose panel\n\(app.debugDescription)")
         attach(app, "2-menu-terminal-item-\(look)")
         terminal.tap()
         expectPage(app, chat: false, "\(look): New Terminal Workspace opens the new workspace on a terminal")
@@ -83,8 +83,8 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look] + extra
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
+        app.passFirstRunSetup()
         XCTAssertTrue(app.buttons["workspace.row.ws-cmux"].waitForExistence(timeout: 30), "workspace list\n\(app.debugDescription)")
         attach(app, "0-list-\(look)")
         return app
@@ -92,9 +92,13 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
 
     @MainActor
     private func tapNewWorkspace(_ app: XCUIApplication) {
+        // The compose button opens its panel; the panel's New Workspace pill is the plain start.
         let new = app.descendants(matching: .any)["workspaces.new"].firstMatch
-        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
+        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
         new.tap()
+        let primary = app.descendants(matching: .any)["workspaces.new.primary"].firstMatch
+        XCTAssertTrue(primary.waitForExistence(timeout: 5), "the compose panel's New Workspace\n\(app.debugDescription)")
+        primary.tap()
     }
 
     /// The pushed workspace page shows a chat (an `agentChat.` element) or a terminal (a

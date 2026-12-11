@@ -527,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "您的付款方式已更新，未付款項已成功支付。",
+        "payment_failed": "您的新付款方式已儲存，但未付款項遭到拒絕。請嘗試其他卡片。",
         "team_admin_required": "只有團隊管理員可以管理此團隊的帳單。",
         "team_not_found": "無法使用該團隊。你可能已退出該團隊，或該團隊已被刪除。",
         "authorization_unavailable": "無法檢查團隊權限，請稍後再試。",
@@ -3365,7 +3367,8 @@
       "darkArt": "暗黑藝術",
       "museumIcons": "博物館名作",
       "calm": "寧靜",
-      "dore": "多雷"
+      "dore": "多雷",
+      "eastAsian": "東亞繪畫"
     }
   },
   "testimonials": {
@@ -3476,6 +3479,7 @@
     "brandPage": "品牌素材"
   },
   "afterSignIn": {
+    "confirmBody": "僅在你剛從此 App 開始登入時才繼續。",
     "title": "已登入 cmux",
     "body": "如果 cmux 沒有自動開啟，請使用下方按鈕。",
     "button": "返回 cmux",
@@ -5496,7 +5500,9 @@
     "errorInvalidTotp": "雙重驗證碼無效。",
     "errorSignUpNotAllowed": "目前無法建立新帳號。",
     "errorPasskey": "通行密鑰登入未完成。請再試一次或改用其他方式。",
-    "errorGeneric": "發生問題，請再試一次。"
+    "errorGeneric": "發生問題，請再試一次。",
+    "errorRedirectNotAllowed": "此版本的登入位址在 {backend} 上不被允許。",
+    "backendDevelopment": "開發後端"
   },
   "MobileRelease106": {
     "title": "1.0.6 更新內容",
@@ -5532,5 +5538,15 @@
     "unavailableTitle": "無法確認你的登入",
     "unavailableBody": "我們的登入服務忙碌中。請稍候幾秒鐘後再次開啟邀請。你不需要重新登入。",
     "retry": "重試"
+  },
+  "connected": {
+    "title": "你已登入 {app}",
+    "titleGeneric": "你已登入",
+    "errorTitle": "無法登入 {app}",
+    "errorTitleGeneric": "登入未完成",
+    "body": "返回 cmux 繼續操作。",
+    "errorBody": "請返回 cmux 再試一次。",
+    "button": "返回 cmux",
+    "closeHint": "你可以關閉此分頁。"
   }
 }

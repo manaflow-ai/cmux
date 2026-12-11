@@ -39,10 +39,19 @@ public nonisolated struct BrowserHistoryEntry: Hashable, Sendable, Codable {
 /// one store per `BrowserProfileID`.
 public protocol BrowserHistoryStore: AnyObject {
     func recordVisit(url: URL, title: String?, at date: Date)
+    /// A visit with its driver (RFD 0125 D5): `actor` is "agent" for an agent-driven tab (nil: the person).
+    func recordVisit(url: URL, title: String?, at date: Date, actor: String?, sessionID: String?)
     func updateTitle(_ title: String, for url: URL)
     /// Forgets the page (Shift-Delete on its omnibar row).
     func removeEntry(for url: URL)
     var entries: [BrowserHistoryEntry] { get }
+}
+
+public extension BrowserHistoryStore {
+    func recordVisit(url: URL, title: String?, at date: Date, actor: String?, sessionID: String?) {
+        guard actor != "agent" else { return }
+        recordVisit(url: url, title: title, at: date)
+    }
 }
 
 /// History kept in memory. Good for demos, tests, and ephemeral profiles.
@@ -50,13 +59,18 @@ public protocol BrowserHistoryStore: AnyObject {
 /// to it (the omnibar still reads memory only). It is the omnibar's history
 /// source until the daemon owns visits (`BrowserHistory+Source`).
 public final class InMemoryBrowserHistory: BrowserHistoryStore {
-    private var byKey: [String: BrowserHistoryEntry] = [:]
+    private var byKey: [String: BrowserHistoryEntry] = [:] { didSet { newestFirst = nil } }
+    /// `entries` as last sorted, until `byKey` changes: the New Tab page reads it each time it is made, the spare
+    /// pool's included (a sort of the whole history per read was 2.1% of a busy main thread).
+    private var newestFirst: [BrowserHistoryEntry]?
     public weak var persistence: (any BrowserHistoryPersistence)?
     /// Omnibar indexes following this history, by token.
     var observers: [Int: @MainActor (OmniboxHistoryChange) -> Void] = [:]
     var nextObserver = 1
     /// URLs (dedupe keys) whose next visit was typed in the omnibar.
     var pendingTyped: Set<String> = []
+    /// Sorts of the whole history since the store was made (tests read the delta of a run of reads).
+    private(set) var sorts = 0
 
     public init(entries: [BrowserHistoryEntry] = []) {
         for entry in entries {
@@ -65,11 +79,24 @@ public final class InMemoryBrowserHistory: BrowserHistoryStore {
     }
 
     public var entries: [BrowserHistoryEntry] {
-        byKey.values.sorted { $0.lastVisit > $1.lastVisit }
+        if let newestFirst { return newestFirst }
+        sorts += 1
+        let sorted = byKey.values.sorted { $0.lastVisit > $1.lastVisit }
+        newestFirst = sorted
+        return sorted
     }
 
     public func recordVisit(url: URL, title: String?, at date: Date) {
+        recordVisit(url: url, title: title, at: date, actor: nil, sessionID: nil)
+    }
+
+    public func recordVisit(url: URL, title: String?, at date: Date, actor: String?, sessionID: String?) {
         guard Self.isRecordable(url) else { return }
+        // Agent visits are kept (persisted with their actor) but never feed omnibox ranking (RFD 0125 D5).
+        if actor == "agent" {
+            persistence?.didRecordVisit(url: url, title: title, at: date, actor: actor, sessionID: sessionID)
+            return
+        }
         let key = BrowserHistoryRanker.dedupeKey(for: url)
         let typed = pendingTyped.remove(key) == nil ? 0 : 1
         var entry = byKey[key] ?? BrowserHistoryEntry(url: url, title: title, visitCount: 0, lastVisit: date)
@@ -79,7 +106,7 @@ public final class InMemoryBrowserHistory: BrowserHistoryStore {
         entry.url = url
         if let title { entry.title = title }
         byKey[key] = entry
-        persistence?.didRecordVisit(url: url, title: title, at: date)
+        persistence?.didRecordVisit(url: url, title: title, at: date, actor: actor, sessionID: sessionID)
         notify(.upsert([entry.omniboxRow]))
     }
 

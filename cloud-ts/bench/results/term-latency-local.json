@@ -1,0 +1,36 @@
+{
+  "at": "2026-12-02T04:50:30.890Z",
+  "driver": "local",
+  "unit": "ms",
+  "path": "client -> control -> machine PTY (cat, raw tty) -> control -> client",
+  "keystroke": {
+    "n": 2000,
+    "binary": {
+      "p50": 0.056,
+      "p95": 0.152,
+      "p99": 0.236,
+      "mean": 0.068,
+      "max": 0.354
+    },
+    "json": {
+      "p50": 0.056,
+      "p95": 0.123,
+      "p99": 0.213,
+      "mean": 0.066,
+      "max": 1.107
+    }
+  },
+  "bulk": {
+    "bytes": 33554432,
+    "binary": {
+      "ms": 1224,
+      "mibPerSec": 26,
+      "frames": 1151
+    },
+    "json": {
+      "ms": 1241,
+      "mibPerSec": 26,
+      "frames": 32668
+    }
+  }
+}
