@@ -10,10 +10,10 @@ import Testing
 /// ("init: main: Error: expecting ';' …", "no such app") over a script that loads.
 @MainActor @Suite struct SidebarAppSectionViewSwapTests {
     private static let id = LayoutSectionID("sec_app_customize")
-    private static let section = LayoutSection(id: id, region: .top, content: .app, contribution: "local/customize#cmux.section/1")
+    private static let section = LayoutSection(id: id, title: "Customize", region: .top, content: .app, contribution: "local/customize#cmux.section/1")
 
     private static func content(height: CGFloat = 24, collapsed: Bool = false) -> SidebarRegionView.Content {
-        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: collapsed ? [id] : [], look: SidebarSectionTunables.currentLook,
+        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: collapsed ? [id] : [], look: .quiet,
                                   metrics: .standard, drawsLines: false, appHeights: [id: height])
     }
 
