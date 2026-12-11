@@ -572,6 +572,24 @@ class EvaluateTests(unittest.TestCase):
         self.assertIn(host, (SIGNER_A, SIGNER_B), why)
         self.assertNotIn("pick failed", why)
 
+    def test_corrupt_workspace_quarantine_sticks_past_two_finished_runs_and_across_jobs(self):
+        """A corrupt-workspace failure on any lane (including nightly-next-hedge) sticks even after 2+ other runs finish."""
+        corrupt_step = ((pick_mod.CORRUPT_WORKSPACE_STEP, "completed", "failure"),)
+        a, b = f"{SIGNER_A}-{POOL}", f"{SIGNER_B}-{POOL}"
+        done_5m = (NOW - dt.timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        done_10m = (NOW - dt.timedelta(minutes=10)).isoformat().replace("+00:00", "Z")
+        corrupt_a = dict(one("completed", a, steps=corrupt_step), conclusion="failure", completed_at=done_10m)
+        ok_b = dict(one("completed", b), conclusion="success", completed_at=done_5m)
+        runs = [
+            {**loop_run(10, status="completed"), "updated_at": done_5m},
+            {**loop_run(9, status="completed"), "updated_at": done_5m},
+            {**loop_run(8, status="completed"), "updated_at": done_10m},
+        ]
+        host, _, why = pick_mod.evaluate(env(), Api(runs, {10: [ok_b], 9: [ok_b], 8: [corrupt_a]}), now=NOW)
+        self.assertEqual(host, SIGNER_B, why)
+        hedge_corrupt = {**corrupt_a, "name": "nightly-next-hedge"}
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([hedge_corrupt], [a], NOW), {SIGNER_A: a})
+
     def test_the_only_free_signer_is_picked_even_when_its_last_build_failed(self):
         runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"),
                         primary_pool_1=runner(f"{SIGNER_A}-{POOL}-1", status="offline"))

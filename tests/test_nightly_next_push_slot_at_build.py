@@ -600,6 +600,14 @@ for name, verdicts, want in (
         failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "
                         f"({want!r}), got {got!r}")
 
+# 2026-12-11 self-starvation regression: when nightly-next-build already compiled the Release app off-signer
+# (PREBUILT_APP=1), nightly-next-one must sign and publish instead of yielding when nightly-next moved to an
+# unpublished newer commit.
+prebuilt_calls: list[str] = []
+got = leave_in_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=25, calls=prebuilt_calls, PREBUILT_APP="1")
+if got != ("superseded=false", ""):
+    failures.append(f"with PREBUILT_APP=1, a run that already compiled off-signer must sign and publish instead of yielding, got {got!r}")
+
 if failures:
     print("FAIL: nightly-next push slot at nightly-next-one\n  " + "\n  ".join(failures))
     sys.exit(1)

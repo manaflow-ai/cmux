@@ -51,10 +51,25 @@ if ! run_step "$TMP/ws1" "$SHA"; then cat "$TMP/out"; echo "FAIL: cold slot did 
 [ "$(cat "$TMP/ws1/a")" = two ] || { echo "FAIL: wrong tree"; exit 1; }
 grep -q "is in the fleet mirror" "$TMP/out" || { cat "$TMP/out"; echo "FAIL: did not say it used the mirror"; exit 1; }
 
-# 2. Commit the mirror lacks: still asks origin (and fails here, since origin refuses).
+# 2. Commit the mirror lacks: still asks origin (and fails here, since origin refuses), and atomic staging leaves
+#    no partial .git behind in the workspace.
 echo three > "$TMP/src/a"; git_q -C "$TMP/src" commit -qam three
 NEW="$(git -C "$TMP/src" rev-parse HEAD)"
 if run_step "$TMP/ws2" "$NEW"; then echo "FAIL: a commit missing from the mirror skipped origin"; exit 1; fi
 grep -q "is in the fleet mirror" "$TMP/out" && { echo "FAIL: claimed the mirror held a missing commit"; exit 1; }
+[ ! -e "$TMP/ws2/.git" ] || { echo "FAIL: failed cold checkout left a partial .git behind"; exit 1; }
 
-echo "PASS: warm nightly checkout takes mirror commits from the mirror and fetches only what it lacks"
+# 3. Corrupt/partial .git (only .git with glaeda-mirror-borrow.json, config, empty objects/pack, no .git/index,
+#    no working tree — the exact cmux.broken-guard-* state): warm-checkout clears it and recovers cleanly from
+#    the local mirror with zero network fetches.
+mkdir -p "$TMP/ws3/.git/objects/pack" "$TMP/ws3/.git/objects/info"
+printf '{"objects": "%s/git/cmux.git/objects", "dev": 1, "ino": 1}\n' "$TMP" > "$TMP/ws3/.git/glaeda-mirror-borrow.json"
+printf 'ref: refs/heads/main\n' > "$TMP/ws3/.git/HEAD"
+printf '[core]\n\trepositoryformatversion = 0\n' > "$TMP/ws3/.git/config"
+if ! run_step "$TMP/ws3" "$SHA"; then cat "$TMP/out"; echo "FAIL: warm checkout did not recover from corrupt .git"; exit 1; fi
+[ "$(git -C "$TMP/ws3" rev-parse HEAD)" = "$SHA" ] || { echo "FAIL: recovered checkout has wrong HEAD"; exit 1; }
+[ -f "$TMP/ws3/.git/index" ] || { echo "FAIL: recovered checkout missing .git/index"; exit 1; }
+[ "$(cat "$TMP/ws3/a")" = two ] || { echo "FAIL: recovered checkout has wrong working tree"; exit 1; }
+grep -q "is in the fleet mirror" "$TMP/out" || { cat "$TMP/out"; echo "FAIL: recovered checkout did not use the mirror"; exit 1; }
+
+echo "PASS: warm nightly checkout takes mirror commits from the mirror, recovers corrupt .git, and stays atomic"

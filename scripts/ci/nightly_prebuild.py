@@ -933,16 +933,13 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                         raise R2Miss("the R2 handoff digest does not match its manifest")
                     r2_ready = True
                     print("::notice title=nightly prebuild::using the R2 handoff before GitHub artifacts")
-                except (R2Miss, reuse.reuse.Miss, subprocess.TimeoutExpired, OSError, urllib.error.URLError) as error:
-                    print(f"::warning title=nightly prebuild::R2 handoff unavailable ({describe(error)}); "
-                          "falling back to GitHub artifacts", file=sys.stderr)
-                    shutil.rmtree(download, ignore_errors=True)
-                    Path(download).mkdir()
+                except (R2Miss, urllib.error.URLError) as error:
+                    # Never fall back to the GitHub artifact: run 48757528629 (2026-12-11) had no R2 copy, read the
+                    # 723 MB artifact at about 1 MB/s and timed out. A miss here is retried on R2 inside the budget
+                    # (download_until_verified) and then fails the take loudly.
+                    raise OSError(f"R2 handoff unavailable ({describe(error)}); the signer never downloads the "
+                                  "GitHub artifact") from error
             if not r2_ready:
-                if r2 is not None:
-                    timeout -= time.monotonic() - started
-                    if timeout <= 0:
-                        raise subprocess.TimeoutExpired("r2 handoff", 0)
                 service_started = time.monotonic()
                 if not service_download(run_id, Path(download), timeout):
                     if os.environ.get("ACTIONS_RUNTIME_TOKEN"):

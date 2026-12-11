@@ -60,8 +60,8 @@
 # After a pool probe misses, the workflow's R2 restore may fill cmux-tui/target; restore
 # replaces the missed tree with that checkout instead of refusing, so later jobs warm up (kept only
 # when MACHINE_CHANNEL_WARM_SEED_EXACT=true says the restore was an exact, same-stamp hit).
-# `probe` prints hit when DISK holds a recorded tree built with the current toolchain stamp
-# (the workflow skips the R2 restore then), else miss.
+# `probe` prints hit when DISK holds a recorded, nonempty cross-target directory built with the current
+# toolchain stamp (the workflow skips the R2 restore then), else miss.
 #
 # Build output here is for an explicit zig -Dtarget (the musl triple, never the
 # host), so ghostty-vt-sys's library does not depend on the build host's CPU.
@@ -215,7 +215,12 @@ probe() {
   usable_disk || { echo miss; return 0; }
   local recorded=""
   [[ -f "$toolchain_record" && ! -L "$toolchain_record" ]] && recorded="$(head -c 4096 "$toolchain_record")"
-  if [[ -f "$source_record" && ! -L "$source_record" && "$recorded" == "$toolchain" ]]; then
+  # record may prune the whole cross-target directory but still write its source
+  # and toolchain stamps. Those stamps alone must not suppress a dependency seed.
+  # Keep partial target trees eligible: Cargo will validate and rebuild their units.
+  if [[ -f "$source_record" && ! -L "$source_record" && "$recorded" == "$toolchain" \
+        && -d "$target/$triple" && ! -L "$target/$triple" \
+        && -n "$(ls -A "$target/$triple")" ]]; then
     echo hit
   else
     echo miss

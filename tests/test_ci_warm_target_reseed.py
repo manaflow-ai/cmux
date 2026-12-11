@@ -59,7 +59,9 @@ class PoolReseed(unittest.TestCase):
             (self.target / ".machine-channel-warm-source").write_text("a" * 40)
         self.assertEqual(self.warm("probe").strip(), "miss")
         self.checkout.mkdir()
-        (self.checkout / "restored-dependency").write_text("fallback output")
+        dep = self.checkout / TRIPLE / "release/deps/restored-dependency"
+        dep.parent.mkdir(parents=True)
+        dep.write_text("fallback output")
         self.env["MACHINE_CHANNEL_WARM_SEED_EXACT"] = str(exact).lower()
 
     def test_exact_fallback_replaces_old_and_interrupted_trees_then_warms(self):
@@ -67,7 +69,7 @@ class PoolReseed(unittest.TestCase):
         self.assertIn("seeded", self.warm("restore"))
         self.assertTrue(self.checkout.is_symlink())
         self.assertFalse((self.target / "old-object").exists())
-        self.assertEqual((self.target / "restored-dependency").read_text(), "fallback output")
+        self.assertEqual((self.target / TRIPLE / "release/deps/restored-dependency").read_text(), "fallback output")
         self.assertIn("recorded", self.warm("record"))
         self.assertEqual(self.warm("probe").strip(), "hit")
 
@@ -76,7 +78,7 @@ class PoolReseed(unittest.TestCase):
         self.warm("restore")
         self.assertTrue(self.checkout.is_symlink())
         self.assertFalse((self.target / "old-object").exists())
-        self.assertTrue((self.target / "restored-dependency").is_file())
+        self.assertTrue((self.target / TRIPLE / "release/deps/restored-dependency").is_file())
         self.warm("record")
         self.assertEqual(self.warm("probe").strip(), "hit")
 
@@ -84,9 +86,11 @@ class PoolReseed(unittest.TestCase):
         self.seed(recorded=True, exact=False)
         self.assertIn("toolchain changed", self.warm("restore"))
         self.assertTrue(self.checkout.is_symlink())
-        self.assertFalse((self.target / "restored-dependency").exists())
+        self.assertFalse((self.target / TRIPLE / "release/deps/restored-dependency").exists())
         self.assertFalse((self.target / "old-object").exists())
-        (self.target / "new-build-output").write_text("built now")
+        output = self.target / TRIPLE / "release/new-build-output"
+        output.parent.mkdir(parents=True)
+        output.write_text("built now")
         self.warm("record")
         self.assertEqual(self.warm("probe").strip(), "hit")
 

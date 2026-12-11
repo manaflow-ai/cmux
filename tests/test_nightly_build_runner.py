@@ -968,6 +968,28 @@ class BuilderReadDeadline(unittest.TestCase):
                 self.assertEqual(picker.main(env, read_runners=slow), 0)
             self.assertIn(f"owned={picker.NIGHTLY_ONLY_LABEL}\n", out.read_text())
 
+    def test_corrupt_workspace_failure_holds_off_dedicated_builder(self):
+        now = dt.datetime(2026, 12, 11, 10, 0, tzinfo=dt.timezone.utc)
+        started = (now - dt.timedelta(minutes=6)).isoformat().replace("+00:00", "Z")
+        completed = (now - dt.timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+        corrupt_job = {
+            "name": "nightly-next-one",
+            "run_id": 48753625252,
+            "labels": ["glaeda-runner-signer-a-glaeda-1"],
+            "runner_name": "signer-a-glaeda-1",
+            "started_at": started,
+            "completed_at": completed,
+            "steps": [
+                {"name": "Set up runner", "conclusion": "success"},
+                {"name": picker.CORRUPT_WORKSPACE_STEP, "conclusion": "failure"},
+            ],
+        }
+        latest = picker.latest_admission(["glaeda-runner-signer-a-glaeda-1"], [corrupt_job])
+        self.assertIsNotNone(latest)
+        why = picker.refusal("glaeda-runner-signer-a-glaeda-1", latest, now)
+        self.assertIn("corrupt runner workspace", why)
+        self.assertIn("signer-a-glaeda-1", why)
+
 
 if __name__ == "__main__":
     unittest.main()

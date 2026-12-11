@@ -136,7 +136,9 @@ DEDICATED_EVENTS = frozenset({"push"})
 # Inspect the newest RECENT_RUNS nightly-next runs together: an older-created run can execute later
 # through a full rerun or delayed dependencies, so run creation order is not admission order.
 BUILD_JOB = "build-nightly-app"
+ADMISSION_JOBS = (BUILD_JOB, "nightly-next-one", "nightly-next-build")
 SETUP_STEP = "Set up runner"
+CORRUPT_WORKSPACE_STEP = "Refuse a corrupt runner workspace"
 REFUSAL_HOLD = dt.timedelta(minutes=30)
 RECENT_RUNS = 6
 JOB_PAGES = 4
@@ -150,18 +152,32 @@ def _stamp(value: Any) -> dt.datetime | None:
 
 
 def _setup(job: Mapping[str, Any]) -> str:
-    """The conclusion of the job's "Set up runner" step: 'success', 'failure', or '' while undecided."""
+    """The conclusion of the job's "Set up runner" step (or 'failure' when CORRUPT_WORKSPACE_STEP failed):
+    'success', 'failure', or '' while undecided."""
+    setup = ""
     for step in job.get("steps") or []:
-        if isinstance(step, Mapping) and step.get("name") == SETUP_STEP:
-            return str(step.get("conclusion") or "")
-    return ""
+        if not isinstance(step, Mapping):
+            continue
+        name = step.get("name")
+        if name == CORRUPT_WORKSPACE_STEP and step.get("conclusion") == "failure":
+            return "failure"
+        if name == SETUP_STEP:
+            setup = str(step.get("conclusion") or "")
+    return setup
+
+
+def _corrupt_failed(job: Mapping[str, Any]) -> bool:
+    return any(isinstance(step, Mapping) and step.get("name") == CORRUPT_WORKSPACE_STEP
+               and step.get("conclusion") == "failure" for step in job.get("steps") or [])
 
 
 def latest_admission(labels: str | Sequence[str], jobs: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """The newest build-nightly-app job on any of `labels` whose "Set up runner" was decided (admitted or
-    refused). The builder takes jobs by its dedicated label and, routed by the trusted pair, by its runner label."""
+    """The newest build-nightly-app (or corrupt-workspace nightly) job on any of `labels` whose admission
+    was decided (admitted, refused at Set up runner, or refused for a corrupt workspace). The builder takes
+    jobs by its dedicated label and, routed by the trusted pair, by its runner label."""
     wanted = {labels} if isinstance(labels, str) else set(labels)
-    decided = [job for job in jobs if isinstance(job, Mapping) and job.get("name") == BUILD_JOB
+    decided = [job for job in jobs if isinstance(job, Mapping)
+               and (job.get("name") == BUILD_JOB or (job.get("name") in ADMISSION_JOBS and _corrupt_failed(job)))
                and wanted.intersection(job.get("labels") or []) and _setup(job) in ("success", "failure")
                and _stamp(job.get("started_at"))]
     return max(decided, key=lambda job: _stamp(job["started_at"]), default=None)
@@ -176,8 +192,10 @@ def refusal(label: str, job: Mapping[str, Any] | None, now: dt.datetime,
     if at is None or now - at > hold:
         return ""
     where = f" on {job['runner_name']}" if job.get("runner_name") else ""
-    return (f"`{label}` refused run {job.get('run_id') or '?'}'s {BUILD_JOB} at \"{SETUP_STEP}\"{where} "
-            f"{max(0, round((now - at).total_seconds() / 60))} min ago (its admission: disk floor or job shape); "
+    step = CORRUPT_WORKSPACE_STEP if _corrupt_failed(job) else SETUP_STEP
+    why = "corrupt runner workspace" if _corrupt_failed(job) else "its admission: disk floor or job shape"
+    return (f"`{label}` refused run {job.get('run_id') or '?'}'s {job.get('name') or BUILD_JOB} at \"{step}\"{where} "
+            f"{max(0, round((now - at).total_seconds() / 60))} min ago ({why}); "
             f"held off for {round(hold.total_seconds() / 60)} min")
 
 

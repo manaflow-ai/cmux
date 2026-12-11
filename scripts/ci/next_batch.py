@@ -1515,7 +1515,7 @@ class Controller:
         # strips ANSI in Python; use its compatible flag-first request here too.
         route = f"repos/{self.args.repo}/actions/jobs/{job_id}/logs"
         kept = base_red_excuse.glaeda_log.cached_job_log(self.args.repo, job_id) \
-            if base_red_excuse.glaeda_log is not None else None  # this host's glaeda-gh kept it: no API call
+            if base_red_excuse.glaeda_log is not None else None  # this host's cmux-gh kept it: no API call
         if kept is not None:
             return kept
         got = self.gh.gh("api", base_red_excuse.ESCAPE_FLAG, route, check=False)

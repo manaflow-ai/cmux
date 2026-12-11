@@ -156,6 +156,7 @@ tests/test_ci_ios_verify_auto_resolve.py
 tests/test_ci_ios_verify_auto_slot_route.py
 tests/test_ci_ios_verify_detach.py
 tests/test_ci_ios_verify_fetch_bound.py
+tests/test_ci_ios_verify_lease_drop.py
 tests/test_ci_ios_verify_queue_park.py
 tests/test_ci_ios_verify_slim_refused.py
 tests/test_ci_ios_verify_slot_route.py

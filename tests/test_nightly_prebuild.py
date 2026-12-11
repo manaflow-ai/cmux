@@ -646,5 +646,28 @@ class StoreSigning(unittest.TestCase):
         self.assertIn("rm -rf \"$dir\"", script)
 
 
+class R2OnlyTake(unittest.TestCase):
+    """Run 48757528629 (2026-12-11): no R2 copy, the signer read the 723 MB GitHub artifact at about 1 MB/s and timed
+    out. With R2 configured, an R2 miss is an error the take retries on R2, never a GitHub artifact download."""
+
+    def test_an_r2_miss_never_downloads_the_github_artifact(self):
+        class MissingR2:
+            prefix = "nightly-prebuild/v1/o/r/7/1"
+
+            def download(self, destination, timeout):
+                raise pb.R2Miss("R2 has no cmux-prebuilt-app.json")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"GITHUB_RUN_ID": RUN, "GITHUB_REPOSITORY": REPO}), \
+                patch.object(pb, "stage_direct_archive", return_value=None), \
+                patch.object(pb, "service_download") as service, \
+                patch.object(pb.subprocess, "run") as run:
+            with self.assertRaises(OSError) as raised:
+                pb.stage_archive(RUN, Path(tmp), 60, r2=MissingR2())
+        self.assertIn("never downloads the GitHub artifact", str(raised.exception))
+        service.assert_not_called()
+        run.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

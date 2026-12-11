@@ -193,6 +193,10 @@ READ_TIMEOUT = 10.0
 MAX_RUNS = 6
 # The newest finished loop runs read for each host's last nightly-next-one outcome (one jobs listing each).
 RECENT_DONE = 2
+# Corrupt-workspace quarantine (CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 min) can be pushed off a 2-run
+# finished window within minutes when sibling runs yield or finish on other hosts: scan up to CORRUPT_DONE
+# recent finished runs (bounded to those completed within the quarantine window after the first RECENT_DONE).
+CORRUPT_DONE = 6
 # Successful Release is an advisory proxy for host-local package and compiler state. After two hours, use the
 # configured host order when there is no newer receipt.
 RELEASE_BUILD_STEP = "Build nightly app (Release)"
@@ -322,20 +326,24 @@ CORRUPT_WORKSPACE_QUARANTINE_SECONDS = 60 * 60
 
 def corrupt_workspace_hosts(jobs: Sequence[Mapping[str, Any]], names: Sequence[str],
                             now: dt.datetime) -> dict[str, str]:
-    """{host: runner} for the hosts whose newest finished nightly-next-one (jobs newest first) failed at
-    CORRUPT_WORKSPACE_STEP within CORRUPT_WORKSPACE_QUARANTINE_SECONDS."""
+    """{host: runner} for the hosts whose newest finished job on that host (jobs newest first) failed at
+    CORRUPT_WORKSPACE_STEP within CORRUPT_WORKSPACE_QUARANTINE_SECONDS. Matches any job carrying that step
+    (nightly-next-one, nightly-next-hedge, etc.) so a corrupt workspace on any lane quarantines the host."""
     seen: set[str] = set()
     out: dict[str, str] = {}
     for job in jobs:
-        if job.get("name") != ONE_JOB or job.get("status") != "completed" or not job.get("runner_name"):
+        if job.get("status") != "completed" or not job.get("runner_name"):
+            continue
+        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
+        corrupt_failed = any(isinstance(s, Mapping) and s.get("name") == CORRUPT_WORKSPACE_STEP
+                             and s.get("conclusion") == "failure" for s in steps)
+        if not corrupt_failed and job.get("name") != ONE_JOB:
             continue
         host = holder_host(job, names)
         if not host or host in seen:
             continue
         seen.add(host)
-        steps = job.get("steps") if isinstance(job.get("steps"), list) else []
-        if not any(isinstance(s, Mapping) and s.get("name") == CORRUPT_WORKSPACE_STEP
-                   and s.get("conclusion") == "failure" for s in steps):
+        if not corrupt_failed:
             continue
         try:
             done = dt.datetime.fromisoformat(str(job.get("completed_at")).replace("Z", "+00:00"))
@@ -675,9 +683,24 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             except Exception as error:  # noqa: BLE001
                 print(f"::warning title=nightly-next signer pick::own pick start read failed ({type(error).__name__})")
         done = []
+        corrupt_extra = []
+        now_dt = now or dt.datetime.now(dt.timezone.utc)
         try:  # the health read is advisory: a failure here keeps the pick, without it
-            for run in [run for run in listing["workflow_runs"] if loop_run(run, finished=True)][:RECENT_DONE]:
-                done.extend(get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"])
+            finished_runs = [run for run in listing["workflow_runs"] if loop_run(run, finished=True)]
+            for idx, run in enumerate(finished_runs[:CORRUPT_DONE]):
+                if idx >= RECENT_DONE:
+                    stamp = str(run.get("updated_at") or run.get("created_at") or "")
+                    try:
+                        age = (now_dt - dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))).total_seconds()
+                    except ValueError:
+                        age = CORRUPT_WORKSPACE_QUARANTINE_SECONDS + 1
+                    if not (0 <= age <= CORRUPT_WORKSPACE_QUARANTINE_SECONDS):
+                        continue
+                run_jobs = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+                if idx < RECENT_DONE:
+                    done.extend(run_jobs)
+                else:
+                    corrupt_extra.extend(run_jobs)
         except Exception as error:  # noqa: BLE001
             print(f"::warning title=nightly-next signer pick::last-outcome read failed ({type(error).__name__})")
         # A host that just failed in a loop run that is still open counts too (OPEN_RUN_FAILURES): the loop's retry
@@ -685,6 +708,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         # retry re-picked the very host that had refused it.
         recent = sorted([*(job for job in holders if job.get("status") == "completed"), *done],
                         key=lambda job: str(job.get("completed_at") or ""), reverse=True)
+        corrupt_recent = sorted([*recent, *corrupt_extra],
+                                key=lambda job: str(job.get("completed_at") or ""), reverse=True)
         sick = failed_last(recent, [str(r.get("name") or "") for r in runners])
         overloaded = overloaded_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if overloaded:
@@ -692,9 +717,8 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         low_disk = low_disk_hosts(env.get("NIGHTLY_NEXT_SIGNER_LOAD"), now)
         if low_disk:
             print(f"nightly-next signer pick: under {DISK_FLOOR_GB:g} GB free, picked last: {', '.join(sorted(low_disk))}")
-        warm = recent_release_hosts(done, now or dt.datetime.now(dt.timezone.utc))
-        corrupt = corrupt_workspace_hosts(recent, [str(r.get("name") or "") for r in runners],
-                                          now or dt.datetime.now(dt.timezone.utc))
+        warm = recent_release_hosts(done, now_dt)
+        corrupt = corrupt_workspace_hosts(corrupt_recent, [str(r.get("name") or "") for r in runners], now_dt)
         if corrupt:
             kept = [r for r in runners if member(str(r.get("name") or "")) not in corrupt]
             if any(signers(kept).get(host) for host in signer_hosts(kept)):

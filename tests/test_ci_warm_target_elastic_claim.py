@@ -86,6 +86,41 @@ class ElasticRunnerClaim(unittest.TestCase):
         self.assertTrue((b / "target/release/obj.o").exists())
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["host-2-el-1111111a", "host-2-el-1111111b"])
 
+    def test_probe_requires_cross_target_payload_as_well_as_stamps(self) -> None:
+        name = "host-2-el-3193b694"
+        disk = pathlib.Path(self.pool_dir(name))
+        target = disk / "target"
+        target.mkdir(parents=True)
+        stamp = "fixture-toolchain"
+        (target / ".machine-channel-warm-source").write_text("a" * 40 + "\n")
+        (target / ".machine-channel-warm-toolchain").write_text(stamp)
+        # Host-side artifacts can remain after record prunes target/<triple>.
+        host = target / "release/deps/host.rlib"
+        host.parent.mkdir(parents=True)
+        host.write_bytes(b"host")
+        cross = target / TRIPLE
+
+        def probe(toolchain: str = stamp) -> str:
+            out = subprocess.run(
+                ["bash", str(SCRIPT), "probe", str(disk), TRIPLE],
+                env={**self.env, "RUNNER_NAME": name, "RUNNER_TEMP": str(self.tmp),
+                     "MACHINE_CHANNEL_WARM_TOOLCHAIN": toolchain},
+                capture_output=True, text=True, check=True, timeout=30,
+            )
+            return out.stdout.strip()
+
+        self.assertEqual(probe(), "miss", "stamps and host output alone are not a cross-target hit")
+        cross.mkdir()
+        self.assertEqual(probe(), "miss", "empty cross-target directory")
+        dep = cross / "release/deps/libfixture.rlib"
+        dep.parent.mkdir(parents=True)
+        dep.write_bytes(b"partial cross-target output")
+        self.assertEqual(probe(), "hit", "partial compiler state is reusable")
+        self.assertEqual(probe("different-toolchain"), "miss")
+        shutil.rmtree(cross)
+        self.assertEqual(probe(), "miss", "pruning must re-enable the fallback")
+        self.assertTrue(host.exists(), "probe is read-only")
+
     def test_a_pool_slot_never_takes_an_elastic_units_tree(self) -> None:
         obj = self.leave_tree("host-2-el-0a1b2c3d")
         self.pool_dir("cmux-runner-pool-e1c-0137-3", CMUX_RUNNER_HOME="")
