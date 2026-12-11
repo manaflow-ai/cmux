@@ -134,8 +134,14 @@ ORIGIN = "https://github.com/manaflow-ai/cmux.git"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=auto",
             "-o", "ControlPath=~/.ssh/cm-loop-%C", "-o", "ControlPersist=120"]
 # Paths whose changes never reach the running app.
-INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
+# Paths no slot build reads. Leo, 2026-12-11: "for the dev loop still needs to go faster, changes need to reflect in
+# <5min". Of a day's agent pushes that took the full rebuild rung, most carried webviews' tests and benches, ci/ config
+# or the iOS packages beside their real edit; none of those is in the macOS app, so each turned a seconds-long live
+# patch into a 400-2000 s rebuild.
+INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/", "webviews/test/",
+                  "webviews/bench/", "ci/", "Packages/iOS/")
 INERT_SUFFIXES = (".md",)
+INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
                "Info.plist")
@@ -146,12 +152,36 @@ EXIT_LEASED = 5
 EXIT_BUSY = 6
 # A push by the lease's own holder waits this long for that lease's setup or an earlier push to let go of the slot.
 HOLDER_WAIT_S = 1800
-MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
+MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
 # webviews/ files the dev server hot reloads; package and build config need its restart, so they rebuild.
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
+# Prebuild (Leo, 2026-12-11: "some on always building like always building the app preemptively"): a build no one
+# waits on yet, a PR head likely to be leased next or the tip on an always-on slot. Like keep-warm it yields at once to
+# a lease or a person's push (preempt_keep_warm), but it is not gated on an idle Mac. Owner "prebuild" or
+# "prebuild <what>".
+PREBUILD_OWNER = "prebuild"
+# An always-on slot (host env LOOP_ALWAYS_ON=1, `warm-slot` sets it on the always-on rows): keep-warm builds the
+# exact feat-cmux-next tip every tick, with no idle gate and no gap; a prebuilt PR head stays PREBUILD_HOLD_S for its
+# lease before the slot goes back to the tip.
+PREBUILD_HOLD_S = int(os.environ.get("LOOP_PREBUILD_HOLD_S", "3600"))
+
+
+def yields(owner) -> bool:
+    """A build no one waits on (keep-warm, prebuild): a lease or a person's push stops it and takes the slot."""
+    owner = str(owner or "")
+    return owner == KEEP_WARM_OWNER or owner == PREBUILD_OWNER or owner.startswith(PREBUILD_OWNER + " ")
+
+
+def always_on() -> bool:
+    return os.environ.get("LOOP_ALWAYS_ON") == "1"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
+# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
+# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
+# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
+# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
 
 
 def log(msg: str) -> None:
@@ -356,7 +386,7 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
-        if s.get("busy") and owner == KEEP_WARM_OWNER:
+        if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
             what = owner or "setup running"
@@ -364,8 +394,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
             what = "not set up yet; `loop setup HOST --slot NAME`"
         return "setup", ", ".join(x for x in (what, age) if x)
     if s.get("busy"):
-        if owner == KEEP_WARM_OWNER:
-            return "free", "keep-warm is building here; a lease preempts it"
+        if yields(owner):
+            return "free", f"{owner} is building here; a lease preempts it"
         return "busy", ", ".join(x for x in (owner, age) if x)
     if s.get("running") is False or s.get("state") == "down":
         return "down", "app not running; a lease starts it"
@@ -468,6 +498,8 @@ def cmd_push(args) -> int:
         op += ["--lease", args.lease]
     if getattr(args, "holder", None):
         op += ["--holder", args.holder]
+    if getattr(args, "owner", None):
+        op += ["--owner", args.owner]
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
     res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
     out = apply_result(res)
@@ -607,7 +639,7 @@ def cmd_lease(args) -> int:
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
-    free.sort(key=lambda s: (s.get("state") == "busy" and s.get("owner") != KEEP_WARM_OWNER,
+    free.sort(key=lambda s: (s.get("state") == "busy" and not yields(s.get("owner")),
                              s.get("branch") != args.branch, (s.get("load") or [99])[0]))
     target = ["--sha", args.sha] if args.sha else ["--pr", str(args.pr)] if args.pr else ["--branch", args.branch]
     last = {"ok": False, "error": no_free_error(slots, args.slot, now), "slots": [
@@ -880,6 +912,11 @@ def build_env(p, state) -> dict:
         env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
         if state.get("_cargo_job"):
             env["CMUX_NEXT_TUI_BIN_READY"] = str(state["_cargo_job"].ready)
+    elif state.get("daemons") == "artifact" and state.get("tui_key"):
+        # HEAD's own tree is not published; this published tree has its Rust (tree_key_substitute).
+        env["CMUX_TUI_TREE_KEY"] = state["tui_key"]
+        if state.get("acpmux_bin"):
+            env["CMUX_NEXT_ACPMUX_BIN"] = state["acpmux_bin"]
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
@@ -949,10 +986,15 @@ esac
 extra=(-jobs "${{LOOP_JOBS:-{cores}}}")
 cas={shlex.quote(cas)}
 script={shlex.quote(str(p['checkout']))}/scripts/ci/fleet-compilation-cache.sh
+# The DerivedData this build uses is the one mapped to /^dd: the debug seat (reload.sh -derivedDataPath dd-debug)
+# was keyed by its absolute path while the map named the live seat, so a moved seat missed its own entries.
+dd={shlex.quote(str(p['dd']))}
+prev=
+for a in "$@"; do [[ "$prev" == -derivedDataPath ]] && dd="$a"; prev="$a"; done
 if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
-    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA="$dd" "$script" 2>/dev/null)
   # One Swift file per job wherever the cache is on: Xcode 27.2 crashes replaying a cached batch job's diagnostics
   # (cmux#77461). Here, not only from the checkout's fleet-compilation-cache.sh, which may predate the macros.
   extra+=('SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
@@ -1155,18 +1197,113 @@ def live_swift_module(path: str) -> bool:
     return at < len(parts) - 1 and parts[at].startswith("CmuxNext")
 
 
+def inert(path: str) -> bool:
+    return path.startswith(INERT_PREFIXES) or path.endswith(INERT_SUFFIXES) or path in INERT_FILES
+
+
 def classify(rows: list[tuple[str, str]]) -> str:
-    live = [r for r in rows if not (r[1].startswith(INERT_PREFIXES) or r[1].endswith(INERT_SUFFIXES))]
+    live = [r for r in rows if not inert(r[1])]
     if not live:
         return "none"
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
+    # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
+    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+           for s, f in live):
+        return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
         return "rust-swap"
     if all(s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX) for s, f in live):
         return "web-live"
     return "rebuild"
+
+
+def tree_input_specs(p) -> list[tuple[str, str]]:
+    """(kind, path) of every cmux-tui tree-key input the checkout lists (cmux-tui-tree-inputs.txt)."""
+    try:
+        text = (p["checkout"] / "scripts/cmux-next/cmux-tui-tree-inputs.txt").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    specs = []
+    for raw in text.splitlines():
+        raw = raw.strip()
+        if raw and not raw.startswith("#"):
+            kind, _, path = raw.partition(" ")
+            specs.append((kind, path.strip()))
+    return specs
+
+
+def tree_inputs_touched(p, files: list[str]) -> bool:
+    """Whether any of these paths is a cmux-tui tree-key input (or under a tree input), as cmux-next's path routing
+    tells own_tui (classify-pull-request-paths.sh). A checkout without the list counts every change as one."""
+    specs = tree_input_specs(p)
+    if not specs:
+        return bool(files)
+    return any(f == path or (kind == "tree" and f.startswith(path + "/")) for f in files for kind, path in specs)
+
+
+def tree_key_substitute(p, env) -> tuple[str, str | None]:
+    """Which cmux-tui tree the slot's build bundles: ("own", None) for HEAD's own published tree, ("same", key) for a
+    published tree built from HEAD's Rust and recipes when HEAD's own is not published (pin-cmux-tui.sh
+    same-daemon-key), ("none", None) when neither exists, so the daemons build here with cargo, and ("unknown",
+    None) when that could not be read (an older checkout without the command, a read failure): the build then asks
+    for HEAD's own tree, as before.
+
+    A lane that adds a Settings string (and Swift and webviews, no Rust) has a tree key of its own: the key hashes
+    Localizable.xcstrings.d, which cmux-tui's tests read, and is published only after it merges. resolve-acpmux.sh
+    still found its acpmux in the commit-addressed cache, the slot took daemons=artifact, and the app build's
+    cmux-tui fetch failed at once: "cmux-tui for this checkout's tree 5e448ed0... is not published ...
+    CMUX_TUI_TREE_WAIT_SECONDS=0 does not wait for it" (lane/wallpaper-finder-picker at 09cffa0094e7, 2026-12-10).
+    Its binaries are its base's tree 57af9b43's: the build bundles that published tree by key (CMUX_TUI_TREE_KEY),
+    as CI's path routing tests such a pull request on the newest published tree (CMUX_TUI_TREE_BASE_FALLBACK)."""
+    pin = p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh"
+    if not pin.is_file():
+        return "unknown", None
+    # A lane cut before same-daemon-key existed has a pin script without it: the base's copy runs in its place,
+    # beside the checkout's inputs list and key script (its script_dir), and is removed after.
+    borrowed = None
+    if "same-daemon-key)" not in pin.read_text(encoding="utf-8", errors="replace"):
+        base = git(p, "show", f"refs/remotes/origin/{BASE_BRANCH}:scripts/cmux-next/pin-cmux-tui.sh", check=False)
+        if "same-daemon-key)" not in (base or ""):
+            return "unknown", None
+        borrowed = pin = p["checkout"] / "scripts/cmux-next/.loop-base-pin-cmux-tui.sh"
+        pin.write_text(base + "\n", encoding="utf-8")
+    env = {k: v for k, v in env.items() if k not in ("CMUX_TUI_TREE_KEY", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY")}
+    try:
+        res = run(["bash", str(pin), "same-daemon-key"], check=False, env=env, cwd=p["checkout"], timeout=240)
+    except subprocess.TimeoutExpired:
+        log("cmux-tui tree: same-daemon-key ran past 240 s; asking for HEAD's own tree")
+        return "unknown", None
+    finally:
+        if borrowed:
+            borrowed.unlink(missing_ok=True)
+    why = (res.stderr or "").strip().splitlines()[-1:] or [""]
+    key = (res.stdout or "").strip().splitlines()[-1:] or [""]
+    if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", key[0]):
+        log(f"cmux-tui tree: {why[0]}")
+        return "same", key[0]
+    if res.returncode == 3:
+        return "own", None
+    if res.returncode == 1:
+        log(f"cmux-tui tree: {why[0]}; building the daemons here")
+        return "none", None
+    log(f"cmux-tui tree: same-daemon-key exit {res.returncode} ({why[0]}); asking for HEAD's own tree")
+    return "unknown", None
+
+
+def substitute_acpmux(p, env) -> str | None:
+    """The acpmux of the substitute tree env names (CMUX_TUI_TREE_KEY), fetched and checksum-verified by
+    pin-cmux-tui.sh fetch-acpmux; None when that fails."""
+    pin = str(p["checkout"] / "scripts/cmux-next/pin-cmux-tui.sh")
+    try:
+        if run(["bash", pin, "fetch-acpmux"], check=False, env=env, cwd=p["checkout"], timeout=300).returncode:
+            return None
+        where = run(["bash", pin, "acpmux-path"], check=False, env=env, cwd=p["checkout"], timeout=60)
+    except subprocess.TimeoutExpired:
+        return None
+    path = (where.stdout or "").strip()
+    return path if where.returncode == 0 and path and os.access(path, os.X_OK) else None
 
 
 def resolve_daemons(p, state, overlap: bool = False) -> str:
@@ -1183,15 +1320,31 @@ def resolve_daemons(p, state, overlap: bool = False) -> str:
     sha = git(p, "rev-parse", "HEAD")
     if state.get("daemons") == "local" and not rust_changed(p, state, sha):
         return "local"
-    if state.get("daemons") == "artifact" and state.get("built_sha") and not any(
-            f.endswith((".rs", "Cargo.toml", "Cargo.lock")) for _, f in changed_files(p, state["built_sha"], sha)):
+    # Any tree input, not only Rust: a Settings string edit moves the tree key too, and an artifact slot that kept the
+    # old answer then fetched a key nobody published (tree_key_substitute).
+    if state.get("daemons") == "artifact" and state.get("built_sha") and not tree_inputs_touched(
+            p, [f for _, f in changed_files(p, state["built_sha"], sha)]):
         return "artifact"
-    env = build_env(p, dict(state, daemons=None))
-    res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
-              check=False, env=env, cwd=p["checkout"], timeout=300)
-    if res.returncode == 0 and res.stdout.strip():
+    env = build_env(p, dict(state, daemons=None, tui_key=None))
+    verdict, key = tree_key_substitute(p, env)
+    state.pop("tui_key", None)
+    if key:
+        state["tui_key"] = env["CMUX_TUI_TREE_KEY"] = key
+    res = None
+    if verdict != "none":
+        res = run([str(p["checkout"] / "scripts/cmux-next/resolve-acpmux.sh"), "--repo", str(p["checkout"])],
+                  check=False, env=env, cwd=p["checkout"], timeout=300)
+    state.pop("acpmux_bin", None)
+    if (res is None or res.returncode != 0) and key and (bin_ := substitute_acpmux(p, env)):
+        # build-acpmux.sh seeds its commit cache from this commit's own tree only, so a cold cache misses: the
+        # substitute tree's acpmux goes to the build by path (CMUX_NEXT_ACPMUX_BIN), as resolve-acpmux.sh suggests.
+        state["acpmux_bin"] = bin_
+        res = subprocess.CompletedProcess([], 0, bin_, "")
+    if res is not None and res.returncode == 0 and res.stdout.strip():
         state["daemons"] = "artifact"
     else:
+        state.pop("tui_key", None)
+        state.pop("acpmux_bin", None)
         state["daemons"] = "local"
         if overlap and overlap_supported(p):
             state["_cargo_job"] = CargoJob(p, state)
@@ -1790,13 +1943,13 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     keep-warm build is stopped, never a push or another lease."""
     import signal
     state = load_state(p)
-    if not state.get("busy") or state.get("owner") != KEEP_WARM_OWNER:
+    if not state.get("busy") or not yields(state.get("owner")):
         return None
     pid, pgid = state.get("busy_pid"), state.get("busy_pgid")
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd):
+    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
         return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
@@ -2017,7 +2170,7 @@ def remote_apply(args) -> int:
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
-    if not args.background and owner != KEEP_WARM_OWNER:
+    if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
               slot=args.slot):
@@ -2042,7 +2195,7 @@ def remote_apply(args) -> int:
                                            f"longer serves")
             else:
                 sha = args.sha
-            if PULL_REF.match(str(args.branch or "")):
+            if onto_base_ref(args.branch):
                 sha = onto_base(p, state, sha, out)
             out["sha"] = sha
             # A change to build config (Package.swift, the project, ...) takes the slot's rebuild rung, never a
@@ -2064,7 +2217,7 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
-            if rung == "swift-live" and state.get("build") != "live":
+            if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
                 # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
@@ -2075,6 +2228,9 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            web_after = rung == "swift-web-live"
+            if web_after:
+                rung = "swift-live"
             if rung == "swift-live":
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
@@ -2086,7 +2242,10 @@ def remote_apply(args) -> int:
                 else:
                     out["fallback"] = res["why"][-600:]
                     rung = out["rung"] = "rebuild"
-            elif rung == "rust-swap":
+                if web_after and rung == "swift-live":
+                    rung = "web-live"
+                    out["rung"] = "swift-web-live"
+            if rung == "rust-swap":
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2110,6 +2269,8 @@ def remote_apply(args) -> int:
                     res = web_reload(p, state, files)
                     phases["web"] = res["seconds"]
                     state["web_sha"] = sha
+                    if web_after:
+                        rung = "swift-web-live"
             if rung == "rebuild":
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
@@ -2138,6 +2299,9 @@ def remote_apply(args) -> int:
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
+        # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
+        state["last"].update({k: out[k] for k in ("files", "project_files", "fallback", "switched", "onto_base",
+                                                  "pr_head") if out.get(k)})
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
         if marks := state.pop("_marks", None):
@@ -2158,7 +2322,7 @@ def remote_apply(args) -> int:
 # scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
 # unknown while slots patched (2026-12-10).
 UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
-UI_LEDGER_RUNGS = ("swift-live", "web-live")
+UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
 def ui_ledger(seconds: float, source: str) -> None:
@@ -2575,7 +2739,8 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
-    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
+    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority, only while
+    the Mac is otherwise idle (1-minute load under START_BELOW_RATIO per core) and at most once per --gap seconds."""
     try:
         os.setpgid(0, 0)  # its own process group, so a lease can stop this build and every compiler under it
     except OSError:
@@ -2584,6 +2749,7 @@ def remote_keep_warm(args) -> int:
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
+    cpu = host_capacity()["cpu"]
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2612,10 +2778,30 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
         # In use: a person's push or setup in the last --idle-after seconds; keep-warm's own builds do not count.
-        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh")
+        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
+            str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # A prebuilt PR head waits PREBUILD_HOLD_S for its lease, then the slot goes back to the tip.
+        prebuilt = str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
+        if prebuilt and not forced and time.time() - ((state.get("last") or {}).get("ts") or 0) < PREBUILD_HOLD_S:
+            report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
+            continue
+        if always_on():
+            # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
+            report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
+            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
+        if not cpu["startable"]:
+            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
+            continue
+        kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
+        if not forced and time.time() - kept < args.gap:
+            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
+                                                    f"(every {args.gap // 60} min at most)"})
             continue
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
@@ -2671,6 +2857,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
     os.environ.pop("LOOP_BACKGROUND", None)
+    if state.get("build") != "live":
+        # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock
+        # (four such pushes 443-2153 s, 2026-12-10). The idle refresh, which rebuilds anyway, switches it instead.
+        state["build"] = "live"
+        save_state(p, state)
     res = remote_apply(argparse.Namespace(slot=slot, sha=sha, fetch=None, want_sha=None, branch=BASE_BRANCH,
                                           rebuild=True, background=False, json=True, allow_clean=True,
                                           owner=owner, lease=None, holder=None))
@@ -2688,6 +2879,13 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
+        # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
+        # tick (remote_keep_warm) instead of building beside CI, NIGHTLY or another slot's push.
+        cpu = host_capacity()["cpu"]
+        if not cpu["startable"]:
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on "
+                              f"{cpu['cores']} cores; keep-warm moves it to the base when the Mac is idle"}))
+            return 0
     out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
                        owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
@@ -2820,6 +3018,16 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     def ok(*argv: str) -> bool:
         return run(["git", "-C", co, *argv], check=False, timeout=120).returncode == 0
 
+    # The slot's last build was itself a merge this function made (a lane's earlier push): its first parent is the
+    # feat-cmux-next commit it was built on, so the next push of that lane merges onto the same commit and compiles
+    # only what the lane changed since.
+    if not ok("merge-base", "--is-ancestor", base, f"refs/remotes/origin/{BASE_BRANCH}"):
+        msg = run(["git", "-C", co, "log", "-1", "--format=%s", base], check=False, timeout=60).stdout
+        if "(loop onto_base)" in msg:
+            parent = run(["git", "-C", co, "rev-parse", f"{base}^1"], check=False, timeout=60).stdout.strip()
+            if parent:
+                base = parent
+
     if ok("merge-base", "--is-ancestor", base, sha):
         return sha
     if not ok("merge-base", "--is-ancestor", base, f"refs/remotes/origin/{BASE_BRANCH}"):
@@ -2836,6 +3044,20 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     return merged
 
 
+def onto_base_ref(ref) -> bool:
+    """Whether a push or lease of REF builds it merged onto the slot's feat-cmux-next commit (onto_base): a PR head,
+    and any lane branch but feat-cmux-next itself. Lane branches built at their bare head: of a day's 44 agent
+    rebuilds on the warm slots (2026-12-11), most were lane pushes whose base sat hours from the slot's tip, and each
+    recompiled the Swift modules and Rust crates those hours touched (daemons 400-1170 s, build 600-1500 s) for a
+    one- or two-file edit. LOOP_BRANCH_ONTO_BASE=0 builds a branch at its head."""
+    ref = str(ref or "")
+    if PULL_REF.match(ref):
+        return True
+    if not ref or ref in (BASE_BRANCH, f"origin/{BASE_BRANCH}", f"refs/heads/{BASE_BRANCH}") or ref.startswith("refs/"):
+        return False
+    return os.environ.get("LOOP_BRANCH_ONTO_BASE", "1") != "0"
+
+
 def fetch_target(p, args) -> tuple[str, str]:
     """The lease's commit and its label: a PR's head (pull/N/head) merged onto the slot's base (onto_base), a
     branch's tip, or a sha (fetched if absent)."""
@@ -2848,7 +3070,8 @@ def fetch_target(p, args) -> tuple[str, str]:
     if args.branch:
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin",
              f"+{args.branch}:refs/remotes/origin/{args.branch}"], timeout=600)
-        return git(p, "rev-parse", f"refs/remotes/origin/{args.branch}"), args.branch
+        sha = git(p, "rev-parse", f"refs/remotes/origin/{args.branch}")
+        return (onto_base(p, load_state(p), sha, {}) if onto_base_ref(args.branch) else sha), args.branch
     if run(["git", "-C", co, "cat-file", "-e", f"{args.sha}^{{commit}}"], check=False).returncode != 0:
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin", args.sha], timeout=600)
     return git(p, "rev-parse", f"{args.sha}^{{commit}}"), args.sha[:12]
@@ -3152,6 +3375,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")
     s.add_argument("--holder", help="or the lease's holder")
+    s.add_argument("--owner", help="prebuild: a build no one waits on yet; a lease preempts it")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_push)
 
@@ -3222,6 +3446,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
     s.add_argument("--idle-after", type=int, default=600)
+    s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("apply")
@@ -3234,6 +3459,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true")
     s.add_argument("--lease")
     s.add_argument("--holder")
+    s.add_argument("--owner", help="who the build is for (prebuild: yields to a lease)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_apply)
     s = rsub.add_parser("status")
