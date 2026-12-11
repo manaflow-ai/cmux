@@ -70,10 +70,23 @@ def replay(records, changes, *, graph_changed=False, toolchain_changed=False, ve
         uncertain.update(units)
     ready = deque(unit for unit in units if pending[unit] == 0)
     completed = 0
+    # Historical-duration weighted paths in the captured graph. Treat edges
+    # as finish-to-start and reused units as zero cost. Rust pipelining,
+    # worker capacity, transfer, linking and uncaptured work are outside this
+    # model; these numbers are ranking signals, not wall-clock predictions.
+    arrivals = {unit: (0.0, 0.0, 0.0) for unit in units}
+    longest = (0.0, 0.0, 0.0)
     while ready:
         unit = ready.popleft()
         completed += 1
+        a, b, c = arrivals[unit]
+        secs = units[unit][2]
+        dirty = unit in affected
+        finish = (a + secs, b + (secs if dirty else 0.0),
+                  c + (secs if dirty or unit in uncertain else 0.0))
+        longest = tuple(max(x, y) for x, y in zip(longest, finish))
         for child in consumers[unit]:
+            arrivals[child] = tuple(max(x, y) for x, y in zip(arrivals[child], finish))
             if unit in affected:
                 affected.add(child)
             if unit in uncertain:
@@ -91,7 +104,10 @@ def replay(records, changes, *, graph_changed=False, toolchain_changed=False, ve
 
     result = {"advisory_only": True, "captured_units": len(units), "unmapped_changes": len(unmapped),
               "affected": totals(affected), "unproven": totals(uncertain),
-              "candidate_reuse": totals(candidates)}
+              "candidate_reuse": totals(candidates),
+              "dependency_path_seconds": dict(zip(
+                  ("all_captured", "affected_only", "affected_or_unproven"),
+                  (round(x, 3) for x in longest)))}
     if verdicts is not None:
         if not isinstance(verdicts, dict) or any(v not in ("hit", "miss", "unknown") for v in verdicts.values()):
             raise ValueError("invalid observed cache verdicts")
