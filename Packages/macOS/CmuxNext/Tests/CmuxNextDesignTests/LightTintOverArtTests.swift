@@ -44,6 +44,13 @@ import CmuxNextDesignTokens
         #expect(tokens.textSecondary.contrast(with: ground) >= 4.5)
     }
 
+    /// Pages get the same lift (`--cmux-picture-card-lift`): 0.6 over a picture in a light theme, else 0.
+    @Test func pagesGetTheLift() {
+        #expect(WindowBackdrop(Self.claudeLight, selection: Self.picture).cardLift(Self.claudeLight) == WindowBackdrop.lightCardLift)
+        #expect(WindowBackdrop(Self.claudeLight).cardLift(Self.claudeLight) == 0)
+        #expect(WindowBackdrop(Self.dark, selection: Self.picture).cardLift(Self.dark) == 0)
+    }
+
     @Test func otherCardsKeepTheirFilm() {
         #expect(WindowBackdrop(Self.claudeLight).cardFill(Self.claudeLight) == Self.claudeLight.cardFill)
         #expect(WindowBackdrop(Self.dark, selection: Self.picture).cardFill(Self.dark) == Self.dark.cardFill)
