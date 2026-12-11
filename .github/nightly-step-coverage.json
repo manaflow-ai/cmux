@@ -964,6 +964,10 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Seed RC signed app for LAN verification": {
+          "plumbing": true,
+          "note": "optional exact archive seed; existing signed app upload remains required; helper fixture coverage in cmux-infra"
+        },
         "Check RC DMG aliases before deduplicating upload": {
           "plumbing": true
         },
@@ -1081,6 +1085,10 @@
         }
       },
       "verify-signed-nightly": {
+        "Restore RC signed app from LAN": {
+          "plumbing": true,
+          "note": "optional digest-verified handoff; canonical signed-app restore and verification run afterward"
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
