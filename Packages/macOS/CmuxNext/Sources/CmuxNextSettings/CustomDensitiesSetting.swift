@@ -19,7 +19,7 @@ public nonisolated struct CustomDensitiesSetting: Sendable {
     /// The custom densities in `root`, in file order. An entry that is not a valid density, or
     /// whose id repeats or names a built-in, is skipped with a diagnostic.
     public func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> [DensityTokens] {
-        let reply = SettingsRust.answer("densities.parse", ["root": root])
+        let reply = SettingsRust.answer("densities.parse", ["root": root.keeping([Self.configPath])])
         for diagnostic in reply["diagnostics"]?.arrayValue ?? [] {
             diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: diagnostic["path"]?.stringValue ?? Self.configPath.joined(separator: "."), message: diagnostic["message"]?.stringValue ?? "invalid density"))
         }
@@ -62,7 +62,7 @@ public nonisolated struct CustomDensitiesSetting: Sendable {
             .merging(customs.map { ["customs": .array($0.map(json))] } ?? [:]) { _, new in new }
         return SettingsRust.answer("densities.writes", .object(request))["writes"]?.arrayValue?.compactMap { write in
             guard let path = write["path"]?.arrayValue?.compactMap(\.stringValue) else { return nil }
-            return (path, write["value"].flatMap { $0.isNull ? nil : $0 })
+            return (path, write["value"]?.nonNull)
         } ?? []
     }
 

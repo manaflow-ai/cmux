@@ -79,6 +79,19 @@ class ClientTransport(str, Enum):
 class CloseReason(str, Enum):
     SESSION_END = 'session_end'
 
+class ColumnDockEdge(str, Enum):
+    LEFT = 'left'
+    RIGHT = 'right'
+    TOP = 'top'
+    BOTTOM = 'bottom'
+
+class ColumnDockMode(str, Enum):
+    DOCKED = 'docked'
+    OVERLAY = 'overlay'
+
+class ColumnDockRole(str, Enum):
+    AGENT_CHAT = 'agent_chat'
+
 class ColumnMoveDirection(str, Enum):
     LEFT = 'left'
     RIGHT = 'right'
@@ -202,6 +215,10 @@ class SizeReason(str, Enum):
 class SplitDirection(str, Enum):
     RIGHT = 'right'
     DOWN = 'down'
+
+class SplitSizingPolicy(str, Enum):
+    EVEN = 'even'
+    HALVE = 'halve'
 
 class TerminalClipboardHostKind(str, Enum):
     LOCAL = 'local'
@@ -562,6 +579,7 @@ class ClientInfo:
     is_self: bool = field(metadata={'wire_name': 'self'})
     sizes: List[ClientSize]
     transport: ClientTransport
+    capabilities: Union[List[str], MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -571,6 +589,13 @@ class ClientSize:
     cols: Union[int, None]
     rows: Union[int, None]
     size_participating: bool
+
+
+@dataclass(frozen=True)
+class CloseSizingPolicy:
+    __cmux_schema_path__: ClassVar[str] = 'types/CloseSizingPolicy'
+    even: Union[bool, MissingType] = field(default=MISSING)
+    fit_columns: Union[bool, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -591,6 +616,18 @@ class CloudConversationPresenceParticipant:
     __cmux_schema_path__: ClassVar[str] = 'types/CloudConversationPresenceParticipant'
     participant: str
     viewing: bool
+
+
+@dataclass(frozen=True)
+class ColumnDock:
+    __cmux_schema_path__: ClassVar[str] = 'types/ColumnDock'
+    edge: ColumnDockEdge
+    mode: ColumnDockMode
+    allow_tabs: Union[bool, MissingType] = field(default=MISSING)
+    permanent: Union[bool, MissingType] = field(default=MISSING)
+    pinned: Union[bool, MissingType] = field(default=MISSING)
+    role: Union[ColumnDockRole, MissingType] = field(default=MISSING)
+    extra: Mapping[str, Any] = field(default_factory=dict, metadata={'cmux_extra': True})
 
 
 @dataclass(frozen=True)
@@ -735,6 +772,7 @@ class ConversationTabSplit:
     direction: str
     around: Union[Id, None, MissingType] = field(default=MISSING)
     pane_id: Union[str, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     split_id: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -836,6 +874,16 @@ class ExportedPane:
     __cmux_schema_path__: ClassVar[str] = 'types/ExportedPane'
     pane: Id
     surfaces: List[Id]
+
+
+@dataclass(frozen=True)
+class FloatingPane:
+    __cmux_schema_path__: ClassVar[str] = 'types/FloatingPane'
+    pane: Id
+    h: float
+    w: float
+    x: float
+    y: float
 
 
 @dataclass(frozen=True)
@@ -1006,6 +1054,16 @@ class IdMapping:
 
 
 @dataclass(frozen=True)
+class IdentifyRestore:
+    __cmux_schema_path__: ClassVar[str] = 'types/IdentifyRestore'
+    done: Union[int, None]
+    elapsed_ms: int
+    last_advance_ms: int
+    phase: str
+    total: Union[int, None]
+
+
+@dataclass(frozen=True)
 class IdentifyResult:
     __cmux_schema_path__: ClassVar[str] = 'types/IdentifyResult'
     app: Literal['cmux-tui']
@@ -1038,6 +1096,7 @@ class IdentifyResult:
     machine_symbol: Union[str, MissingType] = field(default=MISSING)
     min_api_revision: Union[int, None, MissingType] = field(default=MISSING)
     min_api_version: Union[str, None, MissingType] = field(default=MISSING)
+    restore: Union[IdentifyRestore, MissingType] = field(default=MISSING)
     screen_device_id: Union[str, None, MissingType] = field(default=MISSING)
     session_id: Union[str, MissingType] = field(default=MISSING)
     update_command: Union[str, None, MissingType] = field(default=MISSING)
@@ -1095,6 +1154,24 @@ class LayoutStack:
     expanded: Id
     panes: List[Id]
     type: Literal['stack']
+
+
+@dataclass(frozen=True)
+class LayoutColumnNode:
+    __cmux_schema_path__: ClassVar[str] = 'types/LayoutColumnNode'
+    id: Id
+    layout: Layout
+    width: float
+    dock: Union[ColumnDock, MissingType] = field(default=MISSING)
+    rows: Union[List[LayoutRowNode], MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class LayoutRowNode:
+    __cmux_schema_path__: ClassVar[str] = 'types/LayoutRowNode'
+    height: int
+    id: Id
+    layout: Layout
 
 
 @dataclass(frozen=True)
@@ -1171,7 +1248,9 @@ class LivePane:
     name: Union[str, None]
     tabs: List[Tab]
     focused_at: Union[int, MissingType] = field(default=MISSING)
+    resource_id: Union[str, None, MissingType] = field(default=MISSING)
     short_id: Union[str, MissingType] = field(default=MISSING)
+    tab_groups: Union[List[TabGroupRun], MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -1297,6 +1376,12 @@ class PaneSurfaceResult:
 
 
 @dataclass(frozen=True)
+class PhoneLinkOfferResult:
+    __cmux_schema_path__: ClassVar[str] = 'types/PhoneLinkOfferResult'
+    offered: bool
+
+
+@dataclass(frozen=True)
 class PingResult:
     __cmux_schema_path__: ClassVar[str] = 'types/PingResult'
     ok: Literal[True]
@@ -1314,6 +1399,25 @@ class ProcessInfoResult:
     pid: Union[int, None]
     foreground_cwd: Union[str, None, MissingType] = field(default=MISSING)
     foreground_executable: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecord:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecord'
+    terminal_id: str
+    accepted_at_ms: int
+    argv: List[str]
+    cwd: Union[str, None]
+    cwd_from_key: bool
+    exited_at_ms: Union[int, None]
+    owner_pid: int
+    state: str
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecordsResult:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecordsResult'
+    records: List[ProgramResumeRecord]
 
 
 @dataclass(frozen=True)
@@ -1578,7 +1682,33 @@ class Screen:
     name: Union[str, None]
     panes: List[Pane]
     zoomed_pane: Union[Id, None]
+    color: Union[str, None, MissingType] = field(default=MISSING)
+    columns: Union[List[LayoutColumnNode], MissingType] = field(default=MISSING)
+    floating: Union[List[FloatingPane], MissingType] = field(default=MISSING)
+    group: Union[str, None, MissingType] = field(default=MISSING)
+    hidden_dividers: Union[List[Id], MissingType] = field(default=MISSING)
+    icon: Union[str, None, MissingType] = field(default=MISSING)
+    layout_revision: Union[int, MissingType] = field(default=MISSING)
+    pinned: Union[bool, MissingType] = field(default=MISSING)
+    quick_terminal: Union[JsonValue, MissingType] = field(default=MISSING)
+    resource_id: Union[str, None, MissingType] = field(default=MISSING)
     short_id: Union[str, MissingType] = field(default=MISSING)
+    viewport_base_width: Union[float, MissingType] = field(default=MISSING)
+    viewport_splits: Union[List[ViewportSplitWidth], MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class ScreenGroupRun:
+    __cmux_schema_path__: ClassVar[str] = 'types/ScreenGroupRun'
+    collapsed: bool
+    color: str
+    count: int
+    id: str
+    name: str
+    saved_id: Union[str, None]
+    screens: List[Id]
+    start: int
+    icon: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -2109,23 +2239,52 @@ class Tab:
     surface: Id
     browser_source: Union[Literal['external', 'launched'], None]
     dead: bool
-    kind: Literal['pty', 'browser', 'conversation']
+    kind: Literal['pty', 'browser', 'conversation', 'remote-terminal']
     name: Union[str, None]
     size: Union[Size, None]
     title: str
     terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+    app: Union[JsonValue, MissingType] = field(default=MISSING)
+    attention: Union[TabAttention, None, MissingType] = field(default=MISSING)
+    browser_engine: Union[str, None, MissingType] = field(default=MISSING)
     browser_error: Union[str, None, MissingType] = field(default=MISSING)
     browser_frames_stalled: Union[bool, None, MissingType] = field(default=MISSING)
+    browser_owner: Union[str, None, MissingType] = field(default=MISSING)
+    browser_profile_id: Union[str, None, MissingType] = field(default=MISSING)
+    browser_renderer: Union[Literal['daemon', 'frontend'], None, MissingType] = field(default=MISSING)
     browser_status: Union[Literal['starting', 'live', 'failed'], None, MissingType] = field(default=MISSING)
+    content_resource_id: Union[str, None, MissingType] = field(default=MISSING)
+    conversation: Union[ConversationTabRecord, None, MissingType] = field(default=MISSING)
+    cwd: Union[str, None, MissingType] = field(default=MISSING)
+    end: Union[JsonValue, None, MissingType] = field(default=MISSING)
+    favicon_url: Union[str, None, MissingType] = field(default=MISSING)
+    git_branch: Union[str, None, MissingType] = field(default=MISSING)
+    git_detached: Union[bool, MissingType] = field(default=MISSING)
+    group: Union[str, None, MissingType] = field(default=MISSING)
+    host_record_version: Union[int, None, MissingType] = field(default=MISSING)
     notification: Union[NotificationMarker, None, MissingType] = field(default=MISSING)
+    pinned: Union[bool, MissingType] = field(default=MISSING)
+    pinned_url: Union[str, None, MissingType] = field(default=MISSING)
     program_status: Union[ShownProgramStatus, None, MissingType] = field(default=MISSING)
+    relaunch: Union[JsonValue, None, MissingType] = field(default=MISSING)
+    remote: Union[JsonValue, MissingType] = field(default=MISSING)
     short_id: Union[str, MissingType] = field(default=MISSING)
     supports_clear_history_key_fallback: Union[bool, MissingType] = field(default=MISSING)
+    tab_resource_id: Union[str, None, MissingType] = field(default=MISSING)
     terminal_host_fallback: Union[str, None, MissingType] = field(default=MISSING)
     terminal_incarnation: Union[str, None, MissingType] = field(default=MISSING)
     terminal_resource_id: Union[str, None, MissingType] = field(default=MISSING)
+    terminal_state: Union[str, None, MissingType] = field(default=MISSING)
     title_activity: Union[str, None, MissingType] = field(default=MISSING)
     title_text: Union[str, MissingType] = field(default=MISSING)
+    url: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class TabAttention:
+    __cmux_schema_path__: ClassVar[str] = 'types/TabAttention'
+    at_ms: int
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -2169,6 +2328,7 @@ class TabGroupRun:
     start: int
     surfaces: List[Id]
     pane: Union[Id, MissingType] = field(default=MISSING)
+    icon: Union[str, None, MissingType] = field(default=MISSING)
     extra: Mapping[str, Any] = field(default_factory=dict, metadata={'cmux_extra': True})
 
 
@@ -2499,13 +2659,20 @@ class Tree:
     delta: Union[bool, MissingType] = field(default=MISSING)
     epoch: Union[str, MissingType] = field(default=MISSING)
     generation: Union[str, MissingType] = field(default=MISSING)
+    groups: Union[List[WorkspaceGroup], MissingType] = field(default=MISSING)
+    lines_written_before_read: Union[int, MissingType] = field(default=MISSING)
     next: Union[int, MissingType] = field(default=MISSING)
     order: Union[List[Id], MissingType] = field(default=MISSING)
+    page_tree_revision: Union[str, MissingType] = field(default=MISSING)
     pane_revision: Union[int, MissingType] = field(default=MISSING)
     registry_id: Union[str, MissingType] = field(default=MISSING)
     removed: Union[List[Id], MissingType] = field(default=MISSING)
     seq: Union[int, MissingType] = field(default=MISSING)
+    since_stale: Union[bool, MissingType] = field(default=MISSING)
+    snapshot: Union[str, MissingType] = field(default=MISSING)
+    snapshot_expired: Union[bool, MissingType] = field(default=MISSING)
     terminal_revision: Union[int, MissingType] = field(default=MISSING)
+    too_large: Union[bool, MissingType] = field(default=MISSING)
     total: Union[int, MissingType] = field(default=MISSING)
     tree_revision: Union[str, MissingType] = field(default=MISSING)
     unchanged: Union[bool, MissingType] = field(default=MISSING)
@@ -2515,6 +2682,13 @@ class Tree:
 @dataclass(frozen=True)
 class ViewportPaneWidthResult:
     __cmux_schema_path__: ClassVar[str] = 'types/ViewportPaneWidthResult'
+    width: float
+
+
+@dataclass(frozen=True)
+class ViewportSplitWidth:
+    __cmux_schema_path__: ClassVar[str] = 'types/ViewportSplitWidth'
+    split: Id
     width: float
 
 
@@ -2543,10 +2717,23 @@ class Workspace:
     id: Id
     name: str
     screens: List[Screen]
+    app: Union[str, None, MissingType] = field(default=MISSING)
+    color: Union[str, None, MissingType] = field(default=MISSING)
+    group: Union[str, None, MissingType] = field(default=MISSING)
+    icon: Union[str, None, MissingType] = field(default=MISSING)
+    keep_awake: Union[bool, MissingType] = field(default=MISSING)
     key: Union[str, MissingType] = field(default=MISSING)
+    kind: Union[Literal['normal', 'home', 'app'], MissingType] = field(default=MISSING)
+    marked_unread: Union[bool, MissingType] = field(default=MISSING)
     name_revision: Union[str, MissingType] = field(default=MISSING)
     name_source: Union[NameSource, MissingType] = field(default=MISSING)
+    pinned: Union[bool, MissingType] = field(default=MISSING)
+    recovered: Union[bool, MissingType] = field(default=MISSING)
+    resource_id: Union[str, None, MissingType] = field(default=MISSING)
+    screen_groups: Union[List[ScreenGroupRun], MissingType] = field(default=MISSING)
     short_id: Union[str, MissingType] = field(default=MISSING)
+    title: Union[str, None, MissingType] = field(default=MISSING)
+    unread_count: Union[int, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -2563,6 +2750,16 @@ class WorkspaceFirstTabBrowser:
     profile_id: Union[str, None, MissingType] = field(default=MISSING)
     rows: Union[int, None, MissingType] = field(default=MISSING)
     title: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class WorkspaceGroup:
+    __cmux_schema_path__: ClassVar[str] = 'types/WorkspaceGroup'
+    collapsed: bool
+    color: Union[str, None]
+    id: str
+    index: int
+    name: str
 
 
 @dataclass(frozen=True)
@@ -2851,6 +3048,7 @@ class ClientFocusResult:
 class ClosePaneRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-pane/request'
     pane: Id
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -2880,12 +3078,14 @@ class CloseScreenGroupRequest:
 class CloseSurfaceRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-surface/request'
     surface: Id
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
 class CloseTabGroupRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-tab-group/request'
     group: str
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -2902,6 +3102,7 @@ class CloseTabGroupResult:
 class CloseTabsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/close-tabs/request'
     surfaces: List[TabRef]
+    close_sizing: Union[CloseSizingPolicy, None, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
     expected_generation: Union[str, None, MissingType] = field(default=MISSING)
     expected_revision: Union[int, None, MissingType] = field(default=MISSING)
@@ -4067,6 +4268,7 @@ class HomeInboxResult:
 class IdentifyRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/identify/request'
     machine_metadata: Union[bool, MissingType] = field(default=MISSING)
+    restore_progress: Union[bool, MissingType] = field(default=MISSING)
     revisions: Union[bool, MissingType] = field(default=MISSING)
 
 
@@ -4216,6 +4418,14 @@ class ListWorkspacesRequest:
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
+    snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class LiveAutoRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/live-auto/request'
+    op: str
+    worktree: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -4351,6 +4561,7 @@ class MoveTabGroupToSplitRequest:
     edge: str
     group: str
     ratio: Union[float, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     transaction: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -4386,8 +4597,10 @@ class MoveTabToSplitRequest:
     pane: Id
     edge: str
     keep_focus: Union[bool, MissingType] = field(default=MISSING)
+    pane_id: Union[str, None, MissingType] = field(default=MISSING)
     ratio: Union[float, None, MissingType] = field(default=MISSING)
     respawn: Union[SplitRespawn, None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     transaction: Union[str, None, MissingType] = field(default=MISSING)
 
 
@@ -4625,6 +4838,13 @@ class NotifyRequest:
 
 
 @dataclass(frozen=True)
+class OfferLinkToPhoneRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/offer-link-to-phone/request'
+    terminal_id: str
+    url: str
+
+
+@dataclass(frozen=True)
 class PageCredentialRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/page-credential/request'
     page: Union[str, None, MissingType] = field(default=MISSING)
@@ -4698,6 +4918,12 @@ class ProcessInfoRequest:
 
 
 @dataclass(frozen=True)
+class ProgramResumeRecordsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/program-resume-records/request'
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class PutBlobRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/put-blob/request'
     data: str
@@ -4760,6 +4986,14 @@ class ReattachViewRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/reattach-view/request'
     surface: Id
     counts: Union[bool, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
+class RecordNotificationDeliveryRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/record-notification-delivery/request'
+    desktop: str
+    notification: int
+    reason: Union[str, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5064,6 +5298,7 @@ class SendKeyRequest:
 class ServerStatsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/server-stats/request'
     include: Union[List[str], None, MissingType] = field(default=MISSING)
+    restore_progress: Union[bool, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5166,6 +5401,7 @@ class SetLayoutSizesRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-layout-sizes/request'
     transaction: int
     values: List[LayoutSizeValue]
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -5208,6 +5444,7 @@ class SetRowHeightsRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-row-heights/request'
     column: Id
     heights: List[RowHeight]
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     fit: Union[bool, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
@@ -5258,6 +5495,7 @@ class SetSplitRatioRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-split-ratio/request'
     split: Id
     ratio: float
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
 
@@ -5304,6 +5542,7 @@ class SetViewportPaneWidthRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/set-viewport-pane-width/request'
     pane: Id
     width: float
+    expected_layout_revision: Union[int, None, MissingType] = field(default=MISSING)
     transaction: Union[int, None, MissingType] = field(default=MISSING)
 
 
@@ -5321,6 +5560,7 @@ class SetWorkspaceMetadataRequest:
     expected_generation: Union[str, None, MissingType] = field(default=MISSING)
     expected_revision: Union[int, None, MissingType] = field(default=MISSING)
     icon: Union[str, None, MissingType] = field(default=MISSING)
+    keep_awake: Union[bool, None, MissingType] = field(default=MISSING)
     key: Union[str, None, MissingType] = field(default=MISSING)
     marked_unread: Union[bool, None, MissingType] = field(default=MISSING)
     mutation_id: Union[str, None, MissingType] = field(default=MISSING)
@@ -5359,6 +5599,7 @@ class ShutdownDaemonRequest:
     generation: str
     force: Union[bool, MissingType] = field(default=MISSING)
     end_terminals: Union[bool, MissingType] = field(default=MISSING)
+    hand_listener_to: Union[str, None, MissingType] = field(default=MISSING)
     if_idle: Union[bool, MissingType] = field(default=MISSING)
     keep_layout: Union[bool, MissingType] = field(default=MISSING)
     restart: Union[bool, None, MissingType] = field(default=MISSING)
@@ -5397,6 +5638,7 @@ class SplitRequest:
     pane_id: Union[str, None, MissingType] = field(default=MISSING)
     rows: Union[int, None, MissingType] = field(default=MISSING)
     shell_args: Union[List[str], None, MissingType] = field(default=MISSING)
+    sizing: Union[SplitSizingPolicy, None, MissingType] = field(default=MISSING)
     split_id: Union[str, None, MissingType] = field(default=MISSING)
     tab_id: Union[str, None, MissingType] = field(default=MISSING)
     url: Union[str, None, MissingType] = field(default=MISSING)
@@ -5598,6 +5840,7 @@ class UpdateBrowserProfileRequest:
 class UpdateFrontendBrowserTabRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/update-frontend-browser-tab/request'
     surface: Id
+    engine: Union[str, None, MissingType] = field(default=MISSING)
     favicon_url: Union[str, None, MissingType] = field(default=MISSING)
     owner: Union[str, None, MissingType] = field(default=MISSING)
     profile_id: Union[str, None, MissingType] = field(default=MISSING)
@@ -5690,6 +5933,15 @@ class UrlOpenResultRequest:
 class UrlOpenSubscribeRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/url-open-subscribe/request'
     terminal_ids: List[str]
+
+
+@dataclass(frozen=True)
+class VaultEnvRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/vault-env/request'
+    access_token: str
+    action: str
+    params: Union[JsonValue, None]
+    platform_origin: str
 
 
 @dataclass(frozen=True)
@@ -5892,6 +6144,14 @@ class ClientDetachedEvent(EventBase):
     __cmux_schema_path__: ClassVar[str] = 'events/client-detached/payload'
     client: int
     event: Literal['client-detached']
+    raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
+
+
+@dataclass(frozen=True)
+class ClientDisconnectedByEvent(EventBase):
+    __cmux_schema_path__: ClassVar[str] = 'events/client-disconnected-by/payload'
+    event: Literal['client-disconnected-by']
+    by: Union[SizeDetachActor, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
 
 
@@ -6259,6 +6519,7 @@ class LayoutChangedEvent(EventBase):
     workspace: Union[Id, MissingType] = field(default=MISSING)
     active_pane: Union[Id, MissingType] = field(default=MISSING)
     layout: Union[Layout, MissingType] = field(default=MISSING)
+    layout_revision: Union[int, MissingType] = field(default=MISSING)
     transaction: Union[str, MissingType] = field(default=MISSING)
     zoomed_pane: Union[Id, None, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
@@ -6368,6 +6629,15 @@ class PersonalChangedEvent(EventBase):
 
 
 @dataclass(frozen=True)
+class PhoneOpenLinkEvent(EventBase):
+    __cmux_schema_path__: ClassVar[str] = 'events/phone-open-link/payload'
+    terminal_id: str
+    event: Literal['phone-open-link']
+    url: str
+    raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
+
+
+@dataclass(frozen=True)
 class ProgramStatusChangedEvent(EventBase):
     __cmux_schema_path__: ClassVar[str] = 'events/program-status-changed/payload'
     surface: Id
@@ -6444,6 +6714,7 @@ class ScreenChangedEvent(EventBase):
     entity: Screen
     event: Literal['screen-changed']
     index: Union[int, None, MissingType] = field(default=MISSING)
+    transaction: Union[str, None, MissingType] = field(default=MISSING)
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False, metadata={'cmux_skip': True})
 
 
@@ -6822,13 +7093,14 @@ JsonValue = Any
 Layout = Union[LayoutLeaf, LayoutSplit, LayoutStack]
 LayoutSizeValue = Union[LayoutSizeSplitRatio, LayoutSizePaneWidth]
 LayoutUndoResult = Union[LayoutUndoUndone, LayoutUndoConfirmationRequired]
+ListWorkspacesSnapshot = Any
 Pane = Union[LivePane, DeadPane]
 PaneRef = Any
 TabRef = Any
 TerminalExitOutcome = Union[TerminalExitOutcomeExit, TerminalExitOutcomeSignal, TerminalExitOutcomeUnknown]
 WorkspaceFirstTab = Union[WorkspaceFirstTabBrowser]
 
-KnownEvent = Union[ActivityChangedEvent, AgentChangedEvent, AgentCliFrameEvent, AgentCliLeanEvent, AgentInventoryChangedEvent, AgentInventoryWatchEndedEvent, AgentPresenceChangedEvent, AgentSessionShareChangedEvent, AppsCloudMachineEvent, BellEvent, BookmarksChangedEvent, BrowserStateEvent, ChiefChangedEvent, ClientAttachedEvent, ClientChangedEvent, ClientDetachedEvent, ClientListInvalidatedEvent, CloudConversationChangedEvent, CloudConversationLiveEvent, CloudConversationPresenceEvent, CloudConversationResyncedEvent, CloudConversationRunChangedEvent, CloudConversationTypingEvent, CloudHostReplicaNeededEvent, CloudInboxChangedEvent, CloudInboxResetEvent, CloudMuxResyncedEvent, CloudMuxWakeEvent, CloudSessionNeededEvent, CloudSubscriptionStateEvent, ColorsChangedEvent, ConfigReloadRequestedEvent, ConversationChangedEvent, ConversationDraftEvent, ConversationInboxChangedEvent, ConversationLiveEvent, ConversationRunChangedEvent, ConversationScheduledChangedEvent, ConversationTypingEvent, DaemonShutdownEvent, DetachedEvent, DeviceSetupStepEvent, EmptyEvent, FeedReportsChangedEvent, FeedViewChangedEvent, FrameEvent, FrontendProjectionChangedEvent, GraphicsStatusEvent, HistoryChangedEvent, KeybindingsChangedEvent, LayoutChangedEvent, MachineUsageChangedEvent, NotificationEvent, OutputEvent, OverflowEvent, PairingRequestedEvent, PairingResolvedEvent, PaneAddedEvent, PaneClosedEvent, ParticipantAvatarChangedEvent, PersonalChangedEvent, ProgramStatusChangedEvent, RenderDeltaEvent, RenderStateEvent, ResizedEvent, ScreenAddedEvent, ScreenChangedEvent, ScreenClosedEvent, ScreenDeviceChangedEvent, ScreenRenamedEvent, ScrollChangedEvent, SelectionChangedEvent, SettingsChangedEvent, SizeStateEvent, StashChangedEvent, StatusEvent, SurfaceExitedEvent, SurfaceOutputEvent, SurfaceResizeFailedEvent, SurfaceResizedEvent, TabAddedEvent, TabChangedEvent, TabClosedEvent, TabRenamedEvent, TerminalClipboardReadEvent, TerminalClipboardReadCancelledEvent, TerminalInputUnclaimedEvent, TerminalReapedEvent, TerminalRegistryChangedEvent, TitleChangedEvent, TreeChangedEvent, UrlOpenEvent, VtStateEvent, WindowTitleRequestedEvent, WorkspaceAddedEvent, WorkspaceChangedEvent, WorkspaceClosedEvent, WorkspaceMovedEvent, WorkspacePresentationChangedEvent, WorkspaceRenamedEvent]
+KnownEvent = Union[ActivityChangedEvent, AgentChangedEvent, AgentCliFrameEvent, AgentCliLeanEvent, AgentInventoryChangedEvent, AgentInventoryWatchEndedEvent, AgentPresenceChangedEvent, AgentSessionShareChangedEvent, AppsCloudMachineEvent, BellEvent, BookmarksChangedEvent, BrowserStateEvent, ChiefChangedEvent, ClientAttachedEvent, ClientChangedEvent, ClientDetachedEvent, ClientDisconnectedByEvent, ClientListInvalidatedEvent, CloudConversationChangedEvent, CloudConversationLiveEvent, CloudConversationPresenceEvent, CloudConversationResyncedEvent, CloudConversationRunChangedEvent, CloudConversationTypingEvent, CloudHostReplicaNeededEvent, CloudInboxChangedEvent, CloudInboxResetEvent, CloudMuxResyncedEvent, CloudMuxWakeEvent, CloudSessionNeededEvent, CloudSubscriptionStateEvent, ColorsChangedEvent, ConfigReloadRequestedEvent, ConversationChangedEvent, ConversationDraftEvent, ConversationInboxChangedEvent, ConversationLiveEvent, ConversationRunChangedEvent, ConversationScheduledChangedEvent, ConversationTypingEvent, DaemonShutdownEvent, DetachedEvent, DeviceSetupStepEvent, EmptyEvent, FeedReportsChangedEvent, FeedViewChangedEvent, FrameEvent, FrontendProjectionChangedEvent, GraphicsStatusEvent, HistoryChangedEvent, KeybindingsChangedEvent, LayoutChangedEvent, MachineUsageChangedEvent, NotificationEvent, OutputEvent, OverflowEvent, PairingRequestedEvent, PairingResolvedEvent, PaneAddedEvent, PaneClosedEvent, ParticipantAvatarChangedEvent, PersonalChangedEvent, PhoneOpenLinkEvent, ProgramStatusChangedEvent, RenderDeltaEvent, RenderStateEvent, ResizedEvent, ScreenAddedEvent, ScreenChangedEvent, ScreenClosedEvent, ScreenDeviceChangedEvent, ScreenRenamedEvent, ScrollChangedEvent, SelectionChangedEvent, SettingsChangedEvent, SizeStateEvent, StashChangedEvent, StatusEvent, SurfaceExitedEvent, SurfaceOutputEvent, SurfaceResizeFailedEvent, SurfaceResizedEvent, TabAddedEvent, TabChangedEvent, TabClosedEvent, TabRenamedEvent, TerminalClipboardReadEvent, TerminalClipboardReadCancelledEvent, TerminalInputUnclaimedEvent, TerminalReapedEvent, TerminalRegistryChangedEvent, TitleChangedEvent, TreeChangedEvent, UrlOpenEvent, VtStateEvent, WindowTitleRequestedEvent, WorkspaceAddedEvent, WorkspaceChangedEvent, WorkspaceClosedEvent, WorkspaceMovedEvent, WorkspacePresentationChangedEvent, WorkspaceRenamedEvent]
 AnyEvent = Union[KnownEvent, UnknownEvent]
 
 __all__ = [
@@ -6846,6 +7118,9 @@ __all__ = [
     'BrowserProviderHosting',
     'ClientTransport',
     'CloseReason',
+    'ColumnDockEdge',
+    'ColumnDockMode',
+    'ColumnDockRole',
     'ColumnMoveDirection',
     'ColumnSide',
     'ConversationThreadStatus',
@@ -6868,6 +7143,7 @@ __all__ = [
     'SizeMode',
     'SizeReason',
     'SplitDirection',
+    'SplitSizingPolicy',
     'TerminalClipboardHostKind',
     'TerminalClipboardLocation',
     'TerminalCommandContextIntent',
@@ -6898,8 +7174,10 @@ __all__ = [
     'ChiefWorkTask',
     'ClientInfo',
     'ClientSize',
+    'CloseSizingPolicy',
     'CloseTerminalResult',
     'CloudConversationPresenceParticipant',
+    'ColumnDock',
     'ColumnPin',
     'ConversationChange',
     'ConversationImportMessage',
@@ -6925,6 +7203,7 @@ __all__ = [
     'EmptyResult',
     'ExportLayoutResult',
     'ExportedPane',
+    'FloatingPane',
     'FocusDirectionResult',
     'FrontendJournalEventFocus',
     'FrontendJournalEventResize',
@@ -6943,6 +7222,7 @@ __all__ = [
     'HostSizePolicy',
     'HostSizePolicyRequest',
     'IdMapping',
+    'IdentifyRestore',
     'IdentifyResult',
     'IdsResult',
     'KittyGraphicsState',
@@ -6950,6 +7230,8 @@ __all__ = [
     'LayoutLeaf',
     'LayoutSplit',
     'LayoutStack',
+    'LayoutColumnNode',
+    'LayoutRowNode',
     'LayoutSizePaneWidth',
     'LayoutSizeSplitRatio',
     'LayoutUndoConfirmationRequired',
@@ -6971,8 +7253,11 @@ __all__ = [
     'NotifyResult',
     'PaneNeighborResult',
     'PaneSurfaceResult',
+    'PhoneLinkOfferResult',
     'PingResult',
     'ProcessInfoResult',
+    'ProgramResumeRecord',
+    'ProgramResumeRecordsResult',
     'ProviderWorkspaceMutationResult',
     'ReadScreenResult',
     'ReadScrollbackResult',
@@ -6997,6 +7282,7 @@ __all__ = [
     'SavedTabGroupMember',
     'SavedTabGroupRecord',
     'Screen',
+    'ScreenGroupRun',
     'SelectionPane',
     'SelectionScreen',
     'SendExpectAgent',
@@ -7049,6 +7335,7 @@ __all__ = [
     'SplitRespawn',
     'SurfaceResult',
     'Tab',
+    'TabAttention',
     'TabGroupEndedTerminal',
     'TabGroupOutcome',
     'TabGroupRecord',
@@ -7089,10 +7376,12 @@ __all__ = [
     'TerminalResumeCommandResult',
     'Tree',
     'ViewportPaneWidthResult',
+    'ViewportSplitWidth',
     'VtStateResult',
     'WaitForResult',
     'Workspace',
     'WorkspaceFirstTabBrowser',
+    'WorkspaceGroup',
     'WorkspaceMutationResult',
     'ZoomPaneResult',
     'AckTabNotificationsRequest',
@@ -7294,6 +7583,7 @@ __all__ = [
     'ListTerminalsRequest',
     'ListWorkspaceGroupsRequest',
     'ListWorkspacesRequest',
+    'LiveAutoRequest',
     'MachineListeningTcpRequest',
     'MachineUsageRequest',
     'MarkWorkspacesProviderManagedRequest',
@@ -7332,6 +7622,7 @@ __all__ = [
     'NewWorkspaceRequest',
     'NoteSizeActivityRequest',
     'NotifyRequest',
+    'OfferLinkToPhoneRequest',
     'PageCredentialRequest',
     'PairingResponseRequest',
     'PaneNeighborRequest',
@@ -7342,6 +7633,7 @@ __all__ = [
     'PingRequest',
     'ProcessCensusRequest',
     'ProcessInfoRequest',
+    'ProgramResumeRecordsRequest',
     'PutBlobRequest',
     'PutFrontendProjectionRequest',
     'PutSessionRequest',
@@ -7349,6 +7641,7 @@ __all__ = [
     'ReadScreenRequest',
     'ReadScrollbackRequest',
     'ReattachViewRequest',
+    'RecordNotificationDeliveryRequest',
     'RegisterBrowserProviderRequest',
     'ReleaseAttachedViewSizeRequest',
     'ReleaseSurfaceSizeRequest',
@@ -7461,6 +7754,7 @@ __all__ = [
     'UrlOpenClaimRequest',
     'UrlOpenResultRequest',
     'UrlOpenSubscribeRequest',
+    'VaultEnvRequest',
     'VtStateRequest',
     'WaitForRequest',
     'WsListenRequest',
@@ -7481,6 +7775,7 @@ __all__ = [
     'ClientAttachedEvent',
     'ClientChangedEvent',
     'ClientDetachedEvent',
+    'ClientDisconnectedByEvent',
     'ClientListInvalidatedEvent',
     'CloudConversationChangedEvent',
     'CloudConversationLiveEvent',
@@ -7526,6 +7821,7 @@ __all__ = [
     'PaneClosedEvent',
     'ParticipantAvatarChangedEvent',
     'PersonalChangedEvent',
+    'PhoneOpenLinkEvent',
     'ProgramStatusChangedEvent',
     'RenderDeltaEvent',
     'RenderStateEvent',
@@ -7575,6 +7871,7 @@ __all__ = [
     'Layout',
     'LayoutSizeValue',
     'LayoutUndoResult',
+    'ListWorkspacesSnapshot',
     'Pane',
     'PaneRef',
     'TabRef',

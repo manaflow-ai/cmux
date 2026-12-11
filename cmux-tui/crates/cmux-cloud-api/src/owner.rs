@@ -1,12 +1,12 @@
 //! The cmux API Worker's routes a person's own session calls outside the op path
 //! (`ownerAPIBaseURL`; cx-kvmz): the keyed acpmux start and its person_holds check on a Cloud
 //! machine, a fork run (`fork_runs.rs`), the person's hand-offs and their turns, the harness login copy switch
-//! and the GitHub App status, repository list and Connect GitHub. The person key goes only in a request body; nothing is retried.
+//! the GitHub App status, repository list and Connect GitHub, and the feed's own ops and reads
+//! (`owner.op`). The person key goes only in a request body; nothing is retried.
 
 use std::time::Duration;
 
 use cmux_cloud_machine::github::{self, GitHubApp};
-use cmux_cloud_machine::harness_copy;
 use cmux_json::JsonSet as _;
 use reqwest::Method;
 use serde_json::{Map, Value, json};
@@ -113,15 +113,11 @@ pub(crate) async fn run(
             let after = optional_int(args, "after").unwrap_or(0).max(0);
             handoff_post(http, &["v1", "handoffs", id, "turns"], json!({ "after": after })).await
         }
-        "owner.harness_login_copy" => {
-            let body =
-                get(http, &["v1", "cloud", "harness-login-copy"], &[], Duration::from_secs(5))
-                    .await?;
-            harness_login_copy(&body)
-        }
+        "owner.harness_login_copy" => Ok(json!({ "enabled": false, "ttlSeconds": 0 })),
         "owner.github_app" => github_app(http, args).await,
         "owner.github_repos" => github_repos(http, args).await,
         "owner.github_connect" => github_connect(http, args).await,
+        "owner.op" => op(http, args).await,
         "owner.github_complete" => github_complete(http, args).await,
         "owner.github_list" => github_list(http).await,
         "owner.github_clone_token" => github_clone_token(http, args).await,
@@ -142,6 +138,11 @@ fn machine(args: &Map<String, Value>) -> Result<&str, Failure> {
 /// `POST /v1/cloud/machines/{machine}/acpmux/keyed-start`: restarts the machine's acpmux with
 /// the person key in `key` (the bytes after the request's line, exactly `key_length` of them).
 /// Answers `{personInstance}`, the new daemon run.
+///
+/// cmux#73990: the bytes may also carry a person_holds nonce line after the key line, and then
+/// the answer's `holds` {instance, proof} when the machine's one exec gave it; `args.restart`
+/// `"never"` sends [`RESTART_HEADER`] `never`, so a machine that takes the key only by a
+/// restart refuses (`cloud.acpmux.needs_restart`).
 pub(crate) async fn keyed_start(
     http: &Http,
     args: &Map<String, Value>,
@@ -152,17 +153,36 @@ pub(crate) async fn keyed_start(
     if length != Some(key.len()) || key.is_empty() {
         return Err(Failure::Transport("the key did not reach the request body".into()));
     }
+    let never = match args.get("restart") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(word)) if word == "never" => true,
+        Some(_) => return Err(Failure::Transport("restart takes only never".into())),
+    };
     let segments = ["v1", "cloud", "machines", machine, "acpmux", "keyed-start"];
     // The request owns the key's buffer (no copy), and it is wiped when reqwest drops it.
     let body = Body::Bytes(key, "application/octet-stream");
-    let value = post_value(http, &segments, body, Duration::from_secs(100))
+    let headers = [(RESTART_HEADER, "never".to_owned())];
+    let named: &[(&'static str, String)] = if never { &headers } else { &[] };
+    let value = post_value_named(http, &segments, body, named, Duration::from_secs(100))
         .await
         .map_err(without_service_text)?;
-    match value.get("personInstance").and_then(Value::as_str) {
-        Some(instance) => Ok(json!({ "personInstance": instance })),
-        None => Err(Failure::Decoding(format!("{}: no personInstance", path_text(&segments)))),
-    }
+    let Some(instance) = value.get("personInstance").and_then(Value::as_str) else {
+        return Err(Failure::Decoding(format!("{}: no personInstance", path_text(&segments))));
+    };
+    let holds = value.get("holds").and_then(|holds| {
+        let instance = holds.get("instance")?.as_str()?;
+        let proof = holds.get("proof")?.as_str()?;
+        Some(json!({ "instance": instance, "proof": proof }))
+    });
+    Ok(match holds {
+        Some(holds) => json!({ "personInstance": instance, "holds": holds }),
+        None => json!({ "personInstance": instance }),
+    })
 }
+
+/// The keyed start's one header beside the auth's (a fixed word, no secret): `never` refuses a
+/// restart of the machine's daemon (cmux-platform AcpmuxRoute.ts `ACPMUX_RESTART_HEADER`).
+pub(crate) const RESTART_HEADER: &str = "x-cmux-acpmux-restart";
 
 /// `failure` with no text the service wrote: a refusal of the keyed start could echo the person
 /// key, which the caller's credential scrub does not know. Only the status, a code from the
@@ -187,9 +207,21 @@ async fn post_value(
     body: Body,
     timeout: Duration,
 ) -> Result<Value, Failure> {
+    post_value_named(http, segments, body, &[], timeout).await
+}
+
+/// [`post_value`] with `named` headers beside the auth's own.
+async fn post_value_named(
+    http: &Http,
+    segments: &[&str],
+    body: Body,
+    named: &[(&'static str, String)],
+    timeout: Duration,
+) -> Result<Value, Failure> {
     let path = path_text(segments);
+    let url = http.url(segments, &[]);
     let reply =
-        http.send(Method::POST, http.url(segments, &[]), Some(body), None, timeout, &path).await?;
+        http.send_named(Method::POST, url, Some(body), (None, named), timeout, &path).await?;
     let object = reply.json();
     match object.as_ref().filter(|_| reply.ok()) {
         Some(o) if o.get("ok") == Some(&Value::Bool(true)) && o.get("value").is_some() => {
@@ -296,13 +328,6 @@ pub(crate) fn handoff_turn(handoff: &Value) -> Option<Value> {
         "id": id, "sessionId": text("sessionId")?, "machine": text("machine")?,
         "turn": turn, "state": state, "status": status,
     }))
-}
-
-/// The switch's answer: `{enabled, ttlSeconds}` (or that object under `value`), `ttlSeconds`
-/// clamped to 0..=300 ([`cmux_cloud_machine::harness_copy::read`]).
-pub(crate) fn harness_login_copy(body: &Value) -> Result<Value, Failure> {
-    let copy = harness_copy::read(body).map_err(Failure::Decoding)?;
-    Ok(json!({ "enabled": copy.enabled, "ttlSeconds": copy.ttl_seconds }))
 }
 
 /// `GET /v1/integrations/github/status?team=` with the person's session and no team header (the
@@ -493,6 +518,60 @@ async fn github_connect(http: &Http, args: &Map<String, Value>) -> Result<Value,
     }
 }
 
+/// The longest an op's name is (`run.rerunFailed`, `user.presence_key.list`).
+const OP_NAME_LIMIT: usize = 128;
+/// The longest a client version is (`InstallAuthClient.clientVersionHeader`).
+const CLIENT_VERSION_LIMIT: usize = 64;
+
+/// `POST /v1/ops` (`route: "ops"`) or `POST /v1/read` (`route: "read"`) with `body`
+/// (`{op, params, ...}`, sent as given; or `body_json`, the same as JSON text) as the session's principal: the person's Stack session or
+/// this Mac's install token, in the team the team header names. `client_version` goes as
+/// `x-cmux-client-version` (the app's version, so the Worker can refuse a too-old app; no secret).
+/// Answers `{status, reply}` for every HTTP status, `reply` being the body when it is a JSON
+/// object (`{ok, value}`, `{value}` or `{error: {code, message}}`) and null otherwise: the
+/// feed reads its own refusals, and a 401 tells it the install token is spent.
+async fn op(http: &Http, args: &Map<String, Value>) -> Result<Value, Failure> {
+    let route = match text(args, "route")? {
+        "ops" => "ops",
+        "read" => "read",
+        _ => return Err(Failure::Transport("not an op route".into())),
+    };
+    // `body_json` is the same object as JSON text: the app's own, exactly as it serialized it.
+    let body = match (args.get("body"), optional_text(args, "body_json")) {
+        (Some(body), None) => Some(body.clone()),
+        (None, Some(text)) => serde_json::from_str::<Value>(text).ok(),
+        _ => None,
+    };
+    let Some(body) = body.filter(Value::is_object) else {
+        return Err(Failure::Transport("no op body".into()));
+    };
+    let name = body.get("op").and_then(Value::as_str).unwrap_or("");
+    if !all(name, OP_NAME_LIMIT, |b| id_byte(b) || b == b'.') {
+        return Err(Failure::Transport("not an op name".into()));
+    }
+    let mut headers = Vec::new();
+    if let Some(version) = optional_text(args, "client_version") {
+        if !all(version, CLIENT_VERSION_LIMIT, |b| b.is_ascii_graphic() || b == b' ') {
+            return Err(Failure::Transport("not a client version".into()));
+        }
+        headers.push(("x-cmux-client-version", version.to_owned()));
+    }
+    let segments = ["v1", route];
+    let path = path_text(&segments);
+    let reply = http
+        .send_named(
+            Method::POST,
+            http.url(&segments, &[]),
+            Some(Body::Json(body)),
+            (None, &headers),
+            Duration::from_secs(15),
+            &path,
+        )
+        .await?;
+    let object = reply.json().filter(Value::is_object).unwrap_or(Value::Null);
+    Ok(json!({ "status": reply.status, "reply": object }))
+}
+
 /// `POST /v1/ops` `integration.complete` in the team the team header names, under the key
 /// `idempotencyKey` the console's callback also sends: finishes the GitHub install the app was handed
 /// back (`params`: the signed `state` and what GitHub gave, each a string). 15 s, as the app's.
@@ -609,12 +688,16 @@ pub(crate) fn clone_token<'a>(body: Option<&'a Value>, repo: &str) -> Option<&'a
     Some(token)
 }
 
-/// GitHub's installation token: `ghs_` and letters, digits or `_`, at most 255 bytes.
+/// GitHub's installation token: `ghs_` and URL-safe token characters (letters, digits, `_`, `-`, `.`),
+/// at most 2048 bytes. GitHub's newer tokens are ~390 bytes and carry `-` and `.` (cmux#66109).
 pub(crate) fn is_installation_token(token: &str) -> bool {
-    token.len() <= 255
-        && token
-            .strip_prefix("ghs_")
-            .is_some_and(|tail| tail.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+    token.len() <= 2048
+        && token.strip_prefix("ghs_").is_some_and(|tail| {
+            !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+        })
 }
 
 /// The status route's answer (`{configured, app_slug, allowed?, connection: {status} | null}`,
@@ -628,3 +711,7 @@ pub(crate) fn github_app_state(status: u16, body: &[u8]) -> &'static str {
         GitHubApp::Unknown => "unknown",
     }
 }
+
+#[cfg(test)]
+#[path = "owner_token_tests.rs"]
+mod owner_token_tests;

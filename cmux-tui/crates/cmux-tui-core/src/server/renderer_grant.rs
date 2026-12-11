@@ -41,7 +41,8 @@ impl std::error::Error for MintRefused {}
 /// `None` when `client` may mint; otherwise why not. A client with no
 /// registry record is refused (fail closed).
 fn refusal(mux: &Mux, client: u64) -> Option<MintRefused> {
-    let state = mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let state =
+        mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(record) = state.clients.get(&client) else {
         return Some(MintRefused {
             message: "a renderer grant needs a registered local connection",

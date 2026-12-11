@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No new job takes its Linux runner from LINUX_RUNNER alone (one Blacksmith size).
 
-Leo, 2026-10-28: "I hate pins. Like, just pin the set of the shit that isn't hilariously slow."
+Leo, 2026-10-28: "I hate pins. Like, just pin the set of the stuff that isn't hilariously slow."
 The rulebook: no job names one runner size or label directly, and a CI test fails on a literal
 single-size runs-on.
 
@@ -56,17 +56,14 @@ LIVE_SOURCE = re.compile(r"\b(?:needs|matrix|inputs|steps|env)\.|vars\.(?!LINUX_
 # workflow file -> jobs that still read LINUX_RUNNER as their one size. Lower a count when a job
 # moves to fromJSON(vars.RUNNER_POOLS).<pool> or a picker; never raise one.
 SINGLE_SIZE: dict[str, int] = {
-    "actions-artifact-prune.yml": 0,
+    "storage-maintenance.yml": 0,
     "agent-brands.yml": 0,
     "app-ffi-release.yml": 0,
     "auto-resume-nightly-notarization.yml": 0,
-    "automation-bench.yml": 0,
     "backend.yml": 0,
-    "ci-artifact-canary.yml": 0,
     "ci-compile-attribution.yml": 0,
     "ci-guards.yml": 0,
     "ci-health-report.yml": 0,
-    "ci-queue-janitor.yml": 0,
     "ci-web.yml": 0,
     "ci.yml": 0,
     "cloud-capture-provision.yml": 0,
@@ -75,7 +72,6 @@ SINGLE_SIZE: dict[str, int] = {
     "cloud-vm-env-audit.yml": 0,
     "cloud-vm-guest-install.yml": 0,
     "cloud-vm-image-bake.yml": 0,
-    "cloud-vm-image-lock.yml": 0,
     "cloud-vm-image-promote.yml": 0,
     "cloud-vm-migrate.yml": 0,
     "cloud-vm-smoke.yml": 0,
@@ -122,7 +118,6 @@ SINGLE_SIZE: dict[str, int] = {
     "iroh-release-gate.yml": 0,
     "iroh-v2.yml": 0,
     "labels-sync.yml": 0,
-    "merge-group-policy-checks.yml": 0,
     "mux.yml": 0,
     "nightly-next-canary.yml": 0,
     "nightly-next-feed-watch.yml": 0,
@@ -130,12 +125,8 @@ SINGLE_SIZE: dict[str, int] = {
     "nightly-next-train.yml": 0,
     "nightly-next-verdict.yml": 0,
     "nightly-tag-permission-probe.yml": 0,
-    "pr-media-prune.yml": 0,
     "pr-red-checks-comment.yml": 0,
     "presence.yml": 0,
-    "r2-binaries-prune.yml": 0,
-    "r2-cache-prune.yml": 0,
-    "r2-storage-census.yml": 0,
     "relay-publish-npm.yml": 0,
     "release-rails.yml": 0,
     "release.yml": 0,
@@ -299,7 +290,8 @@ class WorkflowTests(unittest.TestCase):
         runs_on = cells[0]
         self.assertFalse(single_size(runs_on))
         self.assertNotRegex(runs_on, r"vars\.LINUX_RUNNER(?!\w)")
-        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-linux' }}"), runs_on)
+        # #70563 moved this Python-only job to the owned lane-host pool; either persistent pool is fine.
+        self.assertRegex(runs_on.rstrip(), r"\|\| '(cmux-linux|cmux-lane-host-linux)' }}$", runs_on)
 
     def test_no_workflow_adds_a_single_size_linux_job(self) -> None:
         found = counts()

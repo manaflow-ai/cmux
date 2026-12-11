@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 
 extension BrowserDesignModeCard {
     /// The card's element cut from `image` (the page as shown, ``BrowserTab/designModeSnapshot()``),
-    /// as PNG; nil when it is off the page or empty.
-    public func crop(from image: CGImage) -> Data? {
+    /// as PNG; nil when it is off the page or empty. Encodes: call it off the main thread (hang-watch 3cbda935f7).
+    public nonisolated func crop(from image: CGImage) -> Data? {
         guard viewportWidth > 0 else { return nil }
         let scale = Double(image.width) / viewportWidth
         let rect = CGRect(x: bounds.minX * scale, y: bounds.minY * scale,

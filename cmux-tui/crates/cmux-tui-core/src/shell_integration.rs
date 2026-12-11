@@ -42,16 +42,17 @@ const SCRIPTS: &[Script] = &[
         path: "zsh/ghostty-integration",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/zsh/ghostty-integration"),
-            include_str!("shell_integration/agent-shims.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/agent-shims.zsh"),
             include_str!("shell_integration/shell-state.zsh"),
             include_str!("shell_integration/incognito-history.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/omz-update.zsh"),
         ),
     },
     Script {
         path: "bash/ghostty.bash",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/bash/ghostty.bash"),
-            include_str!("shell_integration/agent-shims.bash"),
+            include_str!("../../../../Resources/cmux-cli-path/bash/agent-shims.bash"),
             include_str!("shell_integration/shell-state.bash"),
             include_str!("shell_integration/incognito-history.bash"),
         ),
@@ -72,7 +73,7 @@ const SCRIPTS: &[Script] = &[
     // own vendor file; fish reads every `vendor_conf.d` file at startup.
     Script {
         path: "fish/vendor_conf.d/cmux-tui-agent-shims.fish",
-        contents: include_str!("shell_integration/cmux-tui-agent-shims.fish"),
+        contents: include_str!("../../../../Resources/cmux-cli-path/fish/agent-shims.fish"),
     },
     Script {
         path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
@@ -233,7 +234,17 @@ pub fn keys_to_unset_in_child(env: &[(String, String)]) -> Vec<&'static str> {
 /// a shell and the agent a person runs in it were SIGTERMed (exit 143) hours
 /// later, after a relaunch adopted them. A terminal lives as long as the person
 /// keeps it, never to a call's bound.
-pub const CALL_BOUND_ENV: [&str; 2] = ["CMUX_DEADLINE", "CMUX_DEADLINE_OWNER"];
+/// One command's wait cap (a caller exports it on a foreground wait it wants back
+/// within a prompt cache's life) is bound to that call the same way: a terminal that
+/// inherited it would cap every `cmux-gh wait` and `task-wait` run there at 150 s
+/// (acpmux `TURN_SCOPED_ENV`).
+pub const CALL_BOUND_ENV: [&str; 5] = [
+    "CMUX_DEADLINE",
+    "CMUX_DEADLINE_OWNER",
+    "GLAEDA_WAIT_CACHE_WARM_S",
+    "TASK_WAIT_MAX_S",
+    "TASK_WAIT_DEADLINE",
+];
 
 /// [`keys_to_unset_in_child`] over the daemon's own environment `inherited`:
 /// the incognito markers a launch with environment `env` must not inherit, and
@@ -244,6 +255,8 @@ fn keys_to_unset_in_child_from(
 ) -> Vec<&'static str> {
     let mut keys = inherited_keys_to_unset_from(env, inherited);
     keys.extend(CALL_BOUND_ENV);
+    #[cfg(unix)]
+    keys.push(cmux_holder::TEST_OPENPTY_FAILURES_ENV);
     keys
 }
 
@@ -694,6 +707,9 @@ mod incognito_history_tests;
 
 #[cfg(all(test, unix))]
 mod shell_state_tests;
+
+#[cfg(all(test, unix))]
+mod omz_update_tests;
 
 #[cfg(all(test, target_os = "macos"))]
 mod fork_watch;

@@ -1,14 +1,17 @@
 @testable import CmuxNextAccounts
 @testable import CmuxNextAgentPane
+@testable import CmuxNextApp
+import CmuxNextCloud
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
+import Observation
 import os
 import Testing
 
 /// Settings > Models (cmux-tui/docs/model-connections.md): the page's state composed from acpmux's
 /// `_acpmux/connections`, each run's daemon call, a pasted API key reaching acpmux only as a Keychain
-/// reference, a Claude setup token the same way, and Sign in with ChatGPT's wait loop from pending to done.
+/// reference, Claude Code login on the intended machine, and ChatGPT device approval.
 @MainActor struct SettingsModelsTests {
     struct Call: Sendable, Equatable {
         let method: String
@@ -20,11 +23,18 @@ import Testing
         let calls = OSAllocatedUnfairLock<[Call]>(initialState: [])
         /// `chatgpt.wait` answers in order; the last repeats.
         let waits = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let claudeSignedIn = OSAllocatedUnfairLock(initialState: false)
+        let claudeFinishFails = OSAllocatedUnfairLock(initialState: false)
+        let committedClaudeToken = OSAllocatedUnfairLock(initialState: false)
+        let modelReplies = OSAllocatedUnfairLock<[String: Result<Data, AcpmuxRPCError>]>(initialState: [:])
+        let keyCheckFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
         let refuseKeyAdd = OSAllocatedUnfairLock(initialState: false)
         /// `key.check`'s answer (nil: a daemon without the method, which answers `{}`).
         let keyCheck = OSAllocatedUnfairLock<String?>(initialState: nil)
         let beginURL = OSAllocatedUnfairLock(initialState: "https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann")
+        let nativeProvider = OSAllocatedUnfairLock<String?>(initialState: nil)
         let signedInPlan = OSAllocatedUnfairLock(initialState: false)
+        let savedPlanEnabled = OSAllocatedUnfairLock<Bool?>(initialState: nil)
         /// `chatgpt.wait` fails: acpmux's error name, or "" for a daemon that does not answer.
         let waitFailure = OSAllocatedUnfairLock<String?>(initialState: nil)
         /// Whether acpmux has the one-click `claude_token.*` run; false answers method not found, as an older daemon.
@@ -57,10 +67,11 @@ import Testing
         var written: [Bool] = []
     }
 
-    nonisolated static func connections(plan: Bool, spread: Bool = true) -> Data {
-        let chatgpt = plan ? """
+    nonisolated static func connections(plan: Bool, spread: Bool = true, savedPlanEnabled: Bool? = nil) -> Data {
+        let chatgpt = plan || savedPlanEnabled != nil ? """
           ,{"id":"chatgpt-1","kind":"chatgpt-plan","provider":"openai","families":["codex"],"label":"ChatGPT","email":"a@b.c",
-            "plan":"pro","signed_in":true,"enabled":true,"default_for":[],"serves_cloud":true}
+            "plan":"pro","signed_in":\(plan),"enabled":\(savedPlanEnabled ?? true),"default_for":[],"serves_cloud":true,
+            "credential_instance":"fixture-plan"}
         """ : ""
         return Data("""
         {"connections":[
@@ -78,13 +89,17 @@ import Testing
       "signed_in":true,"enabled":true,"default_for":["claude"],"serves_cloud":true}],"spread":true}
     """.utf8)
 
-    private func make(daemon: Daemon, keys: Keys = Keys(), opened: Opened = Opened(), harnesses: SettingsHarnesses? = nil,
-                      spread: (read: @MainActor () -> Bool, write: @MainActor (Bool) async throws -> Void)? = nil) -> SettingsModels {
+    private func make(daemon: Daemon, keys: Keys = Keys(), opened: Opened = Opened(),
+                      waitForReady: @escaping @MainActor () async -> Void = {},
+                      waitForDevice: @escaping @Sendable () async -> Data = { Data(#"{"status":"cancelled"}"#.utf8) },
+                      spread: (read: @MainActor () -> Bool, write: @MainActor (Bool) async throws -> Void)? = nil,
+                      harnesses: SettingsHarnesses? = nil) -> SettingsModels {
         let directory = FileManager.default.temporaryDirectory.appending(path: "cn-models-\(UUID().uuidString)")
         let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
                                             socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let deviceExpiry = Int(Date.now.timeIntervalSince1970) + 900
         return SettingsModels(
-            environment: { environment },
+            environment: { await waitForReady(); return environment },
             call: { _, method, params in
                 let flat = params.compactMapValues { value -> String? in
                     if let text = value as? String { return text }
@@ -93,9 +108,38 @@ import Testing
                     return nil
                 }
                 daemon.calls.withLock { $0.append(Call(method: method.rawValue, params: flat)) }
+                if let reply = daemon.modelReplies.withLock({ $0[method.rawValue] }) { return try reply.get() }
                 switch method {
+                case .connections where daemon.committedClaudeToken.withLock({ $0 }):
+                    return Self.claudeToken
+                case .connections where daemon.nativeProvider.withLock({ $0 != nil }):
+                    let provider = daemon.nativeProvider.withLock { $0 ?? "cursor" }
+                    return Data(#"{"connections":[{"id":"\#(provider)-native-login","kind":"native-login","provider":"\#(provider)","signed_in":true,"enabled":true,"serves_cloud":false}]}"#.utf8)
                 case .connections, .connectionsSpreadSet, .connectionsOrderSet:
-                    return Self.connections(plan: daemon.signedInPlan.withLock { $0 }, spread: flat["on"].map { $0 == "true" } ?? true)
+                    return Self.connections(plan: daemon.signedInPlan.withLock { $0 }, spread: flat["on"].map { $0 == "true" } ?? true,
+                                            savedPlanEnabled: daemon.savedPlanEnabled.withLock { $0 })
+                case .accountSet where flat["id"] == "chatgpt-1" && flat["enabled"] == "true":
+                    daemon.savedPlanEnabled.withLock { $0 = true }
+                    return Data("{}".utf8)
+                case .claudeLoginStatus:
+                    let signedIn = daemon.claudeSignedIn.withLock { $0 }
+                    return Data(#"{"signedIn":\#(signedIn),"apiKey":false}"#.utf8)
+                case .claudeLoginStart:
+                    if daemon.claudeSignedIn.withLock({ $0 }) { return Data(#"{"signedIn":true,"apiKey":false}"#.utf8) }
+                    return Data(#"{"loginId":"native-login","callbackPort":1234,"autoUrl":"https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcallback"}"#.utf8)
+                case .claudeLoginFinish:
+                    if daemon.claudeFinishFails.withLock({ $0 }) {
+                        throw AcpmuxRPCError(code: -32000, name: "expired", message: "expired")
+                    }
+                    return Data(#"{"signedIn":true}"#.utf8)
+                case .connectionsRemove:
+                    daemon.committedClaudeToken.withLock { $0 = false }
+                    return Data(#"{"connections":[],"replaced_secret":"keychain:cmux-model-key/claude-token-test"}"#.utf8)
+                case .routeTest:
+                    if let failure = daemon.keyCheckFailure.withLock({ $0 }) {
+                        return try JSONSerialization.data(withJSONObject: ["failure": failure])
+                    }
+                    return Data(#"{"models":["fixture-model"]}"#.utf8)
                 case .claudeTokenAdd:
                     if daemon.refuseKeyAdd.withLock({ $0 }) { throw AcpmuxRPCError(code: -32602, name: "connections.bad_secret", message: "refused") }
                     return Self.claudeToken
@@ -106,6 +150,16 @@ import Testing
                     return Self.connections(plan: false)
                 case .chatgptBegin:
                     return Data(#"{"attempt":"att-1","url":"\#(daemon.beginURL.withLock { $0 })"}"#.utf8)
+                case .chatgptDeviceBegin:
+                    return Data(#"{"attempt":"device-attempt","user_code":"MOCK-1234","verification_url":"https://auth.openai.com/codex/device","expires_at":\#(deviceExpiry),"interval":5}"#.utf8)
+                case .chatgptDeviceWait:
+                    let reply = await waitForDevice()
+                    if (try? JSONValue.parse(reply))?["status"] == "done" {
+                        daemon.signedInPlan.withLock { $0 = true }
+                    }
+                    return reply
+                case .chatgptDeviceCancel:
+                    return Data(#"{"status":"cancelled"}"#.utf8)
                 case .claudeTokenBegin, .claudeTokenWait, .claudeTokenCode, .claudeTokenCancel:
                     guard daemon.claudeOneClick.withLock({ $0 }) else { throw AcpmuxRPCError(code: -32601, name: nil, message: "method not found") }
                     if method == .claudeTokenBegin {
@@ -131,13 +185,125 @@ import Testing
             },
             keys: keys,
             openURL: { opened.urls.append($0) },
-            harnesses: harnesses,
             spreadSetting: spread?.read,
-            writeSpreadSetting: spread?.write)
+            writeSpreadSetting: spread?.write,
+            harnesses: harnesses)
     }
 
     private var click: PageCallContext {
         PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: true, gestureEvent: 1)
+    }
+
+    @Test(arguments: [false, true])
+    func macClaudeApprovalLeavesTheCloudRouteAndKeyIntact(fails: Bool) async throws {
+        let daemon = Daemon()
+        let keys = Keys()
+        let opened = Opened()
+        let models = make(daemon: daemon, keys: keys, opened: opened)
+        daemon.committedClaudeToken.withLock { $0 = true }
+        daemon.claudeFinishFails.withLock { $0 = fails }
+        models.presentClaudeCallback = { url, owner, current in
+            #expect(owner == "claude:native-login")
+            #expect(current())
+            opened.urls.append(url)
+            return true
+        }
+        var dismissed: [String] = []
+        models.presentSignInPage = { _, _ in Issue.record("Automatic approval used the ordinary browser"); return false }
+        models.dismissSignInPage = { dismissed.append($0) }
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectClaude"], context: click)
+        await models.claudeLoginTasks[.mac]?.value
+
+        let calls = daemon.calls.withLock { $0 }
+        #expect(opened.urls.first?.host == "claude.ai")
+        #expect(calls.contains(Call(method: "_acpmux/agent_login/finish", params: ["loginId": "native-login"])))
+        #expect(!calls.contains(where: { $0.method == "_acpmux/connections/remove" }))
+        #expect(daemon.committedClaudeToken.withLock { $0 })
+        #expect(keys.deleted.withLock { $0 }.isEmpty)
+        #expect(dismissed == ["claude:native-login"])
+        #expect(models.state["claudeLogin"]?["phase"]?.stringValue == (fails ? "failed" : "connected"))
+        #expect(!models.state.compactText.contains("native-login"))
+        #expect(!models.state.compactText.contains("redirect_uri"))
+    }
+
+    @Test func anExistingClaudeSignInOpensNoBrowserAndCanSignOut() async throws {
+        let daemon = Daemon()
+        daemon.claudeSignedIn.withLock { $0 = true }
+        daemon.committedClaudeToken.withLock { $0 = true }
+        let opened = Opened()
+        let models = make(daemon: daemon, opened: opened)
+        _ = try await models.run(["action": "connectClaude"], context: click)
+        await models.claudeLoginTasks[.mac]?.value
+        #expect(opened.urls.isEmpty)
+        #expect(models.state["claudeLogin"]?["phase"] == "connected")
+        #expect(daemon.committedClaudeToken.withLock { $0 })
+        _ = try await models.run(["action": "signOutClaude"], context: click)
+        #expect(daemon.calls.withLock { $0 }.contains(Call(method: "_acpmux/agent_login/logout", params: ["agent": "claude"])))
+        #expect(models.state["claudeLogin"]?["phase"] == "idle")
+    }
+
+    @Test func disconnectRequiresAndForwardsTheCapturedConnectionInstance() async throws {
+        let daemon = Daemon()
+        let models = make(daemon: daemon)
+        models.apply(["connections": [["id": "openai-key", "kind": "api-key", "credential_instance": "replacement"]]])
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "openai-key", "instance": "original"], context: click)
+        }
+        #expect(daemon.calls.withLock { $0 }.isEmpty)
+
+        _ = try await models.run(["action": "remove", "id": "openai-key", "instance": "replacement"], context: click)
+        #expect(daemon.calls.withLock { $0 } == [
+            Call(method: "_acpmux/connections/remove", params: ["id": "openai-key", "instance": "replacement"]),
+        ])
+    }
+
+    @Test func cloudUseRequiresAndForwardsTheCapturedKeyRevision() async throws {
+        let daemon = Daemon()
+        let models = make(daemon: daemon)
+        models.apply(["connections": [[
+            "id": "openai-key", "kind": "api-key", "credential_instance": "same-instance", "key_revision": "replacement",
+        ]]])
+        let run: JSONValue = ["action": "setCloud", "id": "openai-key", "instance": "same-instance", "on": true]
+        await #expect(throws: PageError.self) {
+            try await models.run(run, context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run([
+                "action": "setCloud", "id": "openai-key", "instance": "same-instance", "keyRevision": "original", "on": true,
+            ], context: click)
+        }
+        #expect(daemon.calls.withLock { $0 }.isEmpty)
+
+        _ = try await models.run([
+            "action": "setCloud", "id": "openai-key", "instance": "same-instance", "keyRevision": "replacement", "on": true,
+        ], context: click)
+        #expect(daemon.calls.withLock { $0 }.first == Call(method: "_acpmux/account/set", params: [
+            "id": "openai-key", "instance": "same-instance", "keyRevision": "replacement", "cloudUse": "true",
+        ]))
+    }
+
+    @Test func firstSettingsReadWaitsForDaemonReadiness() async throws {
+        let (started, reading) = AsyncStream<Void>.makeStream()
+        let (ready, listening) = AsyncStream<Void>.makeStream()
+        let daemon = Daemon()
+        daemon.signedInPlan.withLock { $0 = true }
+        let models = make(daemon: daemon, waitForReady: {
+            reading.finish()
+            for await _ in ready {}
+        })
+        async let firstState = models.loadedState()
+        for await _ in started {}
+        #expect(daemon.calls.withLock { $0.isEmpty })
+        listening.finish()
+
+        let state = await firstState
+        let personal = try #require(state["personal"])
+        #expect(personal["available"] == .bool(true))
+        let plan = try #require(personal["connections"]?.arrayValue?.last)
+        #expect(plan["id"] == .string("chatgpt-1"))
+        #expect(plan["canCheckAccess"] == .bool(false))
+        #expect(daemon.calls.withLock { $0.map(\.method) } == [AcpmuxHarnessMethod.connections.rawValue])
     }
 
     @Test func stateComposesAcpmuxConnectionsAsThePageDrawsThem() async throws {
@@ -151,8 +317,10 @@ import Testing
         // An unknown kind is not drawn; the rest keep acpmux's order, in the page's camelCase.
         #expect(rows.map { $0["id"]?.stringValue } == ["codex-login", "claude-login"])
         #expect(rows[0] == [
-            "id": "codex-login", "kind": "codex-login", "provider": "openai", "families": ["codex"], "label": "ChatGPT",
+            "id": "codex-login", "credentialInstance": .null, "kind": "codex-login", "provider": "openai", "families": ["codex"], "label": "ChatGPT",
             "email": .null, "plan": "plus", "signedIn": true, "enabled": true, "defaultFor": ["codex"], "servesCloud": false,
+            "signInReason": .null, "canServeCloud": false, "cloudFamilies": ["codex"], "canCheckAccess": false,
+            "canReplaceKey": false, "endpoint": .null, "launchHarness": .null, "expiresAt": .null, "keyRevision": .null,
         ])
         #expect(rows[1]["signedIn"] == .bool(false))
         #expect(rows[1]["serves_cloud"] == nil)
@@ -193,6 +361,55 @@ import Testing
         #expect(!daemon.calls.withLock { $0 }.contains { $0.params.values.contains { $0.contains("THE-RAW-KEY") } })
         #expect(!models.state.compactText.contains("THE-RAW-KEY"))
         #expect(keys.deleted.withLock { $0 }.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func verifyAndAddKeyUsesOneGestureAndDoesNotStoreARefusedKey(refused: Bool) async throws {
+        let daemon = Daemon()
+        daemon.keyCheckFailure.withLock { $0 = refused ? "The provider refused the key (HTTP 401)." : nil }
+        let keys = Keys()
+        let models = make(daemon: daemon, keys: keys)
+        let key = "sk-ant-api03-fixture"
+        let result = try await models.run([
+            "action": "addKey", "provider": "anthropic", "key": .string(key), "verifyAccess": true,
+        ], context: click)
+        let calls = daemon.calls.withLock { $0 }
+        #expect(calls.first?.params == ["provider": "anthropic", "apiKey": key, "listModels": "true"])
+        #expect(calls.first?.method == AcpmuxHarnessMethod.routeTest.rawValue)
+        #expect(keys.stored.withLock { $0 }.isEmpty == refused)
+        if refused {
+            #expect(result["failure"] == "The provider refused the key (HTTP 401).")
+            #expect(calls.count == 1)
+        } else {
+            #expect(result["failure"] == nil)
+            let add = try #require(calls.first { $0.method == AcpmuxHarnessMethod.connectionsKeyAdd.rawValue })
+            #expect(add.params == ["provider": "anthropic", "secret": "keychain:cmux-model-key/anthropic-test"])
+        }
+    }
+
+    @Test(arguments: ["The provider refused the key (HTTP 401).", "the endpoint was not reached: check the base URL"])
+    func aCloudKeyCanBeSavedAfterTheMacFailsToVerifyIt(failure: String) async throws {
+        let daemon = Daemon()
+        daemon.keyCheckFailure.withLock { $0 = failure }
+        let keys = Keys()
+        let models = make(daemon: daemon, keys: keys)
+        let key = "sk-proj-fixture"
+        let refused = try await models.run([
+            "action": "addKey", "provider": "openai", "key": .string(key), "verifyAccess": true, "servesCloud": true,
+        ], context: click)
+        #expect(refused["failure"] == .string(failure))
+        #expect(refused["verificationFailed"] == true)
+        #expect(keys.stored.withLock { $0 }.isEmpty)
+
+        _ = try await models.run([
+            "action": "addKey", "provider": "openai", "key": .string(key), "verifyAccess": false, "servesCloud": true,
+        ], context: click)
+        let calls = daemon.calls.withLock { $0 }
+        #expect(calls.filter { $0.method == AcpmuxHarnessMethod.routeTest.rawValue }.count == 1)
+        #expect(calls.contains(Call(method: AcpmuxHarnessMethod.connectionsKeyAdd.rawValue, params: [
+            "provider": "openai", "secret": "keychain:cmux-model-key/openai-test", "servesCloud": "true",
+        ])))
+        #expect(keys.stored.withLock { $0 } == ["keychain:cmux-model-key/openai-test": key])
     }
 
     @Test func aRefusedKeyAddTakesTheKeychainItemBackOut() async throws {
@@ -254,11 +471,219 @@ import Testing
         let models = make(daemon: daemon, keys: keys)
         let script = PageCallContext(page: "cmux.settings", origin: "page", confirmed: false, opid: "op", userGesture: false, gestureEvent: nil)
         for action: JSONValue in [["action": "addKey", "provider": "openai", "key": "sk-0123456789"], ["action": "spread", "on": false],
-                                  ["action": "connectChatGPT"], ["action": "order", "ids": ["codex-login"]]] {
+                                  ["action": "connectChatGPT"], ["action": "connectChatGPTDevice"],
+                                  ["action": "openChatGPTDevice"], ["action": "cancelChatGPTDevice"],
+                                  ["action": "order", "ids": ["codex-login"]]] {
             await #expect(throws: PageError.self) { _ = try await models.run(action, context: script) }
         }
         #expect(keys.stored.withLock { $0 }.isEmpty)
         #expect(daemon.calls.withLock { $0 }.isEmpty)
+    }
+
+    @Test(arguments: ["grok", "cursor", "antigravity"])
+    func nativeSubscriptionReflectsAnExistingLogin(provider: String) async throws {
+        let daemon = Daemon()
+        daemon.nativeProvider.withLock { $0 = provider }
+        let models = make(daemon: daemon)
+
+        let state = await models.loadedState()
+        let listed = try #require(state["personal"]?["connections"]?.arrayValue?.first)
+        #expect(listed["id"]?.stringValue == "\(provider)-native-login")
+        #expect(listed["kind"] == "native-login")
+        #expect(listed["provider"]?.stringValue == provider)
+        #expect(listed["signedIn"] == .bool(true))
+        #expect(listed["servesCloud"] == .bool(false))
+        #expect(daemon.calls.withLock { $0.map(\.method) } == [AcpmuxHarnessMethod.connections.rawValue])
+
+        _ = try await models.run(["action": "order", "ids": ["codex-login"]], context: click)
+        let afterOrder = try #require(models.state["personal"]?["connections"]?.arrayValue)
+        #expect(afterOrder.contains(listed))
+        #expect(daemon.calls.withLock { $0.map(\.method) } == [
+            AcpmuxHarnessMethod.connections.rawValue, AcpmuxHarnessMethod.connectionsOrderSet.rawValue
+        ])
+
+        daemon.nativeProvider.withLock { $0 = nil }
+        await models.refresh()
+        let afterLogout = try #require(models.state["personal"]?["connections"]?.arrayValue)
+        #expect(!afterLogout.contains { $0["id"]?.stringValue == "\(provider)-native-login" })
+    }
+
+    @Test func deviceReauthenticationReportsItsTargetWithTheChallenge() async throws {
+        let daemon = Daemon()
+        daemon.signedInPlan.withLock { $0 = true }
+        let (entered, onWait) = AsyncStream<Void>.makeStream()
+        let (outcomes, finish) = AsyncStream<Data>.makeStream()
+        let models = make(daemon: daemon, waitForDevice: {
+            onWait.finish()
+            for await reply in outcomes { return reply }
+            return Data()
+        })
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPTDevice", "id": "chatgpt-1"], context: click)
+        let task = models.chatgptDeviceTask
+        for await _ in entered {}
+        #expect(models.state["deviceTarget"] == "chatgpt-1")
+        #expect(models.state["chatgptDevice"]?["phase"] == "waiting")
+        finish.yield(Data(#"{"status":"failed","error":"different_account","actual":"other@example.com","expected":"first@example.com"}"#.utf8))
+        await task?.value
+        #expect(models.state["deviceTarget"] == "chatgpt-1")
+        #expect(models.state["chatgptDevice"]?["error"] == "different_account")
+    }
+
+    @Test(arguments: [false, true])
+    func aDisabledPlanTurnsOnDuringCloudDeviceSignIn(cloud: Bool) async throws {
+        let daemon = Daemon()
+        daemon.savedPlanEnabled.withLock { $0 = false }
+        let models = make(daemon: daemon, waitForDevice: {
+            Data(#"{"status":"done","connection_id":"chatgpt-1"}"#.utf8)
+        })
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPTDevice", "id": "chatgpt-1", "servesCloud": .bool(cloud)], context: click)
+        await models.chatgptDeviceTask?.value
+
+        let methods = daemon.calls.withLock { $0.map(\.method) }
+        if cloud {
+            let enabled = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.accountSet.rawValue))
+            let began = try #require(methods.firstIndex(of: AcpmuxHarnessMethod.chatgptDeviceBegin.rawValue))
+            #expect(enabled < began)
+            #expect(daemon.calls.withLock { $0[enabled].params } == ["id": "chatgpt-1", "enabled": "true", "instance": "fixture-plan"])
+        } else {
+            #expect(!methods.contains(AcpmuxHarnessMethod.accountSet.rawValue))
+        }
+        let plan = models.state["personal"]?["connections"]?.arrayValue?.first { $0["id"] == "chatgpt-1" }
+        #expect(plan?["enabled"] == .bool(cloud))
+        #expect(models.state["chatgptDevice"]?["phase"] == "connected")
+    }
+
+    @Test(arguments: [false, true])
+    func reauthenticatingADisabledPlanKeepsItDisabled(cancel: Bool) async throws {
+        let daemon = Daemon()
+        daemon.signedInPlan.withLock { $0 = true }
+        daemon.savedPlanEnabled.withLock { $0 = false }
+        let (entered, onWait) = AsyncStream<Void>.makeStream()
+        let (outcomes, finish) = AsyncStream<Data>.makeStream()
+        let models = make(daemon: daemon, waitForDevice: {
+            onWait.finish()
+            for await reply in outcomes { return reply }
+            return Data()
+        })
+        _ = await models.loadedState()
+        _ = try await models.run(["action": "connectChatGPTDevice", "id": "chatgpt-1", "servesCloud": true], context: click)
+        let task = try #require(models.chatgptDeviceTask)
+        for await _ in entered {}
+        #expect(daemon.savedPlanEnabled.withLock { $0 } == false)
+        if cancel {
+            _ = try await models.run(["action": "cancelChatGPTDevice"], context: click)
+        } else {
+            finish.yield(Data(#"{"status":"done","connection_id":"chatgpt-1"}"#.utf8))
+        }
+        finish.finish()
+        await task.value
+
+        #expect(!daemon.calls.withLock { $0.contains { $0.method == AcpmuxHarnessMethod.accountSet.rawValue } })
+        #expect(daemon.savedPlanEnabled.withLock { $0 } == false)
+        #expect(models.state["chatgptDevice"]?["phase"] == (cancel ? "idle" : "connected"))
+    }
+
+    @Test(arguments: [false, true])
+    func deviceSignInOpensOnlyOnClickAndClearsItsCode(cancel: Bool) async throws {
+        let daemon = Daemon()
+        let opened = Opened()
+        let keys = Keys()
+        let (entered, onWait) = AsyncStream<Void>.makeStream()
+        let (outcomes, finish) = AsyncStream<Data>.makeStream()
+        let models = make(daemon: daemon, keys: keys, opened: opened, waitForDevice: {
+            onWait.yield(())
+            var next = outcomes.makeAsyncIterator()
+            return await next.next() ?? Data()
+        })
+        _ = try await models.run(["action": "connectChatGPTDevice"], context: click)
+        let task = models.chatgptDeviceTask
+        var wait = entered.makeAsyncIterator()
+        _ = await wait.next()
+        #expect(models.state["chatgptDevice"]?["phase"] == "waiting")
+        #expect(models.state["chatgptDevice"]?["attempt"] == nil)
+        #expect(opened.urls.isEmpty)
+        _ = try await models.run(["action": "openChatGPTDevice"], context: click)
+        #expect(opened.urls.map(\.absoluteString) == ["https://auth.openai.com/codex/device"])
+        if cancel {
+            _ = try await models.run(["action": "cancelChatGPTDevice"], context: click)
+            #expect(daemon.calls.withLock { $0 }.last == Call(method: AcpmuxHarnessMethod.chatgptDeviceCancel.rawValue, params: ["attempt": "device-attempt"]))
+        }
+        finish.yield(Data((cancel ? #"{"status":"cancelled"}"# : #"{"status":"done","connection":{"id":"chatgpt-1"}}"#).utf8))
+        await task?.value
+        let expected: JSONValue = cancel ? ["phase": "idle"] : ["phase": "connected", "id": "chatgpt-1"]
+        #expect(models.state["chatgptDevice"] == expected)
+        #expect(models.connections.contains { $0["kind"] == "chatgpt-plan" } == !cancel)
+        #expect(keys.stored.withLock { $0 }.isEmpty)
+    }
+
+    @Test func aDeviceConnectClickCanOpenTheBrowserOnceTheCodeArrives() async throws {
+        let opened = Opened()
+        let (entered, onWait) = AsyncStream<Void>.makeStream()
+        let (outcomes, finish) = AsyncStream<Data>.makeStream()
+        defer { finish.finish() }
+        let models = make(daemon: Daemon(), opened: opened, waitForDevice: {
+            onWait.yield(())
+            var next = outcomes.makeAsyncIterator()
+            return await next.next() ?? Data()
+        })
+        _ = try await models.run(["action": "connectChatGPTDevice", "openBrowser": true], context: click)
+        let task = models.chatgptDeviceTask
+        var wait = entered.makeAsyncIterator()
+        _ = await wait.next()
+        #expect(models.state["chatgptDevice"]?["phase"] == "waiting")
+        #expect(opened.urls.map(\.absoluteString) == ["https://auth.openai.com/codex/device"])
+        finish.yield(Data(#"{"status":"cancelled"}"#.utf8))
+        await task?.value
+    }
+
+    @Test func deviceRetryCanStartBeforeTheCancelledWaitReplies() async throws {
+        let daemon = Daemon()
+        let (entered, onWait) = AsyncStream<Int>.makeStream()
+        let replies = OSAllocatedUnfairLock<[Int: CheckedContinuation<Data, Never>]>(initialState: [:])
+        let waiting = OSAllocatedUnfairLock(initialState: 0)
+        defer {
+            let remaining = replies.withLock { buffer in
+                let pending = Array(buffer.values)
+                buffer.removeAll()
+                return pending
+            }
+            for reply in remaining { reply.resume(returning: Data()) }
+        }
+        let models = make(daemon: daemon, waitForDevice: {
+            let number = waiting.withLock { count in count += 1; return count }
+            return await withCheckedContinuation { reply in
+                replies.withLock { $0[number] = reply }
+                onWait.yield(number)
+            }
+        })
+        _ = try await models.run(["action": "connectChatGPTDevice"], context: click)
+        let cancelled = models.chatgptDeviceTask
+        var call = entered.makeAsyncIterator()
+        #expect(await call.next() == 1)
+        _ = try await models.run(["action": "cancelChatGPTDevice"], context: click)
+        _ = try await models.run(["action": "connectChatGPTDevice"], context: click)
+        let phase = models.state["chatgptDevice"]?["phase"]?.stringValue
+        try #require(phase == "starting" || phase == "waiting")
+        #expect(await call.next() == 2)
+        let retry = models.chatgptDeviceTask
+        replies.withLock { $0.removeValue(forKey: 1) }?.resume(returning: Data(#"{"status":"failed","error":"access_denied"}"#.utf8))
+        await cancelled?.value
+        #expect(models.state["chatgptDevice"]?["phase"] == "waiting")
+        replies.withLock { $0.removeValue(forKey: 2) }?.resume(returning: Data(#"{"status":"failed","error":"expired_token"}"#.utf8))
+        await retry?.value
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": "expired_token"])
+    }
+
+    @Test(arguments: ["expired_token", "access_denied", "network", "already_signed_in"])
+    func deviceSignInPublishesTypedFailures(code: String) async throws {
+        let models = make(daemon: Daemon(), waitForDevice: {
+            Data(#"{"status":"failed","error":"\#(code)"}"#.utf8)
+        })
+        _ = try await models.run(["action": "connectChatGPTDevice"], context: click)
+        await models.chatgptDeviceTask?.value
+        #expect(models.state["chatgptDevice"] == ["phase": "failed", "error": .string(code)])
     }
 
     @Test func chatGPTSignInGoesFromPendingToDone() async throws {
@@ -298,9 +723,13 @@ import Testing
         let daemon = Daemon()
         daemon.waits.withLock { $0 = ["pending", "failed"] }
         let models = make(daemon: daemon)
+        var failures: [String] = []
+        models.onSignInFailed = { family, code in failures.append("\(family):\(code)") }
         _ = try await models.run(["action": "connectChatGPT"], context: click)
         await models.chatgptTask?.value
         #expect(models.state["chatgpt"] == ["attempt": .null, "error": "no_plan_scope"])
+        // cmux#63349: a Cloud chat waiting on this sign-in hears it failed, so its card stops waiting.
+        #expect(failures == ["codex:no_plan_scope"])
     }
 
     @Test func onlyOpenAIsSignInPageIsOpened() async throws {
@@ -339,6 +768,52 @@ import Testing
         #expect(row["kind"] == "claude-token")
         #expect(row["provider"] == "anthropic")
         #expect(row["servesCloud"] == .bool(true))
+    }
+
+    @Test(arguments: [true, false])
+    func replacingClaudeTokenOrdersTheNewIdentityBeforeRemovingTheOldOne(orderSucceeds: Bool) async throws {
+        let daemon = Daemon()
+        let keys = Keys()
+        let old = #"{"id":"claude-token","kind":"claude-token","credential_instance":"old"}"#
+        let other = #"{"id":"claude-token-2","kind":"claude-token","credential_instance":"other"}"#
+        let new = #"{"id":"claude-token-3","kind":"claude-token","credential_instance":"new"}"#
+        let kept = orderSucceeds ? new : old
+        let removedID = orderSucceeds ? "claude-token" : "claude-token-3"
+        let removedInstance = orderSucceeds ? "old" : "new"
+        let removedReference = "keychain:cmux-model-key/claude-token-\(orderSucceeds ? "old" : "test")"
+        daemon.modelReplies.withLock {
+            $0 = [
+                AcpmuxHarnessMethod.connections.rawValue: .success(Data(#"{"connections":[\#(old),\#(other)]}"#.utf8)),
+                AcpmuxHarnessMethod.claudeTokenAdd.rawValue: .success(Data("""
+                {"connections":[\(old),\(other),\(new)],
+                 "added_connection":{"id":"claude-token-3","credential_instance":"new"}}
+                """.utf8)),
+                AcpmuxHarnessMethod.connectionsOrderSet.rawValue: orderSucceeds
+                    ? .success(Data(#"{"connections":[\#(new),\#(old),\#(other)]}"#.utf8))
+                    : .failure(AcpmuxRPCError(code: -32602, name: "connections.unknown_id", message: "refused")),
+                AcpmuxHarnessMethod.connectionsRemove.rawValue: .success(Data("""
+                {"connections":[\(kept),\(other)],"replaced_secret":"\(removedReference)"}
+                """.utf8)),
+            ]
+        }
+        let models = make(daemon: daemon, keys: keys)
+        _ = await models.loadedState()
+        let gesture: JSONValue = [
+            "action": "addClaudeToken", "token": "sk-ant-oat01-replacement",
+            "replacement": ["id": "claude-token", "instance": "old"],
+        ]
+        if orderSucceeds {
+            _ = try await models.run(gesture, context: click)
+        } else {
+            await #expect(throws: PageError.self) { _ = try await models.run(gesture, context: click) }
+        }
+
+        #expect(daemon.calls.withLock { Array($0.dropFirst()) } == [
+            Call(method: AcpmuxHarnessMethod.claudeTokenAdd.rawValue, params: ["secret": "keychain:cmux-model-key/claude-token-test"]),
+            Call(method: AcpmuxHarnessMethod.connectionsOrderSet.rawValue, params: ["ids": "claude-token-3,claude-token,claude-token-2"]),
+            Call(method: AcpmuxHarnessMethod.connectionsRemove.rawValue, params: ["id": removedID, "instance": removedInstance]),
+        ])
+        #expect(keys.deleted.withLock { $0 } == [removedReference])
     }
 
     @Test func aClaudeTokenNeedsItsShape() async throws {
@@ -506,5 +981,57 @@ import Testing
         // A note without a state reads it again.
         await models.changed(Data(#"{"jsonrpc":"2.0","method":"_acpmux/connections.changed"}"#.utf8))
         #expect(daemon.calls.withLock { $0 }.last?.method == "_acpmux/connections")
+    }
+
+    @Test func subscriptionWithNullInstanceCanBeRenamedAndRemoved() async throws {
+        let daemon = Daemon()
+        let models = make(daemon: daemon)
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+            ["id": "openai-key", "kind": "api-key", "provider": "openai", "families": ["codex"], "label": "OpenAI", "signed_in": true, "enabled": true],
+        ]])
+
+        // A subscription with a real instance still requires that instance.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "codex-2", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "codex-2", "instance": .null], context: click)
+        }
+        // An API key without an instance is still rejected.
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "rename", "id": "openai-key", "instance": .null, "name": "Other"], context: click)
+        }
+        await #expect(throws: PageError.self) {
+            try await models.run(["action": "remove", "id": "openai-key", "instance": .null], context: click)
+        }
+        #expect(daemon.calls.withLock { $0 }.isEmpty)
+
+        _ = try await models.run(["action": "rename", "id": "claude-2", "instance": .null, "name": "Work Claude"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/account/set", params: ["id": "claude-2", "name": "Work Claude"])) })
+
+        // Re-apply because mutate(.accountSet) refreshed connections above.
+        models.apply(["connections": [
+            ["id": "claude-2", "kind": "subscription", "provider": "anthropic", "families": ["claude"], "label": "Claude 2", "signed_in": true, "enabled": true],
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "claude-2", "instance": .null], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/route/remove", params: ["id": "claude-2"])) })
+
+        models.apply(["connections": [
+            ["id": "codex-2", "kind": "subscription", "provider": "openai", "families": ["codex"], "label": "ChatGPT 2", "credential_instance": "sub-inst", "signed_in": true, "enabled": true],
+        ]])
+        _ = try await models.run(["action": "remove", "id": "codex-2", "instance": "sub-inst"], context: click)
+        #expect(daemon.calls.withLock { $0.contains(Call(method: "_acpmux/connections/remove", params: ["id": "codex-2", "instance": "sub-inst"])) })
+    }
+
+    @Test func openRouterDeviceProviderMatchesApiKeyConnections() {
+        #expect(ModelDeviceProvider.openrouter.connectionKind == "api-key")
+        #expect(ModelDeviceProvider.chatgpt.connectionKind == "chatgpt-plan")
+        #expect(ModelDeviceProvider.kimi.connectionKind == "kimi-plan")
+        #expect(ModelDeviceProvider.openrouter.matches(["id": "openrouter-key", "kind": "api-key", "provider": "openrouter"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "openai-key", "kind": "api-key", "provider": "openai"]))
+        #expect(!ModelDeviceProvider.openrouter.matches(["id": "chatgpt-1", "kind": "chatgpt-plan", "provider": "openai"]))
     }
 }

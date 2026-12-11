@@ -18,10 +18,11 @@ public nonisolated struct CloudGitHubCloneToken: Equatable, Sendable {
         return CloudGitHubCloneToken(token: token)
     }
 
-    /// GitHub's installation token: `ghs_` and letters, digits or `_`, at most 255 bytes.
+    /// GitHub's installation token: `ghs_` and URL-safe token characters (letters, digits, `_`, `-`, `.`), at most
+    /// 2048 bytes. GitHub's newer tokens are ~390 bytes and carry `-` and `.` (cmux#66109).
     static func isInstallationToken(_ token: String) -> Bool {
-        token.hasPrefix("ghs_") && token.utf8.count <= 255
-            && token.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F }
+        token.hasPrefix("ghs_") && token.utf8.count > 4 && token.utf8.count <= 2048
+            && token.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x5F || $0 == 0x2D || $0 == 0x2E }
     }
 }
 
@@ -35,12 +36,12 @@ extension CloudGitHubPicker {
               let team = MacInstallIdentity.team(ofToken: install) else { return nil }
         // The daemon's `owner.github_clone_token` with the install token as its credential (stdin, never argv) and no
         // team header: the request, its 20 s and the answer's checks are cmux-cloud-api's. The answer stays in this call.
-        let client = CloudAPIClient.workerMachines(baseURL: auth.configuration.ownerAPIBaseURL(), accessToken: { install }, teamID: { nil },
+        let client = CloudDaemon.workerMachines(baseURL: auth.configuration.ownerAPIBaseURL(), accessToken: { install }, teamID: { nil },
                                                    machineIO: auth.machineIO, buildSpace: auth.configuration.buildSpace)
         let args: [String: any Sendable] = ["team": team, "repo": repo]
         // A misconfigured dev build refuses before anything runs.
         guard (try? auth.configuration.buildSpace.check()) != nil,
-              let answer = try? await client.daemon.daemon("owner.github_clone_token", args, timeout: CloudOwnerAPIClient.bound(.seconds(20))) else { return nil }
+              let answer = try? await client.daemon("owner.github_clone_token", args, timeout: CloudOwnerAPIClient.bound(.seconds(20))) else { return nil }
         return CloudGitHubCloneToken.parse(answer)
     }
 }

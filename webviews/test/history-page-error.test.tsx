@@ -2,9 +2,11 @@ import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { CONNECTION_QUIET_MS } from "../src/ui/lasting";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
 import { historySizes, installVirtualSizes } from "./support/virtualSizes";
+
+const { CONNECTION_QUIET_MS } = await importWithDom(() => import("../src/ui/lasting"));
 
 const scope = globalThis as Record<string, unknown>;
 const names = [
@@ -149,7 +151,7 @@ test("a lost host says so once, in the page's words, not again in a banner above
 
   expect(store.getSnapshot().connection).toBe("disconnected");
   // Within the connection bound (a launch, a daemon restart) the page is blank: no words, no mark
-  // (ui/lasting.ts useConnectionQuiet; Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD")...
+  // (ui/lasting.ts useConnectionQuiet; Leo, 2026-10-29: "Stop showing nonsense on load")...
   expect(host.querySelector(".history-empty")?.textContent).toBe("");
   expect(host.querySelector("[data-connection-chip]")).toBeNull();
   expect(host.querySelector(".history-error")).toBeNull();

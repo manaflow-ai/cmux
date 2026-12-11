@@ -25,6 +25,7 @@ import { replayScenario, type SimScenario } from "../../src/agent-session/acpmux
 import { SCENARIOS, longRun } from "../../src/agent-session/acpmux/sim/scenarios";
 import { seekPlan, type SeekOptions } from "../../src/agent-session/acpmux/sim/seek";
 import { TRANSCRIPT_ROW } from "../../src/agent-session/acpmux/transcriptSelectors";
+import { resetFlickerLogForTests, startFlickerLog, type FlickerEvent } from "../../src/agent-session/acpmux/flickerLog";
 import "../../src/pages/shared/desktop.css";
 import "../../src/ui/popupSurface.css";
 import "../../src/agent-session/shared/styles.css";
@@ -413,4 +414,23 @@ async function live(name: string, { maxWaitMs = 3_000 }: { maxWaitMs?: number } 
   return watch.stop();
 }
 
-Object.assign(window, { __chatSim: { run, at, dump, watch, live, seek, runCase } });
+/** The remount/reload detector (chat-sim-browser.test.ts, Leo 2026-11-29: "every now and then the entire chat
+ *  re-renders"): the flicker log on, `long:turns` played `passes` times into the one mounted transcript (each
+ *  pass after the first is a reconnect that reads the whole chat again), and what the log saw counted. Any
+ *  transcript mount after the page's own, any reload, any whole-transcript replace is a full re-render. */
+async function duress(turns: number, passes: number) {
+  const events: FlickerEvent[] = [];
+  resetFlickerLogForTests();
+  startFlickerLog(window, (batch) => void events.push(...batch));
+  for (let pass = 0; pass < passes; pass += 1) await run(`long:${turns}`);
+  resetFlickerLogForTests();
+  const of = (kind: string) => events.filter((event) => event.kind === kind);
+  return {
+    transcriptMounts: of("transcript-mount").length,
+    reloads: of("page-load").filter((event) => event.type === "reload").length,
+    replaces: of("transcript-replace").length,
+    rowRemounts: of("remount").length,
+  };
+}
+
+Object.assign(window, { __chatSim: { run, at, dump, watch, live, seek, runCase, duress } });

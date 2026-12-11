@@ -12,7 +12,7 @@
 //! What a call site is: the CLI names an app action by its CLI words
 //! (`["cloud", "relay-chat", ...]`, `"share invite"`), by
 //! `action_run_params("ID" | "cli name", ..)` or by `"action": "ID"`; until the
-//! next `fn`, every `"--flag"` literal is that action's flag, and every
+//! next `fn` or `const` item, every `"--flag"` literal is that action's flag, and every
 //! `.insert("key", ..)` or `"args": {"key": ..}` key after an
 //! `action_run_params` or `"action":` is its argument.
 
@@ -455,8 +455,9 @@ fn drift_in(path: &Path, actions: &[Action], reaches_app: &dyn Fn(&str) -> bool)
     while index < tokens.len() {
         let (token, line) = &tokens[index];
         match token {
-            // A new function or match arm is another call.
-            Token::Ident(word) if word == "fn" => current = None,
+            // A new function, item or match arm is another call: a `const` table of CLI words
+            // (cmux-host's agent scope) names no action for the next item's words.
+            Token::Ident(word) if word == "fn" || word == "const" => current = None,
             Token::Punct('=') if matches!(tokens.get(index + 1), Some((Token::Punct('>'), _))) => {
                 current = None;
             }
@@ -652,6 +653,37 @@ fn the_scanner_finds_a_drifted_argument_in_every_call_shape() {
     assert_eq!(found, ["promptIdent", "promptIdent", "prompt-id", "prompt_id", "promptID"]);
 }
 
+/// A table of CLI words is no call. cmux-host's agent scope (cloud/agent_scope.rs, #71871) lists
+/// `"workspace rename"` in one `const` and `"--help"`, `"--version"` in the next; the scanner read
+/// the second item's words as flags of the first one's action (renameWorkspace has no argument
+/// 'help'). A new item ends a call, as a new `fn` does; flags in the same item still count.
+#[test]
+fn a_new_item_ends_the_call_its_cli_words_started() {
+    let actions = vec![Action {
+        id: "renameWorkspace".into(),
+        cli_name: "workspace rename".into(),
+        args: ["name"].into_iter().map(str::to_owned).collect(),
+    }];
+    let dir = std::env::temp_dir().join(format!("cmux-contract-items-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("table.rs");
+    std::fs::write(
+        &file,
+        r#"
+        pub const VERBS: &[Verb] = &[Verb { id: "workspaces", cli: &["workspace rename"] }];
+        pub const PLUMBING: &[Plumbing] = &[Plumbing { cli: &["help", "--help", "-h", "--version"] }];
+        pub const CALLS: &[&[&str]] = &[&["workspace rename", "--name", "--nope"]];
+        "#,
+    )
+    .unwrap();
+    let found = drift_in(&file, &actions, &|_| true)
+        .into_iter()
+        .map(|drift| (drift.at.rsplit(':').next().unwrap_or_default().to_owned(), drift.sent))
+        .collect::<Vec<_>>();
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(found, [("4".to_owned(), "nope".to_owned())]);
+}
+
 /// `promptId` as the CLI's flag: `--prompt-id`.
 fn kebab(name: &str) -> String {
     let mut flag = String::with_capacity(name.len() + 4);
@@ -744,7 +776,7 @@ fn cli_requests() -> Value {
     }
     serde_json::json!({
         "about": "action.run requests as the cmux CLI's own encoder builds them (cmux-tui cli/tests/action_argument_contract.rs \
-                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract \
+                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract \
                   rewrites it). The app's ArgumentActionContractTests validate each against its catalog.",
         "requests": requests,
     })
@@ -762,7 +794,7 @@ fn the_cli_request_fixture_is_what_the_cli_encodes() {
     let have = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         have == want,
-        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract",
+        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract",
         path.display()
     );
 }

@@ -91,9 +91,8 @@ pub struct Replica<K: Ord, V> {
     /// What the home last said it covers: local dots past it are pending.
     acked: Vv,
     entries: BTreeMap<K, Entry<V>>,
-    /// Every edit still needed by a replica whose vector is behind. The materialized map keeps
-    /// only the winner for each key, while this history lets a causal-gap receiver catch up after
-    /// an older edit was overwritten locally.
+    /// The edits a replica whose vector is behind may lack, by dot: each key's winner only
+    /// ([`Replica::win`]), which is all a causal-gap receiver needs to catch up.
     history: BTreeMap<Dot, (K, Entry<V>)>,
 }
 
@@ -166,8 +165,7 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         let dot = Dot { actor: actor.clone(), seq };
         self.vv.set(actor.clone(), seq);
         let entry = Entry { value, stamp, dot };
-        self.entries.insert(key.clone(), entry.clone());
-        self.history.insert(entry.dot.clone(), (key.clone(), entry.clone()));
+        self.win(key.clone(), entry.clone());
         let mut since = Vv::new();
         since.set(actor.clone(), seq - 1);
         let mut covers = Vv::new();
@@ -193,13 +191,12 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         let mut ahead_ms = 0;
         for (key, theirs) in &delta.entries {
             ahead_ms = ahead_ms.max(self.clock.observe(&theirs.stamp, wall_ms));
-            self.history.entry(theirs.dot.clone()).or_insert_with(|| (key.clone(), theirs.clone()));
             let wins = match self.entries.get(key) {
                 Some(mine) => theirs.stamp > mine.stamp,
                 None => true,
             };
             if wins {
-                self.entries.insert(key.clone(), theirs.clone());
+                self.win(key.clone(), theirs.clone());
                 changed.push(key.clone());
             }
         }
@@ -210,6 +207,18 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
             self.vv.join(&delta.covers);
         }
         Applied { changed, gap, ahead_ms }
+    }
+
+    /// `entry` is `key`'s winner now: the edit it beat leaves the history with it. No replica needs
+    /// a beaten edit: one that lacks the winner's dot gets the winner, which beats it too, and one
+    /// that covers the winner's dot holds that key at the winner's stamp or later. Kept, every
+    /// overwrite grew the history for good (synced-state.json at 5.8 MB, 6.0 MB of it 17,835
+    /// beaten edits of 492 keys, rewritten whole on each change, 2026-11-29).
+    fn win(&mut self, key: K, entry: Entry<V>) {
+        if let Some(beaten) = self.entries.insert(key.clone(), entry.clone()) {
+            self.history.remove(&beaten.dot);
+        }
+        self.history.insert(entry.dot.clone(), (key, entry));
     }
 
     /// The home says it covers `home`: local edits it covers are no longer pending.
@@ -253,168 +262,60 @@ impl<K: Ord + Clone, V: Clone> Replica<K, V> {
         }
     }
 
+    /// A journal line: this replica's clock and vectors now, with `edits` (entries written or
+    /// merged since the last line) in `entries`. Constant size in the replica, unlike
+    /// [`snapshot`](Self::snapshot); [`replay`](Self::replay) puts it back.
+    pub fn journal_line(&self, edits: Vec<(K, Entry<V>)>) -> Snapshot<K, V> {
+        Snapshot {
+            clock: self.clock.clone(),
+            vv: self.vv.clone(),
+            acked: self.acked.clone(),
+            entries: edits,
+            history: Vec::new(),
+        }
+    }
+
+    /// Apply a [`journal_line`](Self::journal_line) over a restored snapshot. Idempotent: a line
+    /// the snapshot already holds (a crash between a compaction's save and the journal's removal)
+    /// changes nothing.
+    pub fn replay(&mut self, line: Snapshot<K, V>) {
+        // Held: in the history, or beaten by the key's winner (a beaten edit leaves the history).
+        let held = |(key, e): &(K, Entry<V>)| {
+            self.history.contains_key(&e.dot)
+                || self.entries.get(key).is_some_and(|mine| mine.stamp > e.stamp)
+        };
+        let known = line.entries.iter().all(held);
+        if known && self.vv.dominates(&line.vv) {
+            return;
+        }
+        // Each line's edit takes the key through `win`, as it did live: an edit a later line
+        // beats leaves the history with it, and one already beaten is not kept.
+        for (key, entry) in line.entries {
+            let wins = match self.entries.get(&key) {
+                Some(mine) => entry.stamp > mine.stamp,
+                None => true,
+            };
+            if wins {
+                self.win(key, entry);
+            }
+        }
+        self.vv.join(&line.vv);
+        self.acked.join(&line.acked);
+        self.clock = line.clock;
+    }
+
     pub fn restore(snapshot: Snapshot<K, V>) -> Self {
         let entries: BTreeMap<K, Entry<V>> = snapshot.entries.into_iter().collect();
-        let mut history: BTreeMap<Dot, (K, Entry<V>)> = snapshot
-            .history
-            .into_iter()
-            .map(|(key, entry)| (entry.dot.clone(), (key, entry)))
+        // The history is each key's winner (`win`): a snapshot that kept beaten edits, or one from
+        // before the history was persisted, restores to the same.
+        let history: BTreeMap<Dot, (K, Entry<V>)> = entries
+            .iter()
+            .map(|(key, entry)| (entry.dot.clone(), (key.clone(), entry.clone())))
             .collect();
-        // Snapshots written before edit history was persisted still have their current winners.
-        // They cannot recover overwritten edits, but retaining the winners keeps future deltas
-        // correct and lets those snapshots upgrade without data loss.
-        if history.is_empty() {
-            history.extend(
-                entries
-                    .iter()
-                    .map(|(key, entry)| (entry.dot.clone(), (key.clone(), entry.clone()))),
-            );
-        }
         Self { clock: snapshot.clock, vv: snapshot.vv, acked: snapshot.acked, entries, history }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hlc::MAX_DRIFT_MS;
-
-    type R = Replica<String, String>;
-
-    fn r(id: &str) -> R {
-        Replica::new(Actor::new(id))
-    }
-
-    fn k(s: &str) -> String {
-        s.to_owned()
-    }
-
-    #[test]
-    fn the_later_edit_wins_on_every_replica_whatever_the_order() {
-        let (mut mac, mut phone) = (r("mac"), r("phone"));
-        let a = mac.set(k("title"), k("from mac"), 1_000);
-        let b = phone.set(k("title"), k("from phone"), 2_000);
-        mac.apply(&b, 2_100);
-        phone.apply(&a, 2_100);
-        assert_eq!(mac.get(&k("title")), Some(&k("from phone")));
-        assert_eq!(phone.get(&k("title")), Some(&k("from phone")));
-        assert_eq!(mac.vv(), phone.vv());
-    }
-
-    #[test]
-    fn applying_twice_changes_nothing_the_second_time() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        let d = a.set(k("pin"), k("yes"), 5);
-        assert_eq!(b.apply(&d, 5).changed, vec![k("pin")]);
-        assert_eq!(b.apply(&d, 5).changed, Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_delete_is_not_undone_by_an_older_value_arriving_late() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        let old = a.set(k("draft"), k("hello"), 10);
-        b.apply(&old, 10);
-        let del = b.delete(k("draft"), 20);
-        a.apply(&del, 21);
-        a.apply(&old, 22);
-        assert_eq!(a.get(&k("draft")), None);
-    }
-
-    #[test]
-    fn a_gap_merges_but_does_not_advance_the_vector_until_filled() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        let first = a.set(k("x"), k("1"), 1);
-        let second = a.set(k("y"), k("2"), 2);
-        let got = b.apply(&second, 3);
-        assert!(got.gap);
-        assert_eq!(b.get(&k("y")), Some(&k("2")));
-        assert_eq!(b.vv().get(&Actor::new("a")), 0);
-        let fill = a.delta_since(b.vv());
-        assert!(!b.apply(&fill, 4).gap);
-        assert_eq!(b.vv(), a.vv());
-        drop(first);
-    }
-
-    #[test]
-    fn a_gap_for_an_overwritten_key_can_still_be_filled() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        let first = a.set(k("x"), k("1"), 1);
-        let second = a.set(k("x"), k("2"), 2);
-        let got = b.apply(&second, 3);
-        assert!(got.gap);
-        assert_eq!(b.get(&k("x")), Some(&k("2")));
-        let fill = a.delta_since(b.vv());
-        assert_eq!(fill.entries.len(), 2);
-        assert!(!b.apply(&fill, 4).gap);
-        assert_eq!(b.vv(), a.vv());
-        assert_eq!(b.get(&k("x")), Some(&k("2")));
-        drop(first);
-    }
-
-    #[test]
-    fn a_local_edit_after_a_far_remote_stamp_wins_the_round_trip() {
-        let (mut remote, mut local) = (r("remote"), r("local"));
-        let far = remote.set(k("x"), k("remote"), MAX_DRIFT_MS + 10_000);
-        local.apply(&far, 0);
-        let mine = local.set(k("x"), k("local"), 1);
-        assert!(mine.entries[0].1.stamp > far.entries[0].1.stamp);
-        remote.apply(&mine, 1);
-        let local_vv = local.vv().clone();
-        let back = remote.delta_since(&local_vv);
-        local.apply(&back, 1);
-        assert_eq!(remote.get(&k("x")), Some(&k("local")));
-        assert_eq!(local.get(&k("x")), Some(&k("local")));
-    }
-
-    #[test]
-    fn delta_since_ships_only_what_the_receiver_lacks() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        for i in 0..100 {
-            let d = a.set(format!("k{i}"), k("v"), i);
-            b.apply(&d, i);
-        }
-        a.set(k("k3"), k("new"), 200);
-        let d = a.delta_since(b.vv());
-        assert_eq!(d.entries.len(), 1, "{d:?}");
-        assert!(a.delta_since(a.vv()).is_empty());
-    }
-
-    #[test]
-    fn pending_counts_unacked_local_edits_and_state_follows() {
-        let mut phone = r("phone");
-        phone.set(k("a"), k("1"), 1);
-        phone.set(k("b"), k("2"), 2);
-        assert_eq!(phone.state(false), SyncState::Offline { pending: 2 });
-        assert_eq!(phone.state(true), SyncState::Syncing { pending: 2 });
-        phone.ack(&Vv::from([("phone", 2)]));
-        assert_eq!(phone.state(true), SyncState::Synced);
-    }
-
-    #[test]
-    fn compact_drops_tombstones_only_when_everyone_has_them() {
-        let (mut a, mut b) = (r("a"), r("b"));
-        let d = a.set(k("x"), k("1"), 1);
-        b.apply(&d, 1);
-        let del = a.delete(k("x"), 2);
-        assert_eq!(a.compact(&[a.vv().clone(), b.vv().clone()]), 0);
-        b.apply(&del, 3);
-        assert_eq!(a.compact(&[a.vv().clone(), b.vv().clone()]), 1);
-        assert_eq!(a.len_with_tombstones(), 0);
-    }
-
-    #[test]
-    fn a_snapshot_round_trips_through_json_with_its_pending_edits() {
-        let mut a = r("a");
-        a.set(k("x"), k("1"), 1);
-        let json = serde_json::to_string(&a.snapshot()).unwrap();
-        let back: R = Replica::restore(serde_json::from_str(&json).unwrap());
-        assert_eq!(back, a);
-        assert_eq!(back.pending(), 1);
-    }
-
-    #[test]
-    fn sync_state_serializes_for_the_ui() {
-        let s = serde_json::to_string(&SyncState::Offline { pending: 3 }).unwrap();
-        assert_eq!(s, r#"{"state":"offline","pending":3}"#);
-    }
-}
+#[path = "map_tests.rs"]
+mod tests;

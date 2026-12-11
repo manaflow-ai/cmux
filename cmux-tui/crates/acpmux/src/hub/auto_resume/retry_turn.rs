@@ -58,8 +58,15 @@ fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
+/// Busy passes once the turn ends, so it says `retryable`: a delivery the outbox carries
+/// (`server/outbox.rs` `next`) is tried again on its back-off instead of failing as a refusal.
+/// Without it a helper's report to a Chief mid-turn bounced to the dead letters (2026-12-07,
+/// delivery 01a25009-3d51 to `chief`: `retry.busy`).
 pub(crate) fn busy() -> RpcError {
-    refused("retry.busy", "a turn runs or is about to start in this chat; retry once it ends")
+    // retry-prompt-ok: an RPC refusal marked retryable: the outbox retries it on its back-off, no person sees it
+    let why = "a turn runs or is about to start in this chat; retry once it ends";
+    RpcError::invalid_params(format!("retry.busy: {why}"))
+        .with_data(json!({"reason": "retry.busy", "retryable": true}))
 }
 
 /// The account's rate limit holds the chat (`rate_hold.rs`): a retry now would be refused the same
@@ -68,6 +75,7 @@ pub(crate) fn busy() -> RpcError {
 fn rate_limited(until: u64) -> RpcError {
     let at = crate::hub::rate_hold::until_line(until);
     let why =
+        // retry-prompt-ok: names the RPC reason code; the text says the chat goes on by itself at the reset
         format!("retry.rate_limited: {at}: the chat goes on by itself at the reset; Stop parks it");
     RpcError::invalid_params(why).with_data(json!({"reason": "retry.rate_limited", "until": until}))
 }
@@ -89,10 +97,7 @@ fn stopped() -> RpcError {
 }
 
 fn nothing_failed() -> RpcError {
-    refused(
-        "retry.nothing_failed",
-        "the chat's last turn did not fail, so there is nothing to retry",
-    )
+    refused("retry.nothing_failed", "the chat's last turn did not fail, so nothing was sent again")
 }
 
 fn not_resendable() -> RpcError {
@@ -220,6 +225,34 @@ impl Hub {
         }
         let (cut_turn, failed, error, fired_gen) =
             self.claim_failed_turn(session, auto, allow_stopped)?;
+        // The person's Retry of a refused connection: the agent that refused is likely dead or
+        // holds a moved proxy port, so it ends first and the resend starts a fresh one
+        // (`stale_host_respawn.rs`); an automatic retry does this on its own attempts.
+        let restarted = auto.is_none()
+            && self.end_refused_before_manual_retry(session, &cut_turn, &error, fired_gen).await;
+        // Automatic continuations and manual Retry must not send through a live child whose
+        // route/credential/gateway is marked for replacement. Manual Retry used to bypass this
+        // because `PromptOptions::fired` is set only after the claim; a pending route fallback
+        // could therefore resend on the failed environment before the reaper ran.
+        if auto.is_some()
+            || restarted
+            || session.respawn_required.load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // A first-send gateway fallback or manual route retry changes the next spawn's
+            // environment. Preserve background work while waiting for that spawn, never resend
+            // on the old child.
+            let ready = self.prepare_retry_handoff(session, &cut_turn, false, fired_gen).await;
+            if self.shutting_down() || session.replaced.load(std::sync::atomic::Ordering::SeqCst) {
+                // The outer first-send task leaves shutdown/replacement settlement to its
+                // owner too; no late skip should overwrite that boundary.
+                return Err(crate::hub::shutdown::shutting_down_error());
+            }
+            if !ready {
+                let stopped = !session.auto_resume.current(fired_gen);
+                self.clear_fired(session, &cut_turn, fired_gen);
+                return Err(if stopped { super::stopped() } else { super::superseded() });
+            }
+        }
         let (root, done) = split_attempt(&failed);
         let (root, attempt) = (root.to_owned(), done + 1);
         let prompt_id = format!("{root}{SUFFIX}{attempt}");
@@ -236,6 +269,7 @@ impl Hub {
                     "control": by.control.as_str(),
                     "trustGate": by.trust_gate,
                     "fullAccessDevice": by.full_access_device.clone(),
+                    "phoneAsApp": self.phone_record(by.control, by.full_access_device.as_deref()),
                     "from": by.from.clone(),
                     "person": by.person,
                     "why": "manual",
@@ -343,11 +377,9 @@ impl Hub {
         subagent: Option<&str>,
     ) -> Result<Value, RpcError> {
         self.receiver_check(caller, target).await?;
-        let web = Self::web_turn(caller) || Self::web_turn(target);
-        let control = if web { Control::Web } else { Control::Local };
+        let (control, full_access_device) = self.family_control(caller, target);
         let from = Some(caller.id.clone());
-        let by =
-            RetryBy { control, trust_gate: false, full_access_device: None, from, person: false };
+        let by = RetryBy { control, trust_gate: false, full_access_device, from, person: false };
         self.retry(target, subagent, by).await
     }
 
@@ -362,7 +394,8 @@ impl Hub {
     ///   sent the whole context once a minute (2026-11-18).
     /// - Taken back: its waiting continuation runs now, compacted first past the line, with what
     ///   queued. With none waiting the hold ends: what queued goes on as the next turn, carrying
-    ///   the continuation's words, else this retry runs as on any chat.
+    ///   the continuation's words unless it was refused unsent ("the queue"), else this retry
+    ///   runs as on any chat.
     /// - Held: refused until the reset, whoever asks.
     pub(in crate::hub) fn retry_rate_gate(
         &self,
@@ -378,8 +411,10 @@ impl Hub {
             Some(Unparked::Continues(cut_turn)) => {
                 return Ok(Some(answer(format!("{cut_turn} (rate-limit continuation)"), None)));
             }
-            Some(Unparked::Queue) => {
-                return Ok(Some(answer("the queue (rate-limit continuation)".into(), None)));
+            Some(Unparked::Queue { words }) => {
+                // Without the words of a continuation refused unsent (`rate_hold.rs`).
+                let what = if words { "the queue (rate-limit continuation)" } else { "the queue" };
+                return Ok(Some(answer(what.into(), None)));
             }
             Some(Unparked::Released) | None => {}
         }
@@ -430,7 +465,7 @@ impl Hub {
         if session.turn().is_some() || session.queue().iter().any(|q| !q.aside()) {
             return Err(busy());
         }
-        let last = session.meta().last_turn.unwrap_or(Value::Null);
+        let last = session.read_meta(|m| m.last_turn.clone()).unwrap_or(Value::Null);
         let field = |k: &str| last.get(k).and_then(Value::as_str).map(str::to_owned);
         let status = field("status");
         let (Some("failed"), Some(cut_turn), Some(failed)) =
@@ -524,78 +559,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn kept(id: &str) -> Option<Value> {
-        (id == "img1").then(|| json!({"type": "image", "mimeType": "image/png", "data": "AQID"}))
-    }
-
-    #[test]
-    fn a_prompt_is_rebuilt_from_its_record_in_order() {
-        let msg = json!({"text": "look\nhere", "inlineParts": [
-            {"kind": "text", "text": "look", "pasted": true},
-            {"kind": "image", "id": "img1", "mimeType": "image/png"},
-            {"kind": "pasted", "name": "Pasted text", "text": "here"},
-        ]});
-        assert_eq!(
-            prompt_blocks(&msg, kept),
-            Some(vec![
-                json!({"type": "text", "text": "look", "_meta": {"cmux": {"pasted": true}}}),
-                json!({"type": "image", "mimeType": "image/png", "data": "AQID"}),
-                json!({"type": "text", "text": "here", "_meta": {"cmux": {"pasted": true}}}),
-            ])
-        );
-        // Without its parts: its text, then its images.
-        let msg = json!({"text": "hi", "images": [{"id": "img1"}]});
-        assert_eq!(prompt_blocks(&msg, kept).map(|b| b.len()), Some(2));
-    }
-
-    /// The log leaves out the tools note (`tool_mentions.rs`); a rebuilt prompt gets it again.
-    #[test]
-    fn tool_mention_note_comes_back_on_a_rebuilt_prompt() {
-        let msg = json!({"text": "open it with @browser-use"});
-        let blocks = prompt_blocks(&msg, kept).unwrap();
-        assert_eq!(blocks.len(), 2, "{blocks:?}");
-        assert!(crate::prompt_context::is_context(&blocks[1]), "{blocks:?}");
-        assert!(blocks[1]["text"].as_str().unwrap().starts_with(crate::tool_mentions::TAG));
-    }
-
-    #[test]
-    fn a_prompt_that_cannot_be_rebuilt_is_not_resent() {
-        for parts in [
-            json!([{"kind": "text", "text": "a"}, {"kind": "image", "id": "gone"}]),
-            json!([{"kind": "document", "name": "brief.pdf"}]),
-            json!([{"kind": "file", "name": "notes.txt", "uri": "attachment://notes.txt"}]),
-            json!([]),
-        ] {
-            let msg = json!({"text": "a", "inlineParts": parts});
-            assert_eq!(prompt_blocks(&msg, kept), None, "{parts}");
-        }
-        assert_eq!(prompt_blocks(&json!({"text": ""}), kept), None);
-    }
-
-    #[test]
-    fn a_continuation_names_the_error_it_continues_after() {
-        assert!(
-            super::super::continue_text_at("x", "transport", None, 0)
-                .contains("a connection error (x)")
-        );
-        assert!(
-            super::super::continue_text_at("simulated internal error", "error", None, 0)
-                .contains("cut off by an error")
-        );
-        // 2026-11-24T22:41:00Z cut, 23:02:00Z resumed.
-        let timed = super::super::continue_text_at(
-            "529",
-            "capacity",
-            Some(1_795_560_060_000),
-            1_795_561_320_000,
-        );
-        assert!(
-            timed.starts_with("Your previous turn was cut off by a capacity error upstream (the provider or the gateway was full) (529) at 22:41Z; acpmux paused the chat until now (23:02Z). Check"),
-            "{timed}"
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "retry_turn_tests.rs"]
+mod tests;

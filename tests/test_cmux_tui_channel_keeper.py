@@ -77,6 +77,30 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(report.state, "point-due")
         self.assertEqual(report.newest_tested.commit, "b" * 40)
 
+    def test_a_commit_without_a_tree_key_is_skipped_not_fatal(self) -> None:
+        # Run 46175773522 on 2026-11-28: `pin-cmux-tui.sh key --rev 7f0258c9` exited 1 on a loaded runner and
+        # the whole keeper pass died, so the tested tree behind it was never pointed at.
+        history = ["a" * 40, "7" * 40, "b" * 40, CHANNEL_COMMIT]
+
+        def flaky_key(commit: str) -> str:
+            if commit == "7" * 40:
+                raise RuntimeError(f"no tree key for {commit[:12]}: git timed out")
+            return key_of(commit)
+
+        fake = Fake(history, published={key_of("b" * 40)}, tested={key_of("b" * 40)})
+        with fake.patch(), mock.patch.object(keeper, "tree_key", flaky_key):
+            report = keeper.measure(300, fetch_branch=False)
+        self.assertEqual(report.state, "point-due")
+        self.assertEqual(report.newest_tested.commit, "b" * 40)
+        self.assertEqual(len(report.unkeyed), 1)
+        self.assertIn("7777777777", report.unkeyed[0])
+
+    def test_tree_key_names_the_script_failure(self) -> None:
+        failed = mock.Mock(returncode=1, stdout="", stderr="fatal: git rev-parse timed out\n")
+        with mock.patch.object(keeper.subprocess, "run", return_value=failed):
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                keeper.tree_key("7" * 40)
+
     def test_a_newer_untested_tree_is_named_and_the_tested_one_kept(self) -> None:
         history = ["a" * 40, "b" * 40, CHANNEL_COMMIT]
         with Fake(history, published={key_of("a" * 40), key_of("b" * 40)}, tested={key_of("b" * 40)}).patch():
@@ -105,6 +129,33 @@ class KeeperTests(unittest.TestCase):
                 mock.patch.object(keeper.subprocess, "run") as run:
             self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
         run.assert_not_called()
+
+    def test_point_only_advances_past_channel_while_newest_tree_is_unpublished(self) -> None:
+        history = ["a" * 40, "b" * 40, CHANNEL_COMMIT]
+        fake = Fake(history, published={key_of("b" * 40)}, tested={key_of("b" * 40)})
+        with fake.patch(), mock.patch.object(keeper, "can_write", return_value=[]), \
+                mock.patch.object(keeper.subprocess, "run") as run:
+            self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][1:], [keeper.CHANNEL, key_of("b" * 40)])
+        self.assertEqual(run.call_args.kwargs["env"]["GITHUB_SHA"], "b" * 40)
+
+    def test_a_tree_marked_before_it_published_is_pointed_at_once_it_publishes(self) -> None:
+        # Run 46255018654 (2026-11-29): the daemon tests passed at 11:30Z, and a same-key run published the
+        # tree at 14:04Z. publish-tree-tested now writes the marker on the pass, published or not; the
+        # keeper skips the tree while it is unpublished and points at it on its first look after it publishes.
+        history = ["a" * 40, "b" * 40, CHANNEL_COMMIT]
+        fake = Fake(history, published=set(), tested={key_of("a" * 40)})
+        with fake.patch(), mock.patch.object(keeper, "can_write", return_value=[]), \
+                mock.patch.object(keeper.subprocess, "run") as run:
+            self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
+            run.assert_not_called()
+            fake.published.add(key_of("a" * 40))
+            self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
+        run.assert_called_once()
+        self.assertTrue(run.call_args.args[0][0].endswith("cmux-tui-point-channel.sh"))
+        self.assertEqual(run.call_args.args[0][1:], [keeper.CHANNEL, key_of("a" * 40)])
+        self.assertEqual(run.call_args.kwargs["env"]["GITHUB_SHA"], "a" * 40)
 
     def test_point_only_is_never_red_while_newer_trees_build(self) -> None:
         history = ["a" * 40, CHANNEL_COMMIT]

@@ -123,6 +123,10 @@
 //! refresh, park, stop, the account fence) as one state machine
 //! ([`serve_machine`]), talking to the app in JSON lines ([`supervise`]).
 //!
+//! `cmux carrier supervise-hub` runs every app session's supervisor in one
+//! process, each line tagged with its session ([`supervise_hub`]): the app
+//! starts one hub, not one supervisor per machine it knows.
+//!
 //! `cmux carrier capabilities [--json] [--wg-hub PATH]` prints one JSON
 //! object on stdout and exits 0: the routes this device can carry a Cloud
 //! session over (`routes`), the faults a probe can inject (`faults`), and
@@ -152,16 +156,19 @@
 mod adopt;
 mod answer;
 mod client;
+mod connect_stats;
 mod contract;
 pub(crate) mod drill;
 pub(crate) mod drill_dial;
 pub(crate) mod fault;
+mod first_byte;
 mod held;
+pub(crate) mod link_split;
+mod net_kind;
 mod noise_key;
 mod progress;
 mod rd_link;
 mod route_log;
-mod secrets;
 mod serve;
 mod serve_machine;
 mod serve_policy;
@@ -171,7 +178,9 @@ mod source;
 mod ssh;
 mod state_root;
 mod supervise;
+mod supervise_hub;
 mod supervise_wire;
+mod ticket_cache;
 pub(crate) mod tunnel;
 mod tunnel_cli;
 pub(crate) mod tunnel_keeper;
@@ -226,16 +235,9 @@ pub(crate) enum DialService {
     /// `local-socket` to [`cmux_remote::bridge::CLOUD_DESKTOP_SOCKET`],
     /// which the daemon opens only for the machine owner's grant.
     Desktop,
-    /// The machine's acpmux: newline JSON-RPC on cmux-remote's `acpmux`
-    /// service, which the daemon bridges to acpmux's carrier socket.
-    Acpmux,
 }
 
-/// Exit code of an acpmux dial whose stream ended with an error after the
-/// ok reply (a resume reset it): the client redials and re-attaches.
-const ACPMUX_STREAM_LOST: i32 = 7;
-
-/// `dial --machine vm_… [--service mux|desktop|acpmux] [--deadline-ms N] [--cloud-api URL]
+/// `dial --machine vm_… [--service mux|desktop] [--deadline-ms N] [--cloud-api URL]
 /// [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]`, each once,
 /// nothing else.
 pub(crate) fn parse(args: &[String]) -> Option<DialArgs> {
@@ -287,7 +289,6 @@ fn flags(rest: &[String], serve: bool) -> Option<(DialArgs, Option<String>)> {
     let service = match service.as_deref() {
         None | Some("mux") => DialService::Mux,
         Some("desktop") => DialService::Desktop,
-        Some("acpmux") => DialService::Acpmux,
         Some(_) => return None,
     };
     let deadline = match deadline {
@@ -351,26 +352,51 @@ fn reply(line: &str) {
 }
 
 fn fail(failure: &Failure) -> i32 {
-    reply(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
-    failure.step.exit_code()
+    fail_to(&reply, failure)
 }
 
 fn usage(detail: &str) -> i32 {
-    reply(&contract::failure_line(BAD_REQUEST, Some(detail)));
+    usage_to(&reply, detail)
+}
+
+/// [`fail`], its line written by `out`.
+fn fail_to(out: &dyn Fn(&str), failure: &Failure) -> i32 {
+    out(&contract::failure_line(failure.step.error_code(), Some(&failure.detail)));
+    failure.step.exit_code()
+}
+
+/// [`usage`], its line written by `out`.
+fn usage_to(out: &dyn Fn(&str), detail: &str) -> i32 {
+    out(&contract::failure_line(BAD_REQUEST, Some(detail)));
     64
+}
+
+/// Reads one environment variable: the process's, or for a serve the hub
+/// runs in-process, its session's environment over the process's.
+type Vars<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
+
+/// The process environment.
+fn process_var(key: &str) -> Option<String> {
+    std::env::var(key).ok()
 }
 
 /// The cmux-platform source from the flags or the environment.
 fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
+    source_with(args, &process_var)
+}
+
+/// [`source`], its environment read from `vars`.
+fn source_with(args: &DialArgs, vars: Vars<'_>) -> Result<answer::HttpSource, Failure> {
     let ticket = |why: String| Failure::fatal(contract::Step::Ticket, why);
-    let api = args
-        .api
-        .clone()
-        .or_else(|| std::env::var(API_ENV).ok())
-        .filter(|a| !a.trim().is_empty())
-        .ok_or_else(|| ticket(format!("name the cmux API with --cloud-api URL or {API_ENV}")))?;
+    let api =
+        args.api.clone().or_else(|| vars(API_ENV)).filter(|a| !a.trim().is_empty()).ok_or_else(
+            || ticket(format!("name the cmux API with --cloud-api URL or {API_ENV}")),
+        )?;
     let api = crate::cli::secure_cloud_origin(api.trim()).map_err(ticket)?;
-    let credential = match (&args.token_file, std::env::var(TOKEN_ENV).ok()) {
+    // The person named this API (--cloud-api or the env), and it passed the origin check; a
+    // redirect off it is still checked.
+    cmux_egress::allow_named(&api);
+    let credential = match (&args.token_file, vars(TOKEN_ENV)) {
         (Some(path), _) => answer::Credential::File(path.clone()),
         (None, Some(value)) => answer::Credential::Value(Zeroizing::new(value)),
         (None, None) => {
@@ -385,18 +411,37 @@ fn source(args: &DialArgs) -> Result<answer::HttpSource, Failure> {
 /// What every dial of one invocation shares: the platform source and this
 /// device's Noise identity. `Err` is the exit code, its line written.
 fn prepare(args: DialArgs) -> Result<(DialArgs, Arc<answer::HttpSource>, StaticIdentity), i32> {
-    let Some(args) = with_team_env(args, std::env::var(TEAM_ENV).ok()) else {
-        return Err(usage(&format!("{TEAM_ENV} is not team_ and 20 lowercase hex digits")));
-    };
-    let source = match source(&args) {
-        Ok(source) => Arc::new(source),
-        Err(failure) => return Err(fail(&failure)),
-    };
-    let identity = match noise_key::device_identity() {
-        Ok(identity) => identity,
-        Err(why) => return Err(fail(&Failure::fatal(contract::Step::Handshake, why))),
-    };
+    let (args, source) = prepare_source(args, &process_var, &reply)?;
+    let identity = device_identity_or(&reply)?;
     Ok((args, source, identity))
+}
+
+/// [`prepare`]'s team and platform source, from `vars`, a failure's line
+/// written by `out`.
+fn prepare_source(
+    args: DialArgs,
+    vars: Vars<'_>,
+    out: &dyn Fn(&str),
+) -> Result<(DialArgs, Arc<answer::HttpSource>), i32> {
+    let Some(args) = with_team_env(args, vars(TEAM_ENV)) else {
+        return Err(usage_to(out, &format!("{TEAM_ENV} is not team_ and 20 lowercase hex digits")));
+    };
+    match source_with(&args, vars) {
+        Ok(source) => Ok((args, Arc::new(source))),
+        Err(failure) => Err(fail_to(out, &failure)),
+    }
+}
+
+/// [`prepare`]'s device identity, a failure's line written by `out`.
+/// A Keychain that only the person can open gives this dial a key of its own
+/// ([`noise_key::dial_identity`]), said once on stderr.
+fn device_identity_or(out: &dyn Fn(&str)) -> Result<StaticIdentity, i32> {
+    let (identity, why) = noise_key::dial_identity()
+        .map_err(|why| fail_to(out, &Failure::fatal(contract::Step::Handshake, why)))?;
+    if let Some(why) = why {
+        eprintln!("cmux carrier: dialing with a key for this session only: {why}");
+    }
+    Ok(identity)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, i32> {
@@ -419,21 +464,13 @@ fn jitter(ceiling: Duration) -> Duration {
 /// never a refusal.
 async fn open_service(
     multiplexer: &Arc<cmux_remote::service::ServiceMultiplexer>,
-    service: DialService,
     deadline: tokio::time::Instant,
 ) -> Result<Arc<cmux_remote::service::ServiceStream>, Failure> {
     use cmux_remote::bridge::{CLOUD_DESKTOP_SOCKET, open_local_socket};
-    let (opened, name) = match service {
-        DialService::Acpmux => (
-            tokio::time::timeout_at(deadline, cmux_remote::acpmux_bridge::open(multiplexer)).await,
-            "acpmux",
-        ),
-        _ => (
-            tokio::time::timeout_at(deadline, open_local_socket(multiplexer, CLOUD_DESKTOP_SOCKET))
-                .await,
-            "the desktop",
-        ),
-    };
+    let name = "the desktop";
+    let opened =
+        tokio::time::timeout_at(deadline, open_local_socket(multiplexer, CLOUD_DESKTOP_SOCKET))
+            .await;
     match opened {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(error)) => Err(open_failure(error, multiplexer.session_unavailable(), name)),
@@ -568,8 +605,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|verb| verb == "supervise") {
         return supervise::run(args);
     }
-    if args.first().is_some_and(|verb| verb == "secrets") {
-        return secrets::run(args);
+    if args.first().is_some_and(|verb| verb == "supervise-hub") {
+        return supervise_hub::run(args);
     }
     if args.first().is_some_and(|verb| verb == "key") {
         return key(args);
@@ -580,9 +617,12 @@ pub(crate) fn run(args: &[String]) -> i32 {
     if args.first().is_some_and(|verb| verb == "capabilities") {
         return capabilities(args);
     }
+    if args.first().is_some_and(|verb| verb == "connect-stats") {
+        return connect_stats::run(args);
+    }
     let Some(args) = parse(args) else {
         return usage(
-            "usage: cmux carrier dial --machine vm_… [--service mux|desktop|acpmux] [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]",
+            "usage: cmux carrier dial --machine vm_… [--service mux|desktop] [--deadline-ms N] [--cloud-api URL] [--cloud-token-file PATH] [--team team_…] [--answer-fd N] [--wg-hub PATH]",
         );
     };
     let (args, source, identity) = match prepare(args) {
@@ -603,6 +643,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         let connect_log = route_log::default_path();
         let phases_log = connect_log.clone();
         let deadline = tokio::time::Instant::now() + args.deadline;
+        let dial_started = std::time::Instant::now();
         // Progress lines go out before the reply line, so only for a caller
         // that asked for them (`CMUX_CARRIER_PROGRESS=1`).
         let progress = std::env::var(progress::ENV).is_ok_and(|v| v == "1").then(|| {
@@ -645,13 +686,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
         let (dialed, opened) = loop {
             let dialed = client::dial(&plan).await;
             match (dialed, args.service) {
-                (Ok(dialed), service @ (DialService::Desktop | DialService::Acpmux)) => {
-                    if let Some(progress) = &progress
-                        && service == DialService::Desktop
-                    {
+                (Ok(dialed), DialService::Desktop) => {
+                    if let Some(progress) = &progress {
                         progress.desktop();
                     }
-                    match open_service(&dialed.multiplexer, service, plan.deadline).await {
+                    match open_service(&dialed.multiplexer, plan.deadline).await {
                         Ok(stream) => break (Ok(dialed), Some(stream)),
                         Err(failure) => {
                             dialed.multiplexer.shutdown().await;
@@ -691,27 +730,22 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
         });
         let client::Dialed { connection, multiplexer, mux, rd_link, .. } = dialed;
-        let mut code = 0;
-        let _ = match opened {
-            Some(stream) if args.service == DialService::Acpmux => {
-                mux.close().await;
-                let pumped = cmux_remote::acpmux_bridge::pump_lines(
-                    stream,
-                    tokio::io::stdin(),
-                    tokio::io::stdout(),
-                )
-                .await;
-                if let Err(error) = &pumped {
-                    code = ACPMUX_STREAM_LOST;
-                    let detail = contract::detail_code(&error.to_string())
-                        .unwrap_or_else(|| "stream_ended".to_owned());
-                    reply(&format!(
-                        "cloud.acpmux machine={} outcome=stream_lost detail={detail}\n",
-                        args.machine
-                    ));
+        let code = 0;
+        // The first byte the machine sends back ends the Mac's end-to-end connect (RFD 0223 row 2).
+        let stdout = {
+            let machine = args.machine.clone();
+            let service = match args.service {
+                DialService::Mux => "mux",
+                DialService::Desktop => "desktop",
+            };
+            let first_log = route_log::default_path();
+            first_byte::FirstByte::new(tokio::io::stdout(), dial_started, move |elapsed| {
+                if let Some(path) = &first_log {
+                    route_log::append(path, &first_byte::line(&machine, service, elapsed));
                 }
-                pumped
-            }
+            })
+        };
+        let _ = match opened {
             Some(stream) => {
                 mux.close().await;
                 // The datagram link only when the platform turned it on and
@@ -724,7 +758,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         rd_link::bridge(
                             stream,
                             tokio::io::stdin(),
-                            tokio::io::stdout(),
+                            stdout,
                             link.stun,
                             link.turn,
                             move |note| {
@@ -739,16 +773,12 @@ pub(crate) fn run(args: &[String]) -> i32 {
                         .await
                     }
                     None => {
-                        cmux_remote::bridge::bridge_raw_stream(
-                            stream,
-                            tokio::io::stdin(),
-                            tokio::io::stdout(),
-                        )
-                        .await
+                        cmux_remote::bridge::bridge_raw_stream(stream, tokio::io::stdin(), stdout)
+                            .await
                     }
                 }
             }
-            None => mux.bridge(tokio::io::stdin(), tokio::io::stdout()).await,
+            None => mux.bridge(tokio::io::stdin(), stdout).await,
         };
         multiplexer.shutdown().await;
         let _ = connection.close().await;

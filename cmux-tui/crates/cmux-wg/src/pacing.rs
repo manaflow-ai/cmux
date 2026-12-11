@@ -40,7 +40,7 @@
 //! held.
 
 use std::collections::{HashMap, VecDeque};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -623,8 +623,34 @@ impl Pacer {
         out
     }
 
+    /// Test support: the delay window's base delay of the connection from
+    /// port `local` to port `remote`.
+    #[cfg(test)]
+    pub(crate) fn delay_base(&self, local: u16, remote: u16) -> Option<Duration> {
+        self.connections
+            .iter()
+            .find(|(flow, _)| flow.1 == local && flow.3 == remote)
+            .and_then(|(_, connection)| connection.delay.base())
+    }
+
     pub(crate) fn has_room(&self) -> bool {
         self.queued < MAX_QUEUED
+    }
+
+    /// Fresh bytes of the connection from `local` to `remote` that the stack
+    /// emitted and that still wait here, held by the pace or the delay
+    /// window. To smoltcp they are sent; to a frame written after them they
+    /// are a queue like its socket's unsent bytes ([`crate::send_gate`]).
+    pub(crate) fn held(&self, local: SocketAddr, remote: SocketAddr) -> usize {
+        let flow = (local.ip(), local.port(), remote.ip(), remote.port());
+        self.connections
+            .get(&flow)
+            .and_then(|connection| {
+                let emitted = connection.snd_emitted?;
+                let left = connection.snd_max?;
+                after(emitted, left).then(|| emitted.wrapping_sub(left) as usize)
+            })
+            .unwrap_or(0)
     }
 
     /// The peer was silent and is heard again (a parked phone woke, a
@@ -773,8 +799,18 @@ impl Pacer {
     /// it was told the path changed (or a silence ended), not because the
     /// segments were lost. Counted, an idle link whose ends send at the same
     /// moment took it as loss and turned ultra mode's Auto on.
-    pub(crate) fn path_changed(&mut self) {
+    ///
+    /// On another route (`route`) each connection's delay window starts
+    /// over too: its base delay was the old route's
+    /// ([`DelayWindow::path_changed`]). A silence that ended on the same
+    /// route keeps it.
+    pub(crate) fn path_changed(&mut self, route: bool) {
         self.forced = true;
+        if route {
+            for connection in self.connections.values_mut() {
+                connection.delay.path_changed();
+            }
+        }
     }
 
     /// The resends forced by [`Pacer::path_changed`] were pushed.

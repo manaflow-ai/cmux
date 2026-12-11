@@ -6,6 +6,7 @@ import { noChat, session } from "../../../gallery/fixtures/acpmux";
 import { translateNewTab } from "./strings";
 import { ClosedList } from "./ClosedList";
 import { NewTabScreen } from "./NewTabScreen";
+import { pickedFolderPath } from "./launchRows";
 import { newProjectPrompt, takeProjectPreview } from "./newProject";
 import { CloudStartView } from "../CloudStartView";
 import { registerHarnessesPage } from "../harnesses/harnessesPage";
@@ -19,8 +20,8 @@ import { toolSlashCommands } from "../toolMentions";
 import { CMUX_PASS_THROUGH, CmuxCommandRefused } from "../cmuxCommands";
 import { seedLastPicks } from "../lastPick";
 import { EMPTY_OMNIBAR } from "../omnibar";
-import { CloudTypingPrewarm, CLOUD_TYPING_PREWARM_REFRESH_MS, cloudTypingMachineID } from "../cloudTypingPrewarm";
-import type { CloudMachine } from "../cloudMachines";
+import { setCloudMachinesForTest, type CloudMachine, setCloudMachinesForTestAccount } from "../cloudMachines";
+import { cloudPickerMachineForDraft, useCloudServed } from "../cloudServed";
 import { setNativeHost } from "../native";
 import { forgetAddedRepos, rememberAddedRepo } from "../addedRepos";
 import { resetToastAvoidanceReports } from "../toastAvoidance";
@@ -85,6 +86,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   configureKeyStyle({});
+  // The Cloud account state is module-wide (cloudMachines.ts): a test that signs in must not leak it.
+  setCloudMachinesForTestAccount(undefined);
   act(() => root?.unmount());
   root = undefined;
   await settleReact();
@@ -213,8 +216,10 @@ test("the pointer and the arrow keys move one selection in the suggestions", asy
   expect(selected(), "a reopened list keeps its selection on the first move").toEqual(before);
 });
 
+// A staged file goes to an agent: the rows keep only Ask, never a create row, a web search or an
+// address that would leave the file behind (Lucas 2026-11-26).
 test.each(["terminal", "browser", "chat"] as const)(
-  "Enter on %s with staged attachments runs the creation command",
+  "staged attachments offer only Ask rows for the %s create command",
   async (kind) => {
     const creates: string[] = [];
     const asks: unknown[][] = [];
@@ -243,19 +248,12 @@ test.each(["terminal", "browser", "chat"] as const)(
     const field = await promptField();
     await settleReact();
     const rows = [...document.querySelectorAll<HTMLElement>(".nt-row")];
-    const index = rows.findIndex(
-      (row) => row.dataset.type === "create" && row.textContent?.includes(translateNewTab(`create.${kind}`)),
-    );
-    expect(index).toBeGreaterThanOrEqual(0);
-    const downs = downsTo(index);
-    for (let i = 0; i < downs; i++) await press(field, "ArrowDown");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.dataset.type === "ask")).toBe(true);
     await press(field, "Enter");
-    expect(creates).toEqual(kind === "chat" ? [] : [kind]);
-    expect(asks.length).toBe(kind === "chat" ? 1 : 0);
-    if (kind === "chat") {
-      expect(asks[0]?.[1]).toBe("");
-      expect(asks[0]?.[5]).toEqual([attachment]);
-    }
+    expect(creates).toEqual([]);
+    expect(asks.length).toBe(1);
+    expect((asks[0]![5] as ComposerAttachment[]).map((sent) => sent.id)).toEqual([attachment.id]);
   },
 );
 
@@ -415,6 +413,21 @@ const firstRunProps = {
   onOpenSession: () => {},
   onShowAll: () => {},
 };
+
+test("bare modifiers leave the new tab's first-use refresh for actual input", async () => {
+  let touches = 0;
+  await act(async () => root!.render(<NewTabScreen {...firstRunProps} onTouched={() => touches++} />));
+  const field = await promptField();
+  for (const key of ["Meta", "Shift", "Control", "Alt", "CapsLock", "Fn", "AltGraph"]) {
+    await press(field, key);
+    await press(field, key, { repeat: true });
+  }
+  expect(touches).toBe(0);
+  await press(field, "a");
+  expect(touches).toBe(1);
+  await press(field, "b");
+  expect(touches).toBe(1);
+});
 
 /// What the page told the host about toasts (`pane.toastAvoidance`), with the composer card drawn
 /// 90 px tall at the page's foot.
@@ -1034,7 +1047,7 @@ test("the `/` menu opens mid-prompt with the skills and writes the pick in place
       row.textContent?.trim(),
     );
   await typePrompt("/");
-  // Skills first, A to Z, then the other commands in their order (folderCommands.ts skillsFirst).
+  // Skills first, A to Z, then the other commands in their order (toolMentions.ts slashMenuCommands).
   expect(names()).toEqual(["/review-pr", "/model", "/compact"]);
   await typePrompt("/comp");
   expect(names()).toEqual(["/compact"]);
@@ -1326,12 +1339,7 @@ test("an Escape on the list is forgotten once the text changes: the same word ty
   expect(menu()).not.toBeNull();
 });
 
-test("a lone GitHub issue URL offers an explicit fix worktree action", async () => {
-  const fixes: Array<{ url: string; cwd?: string }> = [];
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+test("a lone GitHub issue URL is a plain address: no fix action, Return opens it", async () => {
   const asks: unknown[][] = [];
   const opened: string[] = [];
   await act(async () => {
@@ -1345,47 +1353,17 @@ test("a lone GitHub issue URL offers an explicit fix worktree action", async () 
         onJump={() => {}}
         onOpenSession={() => {}}
         onShowAll={() => {}}
-        onFixFromLink={(url, cwd) => {
-          fixes.push({ url, cwd });
-          return pending;
-        }}
         lastAgent="claude"
         cwd="/tmp/picked-checkout"
       />,
     );
   });
   const field = await typePrompt("https://github.com/manaflow-ai/cmux/issues/123");
-  const chip = container.querySelector<HTMLButtonElement>(".nt-fix-chip");
-  expect(chip?.textContent).toContain("Fix in a new worktree");
-  await act(async () => chip!.click());
-  await act(async () => chip!.click());
-  expect(fixes).toEqual([{ url: "https://github.com/manaflow-ai/cmux/issues/123", cwd: "/tmp/picked-checkout" }]);
-  expect(chip!.disabled).toBe(true);
-  await act(async () => finish());
-  expect(chip!.disabled).toBe(false);
+  expect(container.textContent).not.toContain("Fix in a new worktree");
   await press(field, "Enter");
   expect(asks).toEqual([]);
   expect(opened).toEqual(["https://github.com/manaflow-ai/cmux/issues/123"]);
 });
-
-for (const mode of ["sandboxed", "cloud"] as const) {
-  test(`an issue URL never offers a local fix in ${mode} mode`, async () => {
-    await act(async () => {
-      root!.render(
-        <NewTabScreen
-          {...firstRunProps}
-          snapshot={noChat()}
-          onFixFromLink={() => {
-            throw new Error("local fix must not run");
-          }}
-          runMode={{ mode, onMode: () => {} }}
-          location="https://github.com/manaflow-ai/cmux/issues/123"
-        />,
-      );
-    });
-    expect(container.querySelector(".nt-fix-chip")).toBeNull();
-  });
-}
 
 test("a chosen document uses the New Tab upload path and becomes sendable", async () => {
   const uploaded: File[][] = [];
@@ -1414,9 +1392,9 @@ test("a chosen document uses the New Tab upload path and becomes sendable", asyn
   Object.defineProperty(input, "files", { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new dom!.window.Event("change", { bubbles: true })));
   expect(uploaded).toEqual([[file]]);
-  // The tray is the default view (#55723): the document shows once, in the tray, not in the text.
-  expect(container.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(1);
-  expect(container.querySelector(".acpmux-md-inline-chip")).toBeNull();
+  // Inline is the default view: the document shows once, in the text, not in the tray.
+  expect(container.querySelectorAll(".acpmux-md-inline-chip").length).toBe(1);
+  expect(container.querySelectorAll(".acpmux-attachments .acpmux-attachment").length).toBe(0);
   const send = container.querySelector<HTMLButtonElement>(".nt-send")!;
   expect(send.disabled).toBe(false);
   await act(async () => send.click());
@@ -1595,6 +1573,149 @@ test("with Cloud picked and the chip reading No folder, a send names no folder, 
   expect(clouded[0]?.[2]).toBeUndefined();
 });
 
+// Cloud v2 (acpmux lists the bridge harness): the folder the chip names goes to Cloud as itself with no pick here,
+// since the bridge serves it as it is read. The same tab under the current Cloud still sends none (cmux#53186).
+test("with Cloud v2 on, a Cloud send brings the chip's unpicked folder of this Mac, and grants it; Cloud v1 sends none", async () => {
+  for (const v2 of [true, false]) {
+    const clouded: unknown[][] = [];
+    const granted: string[] = [];
+    const snapshot = noChat();
+    await act(async () => {
+      root!.render(
+        <NewTabScreen
+          key={String(v2)}
+          snapshot={
+            v2
+              ? { ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }
+              : snapshot
+          }
+          cwd="/work/plain"
+          startCwd="/work/plain"
+          template="default"
+          onAsk={() => {}}
+          onOpen={() => {}}
+          onSearch={() => {}}
+          onShell={() => {}}
+          onJump={() => {}}
+          onOpenSession={() => {}}
+          onShowAll={() => {}}
+          environments
+          runMode={{ mode: "cloud", onMode: () => {} }}
+          onCloud={(...args) => (clouded.push(args), false)}
+          onProjectPicked={(cwd) => void granted.push(cwd)}
+        />,
+      );
+    });
+    if (v2) expect(container.querySelector(".nt-location")?.textContent).toContain("plain");
+    await typePrompt("1+1");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(clouded.length).toBe(1);
+    expect(clouded[0]?.[2]).toBe(v2 ? "/work/plain" : undefined);
+    expect(granted).toEqual(v2 ? ["/work/plain"] : []);
+  }
+});
+
+// The app's own run: a folder clicked in the menu with Cloud picked. The host granted it and made it the tab's
+// folder (`cwd`) while the start folder stayed the one of before, and the send took that one: the chip read
+// "scratch" and the chat started in the folder picked earlier.
+test("with Cloud picked, a folder clicked in the menu is the send's folder once the host makes it the tab's own", async () => {
+  const clouded: unknown[][] = [];
+  function Page() {
+    const [cwd, setCwd] = useState("/work/before");
+    return (
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd={cwd}
+        startCwd="/work/before"
+        template="default"
+        projects={[
+          { cwd: "/work/before", label: "before" },
+          { cwd: "/work/scratch", label: "scratch" },
+        ]}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={(...args) => (clouded.push(args), false)}
+        onProjectPicked={setCwd}
+      />
+    );
+  }
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await act(async () => root!.render(<Page />));
+  await settle();
+  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('.acpmux-folder-popover [role="option"]')].find(
+    (option) => option.textContent?.trim() === "scratch",
+  );
+  await act(async () => row!.click());
+  await settle();
+  expect(container.querySelector(".nt-location")?.textContent).toContain("scratch");
+  await typePrompt("1+1");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(clouded.length).toBe(1);
+  expect(clouded[0]?.[2]).toBe("/work/scratch");
+});
+
+// v15: a folder typed as `~/…` in the folder menu ("Use ~/…") read on the chip, and the Cloud v2 chat started in no
+// folder: a Cloud start names only an absolute path, and the typed one was kept as typed.
+test("with Cloud v2 picked, a folder typed as ~/… is the send's folder under this Mac's home", async () => {
+  expect(pickedFolderPath("~/fun/proj", "/Users/me")).toBe("/Users/me/fun/proj");
+  expect(pickedFolderPath("~/fun/proj", undefined)).toBe("~/fun/proj");
+  expect(pickedFolderPath("/work/x", "/Users/me")).toBe("/work/x");
+  expect(pickedFolderPath("github:acme/app", "/Users/me")).toBe("github:acme/app");
+  const clouded: unknown[][] = [];
+  const granted: string[] = [];
+  const snapshot = noChat();
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={{ ...snapshot, catalog: [...snapshot.catalog, { id: "cloud-v2", name: "Cloud v2", models: [] }] }}
+        home="/Users/me"
+        template="default"
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        environments
+        runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloud={(...args) => (clouded.push(args), false)}
+        onProjectPicked={(cwd) => void granted.push(cwd)}
+      />,
+    ),
+  );
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  await settle();
+  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+  await settle();
+  const search = document.querySelector<HTMLInputElement>(".acpmux-folder-popover input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(search), "value")!.set!.call(search, "~/fun/proj");
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await settle();
+  const row = [...document.querySelectorAll<HTMLElement>('.acpmux-folder-popover [role="option"]')].find((option) =>
+    option.textContent?.includes("~/fun/proj"),
+  );
+  await act(async () => row!.click());
+  await settle();
+  expect(container.querySelector(".nt-location")?.textContent).toContain("proj");
+  await typePrompt("1+1");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(clouded.length).toBe(1);
+  expect(clouded[0]?.[2]).toBe("/Users/me/fun/proj");
+  expect(granted).toContain("/Users/me/fun/proj");
+});
+
 test("while a Cloud start is out the box takes no edits, and takes them again once it ends", async () => {
   const page = (cloudStarting: boolean) => (
     <NewTabScreen
@@ -1671,6 +1792,9 @@ test("a failed Cloud start leaves one retry send in the composer", async () => {
 });
 
 test("picking Cloud drops a local saved environment and starts without a local folder", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   const clouded: unknown[][] = [];
   // A worktree environment: one that is only a folder is the folder menu's, not a Machines… row.
   const repoB: SavedEnvironment = {
@@ -1730,6 +1854,9 @@ test("picking Cloud drops a local saved environment and starts without a local f
 });
 
 test("picking Cloud switches a Mac folder with a GitHub origin to its repository", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   const clouded: unknown[][] = [];
   const repoC: SavedEnvironment = { id: "c", name: "Repo C", kind: "local", folder: "/repo/C", updatedAt: 1 };
   function Page() {
@@ -1999,9 +2126,9 @@ test("a page that goes with an unsent draft hands it over; an untouched page han
   await act(async () => root!.render(<main />));
   expect(left).toHaveLength(1);
   const attachment = (left[0]![1] as ComposerAttachment[])[0]!;
-  // In the default tray view (#55723) the text holds no mark; the attachment goes with the draft.
+  // In the default inline view the draft text holds the attachment's inline mark.
   expect(attachment.id).toBeTruthy();
-  expect(left).toEqual([["", [expect.objectContaining({ path: "/tmp/notes.txt" })]]]);
+  expect(left).toEqual([[inlineToken(attachment.id), [expect.objectContaining({ path: "/tmp/notes.txt" })]]]);
 });
 
 async function clickProjectOption(label: string) {
@@ -2145,17 +2272,6 @@ test.each(["project", "saved"] as const)(
       name: "Draft machine",
       stage: "paused",
     };
-    let now = 0;
-    const wakes: string[] = [];
-    const prewarm = new CloudTypingPrewarm(
-      {
-        prewarm: (id) => {
-          wakes.push(id);
-          return true;
-        },
-      },
-      () => now,
-    );
     const environment: SavedEnvironment = {
       id: "local-worktree",
       name: "Local worktree",
@@ -2180,16 +2296,10 @@ test.each(["project", "saved"] as const)(
           onCloudMachinePicked={(machine) => {
             target = machine ?? null;
           }}
-          onPromptTyped={(text) => {
-            const machineID = cloudTypingMachineID(target === null ? null : target?.id, "previous-cloud");
-            prewarm.typed(text, machineID ? { machineID } : undefined);
-          }}
         />,
       );
     });
     await typePrompt("first edit");
-    expect(wakes).toEqual(["cloud-draft"]);
-    now += CLOUD_TYPING_PREWARM_REFRESH_MS;
 
     if (selection === "project") {
       await act(async () => container.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button")!.click());
@@ -2209,8 +2319,6 @@ test.each(["project", "saved"] as const)(
     }
 
     expect(target).toBeNull();
-    await typePrompt("edit on the local destination");
-    expect(wakes).toEqual(["cloud-draft"]);
   },
 );
 
@@ -3060,11 +3168,62 @@ test("Return waits for a screenshot still being read, then asks", async () => {
   expect(String(asks[0]![1])).toStartWith("ls the notes folder");
 });
 
+// A screenshot still being read: the rows offer only Ask (attachedRows), so Return waits to ask. The
+// screenshot removed before it is read leaves the full rows, led by Run for a command: the waiting send
+// must not run it (or open an address); it is dropped and the draft stays.
+test("a send held for a screenshot that is then removed runs no command", async () => {
+  const asks: unknown[][] = [];
+  const shells: string[] = [];
+  const screenshot = screenshotBeingRead();
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        onAsk={(...args) => void asks.push(args)}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={(command) => void shells.push(command)}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    ),
+  );
+  const field = await typePrompt("git status");
+  await screenshot.paste(field);
+  expect(screenshot.reading()).toBe(true);
+  const rows = [...document.querySelectorAll<HTMLElement>(".nt-popover .nt-row")];
+  expect(rows.every((row) => row.dataset.type === "ask")).toBe(true);
+  await press(field, "Enter");
+  expect(asks).toEqual([]);
+  const remove = document.querySelector<HTMLButtonElement>(
+    ".acpmux-md-inline-remove, .acpmux-attachment-pending .acpmux-attachment-remove",
+  )!;
+  await act(async () => remove.click());
+  await act(async () => screenshot.release());
+  for (let turn = 0; turn < 20; turn++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(screenshot.reading()).toBe(false);
+  expect(shells).toEqual([]);
+  expect(asks).toEqual([]);
+  expect(promptValue()).toContain("git status");
+});
+
 test("a Cloud machine folder starts the chat on its existing peer", async () => {
   const asks: unknown[][] = [];
   const clouded: unknown[][] = [];
-  await act(async () => {
-    root!.render(
+  const calls: Array<[string, unknown]> = [];
+  const call = async (method: string, params?: Record<string, unknown>) => {
+    calls.push([method, params]);
+    return { runnableFamilies: ["claude"], families: { claude: params?.machine !== "vm_builder" } };
+  };
+  let machineID: string | undefined;
+  let peerName: string | null | undefined;
+  let registries: Record<string, string> = { builder: "registry-a" };
+  const readMachine = () => cloudPickerMachineForDraft(machineID, peerName, registries);
+  let picker!: ReturnType<typeof useCloudServed>;
+  function Screen() {
+    picker = useCloudServed(call, true, { readMachine });
+    return (
       <NewTabScreen
         {...firstRunProps}
         snapshot={{
@@ -3085,21 +3244,49 @@ test("a Cloud machine folder starts the chat on its existing peer", async () => 
         }}
         environments
         runMode={{ mode: "cloud", onMode: () => {} }}
+        onCloudMachinePicked={(machine, peer) => {
+          machineID = machine?.id;
+          peerName = peer;
+          picker.refresh();
+        }}
         onCloud={(...args) => (clouded.push(args), false)}
         onAsk={(...args) => asks.push(args)}
-      />,
+      />
     );
-  });
+  }
   const option = (title: string) =>
     [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes(title));
-  await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
-  await act(async () => option("/home/cmux/work/api")!.click());
-  await typePrompt("fix the flaky test");
-  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
-  expect(clouded).toEqual([]);
-  expect(asks).toHaveLength(1);
-  expect(asks[0]?.[2]).toBe("/home/cmux/work/api");
-  expect(asks[0]?.at(-1)).toMatchObject({ peer: "builder" });
+  const builder = { id: "vm_builder", name: "renamed-builder", stage: "ready", cloudRegistryId: "registry-a" };
+  const other = { id: "vm_other", name: "builder", stage: "ready", cloudRegistryId: "registry-b" };
+  setCloudMachinesForTest([other, builder]);
+  try {
+    await act(async () => root!.render(<Screen />));
+    expect(picker.served?.families.claude).toBe(true);
+    await act(async () => container.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]')!.click());
+    await act(async () => option("/home/cmux/work/api")!.click());
+    expect(calls.at(-1)).toEqual(["cloud.setup.state", { machine: builder.id }]);
+    expect(picker.served?.families.claude).toBe(false);
+    await act(async () => picker.openSettings("claude", () => {}));
+    expect(calls.at(-1)).toEqual(["cloud.connect", { family: "claude", machine: builder.id }]);
+
+    // A peer without an unambiguous VM match cannot open Settings for a different machine.
+    await act(async () => {
+      registries = {};
+      picker.refresh();
+      picker.openSettings("claude", () => {});
+    });
+    expect(calls).toHaveLength(3);
+    expect(picker.served).toBeUndefined();
+
+    await typePrompt("fix the flaky test");
+    await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+    expect(clouded).toEqual([]);
+    expect(asks).toHaveLength(1);
+    expect(asks[0]?.[2]).toBe("/home/cmux/work/api");
+    expect(asks[0]?.at(-1)).toMatchObject({ peer: "builder" });
+  } finally {
+    await act(async () => setCloudMachinesForTest([]));
+  }
 });
 
 // cmux#53226 (Austin): with This Mac picked, picking a GitHub repository in the folder menu cloned it at once.
@@ -3107,9 +3294,14 @@ test("a Cloud machine folder starts the chat on its existing peer", async () => 
 // cmux#53226: a GitHub repository checked out here, then taken to Cloud, went as its checkout's folder ("Copying
 // your project"); Cloud clones the repository, as the chip names it.
 test("a GitHub repository checked out on this Mac and then taken to Cloud starts as the repository, never a copy", async () => {
+  // Picking Cloud chooses it only for a person the app has signed in (cloudGate.ts, cmux#74445); signed out, the
+  // pick signs in first and starts nothing. This test is about a signed-in person's pick.
+  setCloudMachinesForTestAccount(true);
   forgetAddedRepos();
   rememberAddedRepo({ fullName: "acme/api", private: false });
   setNativeHost(async (method) => {
+    // The app's answer for a signed-in person (cloudMachines.ts reads the account from it at mount).
+    if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
     if (method === "github.status") return { state: "ready", repos_scope: "all" };
     if (method === "github.repos.list")
       return { repos: [{ full_name: "acme/api", private: false, default_branch: "main" }], truncated: false };
@@ -3223,9 +3415,12 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await typePrompt("fix the login bug");
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
-  // Return checks it out here and holds the prompt until the checkout lands.
+  // Return checks it out here and holds the prompt until the checkout lands, showing it with the clone step.
   expect(worktrees).toEqual([["github:acme/api", { repo: "acme/api", candidates: [] }]]);
   expect(asks).toEqual([]);
+  const cloneStep = container.querySelector(".acpmux-local-clone-start");
+  expect(cloneStep?.querySelector(".cv-user")?.textContent).toContain("fix the login bug");
+  expect(cloneStep?.textContent).toContain("acme/api");
   // A second Return while it clones starts no second checkout.
   await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
   await settle();
@@ -3233,6 +3428,7 @@ test("with This Mac picked a GitHub repository's pick checks nothing out; Return
   await act(async () => land("/Users/you/.cmux/worktrees/api/lane"));
   await settle();
   await settle();
+  expect(container.querySelector(".acpmux-local-clone-start")).toBeNull();
   expect(asks.length).toBe(1);
   expect(asks[0]![1]).toBe("fix the login bug");
   expect(asks[0]![2]).toBe("/Users/you/.cmux/worktrees/api/lane");
@@ -3327,4 +3523,78 @@ test("with Cloud picked on a New Tab that starts on the last chat's Cloud machin
   // The pick is this Mac's: the host grants it for the Cloud start's copy, and the chip no longer names the machine.
   expect(asked).toEqual([["/Users/you/notes"]]);
   expect(container.querySelector(".acpmux-composer-context")?.textContent).not.toContain("cloud-box");
+});
+
+// Lucas 2026-11-26: a picked `/emil-ask-emil` offered `file:///emil-ask-emil` on top, and Return opened
+// that file tab. A draft that uses a skill offers only its Ask rows, and Return asks with it.
+test.each(["/emil-ask-emil ", "/emil-ask-emil fix the header", "use /emil-ask-emil now"])(
+  "%p offers only Ask rows and Return asks the agent with the skill",
+  async (draft) => {
+    const asks: unknown[][] = [];
+    const opened: string[] = [];
+    await act(async () => {
+      root!.render(
+        <NewTabScreen
+          {...firstRunProps}
+          snapshot={noChat([], { commands: [{ name: "emil-ask-emil", description: "", source: "skill" }] })}
+          onAsk={(...args) => asks.push(args)}
+          onOpen={(url) => void opened.push(url)}
+        />,
+      );
+    });
+    const field = await typePrompt(draft);
+    const types = [...document.querySelectorAll<HTMLElement>(".nt-row")].map((row) => row.dataset.type);
+    expect(types.length).toBeGreaterThan(0);
+    expect(types.every((type) => type === "ask")).toBe(true);
+    await press(field, "Enter");
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(opened).toEqual([]);
+    expect(asks.length).toBe(1);
+    expect(asks[0]?.[1]).toBe(draft.trim());
+  },
+);
+
+test("a `/name` the agent has no command for still offers its file", async () => {
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat([], { commands: [{ name: "emil-ask-emil", description: "", source: "skill" }] })}
+      />,
+    );
+  });
+  await typePrompt("/tmp ");
+  expect(document.querySelector('.nt-row[data-type="open"]')).toBeTruthy();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/76080: the Cloud options are remembered per project, and the New Tab page
+// holds its own project pick, so it says which project it shows (App.tsx keys the options by it).
+test("the page reports the project it shows, and each project picked after", async () => {
+  const shown: (string | undefined)[] = [];
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat()}
+        cwd="/Users/you/src/cmux"
+        environments
+        projects={[
+          { cwd: "/Users/you/src/cmux", label: "cmux" },
+          { cwd: "/Users/you/src/web", label: "web" },
+        ]}
+        onProjectShown={(project) => shown.push(project)}
+        onAsk={() => {}}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+        runMode={{ mode: "cloud", onMode: () => {} }}
+      />,
+    );
+  });
+  expect(shown.at(-1)).toBe("/Users/you/src/cmux");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-location .acpmux-location-button")!.click());
+  await clickProjectOption("web");
+  expect(shown.at(-1)).toBe("/Users/you/src/web");
 });

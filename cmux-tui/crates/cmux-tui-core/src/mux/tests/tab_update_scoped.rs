@@ -254,8 +254,7 @@ fn tab_updates(workspaces: usize) -> Vec<String> {
             check(&mux, &tab, &update, &mut failures);
         }
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
     failures
 }

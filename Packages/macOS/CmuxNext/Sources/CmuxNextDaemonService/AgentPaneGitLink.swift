@@ -37,6 +37,8 @@ public final class AgentPaneGitLink {
 
     /// This Mac's link: the Changes view's git writes run here only for a chat it reads.
     public var isLocal: Bool { daemon.isLocal }
+    /// The id of the machine whose session host answers (a diff tab's route names it, #76283).
+    public var machineID: String { daemon.machineID }
 
     /// What a session host with `git.fingerprint` advertises; a read that names it is sent only
     /// to such a host (``read(_:params:requiring:)``).

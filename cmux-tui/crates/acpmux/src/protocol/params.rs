@@ -76,6 +76,9 @@ impl JsonSchema for AcpmuxRequestMeta {
 
 /// [`AcpmuxRequestMeta`]'s keys.
 pub const ACPMUX_REQUEST_META: &[&str] = &[
+    "abi",
+    // The ABI hello's oldest revision (`abi_hello.rs`, `protocol/range.rs`).
+    "abiMin",
     "adopt",
     "agentSessionId",
     "answeredBy",
@@ -85,6 +88,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "author",
     "autoPlace",
     "beforePromptId",
+    "build",
     "callerKind",
     "callerProtocol",
     "callerSession",
@@ -92,6 +96,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "chunkDeltas",
     "class",
     "cliHost",
+    "cloudRegistryId",
     "compression",
     "context",
     "createKey",
@@ -117,6 +122,8 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "inlineParts",
     "interrupt",
     "localAppToken",
+    // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
+    "machine",
     "mcpServers",
     "messageId",
     "messageSender",
@@ -148,6 +155,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "requireFullAccess",
     "resend",
     "restricted",
+    "roles",
     "route",
     "senderHarness",
     "senderHarnessChecked",
@@ -168,6 +176,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "topic",
     "via",
     "vmBoundary",
+    "waitForLink",
     "waitStart",
     "workflowAllowedTools",
     "workspaceId",
@@ -190,15 +199,17 @@ keyed! {
     /// `_acpmux/agent_login/cancel`.
     AgentLoginCancelParams: ["loginId", "sessionId"];
     /// `_acpmux/agent_login/finish`.
-    AgentLoginFinishParams: ["loginId", "code", "sessionId"];
+    AgentLoginFinishParams: ["loginId", "code", "sessionId", "recoverySession"];
     /// `_acpmux/agent_login/start`.
-    AgentLoginStartParams: ["agent", "sessionId"];
+    AgentLoginStartParams: ["agent", "sessionId", "reuseExisting", "recoverySession"];
     /// `_acpmux/agent_pair_resume`.
     AgentPairResumeParams: ["sessionId", "peerSessionId"];
     /// `_acpmux/app_reply`.
     AppReplyParams: ["sessionId", "to", "replyTo", "threadId", "text", "replyId"];
     /// `_acpmux/archive`.
     ArchiveParams: ["sessionId", "archived", "opId"];
+    /// `_acpmux/undelete`.
+    UndeleteParams: ["sessionId"];
     /// `_acpmux/attachment`.
     AttachmentParams: ["sessionId", "id"];
     /// `_acpmux/turn_shots`.
@@ -217,16 +228,15 @@ keyed! {
     AgentHomeParams: ["sessionId"];
     /// `_acpmux/agent_home_resolve`.
     AgentHomeResolveParams: ["sessionId", "accept", "drop"];
-    /// `_acpmux/prompt_coach`.
-    PromptCoachParams: ["sessionId", "coachId"];
+    PullRequestActionParams: ["sessionId", "url", "headSha", "action"];
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];
     /// `_acpmux/chat/route.set`.
     ChatRouteSetParams: ["sessionId", "routeId", "when"];
     /// `_acpmux/draft_get`.
-    DraftGetParams: ["sessionId"];
+    DraftGetParams: ["sessionId", "attachments"];
     /// `_acpmux/draft_set`.
-    DraftSetParams: ["sessionId", "text"];
+    DraftSetParams: ["sessionId", "text", "attachments"];
     /// `_acpmux/forum/rules`.
     ForumRulesParams: [];
     /// `_acpmux/handoff_discard`.
@@ -252,7 +262,9 @@ keyed! {
     /// `initialize`.
     InitializeParams: ["protocolVersion", "clientCapabilities", "clientInfo"];
     /// `_acpmux/kill`.
-    KillParams: ["sessionId", "purge", "cancelFork", "cancelToken", "ifIdle", "expectRevision"];
+    KillParams: [
+        "sessionId", "purge", "grace", "cancelFork", "cancelToken", "ifIdle", "expectRevision",
+    ];
     /// `_acpmux/mcp/reconnect`.
     McpReconnectParams: ["sessionId", "server"];
     /// `_acpmux/models`.
@@ -270,7 +282,10 @@ keyed! {
     /// `_acpmux/peers`.
     PeersParams: [];
     /// `_acpmux/prewarm`.
-    PrewarmParams: ["harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait", "shapes"];
+    PrewarmParams: [
+        "harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait",
+        "shapes", "claudeTeamRoute", "claudeMachineLogin",
+    ];
     /// `_acpmux/process/kill`.
     ProcessKillParams: ["sessionId", "processId", "signal"];
     /// `_acpmux/process/list`.
@@ -339,12 +354,13 @@ keyed! {
     SubsessionLimitsParams: ["sessionId", "maxRunning", "workspaceId"];
     /// `acp.trust.get`.
     TrustGetParams: ["cwd", "sessionId", "peer"];
-    /// `acp.trust.set`.
-    TrustSetParams: ["cwd", "level", "sessionId", "peer"];
+    /// `acp.trust.set`. `homeConfirmed`: the person chose the home folder as the chat's folder
+    /// (`server/remote_guard/home_rule.rs`).
+    TrustSetParams: ["cwd", "level", "sessionId", "peer", "homeConfirmed"];
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.
-    WatchTakeOverParams: ["sessionId", "ifLive"];
+    WatchTakeOverParams: ["sessionId", "ifLive", "waitWhileLive", "endsTerminal", "endsOwner", "stopsWork"];
     /// `_acpmux/release_to_watch`.
     ReleaseToWatchParams: ["sessionId"];
 }

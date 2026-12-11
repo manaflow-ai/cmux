@@ -2,7 +2,7 @@
 //
 // Leo, 2026-10-30, on Claude Code desktop's status rows beside ours: "see how claude code has those
 // centered tool calls / id like more alignment too"; and on Codex's and Claude's action rows beside
-// ours: "1 CODEX 2 US 3 US 4 CODEX 5 CLAUDDE WE NEED TO LINE OUR SHIT UP LIKE THEIRS".
+// ours: "1 CODEX 2 US 3 US 4 CODEX 5 claudde we need to line our stuff up like theirs".
 //
 // In gallery entry agent-pane.transcript-row-alignment (a reply, a tool call, a reply, a subagent
 // that started, a reply, the subagent finished, a reply, a background command that ended, a reply; after the live turn
@@ -262,6 +262,9 @@ await requireBrowserLane("transcript-row-alignment.test.ts", async () => {
           "agent message",
         ])
           expect(kinds.has(kind), `measured a ${kind}`).toBe(true);
+        // Another agent's line is no longer between two replies: it opens its own turn under that
+        // turn's "Working for" head (66beef47be6, #49052), so only its left edge is measured here
+        // (transcript-continuation-spacing.test.ts measures the gap over that turn).
         // Another agent's message is a message row (#37653): it opens its own section after the live
         // turn's "Working for" line, so it is never a status row between two replies. Its icon and
         // words are checked with the iconed rows above.

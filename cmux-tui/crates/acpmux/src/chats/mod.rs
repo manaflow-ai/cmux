@@ -101,7 +101,10 @@ impl ChatService {
         let (found, settings_refused) = discover_roots(&sources, recorded.roots(), &settings);
         let index = ChatIndex::load(&cache_path(&sources), found.roots);
         let (changes, _) = broadcast::channel(256);
-        let text = text::ChatText::new(text_path(&sources));
+        let text = text::ChatText::with_legacy(
+            text_path(&sources),
+            sources.acpmux_home.join("chat-index/text-v1.json"),
+        );
         let service = Arc::new(Self {
             sources,
             state: Mutex::new(State {
@@ -142,23 +145,53 @@ impl ChatService {
                 if let Some(service) = service.upgrade() {
                     service.text.load();
                 }
+                let mut batch: Option<TextBatch> = None;
                 loop {
                     let Some(live) = service.upgrade() else { return };
-                    live.index_text();
+                    match batch.take() {
+                        Some(batch) => live.index_text_changes(batch),
+                        None => live.index_text(),
+                    }
                     drop(live);
+                    let mut next = TextBatch::default();
                     match changes.blocking_recv() {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Ok(changed) => next.add(&changed),
+                        Err(broadcast::error::RecvError::Lagged(_)) => next.lagged = true,
                         Err(broadcast::error::RecvError::Closed) => return,
                     }
                     std::thread::sleep(TEXT_SETTLE);
-                    while matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
-                    ) {}
+                    loop {
+                        match changes.try_recv() {
+                            Ok(changed) => next.add(&changed),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => next.lagged = true,
+                            Err(_) => break,
+                        }
+                    }
+                    batch = Some(next);
                 }
             });
         if let Err(error) = started {
             tracing::warn!(%error, "chat text: thread not started");
+        }
+    }
+
+    /// The text thread after a batch of index changes: only the chats it names are read
+    /// (`ChatText::follow_changes`), not every chat on the machine. A lost change, chats off, or a
+    /// batch the text cannot take alone runs the whole pass.
+    fn index_text_changes(&self, batch: TextBatch) {
+        if batch.lagged || !self.enabled() {
+            return self.index_text();
+        }
+        let (mut upserted, mut removed) = (Vec::new(), Vec::new());
+        for (key, chat) in batch.chats {
+            match chat {
+                Some(chat) => upserted.push(chat),
+                None => removed.push(key),
+            }
+        }
+        let read = |entry: &cmux_chat_index::ChatEntry| transcript_turns(entry).ok();
+        if !self.text.follow_changes(&upserted, &removed, &read) {
+            self.index_text();
         }
     }
 
@@ -577,7 +610,30 @@ fn cache_path(sources: &ChatSources) -> PathBuf {
 }
 
 fn text_path(sources: &ChatSources) -> PathBuf {
-    sources.acpmux_home.join("chat-index/text-v1.json")
+    sources.acpmux_home.join("chat-index/text-v2.bin")
+}
+
+/// The index changes one text pass takes: each chat's last change by key (None: removed), and
+/// whether changes were lost (the pass then reads every chat).
+#[derive(Default)]
+struct TextBatch {
+    chats: HashMap<String, Option<IndexedChat>>,
+    lagged: bool,
+}
+
+impl TextBatch {
+    fn add(&mut self, changes: &[SeqChange]) {
+        for numbered in changes {
+            match &numbered.change {
+                ChatChange::Upsert { chat } => {
+                    self.chats.insert(key_text(&chat.entry.key()), Some((**chat).clone()));
+                }
+                ChatChange::Removed { key } => {
+                    self.chats.insert(key_text(key), None);
+                }
+            }
+        }
+    }
 }
 
 /// The text thread reads changed chats this long after a change, so a chat being written is read
@@ -664,10 +720,15 @@ pub fn key_text(key: &ChatKey) -> String {
     format!("{}:{}", key.harness.id(), key.session_id)
 }
 
-/// Parses `key_text`.
+/// Parses `key_text`. The acpmux harness id `claude` (what classic cmux recorded and the
+/// classic import passes on) reads as the index's `claude-code`, so a key built from a
+/// session's harness opens its chat instead of refusing it.
 pub fn parse_key(text: &str) -> Option<ChatKey> {
     let (harness, session_id) = text.split_once(':')?;
-    let harness = AdapterKind::from_id(harness)?;
+    let harness = match harness {
+        "claude" => AdapterKind::ClaudeCode,
+        id => AdapterKind::from_id(id)?,
+    };
     (!session_id.is_empty()).then(|| ChatKey { harness, session_id: session_id.to_owned() })
 }
 
@@ -694,12 +755,16 @@ pub fn change_value(numbered: &SeqChange) -> Value {
 }
 
 // What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 
 // What one appended transcript line costs the chats page's text, god chat and small (manual;
 // it reads Linux's `/proc/self/io`).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
 #[path = "follow_bench.rs"]
 mod follow_bench;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "parse_key_tests.rs"]
+mod parse_key_tests;

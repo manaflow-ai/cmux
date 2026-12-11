@@ -272,6 +272,21 @@ impl SshConnectionShare {
         &self,
         target: &SshTarget,
     ) -> Result<Vec<String>, SshConnectionError> {
+        self.client_arguments_opening_with(target, &[]).await
+    }
+
+    /// [`Self::client_arguments`], where a master this call has to open gets
+    /// `open_args` before the target's own options (OpenSSH keeps the first
+    /// value it reads). A carrier redial passes its short `ConnectTimeout`:
+    /// the master is the first ssh of that redial to dial the host, so a
+    /// master opened into a dead network gives up as fast as the link would
+    /// instead of sitting in TCP's SYN backoff past the attempt's deadline.
+    /// Not part of the share's key: a live master is reused whatever opened it.
+    pub async fn client_arguments_opening_with(
+        &self,
+        target: &SshTarget,
+        open_args: &[String],
+    ) -> Result<Vec<String>, SshConnectionError> {
         let Some(inner) = &self.inner else { return Ok(Vec::new()) };
         if caller_manages_connection_sharing(&target.extra_args) {
             return Ok(Vec::new());
@@ -301,7 +316,7 @@ impl SshConnectionShare {
         }
         *shared = None;
         let _clock = inner.clock.begin(target.clone());
-        let opened = ControlMaster::open(target).await;
+        let opened = ControlMaster::open(target, open_args).await;
         let opened = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -368,7 +383,10 @@ impl ControlMaster {
     /// Starts the master and waits until it has authenticated and listens.
     /// `Ok(None)`: ssh authenticated but has no control socket (its listen
     /// failed); runs then connect on their own, as before.
-    async fn open(target: &SshTarget) -> Result<Option<Self>, SshConnectionError> {
+    async fn open(
+        target: &SshTarget,
+        open_args: &[String],
+    ) -> Result<Option<Self>, SshConnectionError> {
         let directory = PrivateDirectory::create().map_err(SshConnectionError::Io)?;
         let socket = directory.path().join("s");
         let mut command = Command::new(&target.ssh_binary);
@@ -376,7 +394,7 @@ impl ControlMaster {
             .args(master_arguments(&socket))
             .args(private_master_ssh_arguments(
                 target.port,
-                &target.extra_args,
+                &[open_args, target.extra_args.as_slice()].concat(),
                 &target.destination,
             ))
             // ssh prompts for a password on /dev/tty, never stdin.
@@ -637,4 +655,4 @@ impl Drop for PrivateDirectory {
 }
 
 #[cfg(all(test, unix))]
-mod tests;
+pub(crate) mod tests;

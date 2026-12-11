@@ -34,13 +34,16 @@ fn repo() -> PathBuf {
 /// - `shortcut-removal/<id>`: a default shortcut this crate dropped that the exports still show.
 /// - `fields/<id>`: fields of an existing action this crate changed, one JSON pointer into the
 ///   action's catalog row per line (`/surfacePlan/palette`); the dump keeps the old value of each.
+/// - `aliases/<id>`: palette aliases of an existing action this crate changed; the dump's (or none)
+///   stand for them until the re-pin.
 /// - `family/<family>/<id>`: a palette family member the dump does not have yet.
 /// - `members/<name>`: a top-level catalog member the dump does not have yet.
 /// - `tier/<list>/<id>`: an id the crate added to the palette tier list `daily` or `niche`.
 /// - `removal/<id>`: an action this crate removed that the exports still have; both leave its
 ///   row out of the exports' side.
 /// - `bindings/<list>`: binding fields of `key_binding_defaults.<list>` this crate changed, one JSON
-///   pointer into the list per line (`/2/when_text`); the dump keeps the old value of each.
+///   pointer into the list per line (`/2/when_text`), or `/` for the whole list when rows were
+///   added or removed; the dump keeps the old value of each.
 ///
 /// Text after a `#` is a note (which pull request, why). Only `fields/` reads its lines; the
 /// other files may be empty. Each marker fails once the export has what it waits for, naming the
@@ -239,7 +242,7 @@ fn awaiting_field_repin(rust: &mut Value, swift: &Value) {
 
 /// Binding fields of a `key_binding_defaults` list that this crate changed and the pinned app FFI
 /// does not have yet, as JSON pointers into the list, one per line of
-/// `awaiting-repin/bindings/<list>` (`/2/when_text`). Until the re-pin the dump keeps the old value
+/// `awaiting-repin/bindings/<list>` (`/2/when_text`; `/` is the whole list). Until the re-pin the dump keeps the old value
 /// of each; a listed field the dump already shows as this crate has it fails: the re-pin landed,
 /// so delete the marker.
 fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
@@ -250,7 +253,11 @@ fn awaiting_bindings_repin(rust: &mut Value, swift: &Value) {
             "{path} lists no field: put one JSON pointer per line, or delete it"
         );
         for field in fields {
-            let pointer = format!("/key_binding_defaults/{list}{field}");
+            // `/` is the whole list: rows this crate added or removed.
+            let pointer = match field.as_str() {
+                "/" => format!("/key_binding_defaults/{list}"),
+                field => format!("/key_binding_defaults/{list}{field}"),
+            };
             let old = swift.pointer(&pointer).cloned().unwrap_or(Value::Null);
             let new = rust
                 .pointer_mut(&pointer)
@@ -314,6 +321,119 @@ fn first_difference(path: &str, a: &Value, b: &Value) -> Option<String> {
     }
 }
 
+/// The keys of one object, or none for anything else.
+fn keys(value: &Value) -> std::collections::BTreeSet<&str> {
+    value.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default()
+}
+
+/// The commit that first wrote `"key" :` (the Swift encoder's spacing) into the dump, the way to
+/// find the pull request that put a key on every action; or the command that finds it when git
+/// can't. A shallow clone (CI's, a fleet step's) can't: its oldest commit is not the one that added
+/// the key, and `-S` also matches a commit that removed some.
+fn commit_that_added(key: &str) -> String {
+    let pattern = format!("\"{key}\" :");
+    let command = format!(
+        "git log -S'{pattern}' --reverse --format='%h %s' -- plans/cmux-next/action-catalog.json"
+    );
+    let shallow = std::process::Command::new("git")
+        .current_dir(repo())
+        .args(["rev-parse", "--is-shallow-repository"])
+        .output()
+        .ok()
+        .is_none_or(|out| !out.status.success() || out.stdout.starts_with(b"true"));
+    let found = if shallow {
+        None
+    } else {
+        std::process::Command::new("git")
+            .current_dir(repo())
+            .args(["log", "-S", &pattern, "--reverse", "--format=%h %s", "--"])
+            .arg("plans/cmux-next/action-catalog.json")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|text| text.lines().next().map(str::to_owned))
+    };
+    found.map_or_else(|| format!("find it with `{command}`"), |line| format!("first in {line}"))
+}
+
+/// Every action and argument whose key set differs between the Rust catalog and the dump, all at
+/// once and grouped by key, so a hand-added action that misses a key every other action has
+/// (`hint` from #38223, `isAskedInPalette` from #39727: #39108 and #41055 fixed it twice) names
+/// the key, every action that misses it and the commit that put it on the others.
+fn key_shape_differences(rust: &Value, swift: &Value) -> Vec<String> {
+    use std::collections::BTreeMap;
+    let by_id = |catalog: &Value| -> BTreeMap<String, Value> {
+        catalog["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some((a.get("id")?.as_str()?.to_owned(), a.clone())))
+            .collect()
+    };
+    let (rust_actions, swift_actions) = (by_id(rust), by_id(swift));
+    let mut lines = Vec::new();
+    let only = |from: &BTreeMap<String, Value>, other: &BTreeMap<String, Value>| -> Vec<String> {
+        from.keys().filter(|id| !other.contains_key(*id)).cloned().collect()
+    };
+    for (side, ids) in [
+        ("in the Rust catalog only", only(&rust_actions, &swift_actions)),
+        ("in the dump only", only(&swift_actions, &rust_actions)),
+    ] {
+        if !ids.is_empty() {
+            lines.push(format!("{} actions {side}: {}", ids.len(), ids.join(", ")));
+        }
+    }
+    // (scope, key, side the key is on) -> the actions (or action.argument) without it on the other.
+    let mut missing: BTreeMap<(&str, String, &str), Vec<String>> = BTreeMap::new();
+    let mut compare = |scope: &'static str, label: String, r: &Value, s: &Value| {
+        let (rk, sk) = (keys(r), keys(s));
+        for key in rk.difference(&sk) {
+            missing.entry((scope, (*key).to_owned(), "rust")).or_default().push(label.clone());
+        }
+        for key in sk.difference(&rk) {
+            missing.entry((scope, (*key).to_owned(), "dump")).or_default().push(label.clone());
+        }
+    };
+    for (id, r) in &rust_actions {
+        let Some(s) = swift_actions.get(id) else { continue };
+        compare("action", id.clone(), r, s);
+        let arguments = |a: &Value| -> BTreeMap<String, Value> {
+            a["arguments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|g| Some((g.get("name")?.as_str()?.to_owned(), g.clone())))
+                .collect()
+        };
+        let swift_arguments = arguments(s);
+        for (name, ra) in arguments(r) {
+            if let Some(sa) = swift_arguments.get(&name) {
+                compare("argument", format!("{id}.{name}"), &ra, sa);
+            }
+        }
+    }
+    for ((scope, key, side), labels) in missing {
+        let what = if side == "rust" {
+            format!(
+                "the Rust catalog writes `{key}` on every {scope}; the dump lacks it on {}: {}. \
+                 Add it with the Rust value ({})",
+                labels.len(),
+                labels.join(", "),
+                commit_that_added(&key),
+            )
+        } else {
+            format!(
+                "the dump has `{key}` on {} {scope}s the Rust catalog writes without it: {}",
+                labels.len(),
+                labels.join(", "),
+            )
+        };
+        lines.push(what);
+    }
+    lines
+}
+
 #[test]
 fn english_catalog_equals_the_swift_dump() {
     let mut swift = read_json(&repo().join("plans/cmux-next/action-catalog.json"));
@@ -323,6 +443,24 @@ fn english_catalog_equals_the_swift_dump() {
         "action-catalog.json",
     );
     swift["actions"] = Value::Array(kept);
+    // Their palette tier and alias rows stay in the dump with them until the re-pin.
+    for tier in ["daily", "niche"] {
+        if let Some(list) = swift["palette"][tier].as_array_mut() {
+            list.retain(|id| !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id)));
+        }
+    }
+    if let Some(aliases) = swift["palette"]["aliases"].as_object_mut() {
+        aliases.retain(|id, _| !listed(&REMOVAL_AWAITING_REPIN, id));
+    }
+    if let Some(families) = swift["palette"]["families"].as_array_mut() {
+        for family in families {
+            if let Some(members) = family["members"].as_array_mut() {
+                members.retain(|id| {
+                    !id.as_str().is_some_and(|id| listed(&REMOVAL_AWAITING_REPIN, id))
+                });
+            }
+        }
+    }
     // The Swift dump reflects each binding's parsed `when` clause too; the catalog keeps its text.
     if let Some(defaults) = swift.get_mut("key_binding_defaults").and_then(Value::as_object_mut) {
         for list in defaults.values_mut() {
@@ -412,6 +550,22 @@ fn english_catalog_equals_the_swift_dump() {
     if let Some(aliases) = rust["palette"]["aliases"].as_object_mut() {
         aliases.retain(|id, _| !listed(&AWAITING_REPIN, id));
     }
+    // `aliases/<id>`: palette aliases the crate changed on an action the pinned app has; the
+    // dump's (or none) stand for them until the re-pin.
+    for id in marked("aliases") {
+        let old = swift["palette"]["aliases"].get(&id).cloned();
+        let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
+        assert_ne!(
+            aliases.get(&id),
+            old.as_ref(),
+            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+            marker("aliases", &id)
+        );
+        match old {
+            Some(words) => aliases.insert(id, words),
+            None => aliases.remove(&id),
+        };
+    }
     for tier in ["daily", "niche"] {
         if let Some(list) = rust["palette"][tier].as_array_mut() {
             list.retain(|id| !id.as_str().is_some_and(|id| listed(&AWAITING_REPIN, id)));
@@ -430,12 +584,19 @@ fn english_catalog_equals_the_swift_dump() {
             action["defaultShortcut"] = Value::Null;
         }
     }
+    // After every awaiting-repin adjustment, so a marked field is not named missing.
+    let shape = key_shape_differences(&rust, &swift);
+    assert!(
+        shape.is_empty(),
+        "the Rust catalog and the Swift dump disagree on which keys an action or argument has:\n- {}",
+        shape.join("\n- ")
+    );
     if let Some(difference) = first_difference("$", &rust, &swift) {
         panic!(
             "the Rust catalog differs from the Swift dump: {difference}. A change the pinned app \
              FFI does not have yet (step A, docs/ci/app-ffi-release.md) waits for the re-pin in a \
              marker under {MARKERS}/: an action's changed field is a JSON pointer line in \
-             fields/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
+             fields/<id>, changed palette aliases in aliases/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
              new palette family member family/<family>/<id>, a changed binding field in \
              bindings/<list>"
         );

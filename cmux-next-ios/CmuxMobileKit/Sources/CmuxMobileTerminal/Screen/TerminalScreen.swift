@@ -26,16 +26,9 @@ public struct TerminalScreen: View {
         TerminalControllerView(model: model)
             .ignoresSafeArea()
             .background(Color.black)
-            .overlay {
-                // A live surface (warm, or fed its kept rows) has nothing over it; only a page with
-                // no rows yet shows the Mac's text or a skeleton, never a still picture.
-                if !model.connectionState.isAttached, !model.seeded, !model.drewLiveOutput,
-                   !model.connectionState.keepsWarmFrame {
-                    TerminalConnectingView(screenText: model.cardScreenText)
-                        .transition(.opacity)
-                        .placeholderBound("terminal.connecting", .milliseconds(2000))
-                }
-            }
+            // Not attached: the controller draws the page's cover under its dock (`TerminalPageCover`).
+            // What the page says (a send that did not go, the connection's line) is a top toast.
+            .overlay(alignment: .top) { ConnectionToast(model.pageNotice) }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
@@ -93,13 +86,6 @@ public struct TerminalScreen: View {
             }
             Section {
                 Button("Scroll to bottom", systemImage: "arrow.down.to.line") { model.scrollToBottom() }
-            }
-            if let fits = model.session.fitsToPhone {
-                Section {
-                    Button(fits ? "Keep the Mac's Size" : "Fit to Phone", systemImage: fits ? "macbook" : "iphone") {
-                        model.session.toggleFitToPhone()
-                    }
-                }
             }
         } label: {
             Image(systemName: "ellipsis")

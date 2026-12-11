@@ -69,7 +69,7 @@ pub(super) struct Watch {
 impl Watch {
     /// Whether to start the update service now: the channel's build `head`
     /// is not `installed`, is not known to be built from a commit no newer
-    /// than the installed one (`not_newer`, [`not_newer_cached`]), and no
+    /// than the installed one (`not_newer`, [`Reads::not_newer`]), and no
     /// start for it is in flight or out of tries.
     pub(super) fn due(
         &mut self,
@@ -118,27 +118,118 @@ pub(super) async fn head(controller: &Controller<'_>, target: &str) -> Result<St
 /// installed binary with no stamp (or 0) never counts as newer, and a
 /// candidate with no stamp is from before the stamp, so older. An equal
 /// commit time is the same commit, which the watch does not start for either.
+#[cfg(test)]
 pub(super) fn not_newer(candidate: &[u8], installed: &[u8]) -> bool {
     use crate::daemon::start_exe::embedded_commit_time;
-    let Some(ours) = embedded_commit_time(installed).filter(|t| *t > 0) else { return false };
-    match embedded_commit_time(candidate) {
+    not_newer_stamped(embedded_commit_time(candidate), embedded_commit_time(installed))
+}
+
+/// [`not_newer`] on the two builds' `acpmux-commit-time` stamps, already read.
+pub(super) fn not_newer_stamped(candidate: Option<u64>, installed: Option<u64>) -> bool {
+    let Some(ours) = installed.filter(|t| *t > 0) else { return false };
+    match candidate {
         None => true,
         Some(0) => false,
         Some(theirs) => theirs <= ours,
     }
 }
 
-/// Whether the build `sha` that a self-update already downloaded to
-/// `downloads` (`<sha>/acpmux-<target>`) is built from a commit no newer
-/// than `installed`; false when it has not been downloaded.
-pub(super) fn not_newer_cached(
-    downloads: &Path,
-    sha: &str,
-    target: &str,
-    installed: &[u8],
-) -> bool {
-    std::fs::read(downloads.join(sha).join(format!("acpmux-{target}")))
-        .is_ok_and(|candidate| not_newer(&candidate, installed))
+/// A file's identity: what the watch read from it holds until this changes. An install
+/// renames a new file over the path (a new inode); a write in place changes the size or
+/// the modification time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl Stamp {
+    pub(super) fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let (dev, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.dev(), meta.ino())
+        };
+        #[cfg(not(unix))]
+        let (dev, ino) = (0, 0);
+        Some(Self { dev, ino, len: meta.len(), modified: meta.modified().ok() })
+    }
+}
+
+/// The installed binary as the watch last read it.
+#[derive(Clone, Debug)]
+pub(super) struct Installed {
+    pub(super) sha256: String,
+    pub(super) commit_time: Option<u64>,
+}
+
+/// What the watch read from the installed binary and from the downloaded build it last
+/// compared, each kept while its file's [`Stamp`] holds. Before, every pass (every
+/// [`EVERY`]) read the whole installed binary (~90 MB) and hashed it, and read the whole
+/// downloaded build (~170 MB) and scanned both for their stamps: about 260 MB read and
+/// 90 MB hashed every 30 s on every fleet host, for files that change once per update.
+#[derive(Debug, Default)]
+pub(super) struct Reads {
+    installed: Option<(Stamp, Installed)>,
+    candidate: Option<(PathBuf, Stamp, Option<u64>)>,
+    /// Whole-file reads made, for the tests.
+    pub(super) reads: u32,
+}
+
+impl Reads {
+    /// The installed binary's sha256 and stamp, read again only when the file changed.
+    pub(super) fn installed(&mut self, path: &Path) -> Option<Installed> {
+        let Some(stamp) = Stamp::of(path) else {
+            self.installed = None;
+            return None;
+        };
+        if let Some((held, read)) = &self.installed
+            && *held == stamp
+        {
+            return Some(read.clone());
+        }
+        self.reads += 1;
+        let bytes = std::fs::read(path).ok()?;
+        let read = Installed {
+            sha256: crate::sha256::sha256_hex(&bytes),
+            commit_time: crate::daemon::start_exe::embedded_commit_time(&bytes),
+        };
+        // A file that changed while it was read is read again next pass.
+        if Stamp::of(path) == Some(stamp) {
+            self.installed = Some((stamp, read.clone()));
+        }
+        Some(read)
+    }
+
+    /// Whether the build `sha` that a self-update already downloaded to `downloads`
+    /// (`<sha>/acpmux-<target>`) is built from a commit no newer than the installed
+    /// stamp; false when it has not been downloaded. The downloaded build is read again
+    /// only when it changed.
+    pub(super) fn not_newer(
+        &mut self,
+        downloads: &Path,
+        sha: &str,
+        target: &str,
+        installed: Option<u64>,
+    ) -> bool {
+        let path = downloads.join(sha).join(format!("acpmux-{target}"));
+        let Some(stamp) = Stamp::of(&path) else { return false };
+        let theirs = match &self.candidate {
+            Some((held, at, theirs)) if *held == path && *at == stamp => *theirs,
+            _ => {
+                self.reads += 1;
+                let theirs = crate::daemon::start_exe::commit_time_of(&path);
+                if Stamp::of(&path) == Some(stamp) {
+                    self.candidate = Some((path, stamp, theirs));
+                }
+                theirs
+            }
+        };
+        not_newer_stamped(theirs, installed)
+    }
 }
 
 /// Whether this host is a fleet host whose daemon the watch keeps current.
@@ -176,6 +267,7 @@ pub(crate) async fn run() {
     tracing::info!("watching {CHANNEL} for new acpmux builds every {}s", EVERY.as_secs());
     let downloads = home.join("update");
     let mut watch = Watch::default();
+    let mut reads = Reads::default();
     // The last miss's reason, so a run of misses logs once and the recovery once.
     let mut missed: Option<(String, u32)> = None;
     // The build last found no newer than the installed one, so that is logged once.
@@ -205,10 +297,25 @@ pub(crate) async fn run() {
                 "{CHANNEL} watch: the controller answers again after {n} missed passes ({why})"
             );
         }
-        let bytes = tokio::fs::read(&installed).await.ok();
-        let ours = bytes.as_deref().map(crate::sha256::sha256_hex);
-        let not_newer = ours.as_deref() != Some(head.as_str())
-            && bytes.as_deref().is_some_and(|b| not_newer_cached(&downloads, &head, target, b));
+        // Off the runtime: a changed binary is read and hashed whole.
+        let (ours, not_newer, back) = {
+            let (installed, downloads, head, target) =
+                (installed.clone(), downloads.clone(), head.clone(), target.to_owned());
+            let mut reads = std::mem::take(&mut reads);
+            let Ok(got) = tokio::task::spawn_blocking(move || {
+                let ours = reads.installed(&installed);
+                let not_newer = ours.as_ref().is_some_and(|o| {
+                    o.sha256 != head && reads.not_newer(&downloads, &head, &target, o.commit_time)
+                });
+                (ours.map(|o| o.sha256), not_newer, reads)
+            })
+            .await
+            else {
+                continue;
+            };
+            got
+        };
+        reads = back;
         if not_newer && older.as_deref() != Some(head.as_str()) {
             tracing::info!(
                 "{CHANNEL} names acpmux {head}, built from a commit no newer than the installed one; not starting acpmux-update.service"
@@ -242,6 +349,6 @@ pub(crate) async fn run() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_update_watch_tests.rs"]
 mod tests;

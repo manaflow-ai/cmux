@@ -108,7 +108,9 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
     };
   }
   if (state.accounts) mock.provider.accounts = structuredClone(state.accounts);
-  if (state.environments) mock.provider.environments = structuredClone(state.environments);
+  if (state.environments) mock.provider.cloudEnvironments.environments = structuredClone(state.environments);
+  if (state.legacyEnvironments) mock.provider.environments = structuredClone(state.legacyEnvironments);
+  if (state.environmentsLate) mock.provider.environmentsLate = structuredClone(state.environmentsLate);
   if (state.sharedLinks) mock.provider.shares = structuredClone(state.sharedLinks);
   if (state.library) mock.provider.library = structuredClone(state.library);
   if (state.libraryRefusal) mock.provider.libraryRefusal = state.libraryRefusal;
@@ -118,6 +120,7 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   if (state.keys) mock.provider.keys = structuredClone(state.keys);
   if (state.keys) mock.provider.keys = structuredClone(state.keys);
   if (state.hub) mock.provider.hub = structuredClone(state.hub);
+  if (state.tokens) mock.provider.tokens = structuredClone(state.tokens);
   if (state.autocloud) mock.provider.autocloud = structuredClone(state.autocloud);
   if (state.connections) mock.provider.connections = structuredClone(state.connections);
   if (state.activeTeam && mock.provider.accounts.teams) {
@@ -129,6 +132,8 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   }
   if (state.tailnet !== undefined) mock.provider.tailnet = structuredClone(state.tailnet);
   if (state.models !== undefined) mock.provider.models = structuredClone(state.models);
+  if (state.modelsLoading) mock.provider.modelsReadHold = new Promise(() => {});
+  if (state.modelAccessChecking) mock.provider.holdModelAccess = new Promise(() => {});
   if (state.agents) mock.provider.agents.state = { ...mock.provider.agents.state, ...structuredClone(state.agents) };
   if (state.endpoint)
     mock.provider.agents.endpoint = { ...mock.provider.agents.endpoint, ...structuredClone(state.endpoint) };

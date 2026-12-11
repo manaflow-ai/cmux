@@ -191,6 +191,15 @@ class DropRun(unittest.TestCase):
         self.assertTrue(summary["capped"])
         self.assertEqual(summary["deleted"], 0)
 
+    def test_a_spent_hour_on_the_list_stops_the_drop_cleanly(self):
+        # Run 48435802953: the cmux-bot App's hour was spent (12500 of 12500), and the first list call's 403 ended
+        # the job red. A spent hour leaves the artifacts to their retention, as on a delete.
+        api = RunAPI([art(1, "cmux-tui-aarch64-apple-darwin", 0, run=9, size=3)])
+        api.run_artifacts = mock.Mock(side_effect=prune.SlowDown("GET /actions/runs/9/artifacts: HTTP 403"))
+        summary = prune.drop_run(api, 9, delete=True)
+        self.assertTrue(summary["capped"])
+        self.assertEqual((summary["deleted"], api.deleted), (0, []))
+
     def test_the_dropped_names_are_what_the_build_package_uploads(self):
         text = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
         for name in ("}}cmux-tui-dsyms-${{ matrix.target }}", "}}cmux-tui-${{ matrix.target }}",
@@ -236,6 +245,7 @@ class DropJob(unittest.TestCase):
         self.assertTrue(readers <= set(drop["needs"]))
         condition = drop["if"]
         # notify-unpublished-tree hands the key on and must stay the run's last job (cx-urd.26).
+        # !cancelled(), never always(): a cancelled run queues no tail job (#48396).
         for clause in ("!cancelled()", "!contains(needs.*.result, 'failure')", "!contains(needs.*.result, 'cancelled')",
                        "needs.notify-unpublished-tree.result == 'skipped'"):
             self.assertIn(clause, condition)
@@ -268,11 +278,11 @@ class DropJob(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/actions-artifact-prune.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(workflow["permissions"], {})
-        job = workflow["jobs"]["prune"]
+        job = workflow["jobs"]["actions-artifacts"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertEqual(job["permissions"], {"contents": "read", "actions": "write"})
         run = next(step for step in job["steps"] if "actions_artifact_prune.py" in str(step.get("run", "")))
@@ -283,6 +293,32 @@ class Workflow(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.delete", condition)
         self.assertIn("github.event_name == 'schedule' && vars.ACTIONS_ARTIFACT_PRUNE_DELETE == '1'", condition)
         self.assertIn("inputs.delete", condition)
+
+    def test_storage_dispatch_routes_preserve_each_task_frequency(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
+        routes = {
+            "actions-artifacts": ("37 * * * *", "actions-artifacts"),
+            "r2-cache": ("23 5 * * *", "r2-cache"),
+            "r2-binaries": ("53 7 * * *", "r2-binaries"),
+            "r2-census-binaries": ("41 6 * * 1", "r2-census"),
+            "r2-census-cef": ("41 6 * * 1", "r2-census"),
+            "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
+            "pr-media": ("41 6 * * 1", "pr-media"),
+        }
+        # RFD 0284's overlay caller lays cmux-infra's scripts/ci for the routes; it is no task of its own, and its shape
+        # is tests/test_ci_infra_overlay_steps.py's.
+        self.assertEqual(set(workflow["jobs"]), set(routes) | {"ci-infra-overlay"})
+        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
+        for name, (cron, task) in routes.items():
+            with self.subTest(job=name):
+                job = workflow["jobs"][name]
+                guard = "github.ref == 'refs/heads/main'"
+                if name == "pr-media":
+                    guard = "github.repository_owner == 'manaflow-ai' && " + guard
+                expected = ("${{ (" + guard + ") && ((github.event_name == 'schedule' && "
+                            "github.event.schedule == '" + cron + "') || "
+                            "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
+                self.assertEqual(job["if"], expected)
 
 
 if __name__ == "__main__":

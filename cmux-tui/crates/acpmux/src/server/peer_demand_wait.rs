@@ -19,13 +19,32 @@ pub(super) const IDLE_DIAL_WAIT: std::time::Duration = std::time::Duration::from
 
 /// The peer request `m` with `params` is for, when it is one: a chat there, or its trust.
 fn target_peer(hub: &Hub, m: &str, params: &Value) -> Option<Arc<crate::peer::Peer>> {
-    if let Ok(Some(name)) = super::peer_forward::trust_peer(m, params) {
-        return hub.peer_by_name(name);
+    match super::peer_forward::trust_peer(m, params) {
+        Ok(Some(name)) => {
+            return super::peer_forward::explicit_trust_target(hub, name, params).ok();
+        }
+        Err(_) => return None,
+        Ok(None) => {}
     }
     if !super::peer_forward::names_a_session(m) {
         return None;
     }
-    super::peer_forward::demand_target(hub, m, params).map(|(peer, ..)| peer)
+    super::peer_forward::demand_target(hub, m, params)
+        .map(|(peer, ..)| peer)
+        .or_else(|| named_peer(hub, params))
+}
+
+/// The peer a `PEER/NAME` key names when this daemon has no row of NAME there: a peer left
+/// undialed has listed nothing to this daemon yet, so a chat opened there by its address would
+/// otherwise dial nothing and meet the refusal of a link that is down (`Hub::peer_down_for`).
+/// A key that names a chat here is not a peer's.
+fn named_peer(hub: &Hub, params: &Value) -> Option<Arc<crate::peer::Peer>> {
+    let key = super::session_key(params).ok()?;
+    let (name, rest) = key.split_once('/')?;
+    if rest.is_empty() || hub.resolve(key).is_ok() {
+        return None;
+    }
+    hub.peer_by_name(name)
 }
 
 /// Whether request `m` only reads what a chat's listed row already holds: no use of its peer.
@@ -73,6 +92,6 @@ pub(super) async fn use_peer(hub: &Hub, m: &str, params: &Value) -> Option<Value
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "peer_demand_wait_tests.rs"]
 mod tests;

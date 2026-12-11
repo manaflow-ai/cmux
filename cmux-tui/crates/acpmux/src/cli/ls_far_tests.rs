@@ -43,7 +43,7 @@ async fn a_stalled_relay_misses_its_budget_and_is_not_listed_without_a_cache() {
     assert!(relay.rows.is_empty());
     assert_eq!(
         relay.line(0).as_deref(),
-        Some("acpmux: other machines' sessions through sh: not read within 1.5s; not listed")
+        Some("acpmux: other machines' sessions through sh: not read within 0.6s; not listed")
     );
     assert_eq!(relay.json(7)["state"], "missing");
 }
@@ -180,6 +180,17 @@ async fn no_relay_no_remote() {
 
 #[test]
 fn budgets_read_as_seconds() {
-    assert_eq!(seconds(FAR_BUDGET), "1.5s");
+    assert_eq!(seconds(FAR_BUDGET), "0.6s");
     assert_eq!(seconds(Duration::from_secs(2)), "2s");
+}
+
+/// Only the named machines' peers are read over ssh; no scope reads every one.
+#[test]
+fn named_peer_keeps_only_the_named_machines() {
+    let peer = |name: &str| serde_json::json!({"name": name, "url": "ssh://h"});
+    let only: BTreeSet<String> = ["box-1".to_owned()].into();
+    assert!(named_peer(&peer("Box-1"), Some(&only)));
+    assert!(!named_peer(&peer("box-2"), Some(&only)));
+    assert!(!named_peer(&serde_json::json!({"url": "ssh://h"}), Some(&only)));
+    assert!(named_peer(&peer("box-2"), None));
 }

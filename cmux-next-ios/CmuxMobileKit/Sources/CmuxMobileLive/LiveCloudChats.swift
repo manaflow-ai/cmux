@@ -6,7 +6,7 @@ import Foundation
 import Observation
 
 /// An authenticated directory entry from the paired Mac's current Cloud registry.
-public struct CloudChatMachine: Codable, Hashable, Identifiable, Sendable {
+public struct CloudChatMachine: Decodable, Hashable, Identifiable, Sendable {
     public let machineID: String
     public let teamID: String
     public let name: String
@@ -83,7 +83,8 @@ public struct CloudChatStartError: Error {
 public final class CloudChatRelay {
     public let machine: CloudChatMachine
     public let macID: String
-    public private(set) var hub = AcpmuxHub()
+    /// Not capped (``AcpmuxHub/capsSessions``): Cloud chats draws its list from every row it holds.
+    public private(set) var hub = CloudChatRelay.uncappedHub()
     public private(set) var error: String?
     public private(set) var isRetired = false
     @ObservationIgnored private var linkID: ObjectIdentifier?
@@ -91,10 +92,15 @@ public final class CloudChatRelay {
     @ObservationIgnored private var binding: Task<Void, Never>?
     @ObservationIgnored private var stores: [String: AgentChatStore] = [:]
 
+    static func uncappedHub() -> AcpmuxHub {
+        let hub = AcpmuxHub()
+        hub.capsSessions = false
+        return hub
+    }
+
     init(machine: CloudChatMachine, macID: String) {
         self.machine = machine
         self.macID = macID
-        hub.onSubmit = { CloudWakeOnIntent.shared.input(machine: machine.machineID) }
     }
 
     func bind(_ link: any MacLink, force: Bool = false) {
@@ -121,10 +127,10 @@ public final class CloudChatRelay {
                 // services. Leave macLink unset; ACP still carries chat text.
                 await hub.bind(channel)
                 guard self.generation == generation else { return }
-                if !hub.isReady { error = "Couldn't connect." }
+                if !hub.isReady { error = "Couldn't connect. Try again." }
             } catch {
                 guard self.generation == generation else { return }
-                self.error = "Couldn't connect."
+                self.error = "Couldn't connect. Try again."
             }
             if self.generation == generation { binding = nil }
         }
@@ -150,7 +156,7 @@ public final class CloudChatRelay {
         disconnect()
         isRetired = true
         stores.removeAll()
-        hub = AcpmuxHub()
+        hub = Self.uncappedHub()
     }
 
     /// How long the phone waits for `session/new`: past hostd's whole start (list, workspace and tab
@@ -201,7 +207,7 @@ extension LiveCoordinator {
         guard await waitUntil(within: .seconds(20), { [weak self] in
             self?.sessions[macID]?.workspaces.daemon != nil
         }), let session = sessions[macID], !stopped else {
-            throw LinkError(code: "offline", message: "Couldn't connect to your Mac.")
+            throw LinkError(code: "offline", message: "Couldn't connect. Try again.")
         }
         let link = try await pairedLink(session)
         guard !stopped, sessions[macID] === session else { throw LinkError(code: "offline", message: "Connect your Mac.") }
@@ -226,7 +232,7 @@ extension LiveCoordinator {
         }
         await channel.close(code: "eof", reason: "directory read")
         guard !stopped, sessions[macID] === session, session.currentLink === link else {
-            throw LinkError(code: "offline", message: "The connection to your Mac changed.")
+            throw LinkError(code: "offline", message: "Connection changed. Try again.")
         }
         return directory
     }
@@ -324,7 +330,7 @@ public enum CloudChatDirectory {
                 group.addTask {
                     try await Task.sleep(for: .seconds(20))
                     await channel.close(code: "timeout", reason: "directory timed out")
-                    throw LinkError(code: "timeout", message: "Couldn't load Cloud machines.")
+                    throw LinkError(code: "timeout", message: "Couldn't load Cloud machines. Try again.")
                 }
                 defer { group.cancelAll() }
                 return try await group.next() ?? CloudDirectory(paid: false, machines: [])

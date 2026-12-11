@@ -58,14 +58,51 @@ fn a_page_hang_round_trips_through_the_c_abi() {
         m.call("tick", json!({"nowMs": 5000})),
         json!({"actions": [], "nextTickMs": 10000, "nextTickId": id})
     );
+    // Stuck at 10 s: the page is asked first (probePage, attempt 0); it does not answer.
     assert_eq!(
         m.call("tick", json!({"nowMs": 10000})),
         json!({
             "actions": [{
-                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 1,
+                "id": id, "kind": "page", "action": "probePage", "attempt": 0, "token": 1,
                 "label": "Agent chat", "cause": "Not answering for 10 s."
             }],
-            "nextTickMs": 40000,
+            "nextTickMs": 12000,
+            "nextTickId": id
+        })
+    );
+    m.call(
+        "repairResult",
+        json!({"id": id, "action": "probePage", "token": 1, "ok": false, "nowMs": 10000}),
+    );
+    // A live page that misses its probe is held, not reloaded, until a minute with no progress.
+    assert_eq!(
+        m.call("tick", json!({"nowMs": 10000})),
+        json!({"actions": [], "nextTickMs": 60000, "nextTickId": id})
+    );
+    // The hold ends with one last probe; the page misses that one too.
+    assert_eq!(
+        m.call("tick", json!({"nowMs": 60000})),
+        json!({
+            "actions": [{
+                "id": id, "kind": "page", "action": "probePage", "attempt": 0, "token": 2,
+                "label": "Agent chat", "cause": "Not answering for 60 s."
+            }],
+            "nextTickMs": 62000,
+            "nextTickId": id
+        })
+    );
+    m.call(
+        "repairResult",
+        json!({"id": id, "action": "probePage", "token": 2, "ok": false, "nowMs": 60000}),
+    );
+    assert_eq!(
+        m.call("tick", json!({"nowMs": 60000})),
+        json!({
+            "actions": [{
+                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 3,
+                "label": "Agent chat", "cause": "Not answering for 60 s."
+            }],
+            "nextTickMs": 90000,
             "nextTickId": id
         })
     );
@@ -75,46 +112,46 @@ fn a_page_hang_round_trips_through_the_c_abi() {
         snap["parts"][0],
         json!({
             "id": id, "kind": "page", "label": "Agent chat",
-            "state": "repairing", "sinceMs": 10000,
-            "detail": "Not answering for 10 s. Reloading it (attempt 1 of 3); your draft is kept.",
-            "action": "reloadPage", "attempt": 1, "maxAttempts": 3, "nextAtMs": 40000,
+            "state": "repairing", "sinceMs": 60000,
+            "detail": "Not answering for 60 s. Reloading it (attempt 1 of 3); your draft is kept.",
+            "action": "reloadPage", "attempt": 1, "maxAttempts": 3, "nextAtMs": 90000,
             "canRepair": true
         })
     );
     assert_eq!(snap["receipts"][0]["outcome"], "started");
-    assert_eq!(snap["receipts"][0]["atMs"], 10000);
+    assert_eq!(snap["receipts"][0]["atMs"], 60000);
     assert_eq!(snap["pending"], json!([]));
     assert_eq!(snap["pendingMore"], 0);
 
-    m.call("repairResult", json!({"id": id, "action": "reloadPage", "ok": true, "nowMs": 10500}));
+    m.call("repairResult", json!({"id": id, "action": "reloadPage", "ok": true, "nowMs": 60500}));
     assert_eq!(m.call("snapshot", json!({}))["parts"][0]["state"], "repairing");
     assert_eq!(
-        m.call("beat", json!({"id": id, "nowMs": 11000})),
-        json!({"nextTickMs": 16000, "nextTickId": id})
+        m.call("beat", json!({"id": id, "nowMs": 61000})),
+        json!({"nextTickMs": 66000, "nextTickId": id})
     );
     // Swift sends `null` for an absent pid or value.
-    let loaded = json!({"id": id, "event": "loaded", "nowMs": 11000, "pid": null, "value": null});
-    assert_eq!(m.call("event", loaded), json!({"nextTickMs": 16000, "nextTickId": id}));
+    let loaded = json!({"id": id, "event": "loaded", "nowMs": 61000, "pid": null, "value": null});
+    assert_eq!(m.call("event", loaded), json!({"nextTickMs": 66000, "nextTickId": id}));
     let snap = m.call("snapshot", json!({}));
     assert_eq!((snap["worst"].clone(), snap["parts"].clone()), (json!("healthy"), json!([])));
     assert_eq!(snap["receipts"][0]["outcome"], "ok");
 
-    m.call("pending", json!({"id": "intent:1", "label": "Close Background task", "nowMs": 11000}));
+    m.call("pending", json!({"id": "intent:1", "label": "Close Background task", "nowMs": 61000}));
     let snap = m.call("snapshot", json!({}));
     assert_eq!(
         snap["pending"],
-        json!([{"id": "intent:1", "label": "Close Background task", "sinceMs": 11000}])
+        json!([{"id": "intent:1", "label": "Close Background task", "sinceMs": 61000}])
     );
-    m.call("pendingDone", json!({"id": "intent:1", "ok": true, "nowMs": 12000}));
+    m.call("pendingDone", json!({"id": "intent:1", "ok": true, "nowMs": 62000}));
     assert_eq!(m.call("snapshot", json!({}))["pending"], json!([]));
 
     assert_eq!(m.call("inject", json!({"id": id, "fault": "hang"})), json!({"ok": true}));
     assert_eq!(
-        m.call("visibility", json!({"id": id, "visible": false, "nowMs": 12000})),
+        m.call("visibility", json!({"id": id, "visible": false, "nowMs": 62000})),
         json!({"nextTickMs": null, "nextTickId": null})
     );
     assert_eq!(
-        m.call("repairNow", json!({"id": id, "nowMs": 12000})),
+        m.call("repairNow", json!({"id": id, "nowMs": 62000})),
         json!({"actions": [], "nextTickMs": null, "nextTickId": null})
     );
     assert_eq!(

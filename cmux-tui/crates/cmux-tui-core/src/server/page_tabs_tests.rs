@@ -6,6 +6,7 @@
 //! no record.
 
 use super::super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());
@@ -359,9 +360,9 @@ fn page_tabs_capability_is_advertised_and_negotiated() {
     let mux = test_mux("page-tabs-capability");
     assert!(identify_capabilities(&mux).contains(&"page-tabs-v1"), "page-tabs-v1 is advertised");
     let (writer, _) = writer_with_outbound();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer);
+    let client = mux.control_clients().register(ClientTransport::Unix, writer);
     let capabilities = vec!["conversation-tabs-v1".to_string(), "page-tabs-v1".into()];
-    mux.control_clients.set_info(client, None, None, Some(capabilities)).unwrap();
-    assert!(mux.control_clients.supports_capability(client, "page-tabs-v1"));
+    mux.control_clients().set_info(client, None, None, Some(capabilities)).unwrap();
+    assert!(mux.control_clients().supports_capability(client, "page-tabs-v1"));
     mux.shutdown();
 }

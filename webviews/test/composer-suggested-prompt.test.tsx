@@ -7,10 +7,12 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, session, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { AcpmuxSessionEntry, SessionPullRequest } from "../src/agent-session/acpmux/sessionList";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, session, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -151,6 +153,21 @@ test("an open PR from another chat here is suggested, with a Tab keycap", async 
   await render(fresh([prChat()]));
   expect(shown()).toBe("Continue PR #123: Retry failed uploadstab");
   expect(key()).toBe("tab");
+});
+
+test("composition hides the empty prompt placeholder until it commits", async () => {
+  await render(fresh([]));
+  const placeholder = host.querySelector<HTMLElement>(".acpmux-md-placeholder")!;
+  const editor = field();
+  expect(placeholder.hidden).toBe(false);
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  });
+  expect(placeholder.hidden).toBe(true);
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.CompositionEvent("compositionend", { bubbles: true, data: "あ" }));
+  });
+  expect(placeholder.hidden).toBe(false);
 });
 
 test("failing checks and drafts get their own wording", async () => {

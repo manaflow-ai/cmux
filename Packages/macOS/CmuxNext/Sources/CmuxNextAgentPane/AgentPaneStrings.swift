@@ -292,7 +292,7 @@ extension AgentPaneHostError {
         case .daemonRestarting:
             String(localized: "agentPane.error.daemonRestarting", defaultValue: "The agent service is restarting after an update. This chat connects when it's back.", bundle: .localizedModule)
         case .daemonStopped:
-            String(localized: "agentPane.error.daemonStopped", defaultValue: "The agent service stopped.", bundle: .localizedModule)
+            String(localized: "agentPane.error.daemonStopped", defaultValue: "cmux couldn't start its agent service. Quit and reopen cmux.", bundle: .localizedModule)
         case .chiefStopped:
             String(localized: "agentPane.error.chiefStopped", defaultValue: "The Chief is not running. Reopen cmux and open Chief to start it.", bundle: .localizedModule)
         case .chiefStarting:
@@ -427,19 +427,5 @@ extension AgentPaneModel {
     /// A chat here asked for a GitHub repository (`github:owner/name`) as its folder: only Cloud clones one.
     static var gitHubFolderCloudOnlyMessage: String {
         String(localized: "agentPane.github.cloudOnly", defaultValue: "Choose Cloud to start a chat in a GitHub repository.", bundle: .localizedModule)
-    }
-}
-
-extension AgentPaneCloudRepositoryRefusal {
-    /// A Cloud start's machine could not read the GitHub repository the chat starts in (`seed.needs_github`).
-    nonisolated static func needsAccessMessage(_ repository: String) -> String {
-        // retry-prompt-ok: connecting GitHub is a sign-in
-        String(format: String(localized: "agentPane.github.cloneNeedsAccess", defaultValue: "Connect GitHub so Cloud can clone %@, then retry.", bundle: .localizedModule), repository)
-    }
-
-    /// A Cloud start's clone of the GitHub repository the chat starts in did not finish.
-    nonisolated static func failedMessage(_ repository: String) -> String {
-        // retry-prompt-ok: a Cloud start clones on a billed machine (a side effect the person started)
-        String(format: String(localized: "agentPane.github.cloneFailed", defaultValue: "Cloud could not clone %@. Retry.", bundle: .localizedModule), repository)
     }
 }

@@ -1,9 +1,10 @@
 import { type AcpmuxRow } from "./model";
-import { type ReferenceScope } from "./conversation/bareReferences";
+import { OPEN, type ReferenceScope } from "./conversation/bareReferences";
 import { isEditRow } from "./turnChanges/sessionRows";
 import { LIVE_THINKING, THINKING, WORKING } from "./conversation/turns";
 import { PULSE_FIELDS } from "./conversation/liveLinePulse";
 import { workEnds } from "./conversation/waterfallSpans";
+import { sameLiveWait, type LiveWait } from "./conversation/liveWait";
 
 export const NO_ROWS: readonly AcpmuxRow[] = [];
 
@@ -14,28 +15,21 @@ export const NO_ROWS: readonly AcpmuxRow[] = [];
 /// only the latest row leaves every other mounted row alone.
 export function sameReferenceScope(previous: ReferenceScope | undefined, next: ReferenceScope | undefined): boolean {
   if (previous === next) return true;
-  if (!previous || !next || previous.at !== next.at) return false;
-  if (previous.evidence.linked.length !== next.evidence.linked.length) return false;
-  if (!previous.evidence.linked.every((repo, index) => repo === next.evidence.linked[index])) return false;
-  const sameMap = <K, V>(a: ReadonlyMap<K, V>, b: ReadonlyMap<K, V>, valueEqual: (left: V, right: V) => boolean) => {
-    if (a.size !== b.size) return false;
-    for (const [key, value] of a) {
-      const other = b.get(key);
-      if (other === undefined || !valueEqual(value, other)) return false;
-    }
-    return true;
-  };
-  const sameMentions = (
-    left: readonly { at: number; repo: string }[],
-    right: readonly { at: number; repo: string }[],
-  ) =>
-    left.length === right.length &&
-    left.every((mention, index) => mention.at === right[index]?.at && mention.repo === right[index]?.repo);
-  return (
-    sameMap(previous.evidence.mentions, next.evidence.mentions, sameMentions) &&
-    sameMap(previous.turn, next.turn, (left, right) => left === right)
-  );
+  if (!previous || !next || previous.at !== next.at || previous.end !== next.end) return false;
+  if (previous.evidence.chat !== next.evidence.chat) return false;
+  if (previous.evidence.generation !== next.evidence.generation) return false;
+  // A closed turn's links stay while its reading does; the open one's follow what the chat names.
+  return next.end !== OPEN || previous.evidence.version === next.evidence.version;
 }
+
+/// The fields turns.ts shapes as a new object on every snapshot, compared by what they say. The live
+/// line's `liveWait` was a fresh `{ kind, step }` on each streamed event, so under a stream the line's
+/// frame drew again on every one (277 of 277 events in bench/composer-typing.bench.ts stream mode,
+/// while a key was typed in each) though its words had not changed; its content's memo
+/// (ThinkingRow.tsx) already compared it by `sameLiveWait`.
+const SAME_FIELD: Readonly<Record<string, (before: unknown, after: unknown) => boolean>> = {
+  liveWait: (before, after) => sameLiveWait(before as LiveWait | undefined, after as LiveWait | undefined),
+};
 
 /// Whether two rows hold the same value in every own field (one level deep), past `heard`'s.
 function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<string>): boolean {
@@ -45,9 +39,16 @@ function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<st
   const keys = Object.keys(after);
   return (
     keys.length === Object.keys(before).length &&
-    keys.every((key) => heard?.has(key) || Object.is(before[key], after[key]))
+    keys.every(
+      (key) =>
+        heard?.has(key) || Object.is(before[key], after[key]) || (SAME_FIELD[key]?.(before[key], after[key]) ?? false),
+    )
   );
 }
+
+/// Whether `next` is a clone of `previous`: every field the same value (the copy snapshot rebuilding
+/// makes of an unchanged row when a prompt is sent). Content handed either draws the same.
+export const isRowClone = (previous: AcpmuxRow, next: AcpmuxRow): boolean => sameFields(previous, next);
 
 /// The live line's fields that move with every event: the transcript notes them in its pulse, which
 /// the line hears without its frame drawing (conversation/liveLinePulse.ts).

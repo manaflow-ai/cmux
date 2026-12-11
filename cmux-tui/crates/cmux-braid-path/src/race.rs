@@ -72,6 +72,43 @@ pub fn stagger_after(lead: Option<Duration>, floor: Duration, ceiling: Duration)
     (lead + lead / 2).clamp(floor, ceiling.max(floor))
 }
 
+/// The stagger of a dial with no connect time to go by: RFC 8305's default connection attempt
+/// delay.
+pub const STAGGER_UNKNOWN: Duration = Duration::from_millis(250);
+
+/// The longest a slow route remembered from a bad network holds the next one back.
+pub const STAGGER_CEILING: Duration = Duration::from_secs(2);
+
+/// The one stagger rule (RFD 0164 A2), for a first connect and a redial alike: 1.5 times the
+/// lead route's last connect time, at least [`stagger_floor`], at most [`STAGGER_CEILING`];
+/// [`stagger_unknown`] with no connect time to go by.
+#[must_use]
+pub fn stagger_for(lead: Option<Duration>) -> Duration {
+    match lead {
+        Some(lead) => stagger_after(Some(lead), stagger_floor(), STAGGER_CEILING),
+        None => stagger_unknown(),
+    }
+}
+
+/// [`STAGGER_FLOOR`], or `CMUX_BRAID_STAGGER_FLOOR_MS` (the routes bench's knob, read once).
+#[must_use]
+pub fn stagger_floor() -> Duration {
+    static FLOOR: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *FLOOR.get_or_init(|| env_ms("CMUX_BRAID_STAGGER_FLOOR_MS").unwrap_or(STAGGER_FLOOR))
+}
+
+/// [`STAGGER_UNKNOWN`], or `CMUX_BRAID_STAGGER_UNKNOWN_MS` (the routes bench's knob, read once).
+#[must_use]
+pub fn stagger_unknown() -> Duration {
+    static UNKNOWN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *UNKNOWN.get_or_init(|| env_ms("CMUX_BRAID_STAGGER_UNKNOWN_MS").unwrap_or(STAGGER_UNKNOWN))
+}
+
+fn env_ms(name: &str) -> Option<Duration> {
+    let value = std::env::var(name).ok()?;
+    value.trim().parse::<u64>().ok().map(Duration::from_millis)
+}
+
 /// The attempt that won a [`race`].
 #[derive(Debug)]
 pub struct Won<T> {
@@ -96,7 +133,7 @@ where
     F: FnMut(A) -> Fut,
     Fut: Future<Output = io::Result<T>>,
 {
-    run(targets, policy, connect).await.map(|(won, _)| won)
+    run(targets, policy, connect, &mut |_, _| {}).await.map(|(won, _)| won)
 }
 
 /// [`race`], with the attempts still in flight when the winner answered handed back as
@@ -115,7 +152,28 @@ where
     F: FnMut(A) -> Fut,
     Fut: Future<Output = io::Result<T>>,
 {
-    let (won, running) = run(targets, policy, connect).await?;
+    race_keeping_losers_observed(targets, policy, connect, |_, _| {}).await
+}
+
+/// [`race_keeping_losers`], telling `on_failure` each attempt that failed before the race
+/// ended: the index of its target in `targets`, and its error (`TimedOut` for one that ran
+/// out of time). The feed for broken-route marks and the per-leg record ([`crate::legs`]).
+///
+/// # Errors
+/// The race's error: the last attempt's.
+pub async fn race_keeping_losers_observed<A, T, F, Fut, O>(
+    targets: &[A],
+    policy: RacePolicy,
+    connect: F,
+    mut on_failure: O,
+) -> io::Result<(Won<T>, Losers<A, Fut>)>
+where
+    A: Clone,
+    F: FnMut(A) -> Fut,
+    Fut: Future<Output = io::Result<T>>,
+    O: FnMut(usize, &io::Error),
+{
+    let (won, running) = run(targets, policy, connect, &mut on_failure).await?;
     Ok((won, Losers { targets: targets.to_vec(), running }))
 }
 
@@ -139,6 +197,15 @@ impl<A: Clone, Fut> Losers<A, Fut> {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.running.is_empty()
+    }
+
+    /// The targets still in flight, one per attempt.
+    #[must_use]
+    pub fn in_flight(&self) -> Vec<A> {
+        self.running
+            .iter()
+            .filter_map(|attempt| self.targets.get(attempt.target_index).cloned())
+            .collect()
     }
 
     /// The next loser that connects; `None` once every one has connected, failed or run out of
@@ -188,12 +255,16 @@ impl<T, Fut: Future<Output = io::Result<T>>> Future for Attempt<Fut> {
     }
 }
 
-async fn run<A, T, F, Fut>(
+// Generic in `on_failure` (not `&mut dyn FnMut`): the race's future is `Send` exactly when the
+// caller's closure is, so a race spawned on a multi-thread runtime still compiles.
+async fn run<A, T, F, Fut, O>(
     targets: &[A],
     policy: RacePolicy,
     mut connect: F,
+    on_failure: &mut O,
 ) -> io::Result<(Won<T>, FuturesUnordered<Attempt<Fut>>)>
 where
+    O: FnMut(usize, &io::Error),
     A: Clone,
     F: FnMut(A) -> Fut,
     Fut: Future<Output = io::Result<T>>,
@@ -250,6 +321,7 @@ where
                 // A failed attempt frees its place: the next starts at once (RFC 8305 section
                 // 5), not when the stagger since the last start runs out.
                 Err(error) => {
+                    on_failure(target_index, &error);
                     last_error = Some(error);
                     next_launch = Instant::now();
                 }

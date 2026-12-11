@@ -26,11 +26,14 @@ catalog="$package/.build/linux-action-catalog"
 scratch="$package/.build/linux-action-exports"
 rm -rf -- "$scratch/package"
 mkdir -p "$scratch/package/Sources/CmuxNextActions" "$scratch/package/Sources/CmuxNextActionExports"
+# sources.txt is the seed; check-linux-export-sources.py --sources adds each unlisted file that declares a type or an
+# extension member a compiled file uses (#76650 moved ActionID.isPaletteOnly to an unlisted file and the build failed).
+python3 -I "$root/scripts/cmux-next/check-linux-export-sources.py" --sources "$package" > "$scratch/sources.txt"
 while IFS= read -r file; do
   case "$file" in ''|'#'*) continue ;; esac
   mkdir -p "$scratch/package/Sources/CmuxNextActions/$(dirname "$file")"
   ln -s "$package/Sources/CmuxNextActions/$file" "$scratch/package/Sources/CmuxNextActions/$file"
-done < "$tool/sources.txt"
+done < "$scratch/sources.txt"
 ln -s "$tool/main.swift" "$scratch/package/Sources/CmuxNextActionExports/main.swift"
 # SwiftPM takes no target path outside the package: the module map and header, linked in.
 ln -s "$catalog/include" "$scratch/package/Sources/CCmuxActionCatalogFFI"
@@ -66,9 +69,10 @@ let package = Package(
 SWIFT
 swift build --package-path "$scratch/package" --scratch-path "$scratch/build" --product cmux-next-action-exports
 "$scratch/build/debug/cmux-next-action-exports" "$root"
-# The tool writes only the files whose bytes changed (an export already current keeps its mtime); a run that
-# succeeded wrote every export, as the Mac's tests do, so stamp them all (base-autofix-exports-pack.sh checks it).
-(cd "$root" && touch -- "${exports[@]}")
+# The tool writes only the exports whose bytes changed, so one already current keeps its old mtime.
+# base-autofix-exports-pack.sh reads "newer than its marker" as "this run's export" (the Mac's tests
+# rewrite every file): the tool exited 0, so every export holds its output.
+for file in "${exports[@]}"; do [[ ! -f "$root/$file" ]] || touch "$root/$file"; done
 echo "linux action exports: built and written in $((SECONDS - started))s"
 
 cd "$root"

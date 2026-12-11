@@ -31,6 +31,13 @@ import sys
 import unittest
 from unittest import mock
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -62,10 +69,6 @@ ALLOWED: dict[str, str] = {
     "docs-only-fallback.yml": "covers what the docs-only block can get wrong (GitHub reads only the first 300 changed "
                               "files; label events are filtered too); its gate skips with no runner for a pull request "
                               "of 300 files or fewer and no full-ci/dev-build label",
-    "cloud-resume-matrix.yml": "runs only on a pull request whose body or label carries its marker; otherwise its "
-                               "plan job's `if:` skips with no runner",
-    "cloud-wake-echo.yml": "runs only on a pull request whose body carries `wake-echo: run`; otherwise its one job's "
-                           "`if:` skips with no runner",
     "ios-e2e.yml": "already routes a prose-only diff past its Mac job (route + status only), and its status is on "
                    "the way to being required (docs/ci/ios-e2e.md): a filter would then block docs pull requests",
 }
@@ -76,17 +79,19 @@ ALLOWED: dict[str, str] = {
 # per workflow: each list's push copy must stay in step (tests/test_ci_workflow_path_filter_parity.py), and several
 # put Markdown back on purpose (ios-review-gate.yml's AppStoreReview/**).
 SCOPED: dict[str, str] = {
-    "app-store-shelf.yml": "cmux-tui/crates/cmux-app-host/** (its generated REFERENCE.md is put back in the block)",
     "auth-refresh-tests.yml": "the auth runtime package and the vendored Stack Auth SDK",
     "backend.yml": "backend/** and libs/**",
     "chat-open-perf-report.yml": "webviews/src/agent-session/**",
     "cloud-chief-machine.yml": "Native/OptChat/optchat-chief/**",
+    "pool-build-path.yml": "cmux-tui/crates/** (the app FFI compile; a crate's Markdown may be include_str!'d, so the "
+                           "whole tree starts it, as for the other Rust crate gates)",
+    "shotdiff.yml": "cmux-tui/crates/cmux-shotdiff/** (its own README and fixtures, the gate's self-check)",
     "cloud-journey-pr.yml": "cmux-tui/crates/cmux-cloud-client/**",
-    "classic-frozen-guard.yml": ".github/classic-frozen.txt's globs, Markdown in frozen classic paths included "
-                                "(scripts/ci/pr_trigger_paths.py classic_frozen)",
     "billing.yml": "docs/billing/** by name, the billing spec beside its package",
     "cloudflare-relay.yml": "cmux-tui/relays/cloudflare-do/**",
     "cmux-next-crash-class.yml": "Packages/macOS/CmuxNext/Sources/**",
+    "cmux-next-degenerate-lab.yml": "scripts/cmux-next/degenerate-lab/** (its own README; the lab gates nothing, and an "
+                                    "edit to its workflow would run the lab on that pull request)",
     "cmux-next.yml": "the plan docs a Swift target names (put back by name; test_unrouted_plan_docs_skip_cmux_next) "
                      "and the README its checks tier reads",
     "cmux-tui-sdks.yml": "cmux-tui/**",
@@ -101,7 +106,6 @@ SCOPED: dict[str, str] = {
     "fleet-artifact-cdn.yml": "workers/fleet-artifacts/**",
     "ios-review-gate.yml": "cmux-next-ios/AppStoreReview/**, whose Markdown the gate reads",
     "iroh-v2.yml": "workers/iroh-v2/**",
-    "relay-tls.yml": "Packages/Shared/CmuxIrohTransport/**",
     "terminal-hang-diagnostics.yml": "Packages/Shared/CMUXMobileCore/**",
     "test-ios.yml": "Packages/Shared/**",
     "web-complexity.yml": "web/**",
@@ -355,7 +359,7 @@ def pull_request_event(action: str, base: str = "feat-cmux-next", label: str | N
     return event
 
 
-def gate_runs(event: dict) -> bool:
+def gate_runs(event: dict, controller_gate: str = "") -> bool:
     """Evaluates the fallback gate's `if` for a pull_request event (its operators only)."""
     text = docs.gate_condition().strip()[3:-2]
     text = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(__import__("json").loads(m.group(1))), text)
@@ -366,6 +370,7 @@ def gate_runs(event: dict) -> bool:
         "github.event_name": repr("pull_request"),
         "github.event.action": repr(event["action"]),
         "github.event.label.name": repr((event.get("label") or {}).get("name")),
+        "vars.CI_CONTROLLER_DOCS_FALLBACK_GATE": repr(controller_gate),
     }
     for name, value in values.items():
         text = text.replace(name, value)
@@ -507,7 +512,8 @@ class Fallback(unittest.TestCase):
                          "the fallback listens for every event a filtered one does but a description edit")
         self.assertTrue({"synchronize", "labeled"} <= set(config["types"]))
         gate = jobs["gate"]
-        self.assertNotIn("needs", gate)
+        # Its only need is the ci-stable scripts/ci it lays before the planner runs (RFD 0284).
+        self.assertEqual(gate.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
         self.assertIn("--fallback-plan", gate["steps"][-1]["run"])
         self.assertEqual(__import__("json").loads(gate["steps"][-1]["env"]["CALLS"]), self.calls)
         group = fallback["concurrency"]["group"]
@@ -518,6 +524,37 @@ class Fallback(unittest.TestCase):
     def test_the_labels_are_ci_yml_s(self):
         ci = (WORKFLOWS / "ci.yml").read_text()
         self.assertIn(docs.label_guard(docs.CI_LABELS), ci, "ci.yml's label guard and the fallback's name the same labels")
+
+    def test_merge_files_lists_the_head_side_of_the_merge_commit(self):
+        """The gate reads the merge commit's change from git (no REST budget); a stale merge ref reads as unknown."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.run(["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q", "-b", "base")
+            (root / "README.md").write_text("a\n")
+            git("add", "."); git("commit", "-qm", "base")
+            git("checkout", "-qb", "head")
+            (root / "app.py").write_text("x\n")
+            git("add", "."); git("commit", "-qm", "head")
+            head = git("rev-parse", "HEAD")
+            git("checkout", "-q", "base")
+            (root / "docs.md").write_text("only the base changed this\n")
+            git("add", "."); git("commit", "-qm", "base moved")
+            git("merge", "-q", "--no-ff", "--no-edit", "head")
+            self.assertEqual(docs.merge_files(head, root), ["app.py"])
+            self.assertFalse(docs.docs_only(docs.merge_files(head, root)))
+            self.assertIsNone(docs.merge_files("0" * 40, root), "a merge of another head proves nothing")
+            git("checkout", "-q", head)
+            self.assertIsNone(docs.merge_files(head, root), "no merge commit checked out: unknown")
+            # A code file in the list means GitHub saw code, so the plan is the one the API's list would give.
+            event = {"action": "labeled", "label": {"name": "full-ci"},
+                     "pull_request": {"base": {"ref": "feat-cmux-next"}}}
+            self.assertEqual(self.plan(event, ["app.py"], runs=None), [])
 
 
 class ZeroJobSibling(unittest.TestCase):
@@ -554,11 +591,14 @@ class ZeroJobSibling(unittest.TestCase):
         runs = self.siblings(conclusion="failure", jobs=0)
         runs[1] = self.sibling("cmux-next-guards.yml", conclusion="failure", jobs=0, ident=2)
         runs[5] = self.sibling("pr-router.yml", conclusion="failure", jobs=0, ident=3)
+        # cmux-next-guards.yml is pr-router.yml's callee now, not one the fallback calls: it is named, like the router.
         missing = self.plan(runs)
-        self.assertEqual(missing, ["ci.yml", "cmux-next-guards.yml"])
+        self.assertEqual(missing, ["ci.yml"])
         report = docs.zero_job_report(runs, self.since, missing)
         self.assertEqual(len(report), 3, report)
         self.assertIn("ci.yml run 1 ended failure with zero jobs, never started; called here", report)
+        self.assertIn("cmux-next-guards.yml run 2 ended failure with zero jobs, never started; not callable here: "
+                      "rerun it", report)
         self.assertIn("pr-router.yml run 3 ended failure with zero jobs, never started; not callable here: rerun it",
                       report)
 
@@ -594,8 +634,8 @@ class ZeroJobSibling(unittest.TestCase):
         event = pull_request_event("synchronize", changed=len(files))
         runs = [{"path": f".github/workflows/{n}", "created": 1000.0, "status": "completed", "conclusion": "success",
                  "jobs": 4} for n in self.calls]
-        runs[0] = dict(runs[0], conclusion="startup_failure", jobs=0)
-        self.assertEqual(runs[0]["path"], ".github/workflows/ci.yml")
+        ci = [run["path"] for run in runs].index(".github/workflows/ci.yml")
+        runs[ci] = dict(runs[ci], conclusion="startup_failure", jobs=0)
         self.assertEqual(docs.plan_fallback(event, self.calls, files, runs, self.since), ["ci.yml"])
 
     def test_read_runs_reads_jobs_only_where_they_decide(self):

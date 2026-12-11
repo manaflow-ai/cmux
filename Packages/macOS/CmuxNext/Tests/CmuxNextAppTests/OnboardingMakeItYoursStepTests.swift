@@ -340,6 +340,8 @@ import Testing
             ["path": "appearance.density", "value": "ultraCompact"],
             ["path": "agents.defaultPermissionMode", "value": "ask"],
             ["path": "notifications.sound", "value": .null],
+            ["path": "agentPane.composerLook", "value": "studio"],
+            ["path": "sidebar.groupBy", "value": "folder"],
         ])]
         _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: bundle, context: clicked(650))
         await source.settled()
@@ -348,6 +350,8 @@ import Testing
         #expect(file.value(at: ["appearance", "twoTone"])?.stringValue == "auto")
         #expect(file.value(at: ["ui", "calm"])?.stringValue == "calm")
         #expect(file.value(at: ["agents", "defaultPermissionMode"])?.stringValue == "ask")
+        #expect(file.value(at: ["agentPane", "composerLook"])?.stringValue == "studio", "the Studio tile's composer")
+        #expect(file.value(at: ["sidebar", "groupBy"])?.stringValue == "folder", "the Studio tile's sidebar")
         #expect(file.value(at: ["appearance", "customDensity"]) == nil, "a bundle's density carries its linked edit")
         await Self.until { model.makeItYours.choices.density == "ultraCompact" }
         #expect(model.makeItYours.walk["appearance.twoTone"]?.stringValue == "auto")
@@ -363,6 +367,55 @@ import Testing
         await source.settled()
         #expect(writer.publishes == 2, "Skip is one publish")
         #expect(try String(contentsOf: url, encoding: .utf8) == Self.ownSettings)
+    }
+
+    /// The setups shelf (`experiments.setupShelf`, off by default): with it off a setup's key is one the
+    /// walk op refuses, as before; with it on a setup is one publish, and Skip puts it back.
+    @Test func setupShelfPathsOnlyWithTheSwitchOn() async throws {
+        let dense: JSONValue = ["writes": .array([
+            ["path": "sidebar.style", "value": "rail"],
+            ["path": "tabs.barPosition", "value": "bottom"],
+            ["path": "layout.panePadding", "value": 2],
+        ])]
+        do {
+            let (settings, writer, url) = try await countedSettings(Self.ownSettings)
+            defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+            let source = FirstRunChoicesSettingsSource(settings: { settings })
+            let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
+            let provider = OnboardingPageProvider(model: model)
+            model.stepDidAppear()
+            await Self.until { model.makeItYours.loaded }
+            await source.settled()
+            #expect(!model.makeItYours.setupShelf)
+            await #expect(throws: (any Error).self) {
+                _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: dense, context: clicked(660))
+            }
+            await source.settled()
+            #expect(writer.publishes == 0, "with the switch off a setup's key writes nothing")
+        }
+        let on = JSONValue.object([
+            "experiments": .object(["setupShelf": .bool(true)]),
+            "tabs": .object(["barPosition": .string("top")]),
+        ]).prettyText() + "\n"
+        let (settings, writer, url) = try await countedSettings(on)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let source = FirstRunChoicesSettingsSource(settings: { settings })
+        let model = OnboardingModel(services: MockOnboardingServices(), step: .makeItYours, choices: source)
+        let provider = OnboardingPageProvider(model: model)
+        model.stepDidAppear()
+        await Self.until { model.makeItYours.loaded }
+        await source.settled()
+        #expect(model.makeItYours.setupShelf)
+        #expect(model.makeItYours.walk["tabs.barPosition"]?.stringValue == "top", "the page reads the shelf's keys")
+        _ = try await provider.call("cmux.onboarding.makeItYours.walk", params: dense, context: clicked(661))
+        await source.settled()
+        #expect(writer.publishes == 1, "a setup is one publish")
+        let file = try JSONC.parse(String(contentsOf: url, encoding: .utf8))
+        #expect(file.value(at: ["sidebar", "style"])?.stringValue == "rail")
+        #expect(file.value(at: ["tabs", "barPosition"])?.stringValue == "bottom")
+        _ = try await provider.call("cmux.onboarding.skip", params: [:], context: clicked(662))
+        await source.settled()
+        #expect(try String(contentsOf: url, encoding: .utf8) == on, "Skip puts the shelf's keys back")
     }
 
     /// A reopen from the palette right after Skip (its restore still queued behind a pick's write)
@@ -500,23 +553,5 @@ import Testing
         #expect(offered.first?.id == "daily")
         #expect(offered.allSatisfy { $0.preview?.hasPrefix("data:image/png;base64,") == true })
         #expect(offered.dropFirst().allSatisfy { !$0.name.isEmpty })
-    }
-
-    /// Once per install and only on a first run: an upgrade marks it and never shows it.
-    @Test func theStepShowsOnceOnAFirstRunAndNeverOnAnUpgrade() async throws {
-        var shown: [OnboardingModel.Step] = []
-        let presenter = OnboardingWindowPresenter(makeModel: { OnboardingModel(services: MockOnboardingServices(), step: $0, choices: Source()) },
-                                                  activeLook: nil, present: { shown.append($0.model.step) })
-        let upgraded = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: false, defaults: upgraded)
-        #expect(shown.isEmpty && upgraded.bool(forKey: OnboardingWindowPresenter.makeItYoursShownKey))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: upgraded)
-        #expect(shown.isEmpty, "a later launch that looks like a first run still skips it")
-
-        let fresh = try #require(UserDefaults(testSuiteName: "cmux-make-yours-\(UUID().uuidString)"))
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours])
-        await presenter.showMakeItYoursAtFirstRun(isFirstRun: true, defaults: fresh)
-        #expect(shown == [.makeItYours], "once per install")
     }
 }

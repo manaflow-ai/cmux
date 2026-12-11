@@ -4,7 +4,7 @@ import CmuxNextWakeups
 /// What a chat that already drew shows while its page gets a new document: its last frame, until the new
 /// document reports its first paint (`pane.painted`).
 ///
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes", then 06:47Z: "i just saw the entire thing flash and then
 /// re-render and then shift as it loaded in and expanded then collapsed tool calls". A web override reloaded
 /// every chat at once, app health reloaded pages and ended their renderer, and under load each new document
@@ -14,7 +14,7 @@ import CmuxNextWakeups
 /// health's reload and renderer restart, a crash retry, a web content process or Chromium renderer that
 /// ended.
 ///
-/// The picture is the page's own (``AgentPaneView/pageImage()``), taken when its document first draws, a
+/// The picture is the page's own (``AgentPaneView/pageImage(for:)``), taken when its document first draws, a
 /// moment after the person's last click or key in it, and once more when a reload is asked for while the old
 /// document still draws. With no picture of its size and look, the pane shows its loading state (page
 /// background and the busy mark), never an unpainted page.
@@ -26,6 +26,9 @@ public final class AgentPaneDocumentCover {
         case contentEnded = "content-ended"
         case rendererRestart = "renderer-restart"
         case newDocument = "new-document"
+        /// The page's error boundary caught a render error (`pane.renderFailed`): its document draws nothing
+        /// until the boundary's own retry reloads it.
+        case renderFailed = "render-failed"
     }
 
     /// One recovery: from the cover going up to the new document's first paint report.
@@ -36,7 +39,7 @@ public final class AgentPaneDocumentCover {
         public let picture: Bool
     }
 
-    /// The page's last frame, as ``AgentPaneView/pageImage()`` drew it.
+    /// The page's last frame, as ``AgentPaneView/pageImage(for:)`` drew it.
     struct Frame {
         let image: NSImage
         let size: CGSize
@@ -70,7 +73,7 @@ public final class AgentPaneDocumentCover {
     var giveUpsKept = 0
     public private(set) var blankReveals = 0
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage()`` (tests set it).
+    /// Takes the page's picture; nil uses ``AgentPaneView/pageImage(for:)`` (tests set it).
     var takePicture: (@MainActor (AgentPaneView) async -> NSImage?)?
     private(set) var capturing = false
     /// A capture a moment after the page drew or the person touched it.
@@ -144,7 +147,9 @@ public final class AgentPaneDocumentCover {
     func pictureShown() { if isShown { showsPicture = true } }
 
     /// Whether the shown cover is a reload's whose new document has not committed (the old one still draws).
-    var waitsOnUncommittedReload: Bool { cause == .reload && documentsSince == 0 }
+    /// A render failure's cover waits on the boundary's reload the same way: a reload that never comes (a page whose
+    /// retries back off past ``uncommittedLimit``) shows the page again, with its "Still loading" line.
+    var waitsOnUncommittedReload: Bool { (cause == .reload || cause == .renderFailed) && documentsSince == 0 }
 
     func uncommittedEnded() { uncommittedEnds += 1 }
 

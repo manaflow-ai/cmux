@@ -2,7 +2,7 @@
 # Run the Linux-built Windows binaries (scripts/ci/windows-gnu-cross-build.sh) under Wine on Linux.
 #
 # The checks are the Windows runner's own (cmux-tui-build-package.yml build-windows): the same
-# smoke scripts, run by a Windows CPython 3.12.10 under Wine against the same .exe files, so a
+# smoke scripts, run by a Windows CPython 3.15.2 under Wine against the same .exe files, so a
 # Windows API the daemon calls goes through Wine's implementation of it. What Wine cannot stand in
 # for (AF_UNIX sockets, so the daemon smokes; ConPTY resize; PowerShell; the install-key handoff) stays on the Windows runner; see
 # docs/windows-wine-smoke.md for the list and why.
@@ -18,9 +18,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ci_timeout="$repo_root/scripts/ci/timeout.sh"
 root="${WINE_SMOKE_DIR:-${RUNNER_TEMP:-$HOME/.cache}/cmux-wine-smoke}"
 export WINEPREFIX="$root/prefix" WINEDEBUG="${WINEDEBUG:--all}" WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-mscoree,mshtml=}"
-# The Windows runner's Python (actions/setup-python 3.12.10); the embeddable zip is the same build.
-py_url="https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
-py_sha="4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
+# The Windows runner's Python (actions/setup-python 3.15.2); the embeddable zip is the same build.
+py_url="https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip"
+py_sha="d012f3aa29cf07436dae8aea1fec0fd195c2612a0b059b1f915ae0afb9ad1f62"
 pydir="$root/python"
 step_timeout="${WINE_SMOKE_STEP_TIMEOUT:-120}"
 
@@ -37,7 +37,7 @@ setup() {
     # pywinpty: the wheel requirements-windows-conpty.txt pins, by its hash.
     local whl_sha whl_url
     whl_sha="$(sed -n 's/.*--hash=sha256:\([0-9a-f]\{64\}\).*/\1/p' "$repo_root/cmux-tui/scripts/requirements-windows-conpty.txt" | head -1)"
-    whl_url="$(curl -fsSL --max-time 60 https://pypi.org/pypi/pywinpty/3.0.5/json \
+    whl_url="$(curl -fsSL --max-time 60 https://pypi.org/pypi/pywinpty/3.1.2/json \
       | python3 -I -c 'import json,sys; h=sys.argv[1]; print(next(u["url"] for u in json.load(sys.stdin)["urls"] if u["digests"]["sha256"]==h))' "$whl_sha")"
     fetch "$whl_url" "$whl_sha" "$root/dl/pywinpty.whl"
     rm -rf "$pydir"; mkdir -p "$pydir"
@@ -71,14 +71,14 @@ check() { # name cmd...
 
 version_ok() { # exe: --version exits 0 and prints a version
   local out; out="$(wrun "$1" --version)" || { printf '%s\n' "$out"; return 1; }
-  printf '%s\n' "$out"; grep -Eq '[0-9]+\.[0-9]+' <<<"$out"
+  printf '%s\n' "$out"; grep -Eq '[0-9]+\.[0-9]+' < <(printf '%s\n' "$out")
 }
 
 remote_probe_refuses() { # the Windows runner's check: remote daemon commands fail clearly
   local out status
   set +e; out="$(wrun "$1" remote-probe --json)"; status=$?; set -e
   printf '%s\n' "$out"
-  [[ $status -eq 1 ]] && grep -Fq "remote daemon commands require Unix sockets" <<<"$out"
+  [[ $status -eq 1 ]] && grep -Fq "remote daemon commands require Unix sockets" < <(printf '%s\n' "$out")
 }
 
 core_tests() { # the Windows runner's long-path unit tests that Wine can run; each filter must run a test
@@ -88,7 +88,7 @@ core_tests() { # the Windows runner's long-path unit tests that Wine can run; ea
   local t=socket_start_lock_acquires_a_new_lock_file out
   out="$(wrun "$1" "$t")" || { printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out"
-  grep -Eq 'test result: ok\. [1-9][0-9]* passed' <<<"$out" || { echo "$t: no test ran"; return 1; }
+  grep -Eq 'test result: ok\. [1-9][0-9]* passed' < <(printf '%s\n' "$out") || { echo "$t: no test ran"; return 1; }
 }
 
 relay_serves() { # exe: serve on loopback under Wine; Linux curl reads /healthz and upgrades /v1/relay
@@ -100,16 +100,16 @@ relay_serves() { # exe: serve on loopback under Wine; Linux curl reads /healthz 
     -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:$port/v1/relay" 2>/dev/null || true)"
   kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true
   printf 'healthz: %s\nwebsocket upgrade: %s\n' "$body" "$code"; cat "$root/relay.log"
-  grep -Fq '"status":"ok"' <<<"$body" && [[ $code == 101 ]]
+  grep -Fq '"status":"ok"' < <(printf '%s\n' "$body") && [[ $code == 101 ]]
 }
 
-help_ok() { local out; out="$(wrun "$1" --help)" || { printf '%s\n' "$out"; return 1; }; printf '%s\n' "$out"; grep -q 'Usage\|usage\|OPTIONS' <<<"$out"; }
+help_ok() { local out; out="$(wrun "$1" --help)" || { printf '%s\n' "$out"; return 1; }; printf '%s\n' "$out"; grep -q 'Usage\|usage\|OPTIONS' < <(printf '%s\n' "$out"); }
 
 host_refuses() { # cmux-tui-host only runs under its daemon: without a bootstrap pipe it starts, then refuses
   local out status
   set +e; out="$(wrun "$1")"; status=$?; set -e
   printf '%s\n' "$out"
-  [[ $status -ne 0 ]] && grep -Fq "not a bootstrap pipe name" <<<"$out"
+  [[ $status -ne 0 ]] && grep -Fq "not a bootstrap pipe name" < <(printf '%s\n' "$out")
 }
 
 smoke() { # binary name dist tests
@@ -128,6 +128,7 @@ smoke() { # binary name dist tests
     cmux-relay)
       check "$name --version" version_ok "$exe"
       check "$name serves /healthz and a websocket" relay_serves "$exe" ;;
+    acpmux) check "$name --version" version_ok "$exe" ;; # build-windows-acpmux's only check
     *) check "$name --version" version_ok "$exe"; check "$name --help" help_ok "$exe" ;;
   esac
 }
@@ -138,7 +139,7 @@ case "${1:-}" in
     setup
     for b in cmux-tui cmux-tui-hook cmux-tui-host cmux-relay chatmux-relay; do smoke "$b" "${2:?DIST_DIR}" "${3:?TESTS_DIR}"; done
     exit $failed ;;
-  cmux-tui|cmux-tui-hook|cmux-tui-host|cmux-relay|chatmux-relay)
+  cmux-tui|cmux-tui-hook|cmux-tui-host|cmux-relay|chatmux-relay|acpmux)
     setup; smoke "$1" "${2:?DIST_DIR}" "${3:?TESTS_DIR}"; exit $failed ;;
   *) echo "usage: $0 setup | all DIST TESTS | BINARY DIST TESTS" >&2; exit 2 ;;
 esac

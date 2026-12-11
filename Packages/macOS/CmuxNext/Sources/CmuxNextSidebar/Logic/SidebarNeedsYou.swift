@@ -49,49 +49,36 @@ public nonisolated struct SidebarNeedsYou: Hashable, Sendable {
     /// Whether a row patch can change the tray's blocked, failed or finished-unread projection.
     /// Lane transitions arrive through `SidebarSessionTreeState` itself; row patches still carry
     /// unread changes and hook-reported waiting or failure for workspaces without a lane.
+    /// Decided by `sidebar_rules` `needs_you_refresh` (cmux-layout-reducer).
     public static func shouldRefresh(for changes: [RowPatch], tree: SidebarSessionTreeState?) -> Bool {
-        guard let tree else { return false }
-        func trayState(_ state: SidebarAgentState) -> SidebarAgentState? {
-            switch state {
-            case .blocked, .failed, .finishedUnread: state
-            case .running, .idle: nil
+        guard let tree, !changes.isEmpty else { return false }
+        struct Side: Encodable {
+            let unread: Bool
+            let state: String
+            let title: String
+            let kind: String?
+            init(_ ws: SidebarWorkspace, tree: SidebarSessionTreeState) {
+                unread = ws.unread.isUnread
+                state = SidebarNeedsYou.wire(SidebarAgentState.of(ws, lane: tree.states[ws.id]))
+                title = ws.title
+                kind = ws.activity.blockedKind?.rawValue
             }
         }
-        return changes.contains { change in
-            // The unread mark can arrive before a lane settles from running to idle. Keep the
-            // projection in sync with that edge even though the row is not yet a finished item.
-            guard change.before.unread.isUnread == change.after.unread.isUnread else { return true }
-            let before = trayState(SidebarAgentState.of(change.before, lane: tree.states[change.before.id]))
-            let after = trayState(SidebarAgentState.of(change.after, lane: tree.states[change.after.id]))
-            guard before == after else { return true }
-            // An ancestor's title appears in a blocked child's path, even while that ancestor is
-            // idle. Keep the path current without walking the tree for every status tick.
-            guard after != nil else { return change.before.title != change.after.title }
-            return change.before.title != change.after.title
-                || change.before.activity.blockedKind != change.after.activity.blockedKind
-        }
+        struct Patch: Encodable { let before: Side; let after: Side }
+        struct Request: Encodable { let rule = "needs_you_refresh"; let changes: [Patch] }
+        struct Reply: Decodable { let refresh: Bool }
+        let request = Request(changes: changes.map { Patch(before: Side($0.before, tree: tree), after: Side($0.after, tree: tree)) })
+        return RustSidebarClient.call("sidebar_rules", request, as: Reply.self)?.refresh ?? true
     }
 
+    /// The tray over `sections`, as the tree draws them. Swift walks the rows in drawn order; `sidebar_rules` `needs_you`
+    /// picks the items, their paths and the unread count.
     public static func make(_ sections: [SidebarSection], tree: SidebarSessionTreeState?) -> SidebarNeedsYou {
         var result = SidebarNeedsYou()
         guard let tree else { return result }
-        var titles: [WorkspaceID: String] = [:]
-        for ws in sections.flatMap(\.workspaces) where titles[ws.id] == nil { titles[ws.id] = ws.title }
-        var seen: Set<WorkspaceID> = []
-        func visit(_ ws: SidebarWorkspace) {
-            guard ws.rowState != .placeholder, seen.insert(ws.id).inserted else { return }
-            switch SidebarAgentState.of(ws, lane: tree.states[ws.id]) {
-            case .blocked:
-                result.items.append(item(ws, .waiting, tree: tree, titles: titles))
-            case .failed:
-                result.items.append(item(ws, .failed, tree: tree, titles: titles))
-            case .finishedUnread:
-                result.unread += 1
-                if result.firstUnread == nil { result.firstUnread = ws.id }
-            case .running, .idle:
-                break
-            }
-        }
+        var titles: [String: String] = [:]
+        for ws in sections.flatMap(\.workspaces) where titles[ws.id.rawValue] == nil { titles[ws.id.rawValue] = ws.title }
+        var visited: [SidebarWorkspace] = []
         // Each list as the tree draws it with every fold open: loose rows, and each group's members in its place.
         for section in sections {
             let nodes = section.nodes
@@ -99,29 +86,53 @@ public nonisolated struct SidebarNeedsYou: Hashable, Sendable {
             for (index, _) in SidebarLayout.treeOrder(ids, parents: tree.parents) {
                 switch nodes[index] {
                 case let .workspace(ws):
-                    visit(ws)
+                    visited.append(ws)
                 case let .group(group):
                     let members = group.members // computed: read once
                     for (member, _) in SidebarLayout.treeOrder(SidebarLayout.workspaceIDs(members), parents: tree.parents) {
-                        if case let .workspace(ws) = members[member] { visit(ws) }
+                        if case let .workspace(ws) = members[member] { visited.append(ws) }
                     }
                 case .item:
                     break
                 }
             }
         }
+        guard !visited.isEmpty else { return result }
+        struct Row: Encodable { let id: String; let state: String; let placeholder: Bool }
+        struct Request: Encodable {
+            let rule = "needs_you"
+            let rows: [Row]
+            let titles: [String: String]
+            let parents: [String: String]
+        }
+        struct Item: Decodable { let row: Int; let reason: String; let path: [String] }
+        struct Reply: Decodable { let items: [Item]; let unread: Int; let first_unread: Int? }
+        let rows = visited.map {
+            Row(id: $0.id.rawValue, state: wire(SidebarAgentState.of($0, lane: tree.states[$0.id])), placeholder: $0.rowState == .placeholder)
+        }
+        var parents: [String: String] = [:]
+        for (child, parent) in tree.parents { parents[child.rawValue] = parent.rawValue }
+        let request = Request(rows: rows, titles: titles, parents: parents)
+        guard let reply = RustSidebarClient.call("sidebar_rules", request, as: Reply.self) else { return result }
+        result.items = reply.items.compactMap { item in
+            guard visited.indices.contains(item.row) else { return nil }
+            let ws = visited[item.row]
+            return SidebarNeedsYouItem(id: ws.id, title: ws.title, path: item.path, reason: item.reason == "failed" ? .failed : .waiting,
+                                       kind: ws.activity.blockedKind)
+        }
+        result.unread = reply.unread
+        result.firstUnread = reply.first_unread.flatMap { visited.indices.contains($0) ? visited[$0].id : nil }
         return result
     }
 
-    private static func item(_ ws: SidebarWorkspace, _ reason: SidebarNeedsYouItem.Reason, tree: SidebarSessionTreeState,
-                             titles: [WorkspaceID: String]) -> SidebarNeedsYouItem {
-        var path: [String] = []
-        var seen: Set<WorkspaceID> = [ws.id]
-        var current = ws.id
-        while let parent = tree.parents[current], let title = titles[parent], seen.insert(parent).inserted {
-            path.insert(title, at: 0)
-            current = parent
+    /// An agent state on the `sidebar_rules` wire.
+    static func wire(_ state: SidebarAgentState) -> String {
+        switch state {
+        case .idle: "idle"
+        case .finishedUnread: "finished_unread"
+        case .running: "running"
+        case .failed: "failed"
+        case .blocked: "blocked"
         }
-        return SidebarNeedsYouItem(id: ws.id, title: ws.title, path: path, reason: reason, kind: ws.activity.blockedKind)
     }
 }

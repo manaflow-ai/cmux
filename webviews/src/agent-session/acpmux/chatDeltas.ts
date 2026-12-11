@@ -58,6 +58,16 @@ export function applyRowPatch(held: unknown, patch: unknown): unknown {
   return out;
 }
 
+/// The row a patch made, with each field the patch removed as `null`, as a whole row says it (acpmux writes
+/// `"watching": null`). The page lays a change over the summary it holds (direct.ts `sessionChanged`), so a field
+/// that was only left out kept its old value there: a chat that took its conversation back from a terminal still
+/// said it only viewed it. The row held for the next patch stays without the field.
+function withRemoved(session: unknown, patch: Json): unknown {
+  const removed = Object.keys(patch).filter((key) => patch[key] === null);
+  if (!removed.length || !isObject(session)) return session;
+  return { ...session, ...Object.fromEntries(removed.map((key) => [key, null])) };
+}
+
 export class ChatDeltas {
   private readonly templates = new Map<number, Template>();
   /// Each chat's current ref: a new whole chunk event replaces the chat's template.
@@ -115,7 +125,7 @@ export class ChatDeltas {
 
   private chunk<F extends Frame>(frame: F): F | DeltaGap | undefined {
     const delta = isObject(frame.params) ? frame.params : {};
-    const { ref, seq, dt, text } = delta;
+    const { ref, seq, dt, text, prev } = delta;
     const template = isCount(ref) ? this.templates.get(ref) : undefined;
     if (!template) {
       if (isCount(ref) && this.lostRefs.has(ref)) return undefined;
@@ -134,10 +144,13 @@ export class ChatDeltas {
     const msg = template.params.msg as Json;
     const msgParams = msg.params as Json;
     const update = msgParams.update as Json;
+    // `prev` (acpmux `Conn::stream_prev`) is this frame's own, never its template's.
+    const { prev: _templatePrev, ...params } = template.params;
     const event = {
-      ...template.params,
+      ...params,
       seq,
       at,
+      ...(isCount(prev) ? { prev } : {}),
       msg: { ...msg, params: { ...msgParams, update: { ...update, content: { ...(update.content as Json), text } } } },
     };
     return { method: "_acpmux/event", params: event } as unknown as F;
@@ -175,7 +188,10 @@ export class ChatDeltas {
     }
     const session = applyRowPatch(held.session, patch);
     this.holdRow(key, rowSeq, session);
-    return { method: "_acpmux/session_changed", params: { ...notice, session } } as unknown as F;
+    return {
+      method: "_acpmux/session_changed",
+      params: { ...notice, session: withRemoved(session, patch) },
+    } as unknown as F;
   }
 
   /// The host left frames out: a chunk's `dt` counts from a frame the page may not have had, and a

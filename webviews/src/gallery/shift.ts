@@ -1,34 +1,31 @@
 // Box shift: layout shift measured from element boxes, frame by frame (Leo, 2026-11-01: "how about
 // like the apparatuses for improving ui verification? let's examine what we can do better for our
-// workflows"). The browser's own layout-shift entries (CLS) miss two things the stage must catch:
-//   - a move that scrolling made: Chromium subtracts a scroller's scroll delta, so a bottom-pinned
-//     transcript that scrolls its rows up when a tool call at the bottom expands reports no shift;
-//   - motion outside Chromium: WebKit has no layout-shift entries at all.
-// So the stage also samples the boxes of the rows a person reads (`TRACK_SELECTOR`, plus the entry's
-// anchors) on every frame, in viewport coordinates, and scores their moves the way CLS does: per
-// frame, the moved boxes' share of the viewport times the largest move's share of its longer side.
+// workflows"). Browser layout-shift entries (CLS) miss:
+//   - moves scrolling made: Chromium subtracts a scroller's delta, so a bottom-pinned transcript
+//     scrolling rows up when a bottom tool call expands reports no shift;
+//   - WebKit, which has no layout-shift entries.
+// So the stage samples boxes of the rows a person reads (`TRACK_SELECTOR`, plus the entry's anchors)
+// every frame in viewport coordinates, and scores CLS-style: per frame, moved boxes' share of the
+// viewport times the largest move's share of its longer side.
 //
-// What does not count, so a correct page scores 0:
-//   - a box that has not yet held still for `REST_FRAMES` frames: an entrance animation, a row
-//     still mounting. Once it rested, any later move counts (the composer gap that jumps on load).
-//     A box a keyframe animation is moving (its own or an ancestor's, `animating`) has not rested
-//     either: on a loaded runner an entrance can hold its first frame for a few frames before it
-//     plays (the file search palette's ui-enter rise read as a 2.5 px shift, #40937);
-//     A step starts on a settled page, so its first frame's boxes have rested (`restedAtStart`);
-//   - the step's target, its ancestors and descendants (the tool row that expands), and while that
-//     row opens at the very bottom (`BOTTOM_FOLD`), everything inside it: it rises as one;
-//   - a box after the target in document order that moves straight down: the expansion pushes it;
-//   - a box before the target that moves straight up while the target's transcript row opens at the
-//     very bottom (`BOTTOM_FOLD`, `data-bottom-stack-fold`, set by the transcript for the length of
-//     that fold): there the opening pushes the text above up by design (Leo, 2026-11-02: "YOU
+// Not counted, so a correct page scores 0:
+//   - a box not yet still for `REST_FRAMES` frames (entrance, mounting). After rest, any move counts.
+//     A box a keyframe animation moves (own or ancestor's, `animating`) has not rested: on a loaded
+//     runner an entrance can hold its first frame before playing (#40937). A step starts on a
+//     settled page, so first-frame boxes have rested (`restedAtStart`);
+//   - the step's target, its ancestors and descendants, and everything inside a row opening at the
+//     very bottom (`BOTTOM_FOLD`): it rises as one;
+//   - a box after the target in document order moving straight down: the expansion pushes it;
+//   - a box before the target moving straight up while the target's row opens at the very bottom
+//     (`BOTTOM_FOLD`, `data-bottom-stack-fold`, set by the transcript for that fold): by design (Leo,
+//     2026-11-02: "YOU
 //     EXPAND UP WHILE YOUR SCCROLL IS AT THE VERY BOTTOM AKA YOU ... PUSH THE TEXT UP VISUALLY
-//     INSTEAD OF EXPANDING DOWN LIKE USUAL / JUST THAT CASE", #32644). Anywhere else a row rising is still a shift;
-//   - a box's first move after a resize (`firstMoveFree`): the new width lays it out once; a second
-//     move is the bounce a sidebar toggle must not have;
-//   - moves under half a CSS px (layout rounding), and boxes outside the viewport.
-// The pure scoring is here (unit tested); `startBoxTracker` samples the live page. The tracker also
-// judges the same frames for the follow (followJudge.ts): a move other than the one translation the
-// transcript rows share.
+//     INSTEAD OF EXPANDING DOWN LIKE USUAL / JUST THAT CASE", #32644). Elsewhere rising is a shift;
+//   - a box's first move after a resize (`firstMoveFree`): a second is the bounce a sidebar toggle
+//     must not have;
+//   - moves under half a CSS px, and boxes outside the viewport.
+// Pure scoring is here (unit tested); `startBoxTracker` samples the live page and also judges the
+// frames for the follow (followJudge.ts): any move other than the one translation rows share.
 import { judgeFollowFrames, type FollowJudgement } from "./followJudge";
 
 import {
@@ -62,7 +59,6 @@ export type BoxShift = { score: number; moves: BoxMove[]; follow?: FollowJudgeme
 export const REST_FRAMES = 2;
 /** Moves under this many CSS px are layout rounding. */
 export const MOVE_SLACK = 0.5;
-/** Moves listed in a report; the score still counts every one. */
 const MAX_MOVES = 24;
 const area = (box: Box) => Math.max(0, box.width) * Math.max(0, box.height);
 
@@ -88,14 +84,12 @@ function union(a: Box, b: Box): Box {
   };
 }
 
-/** The CLS-style score of a run of frames (see the header for what is exempt). */
 export function scoreBoxFrames(
   frames: BoxFrame[],
   viewport: { width: number; height: number },
   options: { firstMoveFree?: boolean; restedAtStart?: boolean } = {},
 ): BoxShift {
   const still = new Map<number, number>();
-  // A step starts on a page that has been still: its boxes have rested already.
   if (options.restedAtStart) for (const id of frames[0]?.keys() ?? []) still.set(id, REST_FRAMES);
   const freeUsed = new Set<number>();
   const moves: BoxMove[] = [];
@@ -148,27 +142,23 @@ export function scoreBoxFrames(
   return { score: Math.round(score * 1e5) / 1e5, moves };
 }
 
-/** How far the transcript's rows drifted over a run in which nothing new may move them. */
+/** How far transcript rows drifted over a run where nothing new may move them. */
 export type HeldDrift = {
-  /** The largest distance, CSS px, of any row from where it was when first seen (0 when all held). */
   worst: number;
   /** The row that drifted furthest, and in which frame. */
   label?: string;
   frame?: number;
-  /** Frames in which some row was off its first place by more than `MOVE_SLACK`. */
   driftFrames: number;
 };
 
 /**
- * The held-bottom detector (Leo, 2026-11-18, his chat sat at the bottom while clocks ticked and the
+ * The held-bottom detector (Leo, 2026-11-18, chat at the bottom while clocks ticked and the
  * transcript bounced 30–70 px every second or so: "did we fix this scroll bounce at the bottom
- * yet?"). For a run in which nothing new arrives (a wait on a chat whose rows do not change: a
- * ticking status line, a running command's clock, the same snapshot sent again), every transcript row
- * must stay exactly where it was first seen, every frame. Unlike the box score and the follow judge,
- * nothing is exempt as a follow: a shared translation of every row that goes away and comes back over
- * a few hundred ms is a bounce, though the follow judge's reversal window (`REVERSE_FRAMES`) is too
- * short to see it. Rows a keyframe animation moves are skipped (an entrance); a row that leaves the
- * view and comes back is judged against where it first was.
+ * yet?"). In a run where nothing new arrives (ticking status line, running clock, resent snapshot),
+ * every transcript row must stay where first seen, every frame. Nothing is exempt as a follow: a
+ * shared translation that leaves and returns over a few hundred ms is a bounce, which the follow
+ * judge's `REVERSE_FRAMES` window is too short to see. Keyframe-animated rows are skipped; a row
+ * that leaves view and returns is judged against its first place.
  */
 export function heldRowDrift(frames: readonly BoxFrame[]): HeldDrift {
   const first = new Map<number, number>();
@@ -200,8 +190,7 @@ export function heldRowDrift(frames: readonly BoxFrame[]): HeldDrift {
   return { worst: Math.round(worst * 10) / 10, driftFrames, ...(label ? { label, frame } : {}) };
 }
 
-/** Samples the page's boxes after every painted frame until `stop`, which judges them as a held run
- *  (`heldRowDrift`): for a play step that waits on a chat nothing new reaches. */
+/** Samples boxes after every painted frame until `stop`, which judges them with `heldRowDrift`. */
 export function startHeldTracker(doc: Document): { stop(): HeldDrift } {
   const frames: BoxFrame[] = [];
   const view = doc.defaultView!;
@@ -219,7 +208,6 @@ export function startHeldTracker(doc: Document): { stop(): HeldDrift } {
   };
 }
 
-/** A source of a browser layout-shift entry (`LayoutShift.sources`): the node and its rects. */
 export type LayoutShiftSource = {
   node?: Node | null;
   previousRect?: Pick<DOMRectReadOnly, "x" | "y" | "width" | "height">;
@@ -227,15 +215,12 @@ export type LayoutShiftSource = {
 };
 
 /**
- * Whether a browser layout-shift entry is the step's own expansion, under the box rules above: every
- * source it names is the target, holds it or is inside it (or inside the row opening at the very
- * bottom, `BOTTOM_FOLD`), follows it and moved straight down, or, while that row opens at the very
- * bottom, precedes it and moved straight up. The browser has no idea which row the reader clicked, so
- * without this its CLS scores the push every fold makes by design: the rows under an opening tool
- * call sliding down with it. It scored only the slice of that push inside the step's settle window
- * (a few frames), so a fold whose curve moves more of its height in its first frames read as a
- * bigger shift, though every row went to the same place. With several targets (a step's own and
- * what the play clicked right before it), a source is exempt by any one of them.
+ * Whether a browser layout-shift entry is the step's own expansion, per the box rules above: every
+ * source is the target, holds it or is inside it (or inside the row opening at the very bottom,
+ * `BOTTOM_FOLD`), follows it moving straight down, or, in a bottom fold, precedes it moving straight
+ * up. The browser doesn't know which row was clicked, so its CLS would score the push every fold
+ * makes by design, and only the slice inside the settle window, so curves front-loading their motion
+ * read as bigger shifts. With several targets, any one exempts a source.
  */
 export function isExpansionShift(sources: readonly LayoutShiftSource[], target: StepTargets): boolean {
   const targets = targetList(target);
@@ -254,10 +239,9 @@ function expandedBy({ node, previousRect: was, currentRect: now }: LayoutShiftSo
   // A box with no previous area (a clipped shimmer band in the line under the fold) only came
   // into view: no move of its own to judge, so it goes with the rows it sits in.
   if (was.width <= 0 || was.height <= 0) return following;
-  // One with no current area left the view: the browser clips its new rect to nothing, so the rect
-  // says nothing of where it went. A row after the target that an opening pushed past the
-  // transcript's bottom (the running turn's live line under a digest that opens whole) is the
-  // expansion's push; judge it by where its box is now, which must be straight below where it was.
+  // No current area means it left the view and the clipped rect says nothing of where it went. A row
+  // after the target pushed past the transcript's bottom (live line under a digest opening whole) is
+  // the expansion's push: judge by its box now, which must be straight below where it was.
   if (now.width <= 0 || now.height <= 0) {
     if (!following) return false;
     const live = element.getBoundingClientRect();
@@ -272,28 +256,24 @@ function expandedBy({ node, previousRect: was, currentRect: now }: LayoutShiftSo
 
 // ---- Sampling the live page ----
 
-/** Most frames one tracker keeps (about 33 s at 60 Hz); a longer run scores its first frames. */
+/** Most frames a tracker keeps (about 33 s at 60 Hz); a longer run scores its first frames. */
 const MAX_FRAMES = 2000;
 
-/** What `afterEachPaint` schedules with: a window, or a stand-in in a unit test. */
 export interface PaintClock {
   requestAnimationFrame(callback: (time: number) => void): number;
   cancelAnimationFrame(handle: number): void;
-  /** Posts `then` as a task: a message posted from a frame callback runs after that frame renders. */
+  /** Posts `then` as a task: it runs after the current frame renders. */
   afterThisFrame(then: () => void): void;
-  /** Adds a capturing listener for the input events that come before a pending read. */
   onInput?(listener: () => void): () => void;
-  /** Watches the page between a frame's render and the read after it: `changed` when its DOM
-   *  changes, `rendered` once per `arm` (called in a frame callback), after the page's own observers
-   *  placed what that frame paints. */
+  /** Watches the page between a frame's render and its read: `changed` on DOM changes, `rendered`
+   *  once per `arm` (called in a frame callback), after the page's observers placed the frame. */
   watchChanges?(changed: () => void, rendered: () => void): { arm(): void; stop(): void };
 }
 
-/** Reads dropped in a row because the page changed before them; the next one reads regardless, so a
- *  page that changes after every paint is still sampled (every so many frames). */
+/** Reads dropped in a row because the page changed; the next reads regardless, so a page changing
+ *  after every paint is still sampled. */
 export const MAX_CHANGED_DROPS = 8;
 
-/** Input that can change the page between a frame and the read after it (paintedFrames.ts). */
 const INPUT_EVENTS = [
   "keydown",
   "beforeinput",
@@ -331,9 +311,9 @@ export function windowPaintClock(view: Window): PaintClock {
         return { arm() {}, stop() {} };
       const mutations = new page.MutationObserver(changed);
       mutations.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
-      // Observed afresh in each frame callback, the root reports in that frame's observer step, after
-      // the observers the page made before this one (the transcript placing its rows): what they
-      // changed is what the frame paints. A change delivered after it came after the render.
+      // Observed afresh per frame callback, the root reports in that frame's observer step, after the
+      // page's earlier observers (transcript placing rows): their changes are what the frame paints.
+      // A change delivered later came after the render.
       const probe = doc.documentElement;
       const renders = new page.ResizeObserver(() => {
         mutations.takeRecords();
@@ -355,23 +335,21 @@ export function windowPaintClock(view: Window): PaintClock {
 
 /**
  * Calls `read` once after each painted frame until the returned stop. A frame callback runs before
- * the frame's style, layout, ResizeObserver callbacks and paint, so a read there can see a layout
- * no frame paints (the transcript's lift before its dock observer ran, #46151): the read waits for
- * a task posted from the frame callback instead. An input event before that task runs the read
- * first, on the state the frame painted. Any other task can run before it too (a busy page's queued
- * message: a streamed reply's render), and the layout it leaves is painted only after the next frame's
- * observers place the rows under it, so a read after it saw a reply a line taller over a live line
- * that never painted there, and then that line jumping (agent-chat-stream-no-shift `text`, 22.8 px
- * on a loaded runner). Such a read is dropped, as one the next frame overtook is (`watchChanges`; at
- * most MAX_CHANGED_DROPS in a row).
+ * style, layout, ResizeObserver and paint, so a read there can see a layout no frame paints (the
+ * transcript's lift before its dock observer, #46151): the read waits for a task posted from it. An
+ * input event first runs the read on the painted state. Another task (a streamed reply's render) can
+ * also run first, leaving a layout painted only after the next frame's observers place rows; reading
+ * it saw a taller reply and a line jumping (agent-chat-stream-no-shift `text`, 22.8 px on a loaded
+ * runner). Such reads are dropped, as are ones the next frame overtook (`watchChanges`; at most
+ * MAX_CHANGED_DROPS in a row).
  */
 export function afterEachPaint(clock: PaintClock, read: () => void): () => void {
   let stopped = false;
   let handle = 0;
-  // The frame whose read has not run yet; a read runs at most once, and only while it is pending.
+  // The frame whose read hasn't run; a read runs at most once, only while pending.
   let pending = 0;
   let frames = 0;
-  // The page changed after the last frame rendered (`watchChanges`), and reads dropped for it in a row.
+  // Page changed after the last render (`watchChanges`), and reads dropped for it in a row.
   let changed = false;
   let drops = 0;
   const watch = clock.watchChanges?.(
@@ -396,8 +374,8 @@ export function afterEachPaint(clock: PaintClock, read: () => void): () => void 
   const frame = () => {
     if (stopped) return;
     watch?.arm();
-    // A read whose task did not come before the next frame would see this frame's unpainted layout:
-    // it is dropped (the next read sees both frames' moves).
+    // A read whose task missed the next frame would see unpainted layout: drop it (the next read sees
+    // both frames' moves).
     const frameNumber = ++frames;
     pending = frameNumber;
     clock.afterThisFrame(() => runFor(frameNumber));
@@ -414,11 +392,10 @@ export function afterEachPaint(clock: PaintClock, read: () => void): () => void 
 }
 
 /**
- * Samples after every painted frame until `stop`, which scores what it saw. It judges the same frames for
- * the follow (followJudge.ts) and against the layout-motion contract (`motion`: every move no declaration
- * covers, layout/motionJudge.ts): the moves the step declares (`declared`, the play's own act) and those the
- * page declares while it runs (`declareMove`). Chat media is sampled for that judgement only, so the
- * box-shift score keeps its rows.
+ * Samples after every painted frame until `stop`, which scores what it saw. Also judges the frames
+ * for the follow (followJudge.ts) and the layout-motion contract (`motion`, layout/motionJudge.ts):
+ * moves no declaration covers, whether declared by the step (`declared`) or by the page while it
+ * runs (`declareMove`). Chat media is sampled for that judgement only, so the box score keeps its rows.
  */
 export function startBoxTracker(
   doc: Document,
@@ -435,7 +412,7 @@ export function startBoxTracker(
   const view = doc.defaultView!;
   const targetsNow = () => [
     ...targetList(options.target ?? null),
-    // A move the page declares on targets (an expand it runs itself) relates boxes to those targets too.
+    // A move the page declares on targets (an expand it runs) relates boxes to those targets too.
     ...openDeclarations().flatMap((declaration) => declaration.targets ?? []),
   ];
   const score = () => {
@@ -450,7 +427,7 @@ export function startBoxTracker(
       ...open.map(({ key, event, scope, once, strict, by }) => ({ key: -key, event, scope, once, strict, by })),
     ];
     judged.push({ samples, declared });
-    // A play that sets `cmuxMotionTrace` on its window logs each judged frame (undeclared-run.sh TRACE=1).
+    // A play setting `cmuxMotionTrace` on its window logs each judged frame (undeclared-run.sh TRACE=1).
     if ((view as unknown as { cmuxMotionTrace?: boolean }).cmuxMotionTrace) {
       const all = [...samples].filter(([, sample]) => sample.surface === "transcript-row");
       const rows = all.length > 8 ? [...all.slice(0, 4), ...all.slice(-4)] : all;
@@ -465,9 +442,9 @@ export function startBoxTracker(
       );
     }
   };
-  // The viewport the last frame drew at. A resize that lands between that frame and its read (the
-  // message waits behind other tasks) shows the new width's rewrapped rows before the page's
-  // ResizeObserver placed them, a state no frame paints: the judge skips that read and takes the next frame's.
+  // The viewport the last frame drew at. A resize between that frame and its read shows rewrapped
+  // rows before the page's ResizeObserver placed them, a state no frame paints: skip that read, take
+  // the next frame's.
   let drewAt = "";
   const viewportNow = () => `${view.innerWidth}x${view.innerHeight}`;
   const clock = windowPaintClock(view);
@@ -494,7 +471,7 @@ export function startBoxTracker(
       score();
       judge();
       const shift = scoreBoxFrames(frames, { width: view.innerWidth, height: view.innerHeight }, options);
-      // A step starts on a page that has been still: its first frame's boxes have rested already.
+      // A step starts on a still page: first-frame boxes have rested.
       if (options.restedAtStart && judged.length) judged.unshift(...Array.from({ length: 2 }, () => judged[0]!));
       return { ...shift, follow: judgeFollowFrames(frames, options), motion: judgeMotion(judged) };
     },

@@ -1,0 +1,18 @@
+{
+  "id": "agent-chats-status-line-header",
+  "title": "The Agent Chats list's status line (Updating, Reconnecting to your Mac, Showing chats from earlier) is the app's one top toast, a margin under the search field, covering no chat; \"Updating…\" waits the shared 10 s bound; the list's inset group keeps its rounded top in every state",
+  "source": [
+    "pr:74652"
+  ],
+  "kit": [],
+  "ui": [
+    "AgentChatsStatusLineUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/AgentChatsGallery.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/ListStatusRow.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/States.swift"
+  ]
+}

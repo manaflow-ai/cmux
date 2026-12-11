@@ -1,6 +1,24 @@
 import Foundation
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 @testable import CmuxMobileTerminal
+
+/// D5 / T-TABS-02: a tab never opened in this launch showed "Connecting to
+/// <Mac>…" with a spinner in the grid forever (its session starts only when
+/// its page is built). Its card shows its saved frame or the static placeholder instead.
+@Suite struct TerminalTabCardTests {
+    @Test func aNeverOpenedTabShowsNoSpinner() {
+        #expect(!TerminalConnectionState.connecting(mac: "Mac").cardShowsConnecting(sessionStarted: false))
+    }
+
+    @Test func anOpenedTabStillShowsItsConnectionState() {
+        #expect(TerminalConnectionState.connecting(mac: "Mac").cardShowsConnecting(sessionStarted: true))
+        #expect(TerminalConnectionState.reattaching(mac: nil).cardShowsConnecting(sessionStarted: true))
+        #expect(!TerminalConnectionState.attached.cardShowsConnecting(sessionStarted: true))
+    }
+}
 
 /// Verifier D5 (round 3, T-TABS-02): a tab not opened in this launch showed a
 /// black card with only a cursor for minutes with the link up: its saved
@@ -9,23 +27,22 @@ import Testing
 /// still wins once the tab was opened.
 @Suite struct TerminalCardContentTests {
     @Test func aNeverOpenedTabShowsTheMacsScreenOverASavedFrame() {
-        #expect(TerminalCardContent.choose(sessionStarted: false, hasSnapshot: true,
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
                                            screenText: "$ ls\nREADME.md") == .screenText)
     }
 
     @Test func anOpenedTabShowsItsLiveSnapshot() {
-        #expect(TerminalCardContent.choose(sessionStarted: true, hasSnapshot: true,
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: false, hasSnapshot: true,
                                            screenText: "$ ls") == .snapshot)
-        // The link is down: the last-known page stays, with no connecting cover over it.
-        #expect(TerminalCardContent.choose(sessionStarted: true, hasSnapshot: true,
-                                           screenText: nil) == .snapshot)
+        #expect(TerminalCardContent.choose(sessionStarted: true, connecting: true, hasSnapshot: true,
+                                           screenText: nil) == .connecting)
     }
 
     @Test func blankScreenTextIsNotContent() {
-        #expect(TerminalCardContent.choose(sessionStarted: false, hasSnapshot: true,
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
                                            screenText: "\n  \n") == .savedFrame)
-        #expect(TerminalCardContent.choose(sessionStarted: false, hasSnapshot: false,
-                                           screenText: nil) == .nothing)
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: false,
+                                           screenText: nil) == .placeholder)
     }
 }
 
@@ -37,7 +54,7 @@ import Testing
 @Suite struct TerminalCardStaleFrameTests {
     @Test func aSavedFrameIsNotShownAsCurrent() {
         // The Mac has not answered yet: the saved frame is marked as not current.
-        #expect(TerminalCardContent.choose(sessionStarted: false, hasSnapshot: true,
+        #expect(TerminalCardContent.choose(sessionStarted: false, connecting: false, hasSnapshot: true,
                                            screenText: nil) == .savedFrame)
         #expect(TerminalCardContent.savedFrame.isCurrent == false)
         #expect(TerminalCardContent.snapshot.isCurrent && TerminalCardContent.screenText.isCurrent)
@@ -124,6 +141,17 @@ import Testing
         #expect(TerminalCardCrop(width: 402, imageHeight: 300).imageTop == 0)
     }
 
+    /// iPhone Duo's inner display: TabsKit's card takes the page's own aspect there
+    /// (`tabsKitCardAspect`), so the card shows the whole page, from its top, as the page shows
+    /// it: nothing cut and no empty band under a page wider than an iPhone's.
+    @Test func aCardOfThePagesShapeShowsAllOfIt() {
+        for page in [CGSize(width: 590, height: 669), CGSize(width: 951, height: 669), CGSize(width: 349, height: 951)] {
+            let crop = TerminalCardCrop(width: page.width, imageHeight: page.height, aspect: page.height / page.width)
+            #expect(abs(crop.visibleHeight - page.height) < 0.01)
+            #expect(crop.imageTop == 0)
+        }
+    }
+
     /// V5-6 (round 7): the band under the composer is the page's toolbar
     /// inset, blank in a snapshot; the card ends at the composer instead.
     @Test func theCardEndsAtTheComposerNotTheToolbarBand() {
@@ -131,6 +159,17 @@ import Testing
         #expect(abs(crop.imageTop - (crop.visibleHeight - (874 - 82))) < 0.01)
         // Never past the image's top.
         #expect(TerminalCardCrop(width: 402, imageHeight: 500, bottomTrim: 82).imageTop == 0)
+    }
+
+    /// I22 (Aziz, 2026-12-03, a real phone: the dock's cards were empty): a frozen preview is laid
+    /// out at the page's size and shows the frame where the page shows it, its top on the card's
+    /// top, so a fresh shell's prompt on the page's first rows is on the card. The grid's card keeps
+    /// its bottom-aligned crop.
+    @Test func aFrozenPreviewShowsTheFrameWhereThePageDoes() {
+        let crop = TerminalCardCrop(width: 402, imageHeight: 874, bottomTrim: 82)
+        #expect(TerminalCardCrop.top(crop, asPage: true) == 0)
+        #expect(TerminalCardCrop.top(crop, asPage: false) == crop.imageTop)
+        #expect(crop.imageTop < -100, "the grid's crop moves a page-sized frame up past its first rows")
     }
 }
 
@@ -153,3 +192,48 @@ import Testing
         #expect(TerminalFrameSaveSchedule.delay(sinceLastSave: 1) == 2)
     }
 }
+
+/// I22 (Aziz, 2026-12-03): the quick slide dock's preview of a terminal showed the Mac's
+/// 120-column screen as text shrunk to fit the phone's width, a tiny terminal in the card's corner,
+/// and sometimes an empty card. A frozen preview shows the page's own frame where there is one and
+/// draws text at the page's font size.
+@MainActor @Suite struct TerminalFrozenPreviewTests {
+    @Test func aFrozenPreviewShowsThePagesFrameOverTheMacsText() {
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: true, started: false) == .savedFrame)
+        #expect(TerminalCardContent.connecting.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+        #expect(TerminalCardContent.snapshot.preferringFrame(hasSnapshot: true, started: true) == .snapshot)
+    }
+
+    @Test func withNoFrameAFrozenPreviewChoosesAsTheGridDoes() {
+        #expect(TerminalCardContent.screenText.preferringFrame(hasSnapshot: false, started: false) == .screenText)
+        #expect(TerminalCardContent.placeholder.preferringFrame(hasSnapshot: false, started: true) == .placeholder)
+    }
+
+    #if os(iOS)
+    // TerminalCardScreenText is a view of the iOS-only TerminalTabPage.swift.
+    @Test func aFrozenPreviewDrawsTextAtThePagesFontSize() {
+        // A 120-column Mac screen on a 430-point page: the grid's fit is 5 points, the page's 12.
+        #expect(abs(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: false) - 418.0 / 72) < 0.01)
+        #expect(TerminalCardScreenText.fontSize(width: 430, columns: 120, pageFont: true) >= 9)
+    }
+    #endif
+}
+
+#if os(iOS)
+/// I22: a blank still (a page whose surface drew nothing) never replaces a card that shows rows.
+@Suite struct TerminalBlankStillTests {
+    @Test func aOneColorFrameIsBlank() {
+        let size = CGSize(width: 40, height: 40)
+        let blank = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+        }
+        let drawn = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.black.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill(); ctx.fill(CGRect(x: 4, y: 4, width: 20, height: 6))
+        }
+        #expect(TerminalFrameKeep.isBlank(blank))
+        #expect(!TerminalFrameKeep.isBlank(drawn))
+    }
+}
+#endif

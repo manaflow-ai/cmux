@@ -148,13 +148,22 @@ fn list_of(hub: &Hub, with_tools: bool, own_only: bool) -> Vec<Value> {
 
 fn cached_rows_equal_uncached(hub: &Hub) {
     let mut uncached: Vec<Value> =
-        hub.sessions().iter().map(|session| hub.session_summary(session)).collect();
+        hub.sessions().iter().map(|session| hub.uncached_row(session, true)).collect();
     super::super::session_pages::sort_session_summaries(&mut uncached);
     assert_eq!(hub.all_session_summaries(), uncached);
 
     let mut uncached_list: Vec<Value> =
+        hub.sessions().iter().map(|session| hub.uncached_row(session, false)).collect();
+    // The kept row values (`Hub::live_row_value`) are the rows an uncached build gives too.
+    let mut kept: Vec<Value> =
+        hub.sessions().iter().map(|session| hub.session_summary(session)).collect();
+    super::super::session_pages::sort_session_summaries(&mut kept);
+    assert_eq!(kept, uncached);
+    let mut kept_list: Vec<Value> =
         hub.sessions().iter().map(|session| hub.session_list_summary(session)).collect();
+    super::super::session_pages::sort_session_summaries(&mut kept_list);
     super::super::session_pages::sort_session_summaries(&mut uncached_list);
+    assert_eq!(kept_list, uncached_list);
     let mut cached_list = Vec::new();
     hub.visit_session_summaries(false, |row| cached_list.push(row));
     assert_eq!(cached_list, uncached_list);
@@ -358,6 +367,39 @@ async fn a_live_chats_stream_keeps_closed_rows_cached() {
     hub.append(&closed, "mux", "tags", json!({}));
     hub.visit_session_summaries(false, |_| {});
     assert_eq!(builds() - before, CLOSED);
+}
+
+/// A session that comes (a fork, in a loop) makes no closed row stale unless a session already
+/// names it as parent: the bigchat duress leg's ls waited on every closed row's rebuild.
+#[tokio::test]
+async fn a_session_coming_rebuilds_closed_rows_only_when_a_child_waits_on_it() {
+    const CLOSED: u64 = 20;
+    let cfg: crate::config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    let hub = Hub::new(
+        cfg.clone(),
+        crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
+    );
+    let meta = |id: String, status: &str| -> crate::store::SessionMeta {
+        serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": id,
+            "harness": "claude", "family": "claude", "cwd": "/w", "status": status,
+            "createdAt": 1, "updatedAt": 1, "preview": "earlier reply",
+        }))
+        .unwrap()
+    };
+    for n in 0..CLOSED {
+        hub.insert_test_session(meta(format!("closed-{n}"), "closed"));
+    }
+    hub.visit_session_summaries(false, |_| {});
+    let builds = || hub.closed_summary_builds.load(Ordering::SeqCst);
+    let warm = builds();
+    for n in 0..5 {
+        let fresh = hub.insert_test_session(meta(format!("fork-{n}"), "running"));
+        hub.session_came(&fresh);
+        hub.visit_session_summaries(false, |_| {});
+    }
+    assert_eq!(builds() - warm, 0, "a new session rebuilt closed rows");
 }
 
 /// A read after one chat's record parses no closed row and builds only that chat's (Leo

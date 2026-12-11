@@ -21,9 +21,10 @@ use std::time::Duration;
 use super::{EXIT_WITH_PID_ARG, EnsureWebSocket, ExitWith, OwnerSpec};
 
 /// The environment keys of the detached owner's launch contract.
-const CARRIED_ENV: [&str; 5] = [
+const CARRIED_ENV: [&str; 6] = [
     "CMUX_TUI_CHIEF_TOOLS_SOCKET",
     cmux_tui_core::chief_brains::ENV,
+    cmux_tui_core::chief_policy::DEBUG_TUNABLES_FILE_ENV,
     cmux_tui_core::first_party_dir::ENV,
     cmux_tui_core::first_party_dir::DIRS_ENV,
     // The settings file the owner was started on: a restart from a client

@@ -26,6 +26,7 @@ extension UpdaterService {
     /// manual download; nothing quits.
     func failInstall(_ failure: UpdateInstallPreflight.Failure) {
         log.append("install preflight failed: \(failure)")
+        installClickWaiting = false
         controller?.failStagedInstall(message: UpdateInstallPreflight.message(failure), diagnostic: "install preflight: \(failure)")
     }
 }

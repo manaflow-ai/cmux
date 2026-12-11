@@ -13,6 +13,7 @@ import {
   fallbackReservationCents,
   fallbackCapCents,
   fallbackModelAllowed,
+  fallbackAccountKindAllowed,
   FALLBACK_ACCOUNT_ENV,
   GLOBAL_DAILY_BUDGET_CENTS,
   INCLUDED_USAGE_NOTICE,
@@ -28,6 +29,7 @@ import { makeAgentAccessHandler } from "../app/api/coderouter/agent-access/route
 
 const API_KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 const API_KEY_2 = "sk-ant-api03-zyxwvutsrqponmlkjihgfedcba9876543210";
+const OAUTH_TOKEN = "sk-ant-oat01-abcdefghijklmnopqrstuvwxyz0123456789-ABCDEF";
 const T0 = new Date("2026-11-23T10:00:00.000Z");
 const PLATFORM = "platform-team";
 const NEWCOMER = "newcomer-team";
@@ -273,6 +275,18 @@ describe("house route selection", () => {
     setConfig({ kind: "on", accountId: "00000000-0000-4000-8000-0000000000ff" });
     expect(await service.select(NEWCOMER, pick())).toEqual({ kind: "none" });
     expect(await plain.list(NEWCOMER, vmAccess)).toEqual([]);
+  });
+
+  test("a subscription-login (anthropic_oauth) house account never serves another team", async () => {
+    const ctx = setup();
+    const oauth = await ctx.plain.add(PLATFORM, "ops", { kind: "anthropic_oauth", token: OAUTH_TOKEN }, "team");
+    ctx.setConfig({ kind: "on", accountId: oauth.id });
+    expect(await ctx.service.select(NEWCOMER, pick())).toEqual({ kind: "none" });
+    expect(await ctx.service.hasActive(NEWCOMER, vmAccess)).toBe(false);
+    expect(fallbackAccountKindAllowed("anthropic_oauth")).toBe(false);
+    expect(fallbackAccountKindAllowed("anthropic_api_key")).toBe(true);
+    expect(fallbackAccountKindAllowed("bedrock")).toBe(true);
+    expect(fallbackAccountKindAllowed(undefined)).toBe(false);
   });
 
   test("a tried or disabled house account is exhausted, not reused", async () => {

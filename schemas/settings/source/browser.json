@@ -170,7 +170,7 @@
         {
           "key": "browser.siteEngines",
           "name": "siteEngines",
-          "note": "Site to engine; empty by default: protected (Widevine) media plays in Chromium (the plain helper loads Google's CDM), so no site needs WebKit to play.",
+          "note": "Site to engine; the default sends sites whose protected (DRM) media does not play in Chromium to WebKit: Chromium loads the Widevine CDM but has no VMP signing, so their license servers never answer (Spotify skips each track after its clear lead, issue 57785). music.youtube.com is not in it: it plays in Chromium.",
           "title": {
             "key": "settings.browser.siteEngines",
             "text": "Site Engines"
@@ -184,7 +184,17 @@
             "type": "BrowserSiteEngines",
             "prefixed": true
           },
-          "default": {},
+          "default": {
+            "amazon.com/gp/video": "webkit",
+            "disneyplus.com": "webkit",
+            "hulu.com": "webkit",
+            "max.com": "webkit",
+            "music.apple.com": "webkit",
+            "netflix.com": "webkit",
+            "primevideo.com": "webkit",
+            "spotify.com": "webkit",
+            "tv.apple.com": "webkit"
+          },
           "keywords": [
             "drm",
             "widevine",
@@ -193,6 +203,32 @@
             "site",
             "webkit",
             "chromium"
+          ]
+        },
+        {
+          "key": "browser.learnedWebKitSites",
+          "name": "learned",
+          "note": "Hosts whose protected (DRM) media failed in a Chromium tab: the licence was refused or never came (no VMP signing), so the tab moved to WebKit in place and the host was added here (CmuxNextBrowserTabs BrowserDRMFallback). They open in WebKit like a browser.siteEngines webkit rule, under it: a site the person sent to Chromium stays there. Written by the app only; the person removes one to try Chromium again. Incognito tabs never add one.",
+          "title": {
+            "key": "settings.browser.learnedWebKitSites",
+            "text": "Sites Moved to WebKit"
+          },
+          "help": {
+            "key": "settings.browser.learnedWebKitSites.help",
+            "text": "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again."
+          },
+          "kind": "host_list",
+          "swift_owner": {
+            "type": "BrowserSiteEngines",
+            "prefixed": true
+          },
+          "default": [],
+          "keywords": [
+            "drm",
+            "widevine",
+            "protected media",
+            "learned",
+            "webkit"
           ]
         },
         {
@@ -361,6 +397,28 @@
             "typing",
             "automation",
             "overlay"
+          ]
+        },
+        {
+          "key": "browser.agents.openSignedOut",
+          "note": "RFD 0125 D7.1: on, an agent's browser tab opens in the Agents profile (signed in nowhere) instead of the workspace's profile, and borrows a sign-in only through a browser grant (D7.2). Off by default until the person decides (tbd-leo).",
+          "title": {
+            "key": "settings.browser.agentsOpenSignedOut",
+            "text": "Open Agent Tabs Signed Out"
+          },
+          "help": {
+            "key": "settings.browser.agentsOpenSignedOut.help",
+            "text": "Agent tabs open in the Agents profile, signed in nowhere, until you lend a site. Off, they use the workspace's profile."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "agent",
+            "profile",
+            "signed out",
+            "sign-in",
+            "grant",
+            "privacy"
           ]
         },
         {
@@ -1205,7 +1263,7 @@
         "key": "settings.group.links",
         "text": "Links"
       },
-      "note": "What each modified link click does (Chrome's defaults, except Command-click: layout.linkPlacement).",
+      "note": "What each modified link click does (Chrome's defaults).",
       "rows": [
         {
           "key": "browser.links.cmdClick",
@@ -1266,7 +1324,7 @@
               }
             }
           ],
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "keywords": [
             "link",
             "cmd",

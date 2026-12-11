@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesign
+import CmuxNextHomeModel
 
 /// Under the Chief's screen in the profile's Computer tab and on its expanded page: who drives the
 /// computer, and the one button that changes it (Chief computer take-over). "<name> is using the
@@ -11,26 +12,43 @@ import CmuxNextDesign
 public final class HomeChiefComputerControlBar: NSStackView {
     /// What the bar shows for a lease.
     public nonisolated struct Line: Equatable, Sendable {
-        public nonisolated enum Action: Equatable, Sendable { case takeOver, giveBack }
+        public nonisolated enum Action: String, Equatable, Sendable, Decodable { case takeOver, giveBack }
         public var status: String
         public var action: Action
     }
 
+    private nonisolated struct WireLine: Decodable {
+        var status: String
+        var action: Line.Action
+    }
+
     /// The line for `state` (nil: not known yet, no line). A request from the Chief puts its reason
     /// in place of "You're in control", since that is what the person took over for.
+    /// Rust's `chief_settings.controlLine` (cmux-home-rules `chief_settings/computer.rs`).
     public static func line(_ state: HomeChiefComputerControlState?, chief: String) -> Line? {
         guard let state else { return nil }
-        switch state.holder {
-        case .chief:
-            return Line(status: HomeEngineStrings.computerChiefDriving(chief), action: .takeOver)
-        case .human:
-            let reason = state.reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return Line(status: reason.isEmpty ? HomeEngineStrings.computerYouDrive : reason, action: .giveBack)
+        // The name is in the localized line already; `%` doubled so the rule's formatter keeps it.
+        let driving = HomeEngineStrings.computerChiefDriving(chief).replacingOccurrences(of: "%", with: "%%")
+        let request = LineRequest(control: .init(holder: state.holder.rawValue, reason: state.reason), chief: chief,
+                                  strings: .init(chiefDrivingFormat: driving, youDrive: HomeEngineStrings.computerYouDrive))
+        do {
+            let line: WireLine? = try HomeRules.call("chief_settings.controlLine", request)
+            return line.map { Line(status: $0.status, action: $0.action) }
+        } catch {
+            return nil
         }
     }
 
+    private nonisolated struct LineRequest: Encodable {
+        struct Control: Encodable { var holder: String; var reason: String? }
+        struct Strings: Encodable { var chiefDrivingFormat: String; var youDrive: String }
+        var control: Control
+        var chief: String
+        var strings: Strings
+    }
+
     let status = ThemedLabel(wrappingLabelWithString: "")
-    let button = NSButton(title: "", target: nil, action: nil)
+    let button = HomeChiefActionButton(title: "", primary: false, height: 26)
     /// The Chief's name, for the status and Give Back to <name>.
     var chief: () -> String = { "" }
     /// The lease's owner; nil hides the bar. Setting it starts following the lease.
@@ -56,25 +74,20 @@ public final class HomeChiefComputerControlBar: NSStackView {
         alignment = .centerY
         // The status takes the free width, so the button sits at the trailing edge (gravity areas would pack both leading).
         distribution = .fill
-        spacing = Metrics.space3
-        edgeInsets = NSEdgeInsets(top: Metrics.space3, left: Metrics.space5, bottom: Metrics.space3, right: Metrics.space3)
+        spacing = Metrics.space2
+        edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.surfaceCornerRadius
+        layer?.cornerRadius = HomeChiefComputerSection.screenCorner
         layer?.cornerCurve = .continuous
         setAccessibilityIdentifier("cmux.home.chief.computer.control")
         status.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        status.ink = .secondary
+        status.ink = .primary
         status.maximumNumberOfLines = 2
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.setAccessibilityIdentifier("cmux.home.chief.computer.control.status")
-        button.bezelStyle = .rounded
-        button.controlSize = .small
-        button.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         button.target = self
         button.action = #selector(clicked)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.setContentHuggingPriority(.required, for: .horizontal)
         button.setAccessibilityIdentifier("cmux.home.chief.computer.control.button")
         addArrangedSubview(status)
         addArrangedSubview(button)
@@ -94,9 +107,14 @@ public final class HomeChiefComputerControlBar: NSStackView {
         applyFill()
     }
 
-    /// The bar's surface, the gate note's fill, in its view's theme.
+    /// The bar's V3 surface (`Palette.groupFill` + hairline border), in its view's theme.
     private func applyFill() {
-        performWithTheme { layer?.backgroundColor = Palette.hoverFill.cgColor }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            layer?.backgroundColor = Palette.groupFill.cgColor
+            layer?.borderColor = Palette.paneBorder.cgColor
+            layer?.borderWidth = Metrics.lineWidth(1 / scale)
+        }
     }
 
     /// Who holds the lease now, as the source last said.
@@ -130,7 +148,8 @@ public final class HomeChiefComputerControlBar: NSStackView {
         isHidden = line == nil
         guard let line else { return }
         status.stringValue = failed ? HomeEngineStrings.computerControlFailed(chief()) : line.status
-        status.ink = failed ? .danger : .secondary
+        status.ink = failed ? .danger : .primary
+        button.isPrimary = line.action == .giveBack
         button.title = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chief())
         button.isEnabled = busy == nil
     }

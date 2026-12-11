@@ -13,7 +13,7 @@
 use crate::peer_paths::{Paths, Via};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 /// The file name in the acpmux home.
@@ -90,10 +90,15 @@ struct File {
 }
 
 /// The file, loaded once and written on each change. Shared by every peer of one hub.
+///
+/// The write (an fsync) runs behind ([`crate::write_behind`]): `record` is called as a link
+/// comes up, ahead of the resends and chat replays a reconnect owes, and a busy disk must not
+/// hold those up (cmuxterm-hq#37116 F2). Dropping the book waits for the last write, bounded.
 #[derive(Debug, Default)]
 pub struct LastGood {
-    path: Option<PathBuf>,
     peers: Mutex<BTreeMap<String, Entry>>,
+    /// Writes each snapshot to `path`, off the caller's thread; the newest of a batch wins.
+    saver: Option<crate::write_behind::WriteBehind<File>>,
     /// The remote tokens each `ssh://` peer read, in the same home (`peer_kept_tokens.rs`).
     pub tokens: crate::peer_kept_tokens::KeptTokens,
 }
@@ -105,7 +110,27 @@ impl LastGood {
         let path = home.map(|home| home.join(FILE_NAME));
         let peers = path.as_deref().and_then(read).unwrap_or_default();
         let tokens = crate::peer_kept_tokens::KeptTokens::open(home);
-        Self { path, peers: Mutex::new(peers), tokens }
+        let saver = path.map(|path| {
+            crate::write_behind::WriteBehind::new(move |snapshots: Vec<File>| {
+                // Each snapshot is the whole file: only the newest is worth the disk.
+                let Some(snapshot) = snapshots.last() else { return };
+                if let Err(e) = write_json(&path, snapshot) {
+                    tracing::warn!("could not save the peers' last good paths: {e}");
+                }
+            })
+        });
+        Self { peers: Mutex::new(peers), tokens, saver }
+    }
+
+    /// Wait for the writes queued so far, at most `bound`. Whether they are on disk.
+    pub fn flush(&self, bound: std::time::Duration) -> bool {
+        self.saver.as_ref().is_none_or(|saver| saver.flush(bound))
+    }
+
+    fn save(&self, snapshot: File) {
+        if let Some(saver) = &self.saver {
+            saver.push(snapshot);
+        }
     }
 
     pub fn get(&self, name: &str) -> Option<Entry> {
@@ -115,7 +140,7 @@ impl LastGood {
     /// Record `entry` for `name` and write the file when the path or the endpoints changed (a
     /// round trip alone is not worth a write; it goes along with the next one).
     pub fn record(&self, name: &str, entry: Entry) {
-        let snapshot = {
+        {
             let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
             let changed = peers
                 .get(name)
@@ -124,27 +149,28 @@ impl LastGood {
             if !changed {
                 return;
             }
-            File { version: VERSION, peers: peers.clone() }
-        };
-        if let Some(path) = &self.path
-            && let Err(e) = write_json(path, &snapshot)
-        {
-            tracing::warn!(peer = %name, "could not save the peer's last good path: {e}");
+            // Queued under the lock, so the snapshots reach the writer in the order they were
+            // taken (the push never waits on the disk).
+            self.save(File { version: VERSION, peers: peers.clone() });
         }
     }
 
     /// Forget a removed peer.
     pub fn forget(&self, name: &str) {
-        let snapshot = {
+        {
             let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
             if peers.remove(name).is_none() {
                 return;
             }
-            File { version: VERSION, peers: peers.clone() }
-        };
-        if let Some(path) = &self.path {
-            let _ = write_json(path, &snapshot);
+            self.save(File { version: VERSION, peers: peers.clone() });
         }
+    }
+}
+
+impl Drop for LastGood {
+    /// The hub is going away: let the last change reach the disk, bounded.
+    fn drop(&mut self) {
+        self.flush(std::time::Duration::from_secs(2));
     }
 }
 
@@ -184,6 +210,6 @@ fn write_private(path: &Path, text: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_last_good_tests.rs"]
 mod tests;

@@ -13,6 +13,9 @@
 //!   its changes, after the chat's window.
 //! - `jsonrpc_round`: one JSON-RPC `session/update` (an agent's text chunk, ~2 KB) parsed and
 //!   serialized again.
+//! - `session_list`: a whole `session/list` with tools of 25 live idle chats in a git checkout
+//!   (`acpmux::icount::SessionList`), read warm: each row's inputs gathered and its cached
+//!   text reused, the per-chat cost every list read pays.
 //!
 //! Only the measured function (`icount_measured`) counts: Callgrind starts with collection
 //! off and turns it on inside it (`--toggle-collect`), so setup costs nothing.
@@ -38,12 +41,15 @@ use acpmux_client::wire::{
 };
 use serde_json::{Value, json};
 
-const CASES: [&str; 3] = ["mcp_connect", "chat_frame", "jsonrpc_round"];
+const CASES: [&str; 4] = ["mcp_connect", "chat_frame", "jsonrpc_round", "session_list"];
 
 /// Repeats of each case in the measured run: enough that one run's fixed costs vanish.
 const MCP_CONNECTS: usize = 20;
 const CHAT_DELTAS: u64 = 2_000;
 const JSONRPC_ROUNDS: usize = 500;
+/// Live chats in `session_list`: a busy person's day, where list cost per chat showed.
+const LIST_SESSIONS: usize = 25;
+const LIST_READS: usize = 100;
 
 const BASELINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/benches/icount_baseline.json");
 
@@ -68,6 +74,11 @@ fn run_case(name: &str) -> Result<usize, String> {
                 (0..JSONRPC_ROUNDS).map(|_| jsonrpc_round(black_box(&update))).sum()
             }))
         }
+        "session_list" => {
+            let list = acpmux::icount::SessionList::new(LIST_SESSIONS)?;
+            list.list(); // the first read fills the row cache; a daemon's steady state reads warm
+            Ok(icount_measured(&mut || (0..LIST_READS).map(|_| list.list()).sum()))
+        }
         other => Err(format!("unknown case {other}; cases: {}", CASES.join(", "))),
     }
 }
@@ -83,12 +94,9 @@ fn row(id: u64) -> RawJson {
 /// encoded delta frames the measured run feeds it.
 fn chat_setup() -> (Client<Value>, Vec<Vec<u8>>) {
     let mut client = Client::<Value>::connected_v2();
-    let hello = Frame::json(
-        FrameKind::Hello,
-        &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-    )
-    .expect("hello")
-    .encode();
+    let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+        .expect("hello")
+        .encode();
     client.received(&hello);
     while client.take_send().is_some() {}
     client
