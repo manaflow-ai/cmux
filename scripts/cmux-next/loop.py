@@ -597,6 +597,15 @@ def cmd_release(args) -> int:
     return res.returncode
 
 
+def cmd_prebuild(args) -> int:
+    """Build a PR's head on a slot before anyone leases it (owner "prebuild pr/N"; a lease preempts it). The slot
+    builds exactly what `lease --pr N` would build there (the head onto the slot's base), so that lease finds it built."""
+    res = remote(args.host, ["prebuild", "--slot", args.slot, "--pr", str(args.pr), "--json"], check=False,
+                 timeout=7200)
+    print(res.stdout or res.stderr, end="")
+    return res.returncode
+
+
 def split_lease(lease_id: str) -> tuple[str, str, str]:
     """A lease id is HOST:SLOT:HEX, so renew and release need nothing but the id."""
     parts = lease_id.rsplit(":", 2)
@@ -639,8 +648,11 @@ def cmd_lease(args) -> int:
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
-    free.sort(key=lambda s: (s.get("state") == "busy" and not yields(s.get("owner")),
-                             s.get("branch") != args.branch, (s.get("load") or [99])[0]))
+    # A slot that prebuilt this PR (branch pr/N) goes first: its lease builds nothing.
+    want = f"pr/{args.pr}" if args.pr else args.branch
+    free.sort(key=lambda s: (s.get("branch") != want or (s.get("busy") and yields(s.get("owner"))),
+                             s.get("state") == "busy" and not yields(s.get("owner")),
+                             (s.get("load") or [99])[0]))
     target = ["--sha", args.sha] if args.sha else ["--pr", str(args.pr)] if args.pr else ["--branch", args.branch]
     last = {"ok": False, "error": no_free_error(slots, args.slot, now), "slots": [
         {"host": s.get("host"), "slot": s.get("slot"), "state": s.get("phase"), "detail": s.get("phase_detail"),
@@ -2941,6 +2953,30 @@ def fetch_target(p, args) -> tuple[str, str]:
     return git(p, "rev-parse", f"{args.sha}^{{commit}}"), args.sha[:12]
 
 
+def remote_prebuild(args) -> int:
+    """The slot side of `loop prebuild`: refused while leased or busy with anything but keep-warm or a prebuild."""
+    p = slot_paths(args.slot)
+    state = load_state(p)
+    if not state.get("ready"):
+        print(json.dumps({"ok": False, "slot": args.slot, "error": "not set up"}))
+        return 1
+    if live_lease(p):
+        print(json.dumps({"ok": False, "slot": args.slot, "error": "leased"}))
+        return EXIT_LEASED
+    if state.get("busy") and not yields(state.get("owner")):
+        print(json.dumps({"ok": False, "slot": args.slot, "error": f"busy: {state.get('owner')}"}))
+        return EXIT_BUSY
+    args.branch, args.sha = None, None
+    sha, label = fetch_target(p, args)
+    if sha == state.get("built_sha"):
+        print(json.dumps({"ok": True, "slot": args.slot, "skipped": "already built", "sha": sha}))
+        return 0
+    os.environ.pop("LOOP_BACKGROUND", None)
+    return remote_apply(argparse.Namespace(slot=args.slot, sha=sha, fetch=None, want_sha=None, branch=label,
+                                           rebuild=True, background=False, json=True, allow_clean=True,
+                                           owner=f"{PREBUILD_OWNER} {label}", lease=None, holder=None))
+
+
 def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
@@ -3211,6 +3247,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="loop", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="verb", required=True)
 
+    s = sub.add_parser("prebuild", help="build a PR's head on a slot before anyone leases it (a lease preempts it)")
+    s.add_argument("host")
+    s.add_argument("--slot", default="a")
+    s.add_argument("--pr", type=int, required=True)
+    s.set_defaults(fn=cmd_prebuild)
+
     s = sub.add_parser("setup")
     s.add_argument("host")
     s.add_argument("--slot", default="a")
@@ -3313,6 +3355,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
+    s = rsub.add_parser("prebuild")
+    s.add_argument("--slot", default="a")
+    s.add_argument("--pr", type=int, required=True)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=remote_prebuild)
     s = rsub.add_parser("apply")
     s.add_argument("--slot", default="a")
     s.add_argument("--sha")
