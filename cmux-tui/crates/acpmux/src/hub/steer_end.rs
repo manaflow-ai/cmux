@@ -13,6 +13,9 @@
 
 use super::*;
 
+#[path = "steer_handover.rs"]
+pub(super) mod handover;
+
 /// Whether an agent's answer to a steer says that the turn ended.
 fn ends_turn(answer: &Value) -> bool {
     answer.get("stopReason").and_then(Value::as_str).is_some_and(|reason| reason != "steered")
@@ -82,6 +85,7 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     on_sent: F,
 ) -> Result<Value, RpcError> {
     let mut ended = session.steer_end.subscribe();
+    let in_agent = handover::InAgent::new(session, turn_id);
     // Before transport handoff, an ordinary completion belongs only to prompts the old
     // turn actually received. An unsent steer must take the existing no-turn fallback.
     // Once delivery begins it may already have reached a translator, so do not retry it.
@@ -125,7 +129,11 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             published.store(true, std::sync::atomic::Ordering::SeqCst);
             return settled(answer);
         }
-        if bound && session.turn().is_none_or(|t| t.turn_id != turn_id) {
+        // Antigravity may turn a late steer into a new prompt. Keep it within the
+        // turn we recorded, or use the existing no-turn fallback.
+        if (bound || (steer && handover::is_antigravity(session)))
+            && session.turn().is_none_or(|t| t.turn_id != turn_id)
+        {
             return Err(RpcError::invalid_params(crate::claude_stdio::STEER_NO_TURN));
         }
         // A steer that may not go in now (an inbox notice behind a waiting prompt or past the
@@ -152,6 +160,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        if steer {
+            in_agent.written();
+        }
         // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
         // as the person's (`cut_cause.rs`).
         super::cut_cause::add_note(session, &mut params);
@@ -180,14 +191,43 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     loop {
         tokio::select! {
             answer = &mut request => {
+                // An Antigravity end_turn can acknowledge a handover, not the end
+                // of the logical turn. Only a later written steer of this turn can
+                // explain such an early answer.
+                let handed_over = if published.load(std::sync::atomic::Ordering::SeqCst) {
+                    None
+                } else {
+                    in_agent.holds_after(&answer)
+                };
                 if steer
+                    && handed_over.is_none()
                     && !published.load(std::sync::atomic::Ordering::SeqCst)
                     && let Ok(value) = &answer
                     && ends_turn(value)
                 {
                     session.steer_end.send_replace(Some((turn_id.to_owned(), value.clone())));
                 }
-                return answer;
+                in_agent.answered();
+                let Some((style, own)) = handed_over else { return answer };
+                loop {
+                    let answered = style.answered.notified();
+                    tokio::pin!(answered);
+                    answered.as_mut().enable();
+                    if let Some((turn, by_steer)) = ended.borrow_and_update().clone()
+                        && settles(&turn)
+                    {
+                        return settled(by_steer);
+                    }
+                    // If the later request failed or was dropped, the original
+                    // answer still stands. Never wait on a different logical turn.
+                    if !style.has_later(turn_id, own) {
+                        return answer;
+                    }
+                    tokio::select! {
+                        changed = ended.changed() => if changed.is_err() { return answer; },
+                        () = &mut answered => {}
+                    }
+                }
             }
             changed = ended.changed() => {
                 if changed.is_err() {

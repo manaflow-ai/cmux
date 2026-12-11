@@ -340,7 +340,7 @@ impl Hub {
                 // 2026-11-03: "this should have just started compacting"). Send now on one stops
                 // the running turn and runs it next, as `interrupt` does.
                 // `steer` (the person's Steer on a queue row) is `send_now`, except that an agent
-                // that cannot take a steer (Antigravity) stops its turn and runs the prompt next,
+                // that cannot take a steer stops its turn and runs the prompt next,
                 // so the Steer reaches the model now, not after the turn (Lucas, 2026-11-28).
                 // Decided here, on the agent's negotiated `steering`: the pane's copy can lag its
                 // start. An op, not a flag: the app's pane relay passes only the keys it knows
