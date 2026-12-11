@@ -232,7 +232,10 @@ async fn indexed_inbox_answer_follows_notice_and_returned_state() {
         "inbox_answered",
         json!({"noticePromptId": "n", "answer": {"ok": true}}),
     );
-    assert_eq!(hub.logged_inbox_answer(&session, "m"), Some(Ok(json!({"ok": true}))));
+    let answer = hub.logged_inbox_answer(&session, "m").unwrap().unwrap();
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["_meta"]["acpmux"]["promptId"], "m");
+    assert_eq!(answer["_meta"]["acpmux"]["inbox"], true);
     hub.shutdown_all().await;
 
     let (hub, session) = chat();
