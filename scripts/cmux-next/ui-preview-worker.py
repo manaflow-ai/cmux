@@ -153,7 +153,6 @@ HEAVY_SCENES = {
     "screen-share-grant": "cmux-ui-browser",
     "page-location": "cmux-ui-browser",
     "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
-    "settings": "cmux-ui-settings",
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
@@ -168,7 +167,7 @@ HEAVY_HOST_SOURCES = {
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
-    "UiSettingsHost": ("settings", "density-overlay"),
+    "UiSettingsHost": ("density-overlay",),
     "UiCloudHost": ("env-secrets",),
     "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),

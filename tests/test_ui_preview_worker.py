@@ -402,9 +402,10 @@ class SettledShotCacheTests(unittest.TestCase):
 
     def test_web_shots_cache_under_the_settled_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
-            worker = FakeWorker(Path(tmp))
-            self.assertEqual(worker.shot_dir("web", BASE), Path(tmp) / "shots" / w.WEB_SHOTS / BASE)
-            self.assertEqual(worker.shot_dir("swift", BASE), Path(tmp) / "shots" / "swift" / BASE)
+            state = Path(tmp).resolve()
+            worker = FakeWorker(state)
+            self.assertEqual(worker.shot_dir("web", BASE), state / "shots" / w.WEB_SHOTS / BASE)
+            self.assertEqual(worker.shot_dir("swift", BASE), state / "shots" / "swift" / BASE)
             self.assertNotIn(w.WEB_SHOTS, w.OLD_WEB_SHOTS)
 
     def test_a_before_a_cold_vite_drew_first_is_never_reused(self):
