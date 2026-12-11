@@ -1921,4 +1921,4 @@ mod tests;
 /// The kinds a resent inbox message's answer is read from (`Hub::logged_inbox_answer`): each is in
 /// `store` `KEYED_KINDS`, so the read takes the chat's held heads (a test keeps them there).
 pub(crate) const INBOX_ANSWER_KINDS: &[&str] =
-    &["inbox", "inbox_noticed", "inbox_answered", "inbox_removed"];
+    &["inbox", "inbox_noticed", "inbox_returned", "inbox_answered", "inbox_removed"];

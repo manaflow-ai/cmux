@@ -810,6 +810,20 @@ async fn answer_session(
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
     let removable = connected.link.clone();
     let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
+    // A replacement approved-device list can revoke or re-key this phone
+    // without a separate `drop_phone` message (for example, a new pairing).
+    // Check the newest list after auth too, so an update during pairing is not missed.
+    let trust_watch = context.services.pairing.as_ref().map(|pairing| {
+        let trust = pairing.trust.clone();
+        let auth = Arc::clone(&auth);
+        let removable = connected.link.clone();
+        let phone = peer.device_id.clone();
+        tokio::spawn(async move {
+            if crate::pairing::trust_watch_requires_reauthentication(&auth, &phone, trust).await {
+                removable.close("removed");
+            }
+        })
+    });
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
         if first {
@@ -836,6 +850,9 @@ async fn answer_session(
     let reason = connected.link.closed().await;
     path_watch.abort();
     drop_watch.abort();
+    if let Some(trust_watch) = trust_watch {
+        trust_watch.abort();
+    }
     tracing::info!(session_id, reason, "link down");
     crate::timeline::Event::new("link", "down")
         .phone(&peer.device_id)
