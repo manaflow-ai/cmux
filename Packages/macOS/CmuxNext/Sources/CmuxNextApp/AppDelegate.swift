@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry")
+    func applicationDidFinishLaunching(_ notification: Notification) { DebugTimings.markLaunch("app.did_finish_launching_entry"); AgentHome.warmInBackground() // the account folders' canonical forms, read off the main thread before a pane asks (#79960)
         if environment.immersiveOnboarding, immersiveLaunchCurtain == nil { let c = ImmersiveLaunchCurtain(); c.show(); immersiveLaunchCurtain = c }
         launchReads.shell.show(title: Strings.appName) // stage 0's window, one commit
         // task-owner: cloudBootstrap; awaits stage 0's frame, then the CLI read `main` started (its cancel kills that CLI) before services, then the cache refresh after the first frame, cancelled at termination.

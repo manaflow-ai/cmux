@@ -75,6 +75,12 @@ TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui",)
 # The reusable build workflow's legs: "build / build TARGET", "build-linux / build TARGET", and the
 # macOS fallback's legs under its own caller job.
 BUILD_LEG_MARK = " / build "
+# QUEUED_LEG_STALL: cmux-tui-artifacts.yml's queued-leg watch fails this step, then cancels its run, when a build leg
+# waited 15 min with no runner and no leg ran (scripts/ci/cmux_tui_queued_leg_watch.py). Its rerun is attempt 2, where
+# the legs take the retry runner. 2026-12-10: the NIGHTLY's darwin leg sat 65 min queued on a label no runner took.
+STALL_WATCH_JOB = "watch the build legs for a stalled queue"
+STALL_WATCH_STEP = "Watch for a build leg queued past its bound"
+STALL_BRANCHES = ("feat-cmux-next", "nightly-next")
 
 
 @dataclass(frozen=True)
@@ -83,8 +89,22 @@ class Decision:
     reason: str
 
 
+def stall_cancelled(jobs: list[dict]) -> bool:
+    """Whether the queued-leg watch marked this run: its watch step failed (it cancels the run next)."""
+    return any(job.get("name") == STALL_WATCH_JOB and any(
+        st.get("name") == STALL_WATCH_STEP and st.get("conclusion") == "failure" for st in job.get("steps") or [])
+        for job in jobs)
+
+
 def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], compile_red: bool = False) -> Decision:
     """Pure policy: what to do with one workflow run."""
+    if (run.get("status") == "completed" and run.get("conclusion") == "cancelled" and run.get("event") == "push"
+            and (run.get("head_branch") or "") in STALL_BRANCHES and stall_cancelled(jobs)):
+        attempt = int(run.get("run_attempt") or 1)
+        if attempt >= MAX_ATTEMPTS:
+            return Decision("skip", f"attempt {attempt} reached the cap of {MAX_ATTEMPTS}")
+        return Decision("rerun-failed-jobs", "the queued-leg watch cancelled it: a build leg waited past its bound "
+                                             "with no runner; attempt 2 takes the retry runner")
     if run.get("status") != "completed" or run.get("conclusion") != "failure":
         return Decision("skip", f"run is {run.get('status')}/{run.get('conclusion')}, not a completed failure")
     # The pushes nightly-next promotes from; a red lane branch or PR is usually a real failure.
