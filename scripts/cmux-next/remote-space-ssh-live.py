@@ -32,6 +32,11 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             other window's chat gets no prompt (the agent view is found by its tab, never by window focus)
             T8 (judged with the chat lane): after the link drop, a new terminal (`newSurface`) beside a host terminal
             made after the reconnect runs on the host
+            T9-T11 (judged with the chat lane; remote-spaces-DESIGN.md D3, each beside a host terminal in a workspace of
+            this Mac): T9 a browser picked on the New Tab page (`newTab.page`, the Browser kind, a typed address)
+            loads the host's page and the decoy on this Mac's PORT gets nothing  T10 New Tab from Text with a `!`
+            command (`newTab.submit`) makes a terminal of the host, none on this Mac  T11 a divider's Insert New
+            (`divider.insertNew`) makes a terminal of the host, none on this Mac
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
             R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
@@ -47,7 +52,7 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             first workspace and the second window its own, two in all
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
-            C1-C8 and T8 only.
+            C1-C8 and T8-T11 only.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -97,7 +102,10 @@ LANES = {
                  "T5": "after the link drop: same shell on the host, scrollback kept",
                  "T6": "offline: Cmd-N in the Space is refused with not connected",
                  "T7": "offline: New Workspace in Space is refused, nothing starts on this Mac",
-                 "T8": "after the link drop: a new terminal beside a host terminal made after the reconnect runs on the host"},
+                 "T8": "after the link drop: a new terminal beside a host terminal made after the reconnect runs on the host",
+                 "T9": "a browser picked on the New Tab page beside a host terminal loads the host's page; this Mac's decoy gets nothing",
+                 "T10": "New Tab from Text with a ! command beside a host terminal makes a terminal of the host, none on this Mac",
+                 "T11": "a divider's Insert New beside a host terminal makes a terminal of the host, none on this Mac"},
     "browser": {"B1": "Cmd-click on the host's localhost link opens one browser split",
                 "B2": "the page came from the host; its server's peer is the host's cmux-tui daemon",
                 "B3": "no listener for the port on this Mac", "B4": "WebSocket echo through the host",
@@ -1119,6 +1127,92 @@ def terminal_beside_host_after():
           new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
 
 
+def host_terminal_made(cid, why, make, prepare=None):
+    """T10, T11: `make(remote_tab)` beside a host terminal of This Mac's workspace must give a terminal tab of the host
+    (its reference names the host's session) and a new shell on the host, and no new terminal on this Mac (D3). The
+    host terminal's own shell, and `prepare(remote_tab)`'s tabs and shells, are counted before `make`, so they never count
+    as the new one."""
+    ws = S["local_ws"]
+    shells_start = host_shells()
+    _, remote_tab, selected = host_terminal_here(why)
+    if not wait(lambda: (lambda now: now if now - shells_start else None)(host_shells()), f"the host terminal's shell ({cid})", 30):
+        record("terminal", cid, "UNVERIFIED", why="the host terminal made for this check started no shell", host_tab=remote_tab)
+        return
+    prepared = {}
+    if prepare:
+        shells_mid, tabs_mid = host_shells(), {t["id"] for t in tabs(workspaces().get(ws))}
+        prepared = prepare(remote_tab)
+        prepared["tabs"] = wait(lambda: [t for t in tabs(workspaces().get(ws)) if t["id"] not in tabs_mid], f"{cid}'s prepared tab", 30)
+        prepared["shells"] = sorted(wait(lambda: (lambda now: now - shells_mid or None)(host_shells()), f"{cid}'s prepared shell", 30) or [])
+    before = {t["id"] for t in tabs(workspaces().get(ws))}
+    local_before, shells_before = local_terminals(), host_shells()
+    made, extra = make(remote_tab)
+    new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+                                 and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), f"{cid}'s terminal tab", 30) or {}
+    row = machine() or {}
+    after_origin = rpc("debug.remote.origin", {"pane": new_tab.get("pane")}) if new_tab.get("pane") else {}
+    ref = next((t.get("remote") for t in (after_origin.get("pane") or {}).get("tabs") or [] if t.get("id") == new_tab.get("id")), None) or {}
+    shells_after = wait(lambda: (lambda now: now if now - shells_before else None)(host_shells()), f"a new shell on the host ({cid})", 30) or host_shells()
+    check("terminal", cid, new_tab.get("kind") == "remote-terminal" and bool(row.get("session_id")) and ref.get("session") == row.get("session_id")
+          and bool(shells_after - shells_before) and local_terminals() == local_before,
+          host_tab=remote_tab, host_tab_selected=selected, made=made, new_tab=new_tab, reference=ref, host_session=row.get("session_id"),
+          new_host_shells=sorted(shells_after - shells_before)[:4], new_local_terminals=sorted(set(local_terminals()) - set(local_before)), prepared=prepared, **extra)
+
+
+@owns("T9")
+def d3_page_pick():
+    """D3's three create paths that took This Mac in round 3's review, each beside a host terminal in This Mac's
+    workspace: a New Tab page browser pick (T9), a typed `!` command (T10) and a divider's Insert New (T11). T9: the
+    New Tab page opens beside the host terminal (its source tab); the Browser kind, a typed address, Return."""
+    ws = S["local_ws"]
+    _, remote_tab, selected = host_terminal_here("for the New Tab page's browser pick")
+    before = {t["id"] for t in all_tabs()}
+    opened = act("newTab.page", {}, target={"kind": "pane", "id": remote_tab["pane"]})
+    page_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before and t.get("pane") == remote_tab["pane"]
+                                  and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal")), None), "the New Tab page", 30) or {}
+    field = wait(lambda: (lambda r: r if (r.get("elements") or []) else None)(
+        chat("query", tab=page_tab.get("id"), selector=".acpmux-newtab-field")), "the New Tab page's field", 30) if page_tab.get("id") else None
+    url = f"http://localhost:{PORT}/?d3=page-pick"
+    if not field:
+        record("terminal", "T9", "UNVERIFIED", why="the New Tab page beside the host terminal showed no field", opened=opened, page_tab=page_tab)
+    else:
+        kind = chat("click", tab=page_tab["id"], selector=".acpmux-newtab-switch button:nth-of-type(2)")
+        decoy_before, mark = len(gets(S["decoy_log"])), time.time()
+        browsers = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
+        typed = [rpc("debug.key", {"key": c, "window": S.get("main_window")} if S.get("main_window") else {"key": c}).get("error") for c in [*url, "return"]]
+        typed = [e for e in typed if e]
+        tab = wait(lambda: next((t for t in all_tabs() if t.get("kind") == "browser" and t["id"] not in browsers), None), "T9's browser tab", 30) or {}
+        page = wait(lambda: (lambda s: s if "cmux proxy demo" in s or "DECOY" in s else None)(page_text(tab.get("id"))), "T9's page", 30) or ""
+        hops, by_daemon = daemon_hops(mark, "/")
+        decoy_new = gets(S["decoy_log"])[decoy_before:]
+        where = rpc("debug.remote.origin", {"pane": tab.get("pane")}) if tab.get("pane") else {}
+        check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new,
+              host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, kind_click=kind, key_errors=typed[:3], browser_tab=tab, page=page[:160],
+              hops=hops[-2:], decoy_gets=decoy_new[:3], origin=(where.get("pane") or {}).get("tabs"),
+              field=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-field").get("elements"))
+
+
+@owns("T10")
+def d3_typed_command():
+    """T10: New Tab from Text with a `!` command, aimed at the host terminal's pane (its selected tab)."""
+    host_terminal_made("T10", "for New Tab from Text", lambda tab: (
+        act("newTab.submit", {"text": "!echo rs-proof-t10"}, target={"kind": "pane", "id": tab["pane"]}), {}))
+
+
+@owns("T11")
+def d3_divider_insert():
+    """T11: a divider whose first side is the host terminal's pane: split that pane down (its own host terminal), focus
+    the host terminal again, then Insert New at the divider after it (`divider.insertNew` with no split names it)."""
+    ws = S["local_ws"]
+
+    def split_below(tab):
+        split = act("splitDown", {}, target={"kind": "pane", "id": tab["pane"]})
+        act("tab.focus", target={"kind": "tab", "id": tab["id"]})
+        return {"split": split}
+    host_terminal_made("T11", "for a divider's Insert New", lambda tab: (
+        act("divider.insertNew", {"kind": "terminal"}, target={"kind": "workspace", "id": ws}), {}), prepare=split_below)
+
+
 @owns("C7", "C7L")
 def chat_in_mac_workspace():
     """C7: the Space's chat moved into This Mac's workspace (`tab.moveToWorkspace`) is refused with the person's
@@ -1474,7 +1568,8 @@ try:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
     # C6 before C1 (C4 needs C1's turn still working at the link drop); C1 never drives C6's pane. C6b after the drop.
     chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, second_window_chat, chat_lane, outage, browser_after, chat_after,
-                  second_window_judge, mixed_chat_after, terminal_beside_host_after, chat_in_mac_workspace)
+                  second_window_judge, mixed_chat_after, terminal_beside_host_after,
+                  d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                   two_windows_one_waits, offline) if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
@@ -1514,7 +1609,7 @@ finally:
     teardown.end()
 
 RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
-    "chat": LANES["chat"], "terminal": {"T8": LANES["terminal"]["T8"]}} if opts.lanes == "chat" else {
+    "chat": LANES["chat"], "terminal": {c: LANES["terminal"][c] for c in ("T8", "T9", "T10", "T11")}} if opts.lanes == "chat" else {
     "terminal": {cid: what for cid, what in LANES["terminal"].items() if cid in ("T1", "T2", "T3", "T4")},
     "reconnect": LANES["reconnect"]}
 for name, checks in RAN.items():
