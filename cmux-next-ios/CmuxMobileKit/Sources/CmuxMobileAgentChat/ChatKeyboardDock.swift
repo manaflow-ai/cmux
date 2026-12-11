@@ -961,6 +961,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if moves, !sent.hasAttachments, let origin = sent.textOrigin,
            let copy = ChatSendFlightView(text: sent.text, columnWidth: max(0, list.layout.columnWidth - 40), compatibleWith: traitCollection) {
             window.addSubview(copy)
+            list.hidesSentRow = true
             flight.copy = copy
             flight.start = origin
             let scale = max(1, window.screen.scale)
@@ -1063,6 +1064,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #endif
         sendLink?.invalidate()
         sendLink = nil
+        list.hidesSentRow = false
         if showing {
             for hidden in sendHidden.allObjects { hidden.contentView.alpha = 1 }
             if let row = list.sentRowID, let cell = list.cell(for: row) { cell.contentView.alpha = 1 }

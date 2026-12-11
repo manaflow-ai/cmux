@@ -813,6 +813,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     static let steadyLayoutWindow = 400
     /// Rows that arrived live (after the replayed history): they fade in when first shown.
     private var fadeIn: Set<String> = []
+    /// The sent message's row (`sentRowID`) is not drawn: its flying copy stands in for it
+    /// (`ChatTranscriptController.promptSent`).
+    var hidesSentRow = false
     /// Older turns that came in above the rows shown and were weighed for holding (`reload`):
     /// each is held out at most once, until its native rows are laid out.
     private var heldOnce: Set<String> = []
@@ -947,6 +950,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if shownID == "session-start", source.pagesHistory, store.hasEarlierHistory, steadyWaitingTurns == 0 { store.loadEarlier() }
         // A subagent's oldest row in memory came into view: its newest page on disk comes back.
         if indexPath.item == 0, let earlier = source.earlier, earlier.canLoad() { earlier.load() }
+        // A sent message's row stays hidden while its copy flies to it (`ChatSendMotion`): from the
+        // frame it first shows in, not from the flight's next tick (it was drawn for 2 to 3 frames
+        // where the transcript had it before the scroll, under the flying copy).
+        if hidesSentRow, let id = shownID, id == sentRowID {
+            fadeIn.remove(id)
+            cell.contentView.alpha = 0
+            return
+        }
         guard !fadeIn.isEmpty, let id = shownID, fadeIn.remove(id) != nil,
               !ChatStreamPace.reducesMotion else { return }
         cell.contentView.alpha = 0
