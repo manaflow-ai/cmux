@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48761911571",
+  "recorded_at": "2026-12-11T10:32:24Z",
+  "reason": "cmux-tui 81edff04d1d5 changes the image's cmux-tui (pinned 4700b711d863)",
+  "dry_run": false,
+  "cmux_tui": "81edff04d1d5892cb6741daf44685814f9a1eedf",
+  "fixes": [
+    {
+      "sha": "025f07870c8207b983be9308f6e2ce2e0bbffda6",
+      "mergedAt": "2026-12-11T01:05:43-08:00",
+      "subject": "Keep the fork’s reasoning level in the chat footer (#80351)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T10:32:24Z",
+    "snapshot_id": "sh-fd5d40e9a8ec4e1ab2b344a13891a48e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48761911571): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d3406ade1db5274829e04ca50cee6be4a3fc79d7",
+    "image": "cloud-native-auto-81edff04-48761911571-1",
+    "revision": "ci-48761911571-1",
+    "at": "2026-12-11T10:32:24Z"
+  },
+  "rolled_back": false
+}
