@@ -1319,7 +1319,13 @@ export function InlineAddAccountDrawer({
             {accountSignIn.running ? (
               signInCard()
             ) : activeMethod.accountFamily === "codex" && models.chatgpt.attempt ? (
-              <ChatGPTBrowserForm models={models} busy={busy} failure={error} run={panelRun} onClose={completeAdd} />
+              <ChatGPTBrowserForm
+                models={models}
+                busy={busy}
+                failure={error}
+                run={panelRun}
+                onClose={completeAdd}
+              />
             ) : activeMethod.accountFamily === "claude" && (!accountSignIn.inPlace || localClaudeUnavailable) ? (
               <ClaudeLoginForm
                 models={models}

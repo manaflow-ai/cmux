@@ -492,7 +492,13 @@ export function ModelConnectionDialog({
                 data-chatgpt-browser=""
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy) void run({ action: "connectChatGPT" });
+                  if (!busy) {
+                    void run({
+                      action: "connectChatGPT",
+                      ...(target ? { id: target } : {}),
+                      ...(cloud ? { servesCloud: true } : {}),
+                    });
+                  }
                 }}
               >
                 {(models.chatgpt.error || error) && (

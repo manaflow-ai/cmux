@@ -20,12 +20,16 @@ export function ChatGPTBrowserForm({
   models,
   busy,
   failure,
+  target,
+  servesCloud,
   run,
   onClose,
 }: {
   models: ModelsState;
   busy: boolean;
   failure: string | null;
+  target?: string;
+  servesCloud?: boolean;
   run: Run;
   onClose(): void;
 }) {
@@ -69,7 +73,11 @@ export function ChatGPTBrowserForm({
         disabled={busy}
         onClick={() => {
           setStarted(true);
-          void run({ action: "connectChatGPT" });
+          void run({
+            action: "connectChatGPT",
+            ...(target ? { id: target } : {}),
+            ...(servesCloud ? { servesCloud: true } : {}),
+          });
         }}
       >
         {t(error || failure ? "settingsWindow.models.tryAgain" : "settingsWindow.cloud.chatgpt.signIn")}
