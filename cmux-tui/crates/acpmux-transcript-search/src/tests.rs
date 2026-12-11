@@ -70,6 +70,7 @@ fn claude_lines_give_prompts_replies_and_tools_unescaped() {
     );
     let meta = json!({"type": "user", "isMeta": true, "message": {"content": "skill text"}});
     assert!(parse::line(Harness::Claude, meta.to_string().as_bytes(), &mut state).docs.is_empty());
+    // fleet-only-ok: Claude Code writes this field on every compaction summary; a test fixture, no setting.
     let summary = json!({"type": "user", "isCompactSummary": true,
         "message": {"content": "This session is being continued: the four agent pages"}});
     let got = parse::line(Harness::Claude, summary.to_string().as_bytes(), &mut state);
