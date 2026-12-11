@@ -259,6 +259,7 @@ extension AgentPaneOmnibar.Action {
         "remote.refreshPermissions": .restartsHelper,
         "computerUse.approval.set": .editsApprovals,
         "computerUse.approval.forget": .editsApprovals,
+        "phone.approval.forget": .editsApprovals,
         "macScreen.deviceAccess": .editsApprovals,
         "macScreen.revokeViewer": .editsApprovals,
         "computerUseStop": .drivesSession,

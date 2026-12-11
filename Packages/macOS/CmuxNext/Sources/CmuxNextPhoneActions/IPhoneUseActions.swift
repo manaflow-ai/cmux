@@ -25,7 +25,9 @@ public enum IPhoneUseActions {
 
     /// Binds iPhone Use's actions: gestures and keys beyond tap and swipe, a phone's status, the person's answer,
     /// Stop and Forget.
-    public static func bind(into registry: ActionRegistry, phones current: @escaping @MainActor () -> PhoneService) {
+    /// `personBacksPage`: whether the person's own input backs a run from a page now (Settings' Forget).
+    public static func bind(into registry: ActionRegistry, phones current: @escaping @MainActor () -> PhoneService,
+                            personBacksPage: @escaping @MainActor () -> Bool = { false }) {
         func work(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
             PhoneActionBinding.work(id, into: registry, phones: current, body)
         }
@@ -73,7 +75,9 @@ public enum IPhoneUseActions {
             return .done
         })
         registry.bindEffect("phone.approval.forget", effect: { invocation in
-            guard PhoneAgentGate.mayAnswer(invocation) else { return .refused(IPhoneUseStrings.agentsCannotApprove) }
+            // SECURITY: from Settings' page only with the person's own click behind it.
+            let fromPage = invocation.origin == .page && invocation.callerAgentSession == nil && personBacksPage()
+            guard fromPage || PhoneAgentGate.mayAnswer(invocation) else { return .refused(IPhoneUseStrings.agentsCannotApprove) }
             guard let phone = invocation["phone"]?.stringValue, !phone.isEmpty else {
                 return .refused(PhoneError.unreadable(what: "the phone").description)
             }

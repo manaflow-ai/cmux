@@ -68,7 +68,8 @@ import Testing
         #expect(copy.agentDrives.isEmpty, "a relaunch never shows a drive that ended meanwhile")
     }
 
-    /// End to end through the sync: a presence line marks the row, a cleared one unmarks it, and an
+    #if os(iOS)
+    /// End to end through the sync (iOS: the flood rig's fake Mac): a presence line marks the row, a cleared one unmarks it, and an
     /// unknown activity between them changes nothing else.
     @MainActor @Test(.timeLimit(.minutes(1))) func theSyncMarksAndClearsTheRowThatDrivesAPhone() async throws {
         let daemon = LiveFloodDaemon(load: LiveFloodRig.Load(workspaces: 3, rows: 3))
@@ -102,4 +103,5 @@ import Testing
         #expect(sync.tree?.workspaces.allSatisfy { $0.agentDrives.isEmpty } == true)
         await sync.unbind()
     }
+    #endif
 }

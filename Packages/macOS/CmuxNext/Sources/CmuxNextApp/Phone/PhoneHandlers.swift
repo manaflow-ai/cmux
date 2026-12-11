@@ -138,7 +138,7 @@ enum PhoneHandlers {
         work("phone.paste") { invocation, phones in
             try await phones.send(.pasteboard(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
         }
-        IPhoneUseActions.bind(into: registry, phones: { services.phones })
+        IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
     }
 
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the
@@ -181,12 +181,8 @@ enum PhoneHandlers {
 
     // The shared argument readers (CmuxNextPhoneActions), named as the handlers above use them.
     static func number(_ invocation: ActionInvocation, _ name: String) throws -> Double { try PhoneActionArgs.number(invocation, name) }
-    static func device(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> PhoneDevice {
-        try await PhoneActionArgs.device(invocation, phones)
-    }
-    static func point(_ invocation: ActionInvocation, _ phones: PhoneService, _ id: PhoneDeviceID) async throws -> PhonePoint {
-        try await PhoneActionArgs.point(invocation, phones, id)
-    }
+    static func device(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> PhoneDevice { try await PhoneActionArgs.device(invocation, phones) }
+    static func point(_ invocation: ActionInvocation, _ phones: PhoneService, _ id: PhoneDeviceID) async throws -> PhonePoint { try await PhoneActionArgs.point(invocation, phones, id) }
 
     static func json(_ object: Any) throws -> String {
         String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)

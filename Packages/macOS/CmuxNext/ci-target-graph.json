@@ -2184,7 +2184,8 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextPhone"
+        "CmuxNextPhone",
+        "CmuxNextSettings"
       ],
       "packages": []
     },

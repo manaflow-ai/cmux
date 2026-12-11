@@ -69,4 +69,19 @@ import Testing
         #expect(PhoneElementLookup.find("Nope", in: tree) == nil)
         #expect(PhoneElementLookup.find("1", in: tree)?.frame.center == PhonePoint(x: 60, y: 40))
     }
+
+    @Test func settingsListsSavedApprovals() {
+        let backend = XcodePhoneBackend(runner: FakePhoneRunner())
+        let phones = PhoneService(backend: backend, recorder: PhoneRecorder(backend: backend, root: temporaryFolder(), makeID: { "rec" }),
+                                  scratch: temporaryFolder())
+        #expect(IPhoneUsePage.rows(phones).isEmpty)
+        phones.iPhoneUse.setSaved("dev:A", allowed: true)
+        phones.iPhoneUse.setSaved("dev:B", allowed: false)
+        let rows = IPhoneUsePage.rows(phones)
+        #expect(rows.map(\.phoneID) == ["dev:A", "dev:B"])
+        #expect(rows.map(\.decision) == ["always", "never"])
+        #expect(rows.first?.name == "dev:A", "a phone this Mac does not see shows its id")
+        phones.iPhoneUse.forget("dev:A")
+        #expect(IPhoneUsePage.rows(phones).map(\.phoneID) == ["dev:B"])
+    }
 }

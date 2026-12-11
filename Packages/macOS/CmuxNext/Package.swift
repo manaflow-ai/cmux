@@ -630,6 +630,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextPhone",
+                "CmuxNextSettings",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
