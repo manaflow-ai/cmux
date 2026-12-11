@@ -682,6 +682,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// disclosure tapped as a chat's older rows went in, 2,506 pt).
     static var clampsToLiveHeight: Bool { ChatTranscriptList.clampsReaderToLiveHeight }
 
+    /// `chat.readerClamp` at `live`: the reader is more than 80 pt above the newest row by the list's
+    /// height now. Rows measured taller above a reader move the offset down by what they grew before
+    /// this controller hears the new height: by the old one the reader looked to be at the newest
+    /// row, was taken to follow it, and was thrown there (the scroll bench, 2026-12-11: a reader two
+    /// screens up in a 600-row chat after a text size change, back on the newest row).
+    private var awayByLiveHeight: Bool {
+        guard Self.clampsToLiveHeight else { return false }
+        return list.layout.liveContentHeight + pinnedBottom - view.bounds.height - scrollView.contentOffset.y > 80
+    }
+
     /// The content height a reader's offset is kept inside (`clampsToLiveHeight`).
     private var rangeHeight: CGFloat {
         Self.clampsToLiveHeight ? max(contentHeight, list.layout.liveContentHeight) : contentHeight
@@ -1513,7 +1523,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
+        } else if !away, !awayByLiveHeight, surface.find?.currentMatch == nil, !topIntent, !topOwed {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             // Nor while the reader's ask for the top stands: a page that goes in above them moves

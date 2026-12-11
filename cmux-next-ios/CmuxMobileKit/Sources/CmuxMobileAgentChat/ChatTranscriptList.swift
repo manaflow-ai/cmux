@@ -360,10 +360,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// The rows' tops before a disclosure's spring (`ChatTranscriptList.resizeForFold`), around the
     /// visible rect: where a row coming on screen as a body closes starts from.
     var springFrom: [String: CGFloat] = [:]
-    #if DEBUG
-    /// PLANT (lane S2, temporary): rows the scroll bench grew.
-    var benchPlanted: Set<String> = []
-    #endif
     /// Rows go in or out on a disclosure's spring (`chat.discloseRows`): a row put in fades in where
     /// it lands, a row taken out fades where it was, and every other row travels from its old place
     /// to its new one, on screen or not.
@@ -444,10 +440,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         guard row < items.count else { return false }
         guard !holdsHeights else { return false }
         let item = items[row]
-        #if DEBUG
-        // PLANT (lane S2, temporary): a planted row keeps its planted height.
-        if benchPlanted.contains(item.id) { return false }
-        #endif
         // A cell that draws another row: while rows go in above (an older page), a cell on screen
         // is asked for its size under the place it had before, which is another row's now. Taken,
         // its height resized that row, and the row's own cell resized it back a pass later: a page
@@ -3206,20 +3198,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     #if DEBUG
     /// The scroll bench: the disclosures of the native rows on screen (a tool row, a group, a thought,
     /// a "Worked for" line, a long diff), each with its row and where its line is in the content.
-    /// PLANT (lane S2, temporary): the row nearest two fifths down the screen grows by `by` and stays so
-    /// (never a row of the turn that runs: its growth is the answer's).
-    func benchPlant(_ by: CGFloat) -> Bool {
-        let wanted = collectionView.contentOffset.y + collectionView.bounds.height * 0.4
-        let running = store.isRunning ? store.turns.last?.id : nil
-        func distance(_ id: String) -> CGFloat { abs((cell(for: id)?.frame.midY ?? .greatestFiniteMagnitude) - wanted) }
-        let ids = visibleRowIDs.filter { rows[$0]?.turnID != running && !layout.benchPlanted.contains($0) }
-        guard let id = ids.min(by: { distance($0) < distance($1) }), let height = layout.height(of: id) else { return false }
-        layout.benchPlanted.insert(id)
-        guard layout.layOut(id, at: height + by) else { return false }
-        layout.invalidateLayout()
-        return true
-    }
-
     func benchDisclosures() -> [(key: String, id: String, y: CGFloat)] {
         var out: [(key: String, id: String, y: CGFloat)] = []
         for id in visibleRowIDs {

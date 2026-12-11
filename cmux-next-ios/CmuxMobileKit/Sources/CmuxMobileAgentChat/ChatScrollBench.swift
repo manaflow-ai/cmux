@@ -419,8 +419,6 @@ final class ChatScrollBench: NSObject {
     private var lastPinOff = 0.0
     /// What the last find step came to (`findToggle`, `findCapped`).
     private var lastFind = ""
-    private static let plants = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PLANT"] == "1"
-    private var planted = false
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
     private var runCounts: [String: Double] = [:]
     private var runMissKinds: [String: Int] = [:]
@@ -574,7 +572,7 @@ final class ChatScrollBench: NSObject {
         frameCounts[name, default: 0] += by
         if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
             || name.hasPrefix("chat.late") || name.hasPrefix("chat.near") || name == "chat.forcedIn" || name == "chat.opens"
-            || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" || name == "chat.planted" {
+            || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
         switch name {
@@ -1123,11 +1121,6 @@ final class ChatScrollBench: NSObject {
         var velocity: CGFloat = 0
         var checksAnchors = true
         var done = elapsed >= step.seconds
-        // PLANT (lane S2, temporary): a row on screen grows by 11 pt 0.9 s into each measured step.
-        if Self.plants, !step.quiet, !planted, elapsed > 0.9 {
-            planted = true
-            stats.counts["chat.planted", default: 0] += list.benchPlant(11) ? 1 : 0
-        }
         switch step.drive {
         case .rest:
             break
@@ -1748,7 +1741,6 @@ final class ChatScrollBench: NSObject {
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         watch = nil
-        planted = false
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
