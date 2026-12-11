@@ -78,12 +78,16 @@ final class MobilePrimarySearchCoordinator {
     ///   - hostsDestinationsInSidebar: Whether the split sidebar now hosts destinations.
     ///   - opensWorkspace: Whether the stack opens the workspace the split detail showed.
     func updateLayout(isCompact: Bool, hostsDestinationsInSidebar: Bool, opensWorkspace: Bool = false) {
+        let leavesHostedSidebar = self.hostsDestinationsInSidebar
         self.hostsDestinationsInSidebar = hostsDestinationsInSidebar
         if isCompact {
             if isPresented {
                 deactivateCurrentSearch()
             }
-            if opensWorkspace {
+            // Only a sidebar that hosted the destinations showed the workspace
+            // beside another destination. With a tab bar (iPad), the tab the
+            // person picked stays.
+            if opensWorkspace, leavesHostedSidebar {
                 destination = .workspaces
             }
         } else if destination == .search {
