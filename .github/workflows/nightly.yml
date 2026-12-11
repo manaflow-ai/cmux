@@ -385,6 +385,7 @@ jobs:
 
   nightly-handoff-gate:
     permissions: {}
+    timeout-minutes: 10
     # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
     uses: ./.github/workflows/nightly-classic-handoff.yml
     with:
