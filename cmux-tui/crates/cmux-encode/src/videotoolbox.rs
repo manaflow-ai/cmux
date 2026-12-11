@@ -4,6 +4,7 @@
 //! length-prefixed (AVCC) form to Annex-B with SPS/PPS before every IDR.
 
 use crate::frame_guard::{FrameGuard, keyframe_max_bytes, next_keyframe_floor};
+use crate::spend_ceiling::SpendCeiling;
 use crate::{H264Encoder, I420, Res};
 
 mod surface;
@@ -443,6 +444,13 @@ pub struct VideoToolbox {
     changed_next: Option<u64>,
     /// Ultra runs the frame-size guard (`CMUX_RD_VT_ULTRA_GUARD=off` turns it off for a sweep).
     ultra_guard_on: bool,
+    /// Ultra's spend ceiling: a QP ceiling that follows the rate so the encoder spends toward
+    /// its frame budget ([`SpendCeiling`]). On unless `CMUX_RD_VT_ULTRA_SPEND=off` (a sweep) or a
+    /// fixed `CMUX_RD_VT_ULTRA_MAX_QP` pins the ceiling.
+    spend: SpendCeiling,
+    ultra_spend_on: bool,
+    /// Why the session was last started over: "resize", or "spend" for a new spend ceiling.
+    rebuild_cause: &'static str,
     /// Standard runs the frame-size guard (`CMUX_RD_VT_STANDARD_GUARD=off` turns it off for a
     /// sweep).
     standard_guard_on: bool,
@@ -837,6 +845,9 @@ impl VideoToolbox {
             changed_next: None,
             idr_floor: ULTRA_IDR_MIN_QP,
             ultra_guard_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_GUARD").ok().as_deref()),
+            spend: SpendCeiling::default(),
+            ultra_spend_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_SPEND").ok().as_deref()),
+            rebuild_cause: "resize",
             standard_guard_on: guard_enabled(
                 std::env::var("CMUX_RD_VT_STANDARD_GUARD").ok().as_deref(),
             ),
@@ -857,12 +868,20 @@ impl VideoToolbox {
     }
 
     /// Makes the session encode `width` x `height` with the profile's rate control, recreating
-    /// it on a change. Returns true when it was recreated (the next frame must be an IDR).
+    /// it on a change, and for ultra's changed spend ceiling once it is due (the encoder takes
+    /// a QP ceiling only when its session starts, [`SpendCeiling`]). Returns true when it was
+    /// recreated (the next frame must be an IDR); [`Self::rebuild_cause`] says why.
     fn ensure_session(&mut self, width: usize, height: usize) -> Res<bool> {
         let low_latency = !self.ultra;
-        if self.session_size == (width, height) && self.session_low_latency == low_latency {
+        let same = self.session_size == (width, height) && self.session_low_latency == low_latency;
+        let spend_due = self.spend_active() && self.spend.due();
+        if same && !spend_due {
             return Ok(false);
         }
+        self.rebuild_cause = if same { "spend" } else { "resize" };
+        // The new session starts with the spend ceiling decided on, and settles before it is
+        // measured again.
+        self.spend.rebuilt();
         let session = create_session(
             width,
             height,
@@ -964,9 +983,28 @@ impl VideoToolbox {
 
     /// The ceiling the session should have: the one asked for, under ultra's measurement
     /// ceiling (`CMUX_RD_VT_ULTRA_MAX_QP`) on an ultra session. Every floor is held under it
-    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included.
+    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included. Under both, ultra's spend
+    /// ceiling the session was started with ([`SpendCeiling::on_session`]).
     fn wanted_max_qp(&self) -> Option<u8> {
-        lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra))
+        let fixed = lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra));
+        let spend = self.spend.on_session().filter(|_| self.spend_active());
+        lower_ceiling(fixed, spend)
+    }
+
+    /// Why the session was last started over: "resize" or "spend".
+    fn rebuild_cause(&self) -> &'static str {
+        self.rebuild_cause
+    }
+
+    /// Ultra's spend ceiling runs: an ultra session, not turned off, no fixed ceiling pinned.
+    fn spend_active(&self) -> bool {
+        self.ultra && self.ultra_spend_on && self.ultra_knobs.max_qp.is_none()
+    }
+
+    /// Ultra's spend ceiling on the session now ([`SpendCeiling`]), `None` when there is none
+    /// or it is off.
+    pub fn spend_ceiling(&self) -> Option<u8> {
+        self.spend.on_session().filter(|_| self.spend_active())
     }
 
     fn apply_max_qp(&mut self) {
@@ -1016,6 +1054,7 @@ impl VideoToolbox {
         self.ultra = on;
         self.refine_next = false;
         self.guard = FrameGuard::default();
+        self.spend.reset();
         self.last_guarded_pts = None;
         self.idr_floor = ULTRA_IDR_MIN_QP;
         self.name = session_name(self.baseline, on);
@@ -1214,7 +1253,7 @@ impl H264Encoder for VideoToolbox {
         self.apply_color(ColorTag::Srgb);
         self.fill(pic)?;
         let pb = self.pixel_buffer;
-        self.idr_cause = (resized && !force_idr).then_some("resize");
+        self.idr_cause = (resized && !force_idr).then_some(self.rebuild_cause());
         let r = self.encode_buffer(pb, force_idr || resized, pts, out);
         self.last_from_pixel_buffer = true;
         r
@@ -1336,15 +1375,24 @@ impl VideoToolbox {
             // on standard, as before the guard).
             self.configured_min_qp()
         };
+        self.apply_max_qp();
         // Never above the session's QP ceiling (the resolution ladder's): VideoToolbox fails a
         // frame whose MinAllowedFrameQP passes its MaxAllowedFrameQP (-12902, kVTParameterErr).
         let floor = floor_under_ceiling(floor, self.max_qp_on_session);
         if floor != self.applied_min_qp {
             self.apply_min_qp(floor);
         }
+        let started = std::time::Instant::now();
         let result = self.encode_buffer_at(pixel_buffer, force_idr, pts, out);
         if result.is_ok() {
             self.last_encode = Some((std::time::Instant::now(), pts));
+        }
+        // The spend ceiling learns from motion frames only: a keyframe and a refinement have
+        // their own budgets and floors.
+        if self.spend_active() && !idr && !refine && result.is_ok() && !out.is_empty() {
+            let interval = std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)));
+            let budget = ultra_frame_budget(self.kbps, self.fps, pixels, 1).0 as usize;
+            self.spend.observe(out.len(), budget, started.elapsed() > interval);
         }
         if refine {
             self.apply_bitrate(self.kbps);
