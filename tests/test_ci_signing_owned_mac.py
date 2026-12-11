@@ -114,11 +114,9 @@ SIGNING_JOBS, UNRESOLVED_SIGNING_JOBS = picker_signing_jobs()
 # GlaedaExclusiveClassTests holds the gate, the claim script and the secret order for the extra entry, and the
 # keychain guard's rule 7a reads this list: a job glaeda holds the whole mini for may fall back to an owned route.
 # promote-nightly-next-acked (retired, if: false) takes promote-nightly-next's route and claim the same way.
-# nightly-next-hedge (glaeda NIGHTLY_NEXT_HEDGE) left signing_runner.SIGNING_JOBS on 2026-12-09 (it signs nothing and
-# holds no secret), but nightly.yml still routes it to glaeda-trusted-next-signing behind the claim gate and the
-# publication-tooling claim, and glaeda still gives it the whole mini; GlaedaExclusiveClassTests holds it to that.
-GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
-                                        ("nightly.yml", "nightly-next-hedge")}
+# nightly-next-hedge left signing_runner.SIGNING_JOBS on 2026-12-09 and the whole mini with #78479 (2026-12-11): it
+# compiles on the nightly build pool, signs nothing and carries no claim gate, so it is not in glaeda's exclusive class.
+GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
 OWNED_PICKER = "scripts/ci/signing_runner.py"
 BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # nightly-next-one's signer pick (docs/ci/nightly-workflow-notes.md#note-33): a pin of the signer label plus one signer
@@ -1271,8 +1269,7 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
     neither, so signing_job() skips it there; these cases hold its claim gate, its claim script before the
     release App key and its empty job env, which is what the keychain guard's rule 7a relies on."""
 
-    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
-             ("nightly.yml", "nightly-next-hedge")}
+    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
 
     def test_the_list_is_the_picker_jobs_plus_the_promote_job(self) -> None:
         self.assertEqual(SIGNING_JOBS - GLAEDA_EXCLUSIVE_JOBS, set())
