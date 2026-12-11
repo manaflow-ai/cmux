@@ -98,7 +98,7 @@ jobs:
           set -euo pipefail
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/stepgraph.py check "${base[@]}"
+          python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
         timeout-minutes: 2
@@ -121,7 +121,7 @@ jobs:
             || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" "${base[@]}"
+          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
 
       # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
       # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
@@ -162,7 +162,7 @@ jobs:
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
             d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
+            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
               || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
             echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
           fi
