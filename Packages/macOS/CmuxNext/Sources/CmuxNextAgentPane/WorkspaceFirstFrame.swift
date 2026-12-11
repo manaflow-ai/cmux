@@ -104,6 +104,15 @@ public struct WorkspaceFirstFrame {
         return found
     }
 
+    /// Whether a workspace view shows as pre-rendered (``awaits(resized:prerendered:)``): built ahead off screen and not
+    /// hidden (`parkedShown`: Cmd-N's reserved view, a hover's prewarmed one). A size it kept through a live resize
+    /// (`LiveResizeHoldingView`) adds no wait to the key, and neither do its panes, which kept that size with it: the
+    /// window's show sizes it and its pages catch up in place (resizing never waits, 2026-11-28). A changed backing
+    /// scale still waits, and so does a child that needs a redraw at the size the view already has.
+    public static func prerendered(parkedShown: Bool, sizeChanged: Bool, scaleChanged: Bool, childNeedsRedraw: Bool) -> Bool {
+        parkedShown && !scaleChanged && (sizeChanged || !childNeedsRedraw)
+    }
+
     /// Whether the window keeps the outgoing workspace until ``whenReady(_:)`` answers. `prerendered`: the view was laid
     /// out and drawn off screen in the window before it was asked for (Cmd-N's reserved view, its settled design); it
     /// shows at once, in the key's frame.

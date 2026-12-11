@@ -452,7 +452,7 @@ final class SidebarRegionView: NSView {
         view.setAccessibilityIdentifier("cmux.sidebar.item.\(id.rawValue)")
         view.activatesOnPress = item.ref.activatesOnPress
         view.isMovable = item.isMovable // Home's press never drags (`LayoutItem.isMovable`)
-        place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID)
+        place(view, row.frame, new: new, fades: id != SidebarListBlocks.gapID && !(new && isPersonsOwn(view)))
         if id == SidebarListBlocks.gapID { view.alphaValue = 0 } // a drag's gap: the slot the others make way for
         edit(view, id)
         return true
