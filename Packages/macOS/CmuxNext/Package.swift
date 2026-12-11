@@ -269,6 +269,8 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
     // The command palette host (cmux-ui-palette --shoot): the Cmd-Shift-P palette over the full action catalog.
     .library(name: "CmuxNextUiPaletteModules", targets: ["CmuxNextPalette"]),
+    // The terminal chrome host (cmux-ui-terminal --shoot): real TerminalHostView around a deterministic grid fixture.
+    .library(name: "CmuxNextUiTerminalModules", targets: ["CmuxNextTerminal"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.

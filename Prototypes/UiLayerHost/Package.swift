@@ -26,6 +26,7 @@ let package = Package(
         // presets, light/dark (docs/cmux-next/ui-gallery.md). gallery.sh builds it and swaps it in on each save.
         .executable(name: "cmux-ui-gallery", targets: ["UiGallery"]),
         .executable(name: "cmux-ui-palette", targets: ["UiPaletteHost"]),
+        .executable(name: "cmux-ui-terminal", targets: ["UiTerminalHost"]),
     ],
     dependencies: [
         .package(path: "../../Packages/macOS/CmuxNext"),
@@ -58,7 +59,7 @@ let package = Package(
             dependencies: [
                 "UiShellScenes", "UiHomeScenes", "UiLayoutScenes", "UiBrowserScenes", "UiAgentPaneScenes",
                 "UiScreenScenes", "UiSettingsScenes", "UiCloudScenes", "UiActionsScenes", "UiAccountsScenes",
-                "UiShellShootKit",
+                "UiTerminalScenes", "UiShellShootKit",
             ],
             path: "Sources/UiGallery"
         ),
@@ -188,6 +189,19 @@ let package = Package(
                 "UiShellShootKit",
             ],
             path: "Sources/UiPaletteHost"
+        ),
+        .executableTarget(
+            name: "UiTerminalHost",
+            dependencies: ["UiTerminalScenes", "UiShellShootKit"],
+            path: "Sources/UiTerminalHost"
+        ),
+        .target(
+            name: "UiTerminalScenes",
+            dependencies: [
+                .product(name: "CmuxNextUiTerminalModules", package: "CmuxNext"),
+                "UiShellShootKit",
+            ],
+            path: "Sources/UiTerminalScenes"
         ),
         .executableTarget(name: "UiLayerSourceWatcher", path: "Sources/UiLayerSourceWatcher"),
         .testTarget(name: "UiLayerHostTests", dependencies: ["UiLayerHost", "UiShellScenes", "UiShellShootKit"]),

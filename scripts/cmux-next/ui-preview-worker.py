@@ -159,6 +159,7 @@ HEAVY_SCENES = {
     "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
     "palette-commands": "cmux-ui-palette",  # CmuxNextPalette: PaletteUiScene
+    "terminal-chrome": "cmux-ui-terminal",  # CmuxNextTerminal: TerminalUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
@@ -171,6 +172,7 @@ HEAVY_HOST_SOURCES = {
     "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),
     "UiPaletteHost": ("palette-commands",),
+    "UiTerminalHost": ("terminal-chrome",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
@@ -190,6 +192,7 @@ SWIFT_SCENES = {
     "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
     "CmuxNextPalette": ("palette-commands",),
+    "CmuxNextTerminal": ("terminal-chrome",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
 # page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
@@ -234,7 +237,7 @@ SWIFT_WEB_PAGES = {
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
-GHOSTTY_PRODUCTS: set[str] = set()
+GHOSTTY_PRODUCTS: set[str] = {"cmux-ui-terminal"}
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
 WEB_CAP = 4

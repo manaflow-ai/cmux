@@ -92,6 +92,16 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiPaletteHost/UiPaletteHostMain.swift"])["swift"],
                          ["palette-commands"])
 
+    def test_the_terminal_module_shoots_its_chrome_host(self):
+        for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalHostView.swift",
+                  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalUiScene.swift"):
+            p = w.plan([f])
+            self.assertEqual((p["swift"], p["needs_build"]), (["terminal-chrome"], []), f)
+        self.assertEqual(w.HEAVY_SCENES["terminal-chrome"], "cmux-ui-terminal")
+        self.assertEqual(w.HEAVY_HOST_SOURCES["UiTerminalHost"], ("terminal-chrome",))
+        self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiTerminalHost/UiTerminalHostMain.swift"])["swift"],
+                         ["terminal-chrome"])
+
     def test_agent_pane_native_variants_share_the_agent_pane_host(self):
         self.assertEqual(w.HEAVY_SCENES["agentpane-header"], "cmux-ui-agentpane")
         self.assertEqual(w.HEAVY_SCENES["agentpane-placement"], "cmux-ui-agentpane")
