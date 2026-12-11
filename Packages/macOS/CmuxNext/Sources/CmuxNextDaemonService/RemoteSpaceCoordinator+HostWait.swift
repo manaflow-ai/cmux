@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 
 /// Remote Spaces rule D3 for windows (plans/cmux-next/remote-spaces-DESIGN.md): a window in a Space on an SSH host
 /// waits in that Space for the host's workspaces and never shows another Space's workspace meanwhile. The window code
-/// asks this and never reads ``SpaceComputerResolution/isHost`` itself.
+/// asks these and never reads ``SpaceComputerResolution/isHost`` itself.
 extension RemoteSpaceCoordinator {
     /// Whether a window in `space` keeps to it: `space` is on an SSH host, live or connecting (not This Mac, not a cmux
     /// Cloud Space, whose new workspace shows its own creation view). Such a window draws no workspace its Space does
@@ -13,4 +13,12 @@ extension RemoteSpaceCoordinator {
         resolution(for: space).isHost
     }
 
+    /// Whether a window in `space`, which shows no workspace there, stays in it instead of falling back to another
+    /// Space (``keepsWindows(in:)`` until the host listed): the SSH host connects, is offline, or is live but has not
+    /// listed its workspaces yet. Once it listed them, a Space left empty (its last workspace closed) falls back as any other.
+    public func waitsForHost(in space: ProfileID) -> Bool {
+        guard keepsWindows(in: space) else { return false }
+        if case .remote(let daemon) = resolution(for: space) { return !daemon.store.isLoaded }
+        return true
+    }
 }

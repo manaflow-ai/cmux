@@ -132,13 +132,9 @@ final class SSHMachineSession {
         startupTask?.cancel()
     }
 
-    /// - Parameter renewals: the link's session renewals at this report (``SSHMachineLink/renewals``); nil off the link.
     private func linkStatusChanged(_ status: SSHConnectionMachine.Status, renewals: UInt64? = nil) {
-        let renewed = renewals.map { $0 != renewalsSeen } ?? false
-        if let renewals { renewalsSeen = renewals }
-        // The link is the only redialer (cmuxterm-hq#7766): the daemon connection waits for its state, and a
-        // renewed session wakes it even when the status stays connected.
-        if status.wakesDaemon(after: linkStatus, renewed: renewed) { daemon.linkWake() }
+        let renewed = renewals.map { $0 != renewalsSeen } ?? false; if let renewals { renewalsSeen = renewals } // `renewals`: the link's session renewals (nil off the link)
+        if status.wakesDaemon(after: linkStatus, renewed: renewed) { daemon.linkWake() } // the link is the only redialer (cmuxterm-hq#7766); a renewed session wakes the daemon connection even when it stays connected
         guard linkStatus != status else { return }
         linkStatus = status
         switch status {

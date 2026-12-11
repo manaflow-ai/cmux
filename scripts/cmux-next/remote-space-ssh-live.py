@@ -2020,8 +2020,17 @@ def relaunch_connected():
     note("relaunch with the host connected", windows=windows, samples=len(samples), host_back=came_back)
     if not samples:
         return record("reconnect", "R14", "UNVERIFIED", why="the window in the host's Space did not come back", **evidence)
+    if not bad and not came_back and evidence["first_connected"] is not None and space_keys:
+        return check("reconnect", "R14", False, why="the host connected but the window never showed its workspace in 60 s", **evidence)
     if not bad and not came_back:
         return record("reconnect", "R14", "UNVERIFIED", why="the host was not connected and shown in 60 s", **evidence)
+    try:  # the window waited in the host's Space at least once (a sample, or the app's space-wait reveal)
+        waited_line = any("space-wait" in l and any(f"window {w} " in l for w in windows)
+                          for l in open(os.path.join(opts.out, "app-relaunch-connected.log"), errors="replace"))
+    except OSError:
+        waited_line = False
+    if not bad and not evidence["waiting"] and not waited_line:
+        return record("reconnect", "R14", "UNVERIFIED", why="the host was listed before the window could wait: the rule was not exercised", **evidence)
     check("reconnect", "R14", not bad, **evidence)
 
 
@@ -2069,7 +2078,8 @@ def tab_row(tab_id):
 def daemon_restart():
     """R15: the host daemon of this run's host session restarts while a host terminal prints. A program in the host
     terminal prints a numbered line every 50 ms and appends each number to a host file (the truth); the daemon, found
-    by its exact argv (session_daemons), is ended by `kill <pid>` after its argv is read again; 0.5 s later the program
+    by its exact argv (session_daemons), is ended by `kill <pid>` (SIGTERM: a planned stop, as a restart or an update; the
+terminal hosts outlive it, session_shutdown.rs; a crash, SIGKILL, is not this check) after its argv is read again; 0.5 s later the program
     pauses (so the lines around the restart fit the viewport the app's text read shows), and once the session's daemon
     runs again and the link reads connected it prints R15_AFTER lines more and ends. Judged on the app's last view: the
     same tab in a host workspace with the same terminal and name; its numbered lines one run with no gap and no
@@ -2150,8 +2160,8 @@ def daemon_restart():
         surfaces = [p for w in rpc("debug.surfaces", {"text": False}).get("windows") or [] for p in w.get("panes") or []
                     if p.get("selected_tab") == term]
         renewed = [l[:240] for l in app_log_lines()[log_from:] if "session-renewed" in l or "session-unavailable" in l]
-        same_tab = bool(after) and after.get("workspace") in remote_workspace_ids() and after.get("terminal") == before.get("terminal") \
-            and not after.get("dead")
+        same_tab = bool(after) and bool(before.get("terminal")) and after.get("workspace") in remote_workspace_ids() \
+            and after.get("terminal") == before.get("terminal") and not after.get("dead")
         one_run = bool(nums) and nums == list(range(nums[0], nums[0] + len(nums)))
         evidence = dict(daemon={"pid": daemon_pid, "argv": argv[:240]}, new_daemon=new_daemon, links_seen=links, renewed_after=renewed_after,
                         session_before=session_before, session_after=(machine() or {}).get("session_id"), app_log_renewals=renewed[:4],
@@ -2163,10 +2173,14 @@ def daemon_restart():
                         gaps=[(a, b) for a, b in zip(nums, nums[1:]) if b != a + 1][:6], shows_last=bool(shown_last))
         if not new_daemon or not back:
             return check("reconnect", "R15", False, why="the session's daemon or the link did not come back in 120 s", **evidence)
+        if not before.get("terminal"):
+            return record("reconnect", "R15", "UNVERIFIED", why="the tab's terminal id was not known before the restart", **evidence)
         if not same_tab:
             return check("reconnect", "R15", False, why="the session the daemon restarted into does not show the same terminal in the same tab",
                          **evidence)
-        ok = one_run and evidence["truth_whole"] and nums[-1] == last and after.get("name") == before.get("name")
+        # The program ran to its end (the shell survived the restart): the truth ends R15_AFTER lines after the pause.
+        ok = bool(done) and last == paused_at + R15_AFTER and one_run and evidence["truth_whole"] and nums[-1] == last \
+            and after.get("name") == before.get("name")
         if ok and not nums[0] <= kill_at <= paused_at < nums[-1]:
             return record("reconnect", "R15", "UNVERIFIED", why="the app's view does not reach back to the restart point", **evidence)
         check("reconnect", "R15", ok, **evidence)
