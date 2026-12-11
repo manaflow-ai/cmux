@@ -301,7 +301,7 @@ pub(crate) fn refusal(status: u16, body: &Value, origin: &str) -> anyhow::Error 
 /// The origin and the person's install token from config.json (module docs).
 async fn client(origin: Option<String>) -> Result<TriggerClient> {
     let text = std::fs::read_to_string(crate::config::Config::path()).unwrap_or_default();
-    let (config, relay) = crate::acpmux_mcp::artifacts::settings_from(&text);
+    let (config, relay) = crate::config::artifacts_settings_from(&text);
     let signed_out = || {
         anyhow::Error::new(AppError::new(
             Code::PermissionDenied,

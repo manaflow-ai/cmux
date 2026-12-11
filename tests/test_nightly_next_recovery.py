@@ -350,18 +350,18 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_takes_every_build_detail_from_the_selected_source(self):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
-        # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
-        # the helper (after the publication tooling checkout) both pass.
-        gate = step(job, "Hold the whole Mac before any credential")
-        gate_index = job["steps"].index(gate)
-        self.assertEqual(gate_index, 0)
-        helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
-        self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
+        # cmux#80769 (RFD 0217, the signer only signs): publish signs nothing, so it runs on the one-job secret Linux
+        # VM, never a signer or an owned Mac, and takes no whole-Mac claim. The VM holds one job, so no claim gate
+        # comes before its credentials; a claim step here would mean the job went back to a signer Mac.
+        self.assertEqual(job["runs-on"],
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
+        for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
+            self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]
-        self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
-        self.assertLess(gate_index, min(credential_indices))
-        self.assertLess(helper_index, min(credential_indices))
+        self.assertTrue(credential_indices, "publication must have a credentialed step")
+        self.assertLess(job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")),
+                        min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (
@@ -389,7 +389,9 @@ class WorkflowTests(unittest.TestCase):
 
     def test_publish_runs_for_an_accepted_own_or_recovered_build(self):
         condition = workflow()["jobs"]["publish-nightly"]["if"]
-        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.result == 'success' && "), condition)
+        # An RC dry run (#80049) builds without releasing, so publish skips it before anything else.
+        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && "
+                                             "needs.decide.result == 'success' && "), condition)
         self.assertIn(
             "((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success')",
             condition,
@@ -527,7 +529,7 @@ class FailureIssueTests(unittest.TestCase):
         publish_outputs = {f"publish_{key}": value for key, value in published.items()}
         # The loop run: published-build passes its own jobs through (run_tail false), and the rest of the tail skips.
         push = {name: outcome[name] for name in self.PUSH_JOBS}
-        push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
+        push["nightly-next-one"] = "skipped"  # explicit NIGHTLY_NEXT_ONE_JOB=off
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
         push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
