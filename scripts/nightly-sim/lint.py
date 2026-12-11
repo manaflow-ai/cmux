@@ -181,9 +181,34 @@ def not_checked_out(job: dict):
                     break
 
 
+def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[str]:
+    """Outputs declared on a job itself, or on on.workflow_call.outputs for a local reusable workflow call."""
+    outputs = set((job.get("outputs") or {}).keys())
+    uses = job.get("uses")
+    if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+        if uses not in cache:
+            called = root / uses[2:]
+            wf_outputs: set[str] = set()
+            if called.exists():
+                try:
+                    called_wf = sim.load_yaml(called)
+                except Exception:  # noqa: BLE001
+                    called_wf = None
+                if isinstance(called_wf, dict):
+                    on = called_wf.get("on", called_wf.get(True))
+                    if isinstance(on, dict):
+                        wc = on.get("workflow_call")
+                        if isinstance(wc, dict):
+                            wf_outputs = set((wc.get("outputs") or {}).keys())
+            cache[uses] = wf_outputs
+        outputs |= cache[uses]
+    return outputs
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+    reusable_outputs: dict[str, set[str]] = {}
 
     def add(rule, job, message):
         findings.append({"rule": rule, "job": job, "message": message})
@@ -203,7 +228,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 if x not in needs:
                     add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x} "
                                                   "(GitHub's needs context has direct needs only: always null)")
-                elif y and y not in (jobs[x].get("outputs") or {}):
+                elif y and y not in _declared_outputs(jobs[x], root, reusable_outputs):
                     add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
             if where.startswith(f"{name}.outputs"):
                 for m in STEPS_REF.finditer(text):
@@ -218,7 +243,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                     x, y = m.group(1), m.group(2)
                     if x not in needs:
                         add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x}")
-                    elif y and y not in (jobs[x].get("outputs") or {}):
+                    elif y and y not in _declared_outputs(jobs[x], root, reusable_outputs):
                         add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
                 for m in STEPS_REF.finditer(text):
                     if m.group(1) not in seen:
