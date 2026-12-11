@@ -2960,6 +2960,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3743,6 +3744,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -4302,6 +4304,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -4488,9 +4491,20 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
+      # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
+      - name: Build on the seed root's kept seed
+        id: seed-kept
+        if: ${{ steps.spm-root.outputs.seed == '1' && steps.seed-key.outputs.swift-prefix != '' && steps.reuse.outputs.hit != 'true' }}
+        continue-on-error: true
+        env:
+          CMUX_FAST_TIER_SEED_KEEP_MINUTES: ${{ vars.CI_FAST_TIER_SEED_KEEP_MINUTES }}
+          PREFIX: ${{ steps.seed-key.outputs.swift-prefix }}
+          ROOT: ${{ steps.spm-root.outputs.root }}
+        run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
+
       - name: Restore the CmuxNext build the base seeded
         id: seed-restore
-        if: ${{ (steps.seed-key.outputs.swift-prefix != '') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (steps.seed-key.outputs.swift-prefix != '') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env:
@@ -4510,6 +4524,7 @@ jobs:
         env:
           ROOT: ${{ steps.spm-root.outputs.root || github.workspace }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
+          MATCHED: ${{ steps.seed-restore.outputs.cache-matched-key }}
         run: bash -e scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
@@ -5606,6 +5621,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -6064,6 +6080,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

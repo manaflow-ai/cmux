@@ -155,7 +155,7 @@ def browser_shell(browser_url: str) -> str:
 
 
 def script(browser_url: str, marker: str, folder_file: str | None,
-           empty_file: str | None = None, empty_word: str | None = None) -> dict:
+           empty_file: str | None = None, empty_word: str | None = None, *, codex: bool = False) -> dict:
     """The turn a real agent makes for the proof's prompt, as stub steps: the folder's file read by shell (Claude's
     Bash, Codex's exec_command), the page opened and read with agent-browser, then the one-line reply built only from
     those tool results. A folder that never arrived or a browser that never ran leaves the word or the title out of
@@ -179,6 +179,9 @@ def script(browser_url: str, marker: str, folder_file: str | None,
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
     if empty_file:
         reply += "\n{{result.2~(projected=(?:true|false))}} {{result.1~^\\s*(.*?)\\s*$}}"
+    if codex:
+        # Codex ACP can send a warning as text. Cloud concatenates text chunks verbatim.
+        reply = "\n" + reply
     steps.append({"text": reply})
     return {"version": 1, "steps": steps}
 
@@ -378,9 +381,7 @@ def kept(stdout: str) -> bool:
 LOG_COMMAND = f"cat {shlex.quote(LOG_FILE)} 2>/dev/null; true"
 
 
-def verdict(log_text: str, want_bearer: str) -> tuple[bool, str, dict]:
-    """The stub log's answer: the agent's model requests (not its side requests) reached the stub, each carrying the
-    login the proof passed. (ok, plain cause, summary)."""
+def request_rows(log_text: str) -> list[dict]:
     rows = []
     for line in log_text.splitlines():
         try:
@@ -389,6 +390,28 @@ def verdict(log_text: str, want_bearer: str) -> tuple[bool, str, dict]:
             continue
         if isinstance(row, dict) and row.get("method") == "POST" and "step" in row:
             rows.append(row)
+    return rows
+
+
+def codex_call_success(log_text: str) -> dict[str, bool]:
+    """After the route is verified, read explicit exits for tool calls issued by this stub."""
+    turns = [row for row in request_rows(log_text) if row.get("protocol") == "openai" and not row.get("side")]
+    issued = {row["issued_call_id"] for row in turns if isinstance(row.get("issued_call_id"), str)}
+    exits: dict[str, set[int]] = {}
+    for row in turns:
+        receipts = row.get("exec_exits")
+        if isinstance(receipts, list):
+            for receipt in receipts:
+                if isinstance(receipt, list) and len(receipt) == 2 and isinstance(receipt[0], str) and type(receipt[1]) is int:
+                    call_id, code = receipt
+                    exits.setdefault(call_id, set()).add(code)
+    return {call_id: codes == {0} for call_id, codes in exits.items() if call_id in issued}
+
+
+def verdict(log_text: str, want_bearer: str) -> tuple[bool, str, dict]:
+    """The stub log's answer: the agent's model requests (not its side requests) reached the stub, each carrying the
+    login the proof passed. (ok, plain cause, summary)."""
+    rows = request_rows(log_text)
     turns = [r for r in rows if not r.get("side")]
     want = hashlib.sha256(want_bearer.encode()).hexdigest()
     carried = [r for r in turns if r.get("cred_sha256") == want]
