@@ -590,16 +590,22 @@ class PoolRunnerWarmTarget(ToolchainStamp):
             self.assertIn(part, cond)
         self.assertIn("pool-dir", str(locate["run"]))
         self.assertIn("probe", str(locate["run"]))
+        job_key = "steps.stored-key.outputs.tree || github.sha"
+        self.assertIn(job_key, str(locate["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"]))
         stamp = str(step("Build the macOS binaries on Linux (no Apple SDK)")["env"]["MACHINE_CHANNEL_WARM_TOOLCHAIN"])
         self.assertEqual(str(locate["env"]["MACHINE_CHANNEL_WARM_TOOLCHAIN"]), stamp)
         self.assertIn("steps.pool-warm-darwin.outputs.hit != 'true'", str(step("Key the cargo build in R2")["if"]))
         build = step("Build the macOS binaries on Linux (no Apple SDK)")
         self.assertIn("steps.pool-warm-darwin.outputs.disk", str(build["env"]["WARM_DISK"]))
+        self.assertIn(job_key, str(build["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"]))
         self.assertIn("steps.r2-cargo-target.outputs.cache-hit == 'true'", str(build["env"]["MACHINE_CHANNEL_WARM_SEED_EXACT"]))
         self.assertIn('restore "$WARM_DISK"', str(build["run"]))
         record = step("Record the warm target")
         self.assertIn("steps.pool-warm-darwin.outputs.disk", str(record["env"]["POOL_DISK"]))
+        self.assertIn(job_key, str(record["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"]))
         self.assertIn("${POOL_DISK:-", str(record["run"]))
+        release = step("Release the pool warm target")
+        self.assertIn(job_key, str(release["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"]))
 
 
 # The cold owned Linux x86_64 leg hands off to the warm retry route (cmux#78031). These cases live here, not in

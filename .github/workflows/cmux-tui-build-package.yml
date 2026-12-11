@@ -895,6 +895,7 @@ jobs:
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
         shell: bash
         run: |
@@ -1497,6 +1498,7 @@ jobs:
           WARM_TARGET: ${{ matrix.build_target }}
           # A pool runner's own warm directory, else the sticky disk's mount point.
           WARM_DISK: ${{ steps.pool-warm-darwin.outputs.disk || '/home/runner/cmux-tui-fat-warm' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           # An exact R2 hit (its key holds the toolchain stamp) seeds a new pool tree as built.
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
