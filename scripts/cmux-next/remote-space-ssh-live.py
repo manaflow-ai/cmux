@@ -984,9 +984,12 @@ def second_window_chat():
     # workspace also holds C6's host terminal, and New Chat beside that goes to the host (rs-chatp-4 run 1).
     spaces_before = set(workspaces())
     act("space.newWorkspace", {"space": "default"})  # the front window's (it takes a room target, not a window)
-    wait(lambda: set(workspaces()) - spaces_before, "a workspace of This Mac in the second window", 30)
+    made = wait(lambda: sorted(set(workspaces()) - spaces_before), "a workspace of This Mac in the second window", 30) or []
+    # New Chat in that workspace's terminal pane (untargeted, run 3 put it in a column beside Home's dock, which no
+    # pane of the window showed): the chat of this Mac is the focused tab of a pane of the second window.
+    term_pane = next((t.get("pane") for m in made for t in tabs(workspaces().get(m))), None)
     before = {t["id"] for t in all_tabs()}
-    opened = act("palette.newAgentChat", {})
+    opened = act("palette.newAgentChat", {}, target={"kind": "pane", "id": term_pane} if term_pane else None)
     decoy = wait(lambda: next((t for t in all_tabs() if t["id"] not in before and str(t["id"]).startswith("tab_")
                                and t.get("kind") == "conversation"), None), "the second window's chat", 30) or {}
     if decoy.get("id"):
