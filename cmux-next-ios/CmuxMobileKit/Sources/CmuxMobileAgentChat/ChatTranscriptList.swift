@@ -1636,6 +1636,57 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private static let benchStreamEnd = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"]
     #endif
 
+    /// `devswitch.chat.hostedWarm` at `rest`: the SwiftUI rows a turn shows as it starts (the
+    /// working line, a tool call's line, a group of calls) are built once in the off-screen sizer
+    /// about a second after the chat's rows load, one a frame, while nothing moves. Today (`use`)
+    /// the first of each a launch shows is built as its turn starts: the types' first use held the
+    /// main thread 17 to 23 ms in the frame the working line came in, and 8 to 10 ms at the first
+    /// call (the stream bench, 2026-12-11). Developer builds only, read once a launch;
+    /// `CMUX_MOBILE_CHAT_HOSTED_WARM` says it for one launch.
+    static let warmsHosted: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_HOSTED_WARM"] { return asked == "rest" }
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.hostedWarm")) == "rest"
+        #else
+        return false
+        #endif
+    }()
+    private var hostedWarmed = false
+
+    /// Starts the warm-up once (`warmsHosted`): a row of each kind, measured as any hosted row is.
+    private func warmHostedOnce() {
+        guard Self.warmsHosted, !hostedWarmed, steady != nil, var working = lookup.rows.values.first else { return }
+        hostedWarmed = true
+        working.id = "warm-working"
+        working.kind = .working(label: "Working", since: nil)
+        // A call's line and a group of calls as they show while they run: SwiftUI views then (native rows at rest),
+        // and a finished turn's calls are folded away, so none is among the rows to copy.
+        var tool = working
+        tool.id = "warm-tool"
+        tool.kind = .tool(ACPToolCall(id: "warm-tool", title: "Read file", kind: .read))
+        var group = working
+        group.id = "warm-group"
+        group.kind = .toolGroup([ACPToolCall(id: "warm-a", title: "Read file", kind: .read, status: .completed),
+                                 ACPToolCall(id: "warm-b", title: "Search", kind: .search)], turnRunning: true)
+        let warm = [working, tool, group]
+        Task { @MainActor [weak self] in
+            var rows = warm
+            var tries = 0
+            while !rows.isEmpty, tries < 60 {
+                tries += 1
+                // A cadence for work nobody waits on, not a wait on any state.
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, let steady = self.steady else { return }
+                let view = self.collectionView
+                let width = self.layout.columnWidth
+                // Not under a finger, a fling, a reload or a running turn: a frame nobody is watching move.
+                guard width > 0, view.window != nil, !view.isDragging, !view.isDecelerating, !self.reloading, !self.store.isRunning else { continue }
+                _ = steady.measure(rows.removeFirst(), context: self.lookup.context, width: width, fromText: false)
+                ChatPerfSignal.count("chat.hostedWarm")
+            }
+        }
+    }
+
     /// `devswitch.chat.streamTail` `ahead`: the running answer's last block, once long, is laid out
     /// off the main thread. Its row keeps the text it was last laid out with until the next layout
     /// lands (one reveal behind the stream), so a reveal costs the main thread the same whatever
@@ -1661,7 +1712,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var landed = false
         var layout: ChatNativeLayout?
         var environment: ChatNativeEnvironment?
+        /// Its text drawn with the layout (`chat.tailPicture`), and the look they were drawn for.
+        var pictures: [ChatTextPicture?]?
+        var look: Int?
     }
+    /// The key of the pictures last kept for the tail (`chat.tailPicture`).
+    private var tailPictures: ChatRowPictures.Key?
     /// The tail layout on its way or landed, one at a time.
     private var tailAhead: TailAhead?
     private var tailToken = 0
@@ -1681,10 +1737,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         tailToken &+= 1
         let token = tailToken
         let deadline = Self.tailShowsWithinNanoseconds
-        let started = lookup.layouts.makeAside(row.kind, id: row.id, expanded: expanded) { [weak self] layout, environment in
+        let draw: ChatRowPictures.Look? = {
+            guard ChatRowPictures.drawsTailAhead, lookup.pictures != nil, let traits = lookup.pictureTraits,
+                  let look = lookup.pictureKey(row.id)?.look else { return nil }
+            return ChatRowPictures.Look(look: look, scale: max(traits.displayScale, 1), traits: traits)
+        }()
+        let started = lookup.layouts.makeAside(row.kind, id: row.id, expanded: expanded, draw: draw) { [weak self] layout, environment, pictures in
             guard let self, var ahead = self.tailAhead, ahead.token == token else { return }
             ahead.layout = layout
             ahead.environment = environment
+            ahead.pictures = pictures
+            ahead.look = draw?.look
             ahead.landed = true
             self.tailAhead = ahead
             // The next reveal's reload shows it. When the stream stands still (a tool call starts,
@@ -2800,7 +2863,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             tailID = running.rows.suffix(3).last(where: { if case .block = $0.kind { return true } else { return false } })?.id
         }
         if let ahead = tailAhead, ahead.id != tailID { tailAhead = nil }
-        var tailLanded: (id: String, layout: ChatNativeLayout?)?
+        var tailLanded: (id: String, layout: ChatNativeLayout?, pictures: [ChatTextPicture?]?, look: Int?)?
         for turn in built {
             if !reweighTurns.contains(turn.turnID), let shown = shownTurns[turn.turnID], shown.generation == turn.generation,
                !shown.ids.contains(where: seen.contains) {
@@ -2845,7 +2908,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                         tailAhead = nil
                         if ahead.row != row { _ = layTailAhead(row, expanded: open) }
                         if ahead.row != shown {
-                            tailLanded = (ahead.row.id, ahead.layout)
+                            tailLanded = (ahead.row.id, ahead.layout, ahead.pictures, ahead.look)
                             row = ahead.row
                         }
                     } else if (tailAhead.map { $0.id == row.id && $0.expanded == open && !$0.landed } ?? false) || layTailAhead(row, expanded: open) {
@@ -2880,6 +2943,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                         tailLanded = nil
                         lookup.layouts.install(row.id, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id), layout: landed.layout)
                         ChatPerfSignal.count("chat.tailAhead")
+                        if let made = landed.pictures, let key = lookup.pictureKey(row.id), key.look == landed.look {
+                            lookup.pictures?.keep(made, at: key, dropping: tailPictures?.id == key.id ? tailPictures : nil)
+                            tailPictures = key
+                        }
                     } else if tailAhead?.id == row.id {
                         // Laid out here (forced, weighed again, the reader away): a layout of
                         // older text on its way is dropped, never shown over this one.
@@ -3282,6 +3349,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                 columnWidth: layout.columnWidth, shownTurnCount: shownTurns.count, committedCount: committedTurns.count)
         }
         loaded = true
+        warmHostedOnce()
         readFirstPageAheadOnce()
         if seekLands, !ids.isEmpty, !store.isSeeking {
             seekLands = false

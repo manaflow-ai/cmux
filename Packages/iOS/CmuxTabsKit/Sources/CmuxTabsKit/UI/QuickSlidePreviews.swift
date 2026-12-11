@@ -152,6 +152,7 @@ import SwiftUI
                 // The tabs were just used (a slide, a swipe, a zoom, or the app came back): stills
                 // that waited out a rest are due now, as before `holdsAtRest`.
                 if Self.holdsAtRest { for id in stale where intervals[id] == Self.restInterval { intervals[id] = nil } }
+                if Self.holdsRetitled { for id in stale where intervals[id] == Self.retitleHold { intervals[id] = nil } }
                 wake()
             }
         }
@@ -174,6 +175,24 @@ import SwiftUI
     }()
     nonisolated static let restInterval: CFTimeInterval = 60
 
+    /// `devswitch.tabs.stillsOnRetitle` at `hold` (read once a launch; `CMUX_MOBILE_TABS_STILLS_RETITLE`
+    /// says it for one DEBUG launch): a tab that is retitled, or whose address or loading state changes,
+    /// keeps the still it has for `restInterval`, or until the tabs are next used. Today each such change
+    /// lets the still's wait go (`sync`), so the still is drawn again half a second after its last
+    /// drawing: the whole card laid out and rendered on the main thread (105 to 135 ms a title change
+    /// on a simulator, 2026-12-11), under a page nobody touches, for a picture that shows the tab's
+    /// page and not its title. A terminal whose program retitles it every few seconds, or a second
+    /// agent naming its chat, did that for as long as the workspace was open.
+    /// With `holdsRetitled`: the wait of a still whose tab's words changed. No timer ends it in a session:
+    /// the tabs' next use does (`held`), or the card's own change, or another size or look.
+    nonisolated static let retitleHold: CFTimeInterval = 86_400
+    nonisolated static let holdsRetitled: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_STILLS_RETITLE"] { return asked == "hold" }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.tabs.stillsOnRetitle") == "hold"
+    }()
+
     /// The pane's tabs as they are now (empty: the dock is off, every still goes). `make` builds a
     /// tab's card for a still, laid out at the page's size (`Layout.page`) with the screen's
     /// environment; the still scales it into the dock's card (`Layout.card`).
@@ -188,14 +207,24 @@ import SwiftUI
             watches.removeAll()
             blanks.removeAll()
             stale = Set(list.map(\.id))
+            if Self.holdsRetitled { for (id, wait) in intervals where wait == Self.retitleHold { intervals[id] = nil } }
             if paced { notBefore = CACurrentMediaTime() + Self.openHold }
         }
         let ids = Set(list.map(\.id))
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
         for tab in list where tabs[tab.id] != tab {
             // New, or its title, kind or page changed: its card is built again.
-            let known = tabs[tab.id] != nil
+            let was = tabs[tab.id]
+            let known = was != nil
             tabs[tab.id] = tab
+            if Self.holdsRetitled, let was, was.id == tab.id, was.kind == tab.kind, was.viewID == tab.viewID, stills[tab.id] != nil {
+                // The tab's own words changed (its title, its address, its loading state), not the page its
+                // card is built from: the still it has stays until the tabs are next used (`held` ending) or
+                // its card changes (its watch, kept, sets the wait then). A still already waiting keeps its wait.
+                if !stale.contains(tab.id) { intervals[tab.id] = Self.retitleHold }
+                stale.insert(tab.id)
+                continue
+            }
             watches[tab.id] = nil
             // A change like its card's own (`draw`'s watch): a tab that keeps changing waits longer
             // each time. Letting the wait go here drew a streaming chat's still every 0.5 s for as

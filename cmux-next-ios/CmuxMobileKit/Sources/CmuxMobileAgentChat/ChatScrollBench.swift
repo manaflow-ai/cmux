@@ -58,6 +58,18 @@ import UIKit
 /// `textsize` changes the chat's text size and back, and `width` turns the window to landscape and
 /// back, each following, two screens above and far above: `watch` is the reader's first row.
 ///
+/// `sendturn` is a person's own turns, sent from the composer as the send button sends them (a draft put in
+/// the field, then sent; the stress Mac answers `bench:N` with its recorded turn N, `CMUX_MOBILE_CHAT_BENCH_TURNS`
+/// lists them, `4,10,5` by default): each `turn-N` phase runs from the send to a second and a half after the
+/// turn ended, and its `trace` has every frame's main-thread CPU (`f`: ms since the send, the frame's CPU ms,
+/// the bench's own share of it), when the turn's parts came (`ev`: `turn`, `running`, `first`, `text`, `last`,
+/// `ended`, `primary:STATE`, `title`), and what the frames over 6 ms did (`heavy`: the list's counters, and the
+/// stacks with `CMUX_MOBILE_CHAT_BENCH_SAMPLE=1`).
+/// `retitle` is what a Mac does to the open workspace's tabs under a chat at rest and under one that streams,
+/// five times two seconds apart each: another tab retitled (`retitle-other`: the workspace gets a second
+/// agent tab first), the chat's own tab retitled (`retitle-own`), another tab's agent starting or stopping
+/// (`status-other`); each phase's `trace` is as `sendturn`'s, with a `touch` event at each.
+///
 /// Each phase's `truth` is what the shift recorder (`ChatShiftRecorder`) saw in it: the rows as each
 /// frame left them, against what the bench meant to move. `shift` is the bench's own, older measure,
 /// which takes whatever its write to the offset left behind as the move it made.
@@ -96,6 +108,11 @@ final class ChatScrollBench: NSObject {
     static var rotateRefused: String?
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
+    /// The `sendturn` pass to the composer (`ChatComposer`): `text` puts a draft in the field; none sends it.
+    static let composeNotification = Notification.Name("cmux.chat.bench.compose")
+    /// The `retitle` pass to the shell (CmuxMobileShell `ChatBenchLaunch`): `kind` is `tabs` (the open
+    /// workspace gets a second agent tab), `title`, `ownTitle` or `status`.
+    static let touchNotification = Notification.Name("cmux.chat.bench.touch")
     private static var current: ChatScrollBench?
 
     /// Once per launch: the first transcript shown.
@@ -181,6 +198,37 @@ final class ChatScrollBench: NSObject {
         case zoom(step: Int)
         /// The window turns to landscape, or back.
         case rotate(landscape: Bool)
+        /// A draft goes into the composer's field (the `sendturn` pass).
+        case compose(String)
+        /// The draft is sent as the send button sends it; the step runs until the turn it started has ended
+        /// and a second and a half more.
+        case sendTurn
+        /// The shell changes the open workspace's tabs as a Mac does (`touchNotification`), `times` times two
+        /// seconds apart, the first a second into the step.
+        case touches(kind: String, times: Int)
+    }
+
+    /// Every frame of a `sendTurn` step (`trace` in its line).
+    private struct Trace {
+        var frames: [[NSNumber]] = []
+        var events: [[Any]] = []
+        var heavy: [[String: Any]] = []
+        var heavyRaw: [ChatFrameSampler.Raw?] = []
+        var turnsBefore = 0
+        var sawRunning = false, sawFirst = false, sawText = false
+        var endedAt: CFTimeInterval?
+        var lastBytes = 0, lastItems = 0
+        var lastGrowMs = 0.0
+        var title = ""
+        var touched = 0
+        /// With the sampler on: the turn's start (the send to half a second after the answer's first text)
+        /// and its end (its last growth to a second after it ended), taken as each window closes.
+        var sentWall: CFTimeInterval = 0
+        var textWall: CFTimeInterval?
+        var lastGrowWall: CFTimeInterval = 0
+        var startRaw: ChatFrameSampler.Raw?
+        var endRaw: ChatFrameSampler.Raw?
+        var tookStart = false, tookEnd = false
     }
 
     /// A row a step watches (the row tapped, or the reader's first row before the chat's size
@@ -436,6 +484,10 @@ final class ChatScrollBench: NSObject {
     private var toggledKinds: [String: Int] = [:]
     private var openedKeys: [(key: String, id: String)] = []
     private var lastPinOff = 0.0
+    private var trace: Trace?
+    /// The step's start on `CACurrentMediaTime` (the display link's `stepStart` is the frame's target time).
+    private var stepStartWall: CFTimeInterval = 0
+    private var lastLayoutCpuMs = 0.0
     /// What the last find step came to (`findToggle`, `findCapped`).
     private var lastFind = ""
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
@@ -545,6 +597,7 @@ final class ChatScrollBench: NSObject {
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
         }
         if name == "chat.composerPrimary" {
+            if trace != nil { trace?.events.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), "primary:" + detail]) }
             primaryChanges += 1
             emit(Self.line(["phase": "primary", "state": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
@@ -819,6 +872,33 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "turnEndMix", drive: .rest, seconds: 3))
                 continue
             }
+            if name == "sendturn" {
+                let turns = (ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_TURNS"] ?? "4,10,5").split(separator: ",").map(String.init)
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1.5, quiet: true),
+                ]
+                for turn in turns {
+                    steps.append(Step(pass: name, name: "compose", drive: .compose("bench:\(turn) What does the retry budget do when a host is slow?"), seconds: 1, quiet: true))
+                    steps.append(Step(pass: name, name: "turn-\(turn)", drive: .sendTurn, seconds: 90))
+                }
+                continue
+            }
+            if name == "retitle" {
+                func touch(_ label: String, _ kind: String) -> Step {
+                    Step(pass: name, name: label, drive: .touches(kind: kind, times: 5), seconds: 12)
+                }
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "secondTab", drive: .touches(kind: "tabs", times: 1), seconds: 5, quiet: true),
+                    touch("retitle-other-rest", "title"), touch("retitle-own-rest", "ownTitle"), touch("status-other-rest", "status"),
+                    Step(pass: name, name: "longStreamOn", drive: .streamLong, seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    touch("retitle-other-stream", "title"), touch("retitle-own-stream", "ownTitle"), touch("status-other-stream", "status"),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
             if name == "giantstream" {
                 // One answer whose last block keeps growing (a 20 KB paragraph, a 1,200-line code
                 // block, a 240-row table, a 150-item list, a 60 KB paragraph), read at its end and
@@ -1090,18 +1170,21 @@ final class ChatScrollBench: NSObject {
         guard stepIndex >= 0 else { return waitUntilLoaded(scrollView, list, now) }
         noteAfterTick()
         let tickBegan = CACurrentMediaTime(), tickBeganCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+        var tickLayoutCpuMs = 0.0
         defer {
             tickEnded = CACurrentMediaTime()
             tickEndedCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
             stats.tickMs += (tickEnded - tickBegan) * 1000
             stats.tickCpuMs += (tickEndedCpu - tickBeganCpu) * 1000
             lastTickCpuMs = (tickEndedCpu - tickBeganCpu) * 1000
+            lastLayoutCpuMs = tickLayoutCpuMs
         }
 
         // What is pending is laid out first, as the frame's commit would: rows and offset agree.
         let layoutBegan = CACurrentMediaTime()
         scrollView.layoutIfNeeded()
         let layoutMs = (CACurrentMediaTime() - layoutBegan) * 1000
+        tickLayoutCpuMs = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - tickBeganCpu) * 1000
         stats.counts["chat.benchLayoutMs", default: 0] += layoutMs
         let store = list.store
         // The composer's Stop follows `isRunning`: each change of it, with the newest turn it was read from.
@@ -1190,6 +1273,17 @@ final class ChatScrollBench: NSObject {
             stats.worstFrames.sort { (($0["ms"] as? NSNumber)?.doubleValue ?? 0) > (($1["ms"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.worstFrames.count > 5 { stats.worstFrames.removeLast() }
         }
+        if trace != nil, stepFrames > 0 {
+            // The bench's own share: its last tick, less the list's layout pass it ran (the app's work).
+            let own = max(0, lastTickCpuMs - lastLayoutCpuMs)
+            trace?.frames.append([num((now - stepStart) * 1000, 1), num(cpuMs, 2), num(own, 2)])
+            if cpuMs - own > 6, (trace?.heavy.count ?? 0) < 60 {
+                var frame: [String: Any] = ["atMs": num((now - stepStart) * 1000, 1), "cpuMs": num(cpuMs, 2), "ownMs": num(own, 2), "ms": num(ms, 1)]
+                for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+                trace?.heavy.append(frame)
+                trace?.heavyRaw.append(ChatFrameSampler.take(from: frameWallStart, to: tickAt))
+            }
+        }
         frameCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         frameWallStart = CACurrentMediaTime()
         frameAwake = 0
@@ -1262,6 +1356,78 @@ final class ChatScrollBench: NSObject {
         switch step.drive {
         case .rest:
             break
+        case .compose(let text):
+            checksAnchors = false
+            if stepFrames == 0 { NotificationCenter.default.post(name: Self.composeNotification, object: nil, userInfo: ["text": text]) }
+        case .touches(let kind, let times):
+            checksAnchors = false
+            if stepFrames == 0 { trace = Trace() }
+            if let touched = trace?.touched, touched < times, elapsed >= 1 + 2 * Double(touched) {
+                trace?.touched = touched + 1
+                trace?.events.append([num(elapsed * 1000, 1), "touch"])
+                DispatchQueue.main.async { NotificationCenter.default.post(name: Self.touchNotification, object: nil, userInfo: ["kind": kind]) }
+            }
+            if let touched = trace?.touched, touched >= times, elapsed >= 2 * Double(times) + 0.8 { done = true }
+        case .sendTurn:
+            checksAnchors = false
+            let at = num(elapsed * 1000, 1)
+            if stepFrames == 0 {
+                var made = Trace()
+                made.turnsBefore = store.turns.count
+                made.lastBytes = 0
+                made.title = store.sessionTitle ?? ""
+                made.sentWall = CACurrentMediaTime()
+                trace = made
+                // After this tick, so the send's own work is the app's and not the bench's.
+                DispatchQueue.main.async { NotificationCenter.default.post(name: Self.composeNotification, object: nil) }
+                trace?.events.append([at, "send"])
+            } else if var seen = trace {
+                let isNew = store.turns.count > seen.turnsBefore || (store.isRunning && seen.sawRunning)
+                if store.turns.count > seen.turnsBefore, !seen.events.contains(where: { ($0[1] as? String) == "turn" }) { seen.events.append([at, "turn"]) }
+                if store.isRunning, !seen.sawRunning {
+                    seen.sawRunning = true
+                    seen.events.append([at, "running"])
+                }
+                if (store.sessionTitle ?? "") != seen.title {
+                    seen.title = store.sessionTitle ?? ""
+                    seen.events.append([at, "title"])
+                }
+                if isNew, let turn = store.turns.last {
+                    let bytes = Self.answerBytes(store), items = turn.items.count
+                    if items > 0, !seen.sawFirst {
+                        seen.sawFirst = true
+                        seen.events.append([at, "first"])
+                    }
+                    if bytes > 0, !seen.sawText {
+                        seen.sawText = true
+                        seen.textWall = CACurrentMediaTime()
+                        seen.events.append([at, "text"])
+                    }
+                    if bytes != seen.lastBytes || items != seen.lastItems {
+                        seen.lastBytes = bytes
+                        seen.lastItems = items
+                        seen.lastGrowMs = elapsed * 1000
+                        seen.lastGrowWall = CACurrentMediaTime()
+                    }
+                }
+                if !seen.tookStart, let text = seen.textWall, CACurrentMediaTime() - text >= 0.5 {
+                    seen.tookStart = true
+                    seen.startRaw = ChatFrameSampler.take(from: seen.sentWall, to: text + 0.5)
+                }
+                if !seen.tookEnd, let ended = seen.endedAt, now - ended >= 1 {
+                    seen.tookEnd = true
+                    seen.endRaw = ChatFrameSampler.take(from: seen.lastGrowWall - 0.02, to: CACurrentMediaTime())
+                }
+                if seen.sawRunning, !store.isRunning, seen.endedAt == nil {
+                    seen.endedAt = now
+                    seen.events.append([num(seen.lastGrowMs, 1), "last"])
+                    seen.events.append([at, "ended"])
+                }
+                trace = seen
+                if let ended = seen.endedAt, now - ended >= 1.5 { done = true }
+                // No turn began: the send did not go through.
+                if !seen.sawRunning, elapsed > 8 { done = true }
+            }
         case .memoryWarning:
             if stepFrames == 0 {
                 NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
@@ -1903,6 +2069,8 @@ final class ChatScrollBench: NSObject {
         stats.cpuStart = Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID)
         stats.mainCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         stepStart = now
+        stepStartWall = CACurrentMediaTime()
+        trace = nil
         if let store = port.list?.store { stats.bytesStart = Self.answerBytes(store) }
         stats.wallStart = CACurrentMediaTime()
         stats.upStart = ProcessInfo.processInfo.systemUptime
@@ -2260,6 +2428,21 @@ final class ChatScrollBench: NSObject {
             if case .rotate = step.drive, let refused = Self.rotateRefused { seen["refused"] = String(refused.prefix(160)) }
             if let view = port.scrollView { seen["screen"] = "\(Int(view.bounds.width))x\(Int(view.bounds.height))" }
             line["watch"] = seen
+        }
+        var traces = false
+        switch step.drive {
+        case .sendTurn, .touches: traces = true
+        default: break
+        }
+        if traces, let seen = trace {
+            if let raw = seen.startRaw { line["profileStart"] = ChatFrameSampler.inclusive(raw, top: 44) }
+            if let raw = seen.endRaw { line["profileEnd"] = ChatFrameSampler.inclusive(raw, top: 44) }
+            line["trace"] = ["f": seen.frames, "ev": seen.events, "rows": list.layout.items.count,
+                             "heavy": zip(seen.heavy, seen.heavyRaw).map { frame, raw -> [String: Any] in
+                                 var frame = frame
+                                 if let raw { frame["stacks"] = ChatFrameSampler.summary(raw, top: 10) }
+                                 return frame
+                             }] as [String: Any]
         }
         if case .part = step.drive {
             let bytes = Self.answerBytes(store)
