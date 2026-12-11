@@ -20,6 +20,9 @@ public struct PaletteItem: Identifiable {
     public var brand: String?
     /// A page's favicon (Search Tabs' browser rows), drawn as is in the symbol's place.
     public var image: CGImage?
+    /// `image` is a picture (a background's thumbnail) that fills the icon tile, as a theme's swatch strip does,
+    /// instead of an 18 pt favicon.
+    public var imageFillsTile = false
     /// Shortcut keycaps shown at the right edge, one badge per entry.
     public var keycaps: [String]?
     public var section: PaletteSection

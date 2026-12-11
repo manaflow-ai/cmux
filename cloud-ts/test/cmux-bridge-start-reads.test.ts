@@ -149,8 +149,9 @@ test("a start's reads run side by side: none waits for another to answer", async
     admitGate = undefined;
   }
   expect(overlapped).toBe(true);
-  const body = created()!.body as { github: { token: string; identity: Json }; credentials: { env: Json } };
-  expect(body.github.token).toBe("ghp_person");
+  const body = created()!.body as { github: { proxy?: unknown; token?: string; identity: Json }; credentials: { env: Json } };
+  expect(body.github.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect(body.github.token).toBeUndefined();
   expect(body.github.identity).toEqual({ name: "Ada", email: "ada@example.test" });
   expect(body.credentials.env).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "sk-secret-login" });
   x.b.close();
@@ -160,20 +161,22 @@ test("what the chat read when it opened is not read again: a prompt a moment lat
   calls = [];
   const x = bridge("ahead");
   const id = await x.open();
-  // The person types: the plan's answer and gh's come meanwhile (gh is run twice: the accounts, then the token).
+  // The person types: the plan's answer and gh's come meanwhile (gh is run once: auth status only, NEVER auth token).
   const ran = ghRuns();
-  await until(() => calls.some((c) => c.path === "POST /v1/plan/admit") && ghRuns() >= ran + 2);
+  await until(() => calls.some((c) => c.path === "POST /v1/plan/admit") && ghRuns() >= ran + 1);
   await sleep(2 * SLOW);
   expect(x.logins).toHaveLength(0);
   const t0 = performance.now();
   void x.prompt(id);
   await until(created);
   // Only the model login is left to read (it is asked for once the person sends, never before): gh is not run again.
-  expect(ghRuns()).toBe(ran + 2);
+  expect(ghRuns()).toBe(ran + 1);
   expect(x.logins).toHaveLength(1);
   expect(x.logins[0]!).toBeGreaterThanOrEqual(t0);
   expect(calls.filter((c) => c.path === "POST /v1/plan/admit")).toHaveLength(1);
-  expect((created()!.body as { github: { token: string } }).github.token).toBe("ghp_person");
+  const ghField = (created()!.body as { github: { proxy?: unknown; token?: string } }).github;
+  expect(ghField.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect(ghField.token).toBeUndefined();
   x.b.close();
 });
 
@@ -246,23 +249,27 @@ test("a login turned off after the chat opened is not carried, whatever was read
   const login = new GithubLogin({} as CloudClient, env);
   let ran = ghRuns();
   login.warm();
-  await until(() => ghRuns() >= ran + 2);
+  // Only `gh auth status --json hosts` runs (1 call); `gh auth token` is NEVER called!
+  await until(() => ghRuns() >= ran + 1);
   await sleep(2 * SLOW);
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": false }');
   expect(await login.startFieldsSoon()).toEqual({ github: { login: "not_carried", identity: { name: "Ada", email: "ada@example.test" } } });
-  // On, and read ahead: taken as read, once; older than a minute, read again.
+  // On, and read ahead: taken as read, once (proxy metadata only, ZERO token); older than a minute, read again.
   writeFileSync(settings, '{ "cloud.useMyGitHubLogin": true }');
   ran = ghRuns();
   login.warm(1000);
-  expect((await login.startFieldsSoon(2000)).github?.token).toBe("ghp_person");
-  expect(ghRuns()).toBe(ran + 2);
+  const first = await login.startFieldsSoon(2000);
+  expect(first.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect("token" in (first.github ?? {})).toBe(false);
+  expect(ghRuns()).toBe(ran + 1);
   login.warm(1000);
-  // The read ahead is let finish: a read under way is shared by whoever asks meanwhile (github.ts `ghAccountsSoon`).
-  await until(() => ghRuns() >= ran + 4);
+  await until(() => ghRuns() >= ran + 2);
   await sleep(2 * SLOW);
-  expect((await login.startFieldsSoon(1000 + 61_000)).github?.token).toBe("ghp_person");
+  const second = await login.startFieldsSoon(1000 + 61_000);
+  expect(second.github?.proxy).toEqual({ proxy: true, user: "octocat", host: "github.com" });
+  expect("token" in (second.github ?? {})).toBe(false);
   // Read ahead once, and again at the start: the first read was too old to stand for it.
-  expect(ghRuns()).toBe(ran + 6);
+  expect(ghRuns()).toBe(ran + 3);
 });
 
 test("a new chat's bridge opens on the harness list another bridge kept, and asks for the fresh one", async () => {

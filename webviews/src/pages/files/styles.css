@@ -76,9 +76,29 @@ html[data-cmux-page="files"] body {
   font-size: 13px;
   font-weight: 500;
   color: var(--page-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fv-tb-crumb-dir {
+  color: var(--page-text-3);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fv-tb-crumb-sep {
+  color: var(--page-text-3);
+  opacity: 0.65;
+  flex: none;
+}
+.fv-tb-crumb-file {
+  color: var(--page-text);
+  font-weight: 500;
+  flex: none;
 }
 
 .fv-save-state {
@@ -100,7 +120,11 @@ html[data-cmux-page="files"] body {
   cursor: default;
 }
 
-/* Markdown Preview | Source buttons (no enclosing track, subtle active fill) */
+/* Markdown Preview | Source buttons (no enclosing track, subtle active fill): ui/Tabs, whose root
+   lays out nothing (the toggle is its list) */
+.fv-md-tabs {
+  display: contents;
+}
 .fv-md-toggle {
   display: inline-flex;
   align-items: center;
@@ -159,13 +183,16 @@ html[data-cmux-page="files"] body {
 .fv-home-inner {
   width: 100%;
   max-width: 500px;
+  height: max-content;
   padding: 10px 28px 36px;
   display: flex;
   flex-direction: column;
 }
 
 .fv-search-box {
+  flex: none;
   height: 36px;
+  min-height: 36px;
   padding: 0 12px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--page-text) 14%, transparent);
@@ -230,6 +257,7 @@ html[data-cmux-page="files"] body {
 }
 
 .fv-home-row {
+  flex: none;
   width: 100%;
   height: 34px;
   padding: 0 8px;
@@ -243,7 +271,7 @@ html[data-cmux-page="files"] body {
   gap: 10px;
   text-align: left;
   cursor: default;
-  transition: background-color 80ms ease-out;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-home-row:hover {
@@ -301,14 +329,82 @@ html[data-cmux-page="files"] body {
   z-index: var(--layer-raised, 5);
 }
 
+/* The page's tooltips (ui/Tooltip) portal to its end: their positioner takes the tooltip layer, where
+   the title tooltips they replace drew (desktop.css .ui-title-tooltip), above this resize edge. */
+html[data-cmux-page="files"] .ui-positioner:has(> .ui-tooltip) {
+  z-index: var(--layer-tooltip);
+}
+
 .fv-sb-head {
+  position: relative;
   flex: none;
   height: 36px;
-  padding: 0 8px 0 14px;
+  padding: 0 8px 0 8px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+}
+
+.fv-sb-root-btn {
+  min-width: 0;
+  flex: 1;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: left;
+  cursor: default;
+  transition: background-color 90ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-sb-root-btn:hover {
+    background: var(--page-hover);
+  }
+}
+.fv-sb-root-btn[aria-expanded="true"] {
+  background: var(--page-hover);
+}
+.fv-sb-root-chevron {
+  flex: none;
+  color: var(--page-text-3);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+.fv-sb-root-btn:hover .fv-sb-root-chevron,
+.fv-sb-root-btn:has([data-popup-open]) .fv-sb-root-chevron,
+.fv-sb-root-btn[aria-expanded="true"] .fv-sb-root-chevron {
+  opacity: 1;
+}
+.fv-folder-menu {
+  left: 8px;
+  right: 8px;
+  top: calc(100% + 2px);
+  width: auto;
+}
+.fv-folder-menu-label {
+  padding: 4px 9px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--page-text-3);
+}
+.fv-folder-menu-item {
   gap: 8px;
+}
+.fv-folder-menu-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .fv-sb-root {
   flex: 1;
@@ -321,7 +417,7 @@ html[data-cmux-page="files"] body {
   text-overflow: ellipsis;
 }
 
-/* Sidebar header actions: invisible until sidebar hover (or focus-within) */
+/* Sidebar header actions: invisible until sidebar hover (or focus-within, or a popup one of them opened) */
 .fv-sb-actions {
   flex: none;
   display: inline-flex;
@@ -332,6 +428,7 @@ html[data-cmux-page="files"] body {
   transition: opacity 110ms ease-out;
 }
 .fv-sidebar:hover .fv-sb-actions,
+.fv-sidebar:has([data-popup-open]) .fv-sb-actions,
 .fv-sidebar:focus-within .fv-sb-actions {
   opacity: 1;
   pointer-events: auto;
@@ -349,7 +446,7 @@ html[data-cmux-page="files"] body {
   justify-content: center;
   padding: 0;
   cursor: default;
-  transition: background-color 80ms ease-out, color 80ms ease-out;
+  transition: background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out), color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-sb-btn:hover {
@@ -422,15 +519,18 @@ html[data-cmux-page="files"] body {
   position: relative;
 }
 
-/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons */
+/* Folder hover morph: folder icon -> chevron, plus inline New File / New Folder buttons; a popup opened
+   from the row keeps it, as hover would, while the pointer is over the popup */
 .fv-tree-row.is-dir .fv-ico-hover {
   display: none;
 }
 @media (hover: hover) and (pointer: fine) {
-  .fv-tree-row.is-dir:hover .fv-ico-default {
+  .fv-tree-row.is-dir:hover .fv-ico-default,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-default {
     display: none;
   }
-  .fv-tree-row.is-dir:hover .fv-ico-hover {
+  .fv-tree-row.is-dir:hover .fv-ico-hover,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-ico-hover {
     display: inline-flex;
   }
 }
@@ -457,6 +557,7 @@ html[data-cmux-page="files"] body {
 }
 @media (hover: hover) and (pointer: fine) {
   .fv-tree-row.is-dir:hover .fv-row-actions,
+  .fv-tree-row.is-dir:has([data-popup-open]) .fv-row-actions,
   .fv-tree-row.is-dir:focus-within .fv-row-actions {
     display: inline-flex;
   }
@@ -513,6 +614,26 @@ html[data-cmux-page="files"] body {
   min-height: 0;
   position: relative;
 }
+/* Keep Monaco sticky scroll opaque against the solid page surface so scrolled code never bleeds through */
+.fv-monaco .monaco-editor .sticky-widget {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+  border-bottom: 1px solid var(--page-separator);
+  box-shadow: 0 2px 8px color-mix(in srgb, black 26%, transparent);
+}
+.fv-monaco .monaco-editor .sticky-widget-lines,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers,
+.fv-monaco .monaco-editor .sticky-line-content,
+.fv-monaco .monaco-editor .sticky-line-number {
+  background: var(--cmux-surface-solid, var(--cmux-app-content, Canvas)) !important;
+}
+.fv-monaco .monaco-editor .sticky-widget-lines .sticky-line-content:hover,
+.fv-monaco .monaco-editor .sticky-widget-line-numbers .sticky-line-number:hover {
+  background: color-mix(
+    in srgb,
+    var(--page-text) 6%,
+    var(--cmux-surface-solid, var(--cmux-app-content, Canvas))
+  ) !important;
+}
 
 /* Markdown host + Linear Flush-Left + H1 Outline Rail (md-outline-rail-lab Variant 1) */
 .fv-md {
@@ -540,7 +661,7 @@ html[data-cmux-page="files"] body {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 32px 64px 44px;
+  padding: 0;
 }
 
 .fv-outline-host {
@@ -577,7 +698,7 @@ html[data-cmux-page="files"] body {
   background: transparent;
   cursor: default;
   pointer-events: auto;
-  transition: opacity 80ms linear 80ms;
+  transition: opacity var(--cmux-motion-quick, 80ms) linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline[data-open="hover"] .fv-outline-rail {
   opacity: 0;
@@ -633,8 +754,8 @@ html[data-cmux-page="files"] body {
   pointer-events: none;
   transition:
     transform var(--fv-outline-spring-duration) var(--fv-outline-spring),
-    opacity 80ms linear,
-    visibility 0s linear 80ms;
+    opacity var(--cmux-motion-quick, 80ms) linear,
+    visibility 0s linear var(--cmux-motion-quick, 80ms);
 }
 .fv-outline[data-open] .fv-outline-panel {
   transform: none;
@@ -728,7 +849,7 @@ html[data-cmux-page="files"] body {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  transition: transform 120ms ease-out;
+  transition: transform var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }
 .fv-image-pill {
   position: absolute;
@@ -785,11 +906,12 @@ html[data-cmux-page="files"] body {
   position: relative;
   display: inline-flex;
 }
+/* The More menu (ui/Menu) and the path's tooltip portal to the page's end: their positioner places
+   them (More's menu under it, trailing edges aligned, 6 px down) on the dropdown layer. */
+html[data-cmux-page="files"] .ui-positioner {
+  z-index: var(--layer-dropdown);
+}
 .fv-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: var(--layer-dropdown, 100);
   width: 214px;
   padding: 5px;
   border-radius: 10px;
@@ -813,8 +935,13 @@ html[data-cmux-page="files"] body {
   text-align: left;
   cursor: default;
 }
-.fv-menu-item:hover {
+/* The row the menu highlights (the pointer's, or the arrow keys'): the hover fill. */
+.fv-menu-item[data-highlighted] {
   background: var(--page-hover);
+}
+/* A checked row keeps its check at the trailing end (.fv-menu-meta), not in ui/Menu's leading column. */
+.fv-menu-item .ui-menu-check {
+  display: none;
 }
 .fv-menu-meta {
   font-size: 11.5px;
@@ -871,6 +998,7 @@ html[data-cmux-page="files"] body {
   gap: 6px;
 }
 .fv-quick-input-wrap {
+  flex: none;
   height: 30px;
   padding: 0 9px;
   border-radius: 7px;
@@ -960,4 +1088,151 @@ html[data-cmux-page="files"] body {
 }
 .files-muted {
   color: var(--page-text-3);
+}
+
+/* No-folder empty state */
+.fv-empty-state {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(56px, 14vh, 128px) 24px 40px;
+}
+.fv-empty-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.fv-empty-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--page-separator);
+  background: color-mix(in srgb, var(--page-text) 4%, transparent);
+  color: var(--page-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+.fv-empty-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--page-text);
+}
+.fv-empty-sub {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--page-text-2);
+}
+.fv-empty-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fv-empty-btn-primary,
+.fv-empty-btn-secondary {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--ds-radius-control);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: default;
+  transition: background-color 90ms ease-out, border-color 90ms ease-out;
+}
+.fv-empty-btn-primary {
+  border: 1px solid color-mix(in srgb, var(--page-text) 18%, transparent);
+  background: color-mix(in srgb, var(--page-text) 10%, transparent);
+  color: var(--page-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-primary:hover {
+    background: color-mix(in srgb, var(--page-text) 15%, transparent);
+  }
+}
+.fv-empty-btn-secondary {
+  border: 1px solid var(--page-separator);
+  background: transparent;
+  color: var(--page-text-2);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fv-empty-btn-secondary:hover {
+    background: var(--page-hover);
+    color: var(--page-text);
+  }
+}
+.fv-empty-error {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  color: var(--cmux-app-danger, #e57373);
+}
+.fv-empty-recents {
+  width: 100%;
+  margin-top: 26px;
+}
+.fv-empty-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fv-empty-tip {
+  margin: 22px 0 0;
+  font-size: 12px;
+  color: var(--page-text-3);
+}
+.fv-empty-drop {
+  position: absolute;
+  inset: 14px;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--page-text) 32%, transparent);
+  background: color-mix(in srgb, var(--cmux-surface-solid, #111316) 84%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: var(--layer-raised, 20);
+}
+.fv-empty-drop-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--page-text);
+}
+
+/* While dragging a folder or file out to a pane/split, suppress hover and click targets on the page */
+.fv-root[data-dragging="true"] .fv-toolbar,
+.fv-root[data-dragging="true"] .fv-stage,
+.fv-root[data-dragging="true"] .fv-sidebar,
+.fv-root[data-dragging="true"] .fv-empty-state {
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-home-row:hover,
+.fv-root[data-dragging="true"] .fv-tree-row:hover,
+.fv-root[data-dragging="true"] .fv-icon-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-btn:hover,
+.fv-root[data-dragging="true"] .fv-sb-root-btn:hover {
+  background: transparent;
+}
+.fv-root[data-dragging="true"] .fv-sidebar .fv-sb-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-row-actions {
+  display: none;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-default {
+  display: inline-flex;
+}
+.fv-root[data-dragging="true"] .fv-tree-row.is-dir .fv-ico-hover {
+  display: none;
+}
+.fv-root[data-dragging="true"] [data-drag-source="true"] {
+  opacity: 0.45;
 }

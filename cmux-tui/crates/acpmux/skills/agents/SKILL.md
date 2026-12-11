@@ -437,6 +437,7 @@ person for a session id.
 ```bash
 cmux agent machine status                        # each machine: reachable, round trip, disk, load, build
 cmux agent machine pick                          # which machine new work would go to, and why
+cmux agent mac grants                            # folders on this Mac your other machines may read, and the asks waiting in the app; `mac revoke ID` stops one
 cmux agent run -m claude --machine MACHINE "…"       # start there; --cwd is a remote path
 cmux agent ensure NAME -m codex --machine MACHINE
 cmux agent send MACHINE/NAME "…"                     # wait, tail, history, cancel work the same

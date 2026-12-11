@@ -301,19 +301,23 @@ public final class ReopenCoordinator {
     }
 
     /// Dispatches a reopen-newest action: synchronously when idle, or FIFO-queued behind pending closes/reopens.
-    public func dispatchReopen<Entry>(
+    /// `shown` runs in the turn that claims the entry, before the reopen is sent: the caller's own turn when idle
+    /// (what the reopen shows in the key's frame, tab-close/reopen-in-turn). Its result goes to `performClaimed`.
+    public func dispatchReopen<Entry, Shown>(
         track: (ActionWork) -> Void,
         pick: @escaping @MainActor () -> Entry?,
         key: @escaping @MainActor (Entry) -> (machineID: String, itemID: String),
-        performClaimed: @escaping @MainActor (Entry) async -> ActionWorkFailure?,
+        shown: @escaping @MainActor (Entry) -> Shown,
+        performClaimed: @escaping @MainActor (Entry, Shown) async -> ActionWorkFailure?,
         onEmpty: @escaping @MainActor () -> ActionWorkFailure?
     ) {
         guard shouldQueueReopen else {
             guard let entry = pick() else { _ = onEmpty(); return }
             let pair = key(entry)
             guard tryClaim(machineID: pair.machineID, itemID: pair.itemID) else { return }
+            let shown = shown(entry)
             // task-owner: caller tracks returned ActionWork in ActionRegistry
-            track(Task { await performClaimed(entry) })
+            track(Task { await performClaimed(entry, shown) })
             return
         }
         // task-owner: caller tracks returned ActionWork in ActionRegistry
@@ -323,7 +327,8 @@ public final class ReopenCoordinator {
                     guard let entry = pick() else { return nil }
                     let pair = key(entry)
                     guard self.tryClaim(machineID: pair.machineID, itemID: pair.itemID) else { return nil }
-                    return { await performClaimed(entry) }
+                    let shown = shown(entry)
+                    return { await performClaimed(entry, shown) }
                 },
                 fallback: onEmpty
             )
