@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48747062777",
+  "recorded_at": "2026-12-11T09:36:33Z",
+  "reason": "cmux-tui 906ac63b311d changes the image's cmux-tui (pinned c9a354f40765)",
+  "dry_run": false,
+  "cmux_tui": "906ac63b311df97e3d5fa11e0f61340a5ad16d18",
+  "fixes": [
+    {
+      "sha": "33b6309a57350f43c55698b96e7f0259280dcbe9",
+      "mergedAt": "2026-12-11T07:58:57Z",
+      "subject": "acpmux: a Claude chat that names its start mode spawns in it (#55473)"
+    },
+    {
+      "sha": "fc8279a1069d5b5d298b832ab4291fd60336c6a2",
+      "mergedAt": "2026-12-10T23:50:02-08:00",
+      "subject": "Fix base red: acpmux harness_health tests serve a native Claude install's newest version from its release bucket (#79976)"
+    },
+    {
+      "sha": "263e5b318e9b67c9c21bc4b98951cf9e6bfde9c4",
+      "mergedAt": "2026-12-11T07:49:17Z",
+      "subject": "acpmux: a live Claude Code process reopens its closed watched chat (#74719)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T09:36:33Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
