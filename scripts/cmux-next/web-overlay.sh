@@ -467,7 +467,7 @@ point_at() {
 # The bundle ids whose app follows `server` (a JSON list for web-dev.json's `apps`). The shared
 # ~/.config/cmux-next/web-dev.json is read by every installed build, so there an app follows the server
 # only when `apps` names it (WebDevOverride.serverIsFor): on a Mac many lanes share, any lane's dev server
-# pointed every installed NIGHTLY at that lane's code (cmux34, 2026-12-10). A DEV build's or a side copy's
+# pointed every installed NIGHTLY at that lane's code (2026-12-10). A DEV build's or a side copy's
 # own file is followed whatever `apps` says. In order:
 #   CMUX_WEB_DEV_APPS        comma-separated bundle ids, `none` for no app;
 #   an agent session         (CMUX_AGENT_SESSION) none: an agent verifies in its own copy (`cmux app try .`)

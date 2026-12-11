@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """web-overlay.sh's `apps` key: which installed apps follow a dev server in the shared web-dev.json.
 
-On a Mac many lanes share (cmux34, 2026-12-10) any lane's `cmux live start` wrote the shared
+On a Mac many lanes share (2026-12-10) any lane's `cmux live start` wrote the shared
 ~/.config/cmux-next/web-dev.json and every installed NIGHTLY loaded that lane's code. The app now
 follows a server there only when `apps` names its bundle id (WebDevOverride.serverIsFor); this checks
 what the writer names. Runs server_apps alone, sourced from the script: no server, no app.

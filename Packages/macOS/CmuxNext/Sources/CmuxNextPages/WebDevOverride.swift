@@ -252,7 +252,7 @@ public nonisolated struct WebDevOverride: Sendable, Equatable {
     /// of this build's own (a DEV build's or a `cmux app try` side copy's config folder). In the shared
     /// file a `server` is followed only when its `apps` names this bundle id: any checkout's dev server
     /// writes that file, and on a Mac many lanes share, every installed app loaded whichever lane wrote
-    /// it last (cmux34, 2026-12-10: the NIGHTLY served lane--omnibar-spacing's Vite server). The overlay
+    /// it last (2026-12-10: a NIGHTLY served another checkout's Vite server). The overlay
     /// (Customization Library, hand installs) is not keyed: it is ABI-checked and falls back on its own.
     public static func parse(_ data: Data, home: URL, sharedFor bundleID: String? = nil) -> WebDevOverride {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

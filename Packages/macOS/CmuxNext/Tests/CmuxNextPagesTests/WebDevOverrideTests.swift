@@ -44,7 +44,7 @@ struct WebDevOverrideTests {
     }
 
     /// The shared `~/.config/cmux-next/web-dev.json` is every installed build's: any lane's dev server
-    /// wrote it, and every installed app on that Mac loaded that lane's code (cmux34, 2026-12-10). There a
+    /// wrote it, and every installed app on that Mac loaded that lane's code (2026-12-10). There a
     /// server is followed only by the apps its `apps` names; the overlay is not keyed.
     @Test func theSharedFilesServerIsFollowedOnlyByTheAppsItNames() throws {
         let token = "0123456789abcdef0123456789abcdef01234567"
