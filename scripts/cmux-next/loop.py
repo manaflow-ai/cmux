@@ -181,7 +181,15 @@ START_BELOW_RATIO = 0.5
 # 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
 # NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
 # moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
-KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
+# 600 s, not 3600 (2026-12-11): an hour's gap left an idle slot about 20 feat-cmux-next commits behind, and a lane
+# branched from the tip then rebuilt all of them on its first push (aws-m4pro-8:b: 304 files, cargo 1161 s, 1306 s
+# in all, for a one-line Swift edit). keep-warm's tick is 600 s, so an idle slot now follows the tip every tick.
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
+# What keep-warm moves an idle slot to: the exact tip (default), or latest-ish (the newest commit with published
+# daemons, which lags the tip by 20 or more commits). Daemons are reused by cmux-tui tree hash, so following the tip
+# runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
+# LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
+KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 
 
 def log(msg: str) -> None:
@@ -1202,7 +1210,7 @@ def sync_submodules(p) -> None:
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
         upstream = git(p, "config", "-f", ".gitmodules", f"submodule.{name}.url", check=False)
         if mirror.is_dir() and not has_commit(mirror, pin) and upstream:
-            run(["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
+            run(["git", "-C", str(mirror), "fetch", "--no-recurse-submodules", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
             if has_commit(mirror, pin):
                 run(["git", "-C", str(mirror), "update-ref", f"refs/pins/{pin}", pin], check=False)
         if mirror.is_dir() and has_commit(mirror, pin):
@@ -1362,6 +1370,27 @@ def resolve_daemons(p, state, overlap: bool = False) -> str:
     built cmux-tui and acpmux from source at background priority, and on a loaded slot Mac that cargo build ran out
     its 3600 s bound (2026-12-08, state daemons=local, last error `cargo build ... timed out after 3600 seconds`)."""
     sha = git(p, "rev-parse", "HEAD")
+    # Keyed by content: the cmux-tui source tree the slot's daemons were made from. A push whose cmux-tui tree is the
+    # same (any lane that touches no Rust, merged onto the slot's base) keeps them as they are, with no artifact
+    # lookup and no cargo run. Keyed by commit before, a lane's first push on cmux9s-mac-mini:a (2026-12-11, one
+    # Swift file over the slot's base) still ran cargo for 232 s of its 414 s.
+    tree = tui_tree(p, sha)
+    if tree and state.get("daemons_tree") == tree and state.get("daemons") in ("local", "artifact") and (
+            state["daemons"] == "artifact" or ((cargo_out(p) / "cmux-tui").is_file()
+                                              and (cargo_out(p) / "acpmux").is_file())):
+        return state["daemons"]
+    resolved = _resolve_daemons(p, state, sha, overlap)
+    if tree:
+        state["daemons_tree"] = tree
+    return resolved
+
+
+def tui_tree(p, sha: str) -> str:
+    """The git tree hash of cmux-tui/ at SHA: the daemons' whole source, so equal hashes mean equal daemons."""
+    return git(p, "rev-parse", f"{sha}:cmux-tui", check=False).strip()
+
+
+def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
     if state.get("daemons") == "local" and not rust_changed(p, state, sha):
         return "local"
     # Any tree input, not only Rust: a Settings string edit moves the tree key too, and an artifact slot that kept the
@@ -1461,6 +1490,8 @@ def rust_changed(p, state, sha: str) -> bool:
     built = (state.get("cargo") or {}).get(cargo_profile())
     if not built:
         return True
+    if tui_tree(p, built) and tui_tree(p, built) == tui_tree(p, sha):
+        return False
     files = git(p, "diff", "--name-only", built, sha, "--", "cmux-tui", check=False).splitlines()
     return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
 
@@ -2432,6 +2463,10 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            if rung == "none":
+                # Only files no build reads changed: the running app is this commit's. Keeping the old built_sha made
+                # every later push diff from it, so the next push's rung and onto_base base read a stale commit.
+                state["built_sha"] = sha
             # keep-warm's own move to the tip leaves an app that quit while unleased stopped; anyone else's push
             # starts it.
             quiet = rung == "rebuild" and owner in NOT_USE_OWNERS and bool(state.get("stopped")) and not lease
@@ -3045,7 +3080,8 @@ def remote_keep_warm(args) -> int:
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
+        report.append(refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
+                                   owner=KEEP_WARM_OWNER))
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 

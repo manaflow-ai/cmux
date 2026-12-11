@@ -1,6 +1,5 @@
 //! `_acpmux/stats` (hq#1920): the fold over session logs.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::Config;
