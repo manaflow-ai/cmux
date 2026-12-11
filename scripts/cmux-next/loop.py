@@ -361,6 +361,12 @@ def all_slots(hosts: list[str]) -> list[dict]:
                 s["load"] = out.get("load")
                 s["capacity"] = out.get("capacity")
                 s["disk"] = out.get("disk")
+                # The host's running DEV apps (one list per host): each slot row carries its own, the host's others
+                # (Linux-slot apps, iOS pairs, try installs) go on its first row, so a flat reader counts each once.
+                apps = [{**a, "host": host} for a in (out.get("dev_apps") or [])]
+                mine = [a for a in apps if a.get("slot") == s.get("slot")]
+                rest = [a for a in apps if not a.get("slot")] if s is out["slots"][0] else []
+                s["dev_apps"] = mine + rest
                 slots.append(s)
         else:
             slots.append({"host": host, "slot": None, "error": out.get("error") if isinstance(out, dict) else str(out)})
@@ -397,6 +403,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
         if yields(owner):
             return "free", f"{owner} is building here; a lease preempts it"
         return "busy", ", ".join(x for x in (owner, age) if x)
+    if s.get("stopped") and s.get("running") is not True:
+        return "free", "app stopped while idle; a lease starts it"
     if s.get("running") is False or s.get("state") == "down":
         return "down", "app not running; a lease starts it"
     return "free", ""
@@ -663,6 +671,8 @@ def cmd_lease(args) -> int:
         op = ["lease", "--slot", slot, "--id", lease_id, "--holder", args.holder, "--ttl", str(args.ttl), *target]
         if args.release:
             op.append("--release")
+        if getattr(args, "idle_release", None):
+            op += ["--idle-release", str(args.idle_release)]
         res = remote(host, op + ["--json"], check=False, stream=True, timeout=7200)
         if res.returncode == UNREACHABLE and not res.stdout:
             last = {"ok": False, "error": f"{host} unreachable: {res.stderr}"[-400:], "slots": last.get("slots")}
@@ -708,7 +718,8 @@ def cmd_lease(args) -> int:
 
 def cmd_renew(args) -> int:
     host, slot, _ = split_lease(args.lease)
-    op = ["renew", "--slot", slot, "--lease", args.lease] + (["--ttl", str(args.ttl)] if args.ttl else [])
+    op = ["renew", "--slot", slot, "--lease", args.lease] + (["--ttl", str(args.ttl)] if args.ttl else []) + (
+        ["--touch"] if getattr(args, "touch", False) else [])
     res = remote(host, op + ["--json"], check=False, timeout=60)
     print(res.stdout or res.stderr, end="")
     return res.returncode
@@ -1042,11 +1053,15 @@ def ensure_shim(p, state) -> None:
     state["_shim"] = True
 
 
-def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
+def side(p, *args, check=True, timeout=600, touch=True) -> subprocess.CompletedProcess:
+    """side-instance.sh for the slot. touch=False: a call that is not use (status's health ping), so the app's
+    cli-used mark, which the idle bound reads, stays as it was."""
     env = None
     root = side_root(p)
     if root:
         env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
+    if not touch:
+        env = dict(env or os.environ, CMUX_SIDE_NO_TOUCH="1")
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
                cwd=p["checkout"], env=env)
 
@@ -1086,7 +1101,7 @@ def health(p, slot: str) -> dict:
         # A slot whose first setup is still cloning: answering here keeps `status` of the host's other slots working
         # (it raised FileNotFoundError, and the whole host read unreachable).
         return {"ok": False, "detail": "no checkout yet (setup running)", "seconds": 0.0}
-    res = side(p, "cli", side_name(slot), "--", "ping", check=False, timeout=30)
+    res = side(p, "cli", side_name(slot), "--", "ping", check=False, timeout=30, touch=False)
     ok = res.returncode == 0 and "PONG" in (res.stdout or "").upper()
     detail = (res.stdout or res.stderr or "").strip().splitlines()
     return {"ok": ok, "detail": (detail[-1] if detail else "")[:200], "seconds": round(time.monotonic() - t, 2)}
@@ -1654,12 +1669,30 @@ def app_build(p, state) -> str:
     return live_build(p, state) if state.get("build") == "live" else debug_build(p, state)
 
 
-def remake_side(p, state, app: str, placement: str) -> None:
+def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None:
+    """The slot's side instance made anew from APP and launched; with launch=False (keep-warm's rebuild of a slot
+    whose app quit while unleased, IDLE_RELEASE_S) made and left stopped, so a lease launches the new build."""
     name = side_name(state["slot"])
     side(p, "stop", name, check=False, timeout=120)
     live = ["--live-code"] if state.get("build") == "live" else []
     side(p, "make", name, "--from", app, *live, "--label", f"cmux warm {state['slot']}", timeout=600)
+    if not launch:
+        return
     side(p, "launch", name, f"--{placement}", timeout=300)
+    state.pop("stopped", None)
+
+
+def start_stopped(p, state, phases: dict) -> None:
+    """A slot whose app quit while idle (stop_app) gets it back before a rung that needs it running (a Swift patch,
+    a daemon swap, a web reload): the copy is already made, so this is a launch (about 4 s), not a rebuild."""
+    if not state.get("stopped") or health(p, state["slot"])["ok"]:
+        state.pop("stopped", None)
+        return
+    t = time.monotonic()
+    side(p, "launch", side_name(state["slot"]), f"--{state.get('placement') or 'parked'}", check=False, timeout=300)
+    wait_healthy(p, state["slot"], 60)
+    phases["launch"] = round(time.monotonic() - t, 2)
+    state.pop("stopped", None)
     live = side_live_dir(p, state)
     # Patches belong to the build they were compiled against: a remade copy starts from its own code.
     if live.is_dir():
@@ -1943,6 +1976,136 @@ def write_lease(p, lease: dict | None) -> None:
     tmp = lease_file(p).with_suffix(".tmp")
     tmp.write_text(json.dumps(lease, indent=2))
     tmp.replace(lease_file(p))
+
+
+# Leo, 2026-12-11: "go pls clean up after yourselves so youu're not sunning extraneous dev builds that dont need to be
+# on." A lease that saw no use for its idle bound goes back to the pool, and a slot app no live lease is using quits
+# (a lease or push starts it again: the launch is about 4 s). Use is the take, a push or build under the lease, a
+# loop verb on the slot (shot, history, rollback, clone, `renew --touch`) or a call into the app's CLI
+# (side-instance.sh cli marks cli-used; loop's own health ping does not). A plain renew is a heartbeat (warm-slot's
+# beat), not use: before, `warm-slot beat -- sleep N` held a slot nobody looked at for hours. The bound comes with the
+# lease (`lease --idle-release S`, tools/warm-slots.json keep_warm.idle_release_s), else this default; the 10-minute
+# keep-warm applies it, so there is no timer per lease (constant cost).
+IDLE_RELEASE_S = int(os.environ.get("LOOP_IDLE_RELEASE_S", "900"))
+NOT_USE_OWNERS = (KEEP_WARM_OWNER, "refresh")
+
+
+def side_dir(p, name: str) -> Path:
+    return (side_root(p) or Path(os.environ.get("CMUX_SIDE_ROOT") or SIDE_ROOT)) / name
+
+
+def cli_used(p, name: str) -> float | None:
+    """When the side instance's CLI was last called by someone (side-instance.sh cli touches cli-used)."""
+    try:
+        return (side_dir(p, name) / "cli-used").stat().st_mtime
+    except OSError:
+        return None
+
+
+def last_use(p, state: dict, lease: dict | None) -> float | None:
+    """The newest sign that someone uses the slot: the lease's take and last use, a push or build that was not
+    keep-warm's own, a call into its app's CLI, and the end of the last lease (a just-released slot is not idle)."""
+    last = state.get("last") or {}
+    marks = [(lease or {}).get("taken_at"), (lease or {}).get("used_at"), (state.get("released") or {}).get("ts"),
+             (state.get("setup") or {}).get("ts"),
+             None if last.get("owner") in NOT_USE_OWNERS else last.get("ts"), cli_used(p, side_name(state["slot"]))]
+    marks = [m for m in marks if isinstance(m, (int, float))]
+    return max(marks) if marks else None
+
+
+def touch_lease(p) -> None:
+    """Mark the live lease used now (a push, a loop verb, `renew --touch`)."""
+    with LeaseLock(p):
+        lease = live_lease(p)
+        if lease:
+            lease["used_at"] = time.time()
+            write_lease(p, lease)
+
+
+def copies_file(p) -> Path:
+    return p["cache"] / "copies.json"
+
+
+def read_copies(p) -> list[dict]:
+    try:
+        rows = json.loads(copies_file(p).read_text())
+        return [r for r in rows if isinstance(r, dict) and r.get("name")] if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def write_copies(p, rows: list[dict]) -> None:
+    tmp = copies_file(p).with_suffix(".tmp")
+    tmp.write_text(json.dumps(rows, indent=2))
+    tmp.replace(copies_file(p))
+
+
+def record_copy(p, name: str, lease: dict | None) -> None:
+    """A side copy this loop launched (`loop clone --launch`): the lease it ran under, so that lease's end quits it."""
+    with LeaseLock(p):
+        rows = [r for r in read_copies(p) if r["name"] != name]
+        rows.append({"name": name, "lease": (lease or {}).get("id"), "holder": (lease or {}).get("holder"),
+                     "ts": time.time()})
+        write_copies(p, rows)
+
+
+def stop_app(p, state: dict, why: str, lease: dict | None = None) -> dict:
+    """Quit the slot's side instance and the copies this loop launched under LEASE (or, with no lease, every copy it
+    launched under a lease that is over, or with none, past the idle bound). Only what side-instance.sh recorded as
+    this slot's copies (its own pid file and bundle), never another app. state["stopped"] says why; leases.jsonl
+    keeps the row."""
+    out: dict = {"slot": state.get("slot"), "why": why, "stopped": []}
+    res = side(p, "stop", side_name(state["slot"]), check=False, timeout=120)
+    if res.returncode == 0 and "not running" not in (res.stdout or ""):
+        out["stopped"].append(side_name(state["slot"]))
+    elif res.returncode:
+        out["error"] = ((res.stderr or "") + (res.stdout or "")).strip()[-300:]
+    with LeaseLock(p):
+        held = live_lease(p)
+        keep, gone = [], []
+        for r in read_copies(p):
+            ended = (r.get("lease") == (lease or {}).get("id") if lease else
+                     (r.get("lease") and r.get("lease") != (held or {}).get("id")) or
+                     (not r.get("lease") and time.time() - (r.get("ts") or 0) >= IDLE_RELEASE_S))
+            (gone if ended else keep).append(r)
+        write_copies(p, keep)
+    for r in gone:
+        res = side(p, "stop", r["name"], check=False, timeout=120)
+        if res.returncode == 0 and "not running" not in (res.stdout or ""):
+            out["stopped"].append(r["name"])
+    web_off(p, state)
+    state["stopped"] = {"ts": time.time(), "why": why, "lease": (lease or {}).get("id")}
+    out["ts"] = state["stopped"]["ts"]
+    with (p["cache"] / "leases.jsonl").open("a") as fh:
+        fh.write(json.dumps({"event": "stop", **out, "lease": (lease or {}).get("id"),
+                             "holder": (lease or {}).get("holder")}) + "\n")
+    log(f"slot-{state.get('slot')}: {why}; stopped {', '.join(out['stopped']) or 'nothing (not running)'}")
+    return out
+
+
+def slot_building(p, state: dict) -> bool:
+    """A push or build holds the slot's lock now (a busy mark nobody holds is a killed push: not building)."""
+    if not state.get("busy") or not p["lock"].exists():
+        return False
+    with p["lock"].open("a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return False
+
+
+def end_lease(p, lease: dict, why: str) -> dict:
+    """A lease is over (released, lapsed, idle past its bound): its slot's app and copies quit. The caller already
+    removed the lease under LeaseLock. The tip refresh that follows builds without launching."""
+    state = load_state(p)
+    state["released"] = {"ts": time.time(), "lease": lease.get("id"), "why": why}
+    out = stop_app(p, state, why, lease)
+    fresh = load_state(p)
+    fresh.update(released=state["released"], stopped=state["stopped"], web=state.get("web"))
+    save_state(p, fresh)
+    return out
 
 
 def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -> bool:
@@ -2240,6 +2403,11 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            # keep-warm's own move to the tip leaves an app that quit while unleased stopped; anyone else's push
+            # starts it.
+            quiet = rung == "rebuild" and owner in NOT_USE_OWNERS and bool(state.get("stopped")) and not lease
+            if rung != "rebuild":
+                start_stopped(p, state, phases)
             web_after = rung == "swift-web-live"
             if web_after:
                 rung = "swift-live"
@@ -2295,12 +2463,15 @@ def remote_apply(args) -> int:
                 phases["build"] = round(time.monotonic() - t, 2)
                 out["cas"] = state.get("cas")
                 t = time.monotonic()
-                remake_side(p, state, app, state.get("placement") or "parked")
+                remake_side(p, state, app, state.get("placement") or "parked", launch=not quiet)
                 phases["relaunch"] = round(time.monotonic() - t, 2)
                 state.update(app=app, built_sha=sha, patched=[])
-            t = time.monotonic()
-            h = wait_healthy(p, args.slot, 120)
-            phases["health"] = round(time.monotonic() - t, 2)
+            if quiet and rung == "rebuild":
+                h = {"ok": True, "detail": "built; the app stays stopped until a lease or push (idle, unleased)"}
+            else:
+                t = time.monotonic()
+                h = wait_healthy(p, args.slot, 120)
+                phases["health"] = round(time.monotonic() - t, 2)
             out["health"] = h
             out["ok"] = h["ok"]
             out["app_path"] = state.get("app")
@@ -2321,6 +2492,8 @@ def remote_apply(args) -> int:
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
+        if lease and owner not in NOT_USE_OWNERS:
+            touch_lease(p)  # the push's end is use: the idle bound counts from here, not from its start
         if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
             ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
     print(json.dumps(out))
@@ -2769,20 +2942,44 @@ def remote_keep_warm(args) -> int:
         if not state.get("ready"):
             continue
         forced = False
+        ended = None
+        building = slot_building(p, state)
         with LeaseLock(p):
             lease = read_lease(p)
             if lease and (lease.get("expires_at") or 0) > time.time():
-                report.append({"slot": slot, "skipped": f"leased to {lease.get('holder')}"})
-                continue
-            if lease:
+                bound = lease.get("idle_s") or args.idle_release
+                since = last_use(p, state, lease)
+                if building or not bound or since is None or time.time() - since < bound:
+                    report.append({"slot": slot, "skipped": f"leased to {lease.get('holder')}",
+                                   "idle_s": None if since is None else int(time.time() - since)})
+                    continue
+                # Idle past its bound: no push, build, loop verb or CLI call (a heartbeat renew is not use).
+                write_lease(p, None)
+                ended = (lease, f"lease {lease.get('id')} of {lease.get('holder')} idle "
+                                f"{int((time.time() - since) // 60)} min (bound {int(bound // 60)} min)")
+                report.append({"slot": slot, "idle_released": lease.get("id"), "why": ended[1]})
+            elif lease:
                 # A holder that died never released: its TTL lapsed, so the slot goes back to the pool and the base.
                 write_lease(p, None)
-                log(f"slot-{slot}: lease {lease.get('id')} of {lease.get('holder')} lapsed; back to {BASE_BRANCH}")
+                ended = (lease, f"lease {lease.get('id')} of {lease.get('holder')} lapsed")
                 report.append({"slot": slot, "expired": lease.get("id")})
-                forced = True
-        if forced:
-            web_off(p, state)
-            save_state(p, state)
+        if ended:
+            log(f"slot-{slot}: {ended[1]}; back to {BASE_BRANCH}")
+            end_lease(p, *ended)
+            state = load_state(p)
+            forced = True
+        elif not building and not state.get("stopped"):
+            # Unleased and nobody used it for the bound (a push with no lease, a released slot's app a refresh
+            # started): its app quits; a lease or push starts it again.
+            since = last_use(p, state, None)
+            if (since is None or time.time() - since >= args.idle_release) and health(p, slot)["ok"]:
+                idle = "never used" if since is None else f"idle {int((time.time() - since) // 60)} min"
+                stopped = stop_app(p, state, f"unleased, {idle} (bound {args.idle_release // 60} min)")
+                fresh = load_state(p)
+                fresh.update(stopped=state["stopped"], web=state.get("web"))
+                save_state(p, fresh)
+                state = fresh
+                report.append({"slot": slot, "app_stopped": stopped["stopped"], "why": stopped["why"]})
         if not ws["ok"]:
             report.append({"slot": slot, "skipped": f"WindowServer: {ws['detail']}"})
             continue
@@ -2888,7 +3085,15 @@ def remote_refresh(args) -> int:
         print(json.dumps({"ok": False, "slot": args.slot, "error": f"leased to {lease.get('holder')}", "lease": lease}))
         return EXIT_LEASED
     if getattr(args, "after_release", False):
-        # The released lane's dev server goes; the base's app serves its own bundled web UI again.
+        # The released lane's dev server goes; the base's app serves its own bundled web UI again. The app and the
+        # copies the lease launched quit (end_lease); a lease or push starts the app again.
+        try:
+            ended = json.loads(getattr(args, "ended_lease", None) or "null")
+        except ValueError:
+            ended = None
+        if isinstance(ended, dict) and not live_lease(p):
+            end_lease(p, ended, getattr(args, "why", None) or "released")
+            state = load_state(p)
         web_off(p, state)
         save_state(p, state)
         # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
@@ -3001,6 +3206,7 @@ def remote_shot(args) -> int:
     # With no explicit output, keep a private staging directory until the client copies the shot.
     scratch = tempfile.mkdtemp(prefix="cmux-loop-shot.") if args.out is None else None
     keep = False
+    touch_lease(p)
     try:
         out = shot(p, args.slot, str(Path(scratch) / "shot.png") if scratch else args.out)
         out["app_commit"] = app_commit(p, args.slot)
@@ -3039,6 +3245,15 @@ def onto_base(p, state, sha: str, out: dict) -> str:
             parent = run(["git", "-C", co, "rev-parse", f"{base}^1"], check=False, timeout=60).stdout.strip()
             if parent:
                 base = parent
+        else:
+            # Another lane's own commit (a branch built before branches merged onto the base): its fork point from
+            # feat-cmux-next, which differs from the slot's build by that lane's few files only. Before, such a slot
+            # built every later push at its bare head (cmuxs-mac-mini-6:b 2026-12-11, a one-line Swift edit 30
+            # commits behind: 577 files, cargo 565 s, build 675 s, 741 s in all).
+            fork = run(["git", "-C", co, "merge-base", base, f"refs/remotes/origin/{BASE_BRANCH}"], check=False,
+                       timeout=120).stdout.strip()
+            if fork:
+                base = fork
 
     if ok("merge-base", "--is-ancestor", base, sha):
         return sha
@@ -3166,7 +3381,8 @@ def _remote_lease(args, claimed: dict) -> int:
         return EXIT_NONE_FREE
     now = time.time()
     lease = {"id": args.id, "holder": args.holder, "branch": args.branch, "pr": args.pr, "sha": args.sha,
-             "release": bool(args.release), "ttl": args.ttl, "taken_at": now, "expires_at": now + args.ttl}
+             "release": bool(args.release), "ttl": args.ttl, "taken_at": now, "expires_at": now + args.ttl,
+             "used_at": now, "idle_s": getattr(args, "idle_release", None) or IDLE_RELEASE_S}
     with LeaseLock(p):
         held_by = live_lease(p)
         if held_by:
@@ -3292,6 +3508,8 @@ def remote_renew(args) -> int:
         lease["expires_at"] = time.time() + (args.ttl or lease.get("ttl") or 3600)
         if args.ttl:
             lease["ttl"] = args.ttl
+        if getattr(args, "touch", False):
+            lease["used_at"] = time.time()
         write_lease(p, lease)
     print(json.dumps({"ok": True, "lease": lease}))
     return 0
@@ -3306,8 +3524,11 @@ def release_lease(args) -> int:
             return 1
         write_lease(p, None)
     script = Path.home() / ".cache/cmux-loop/loop.py"
+    # The background refresh first quits the app and the copies this lease launched (end_lease), then moves the slot
+    # to the tip without launching it: release answers at once.
     subprocess.Popen([sys.executable, str(script if script.is_file() else SCRIPT), "remote", "refresh", "--slot",
-                      args.slot, "--after-release", "--owner", KEEP_WARM_OWNER],
+                      args.slot, "--after-release", "--owner", KEEP_WARM_OWNER, "--ended-lease", json.dumps(lease),
+                      "--why", getattr(args, "why", None) or "released"],
                      stdout=open(p["cache"] / "refresh.log", "a"), stderr=subprocess.STDOUT, start_new_session=True)
     print(json.dumps({"ok": True, "released": lease, "then": f"slot-{args.slot} moves back to {BASE_BRANCH} in the background"}))
     return 0
@@ -3337,10 +3558,14 @@ def remote_status(args) -> int:
         state["lease"] = lease
         unmet = slot_unmet(p, state) if state.get("ready") else []
         state["unhealthy"] = unmet or None
+        # An app that quit while idle (stop_app) is a free slot: a lease or push starts it.
         state["state"] = ("leased" if lease and not lease["lapsed"] else
                           "busy" if state.get("busy") else "unhealthy" if unmet else
-                          "free" if state.get("ready") and state["running"] is not False
+                          "free" if state.get("ready") and (state["running"] is not False or state.get("stopped"))
                           else "down" if state.get("ready") else "setup")
+        since = last_use(p, state, lease if lease and not lease["lapsed"] else None)
+        state["idle_for_s"] = None if since is None else int(time.time() - since)
+        state["idle_bound_s"] = (lease or {}).get("idle_s") or IDLE_RELEASE_S
         state["mode"] = MODES.get((state.get("last") or {}).get("rung") or "", "incremental")
         state["app_path"] = state.get("app")
         stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
@@ -3349,10 +3574,71 @@ def remote_status(args) -> int:
     capacity = host_capacity()
     free = free_gb()
     out = {"host": os.uname().nodename, "load": capacity["cpu"]["load"], "cores": capacity["cpu"]["cores"],
-           "capacity": capacity, "slots": slots,
+           "capacity": capacity, "slots": slots, "dev_apps": dev_apps(slots),
            "disk": {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB}}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
     return 0
+
+
+APP_MAIN = re.compile(r"^(/.*?\.app)/Contents/MacOS/[^/]+$")
+LSTART = "%a %b %d %H:%M:%S %Y"
+
+
+def dev_apps(slots: list[dict], ps_text: str | None = None) -> list[dict]:
+    """Every DEV app running as this user here: a main executable of a cmux bundle that is a DEV build (its name says
+    DEV, or it lives under the warm slots or the side-instance copies). Each with the slot or copy it is, its lease
+    (or none), when it started, and how long nobody used it, for NOW's running-DEV-builds line. The Mac's NIGHTLY
+    and production apps are not DEV builds and are not listed."""
+    if ps_text is None:
+        ps_text = run(["ps", "-x", "-U", str(os.getuid()), "-o", "pid=,lstart=,comm="], check=False).stdout or ""
+    by_path: dict[str, dict] = {}
+    for st in slots:
+        p = slot_paths(st["slot"])
+        path = side(p, "path", side_name(st["slot"]), check=False, timeout=30).stdout.strip() \
+            if (p["checkout"] / "scripts/cmux-next/side-instance.sh").is_file() else ""
+        lease = st.get("lease") if isinstance(st.get("lease"), dict) and not st["lease"].get("lapsed") else None
+        if path:
+            by_path[path.rstrip("/")] = {"kind": "slot", "slot": st["slot"], "name": side_name(st["slot"]),
+                                         "lease": lease, "idle_s": st.get("idle_for_s"),
+                                         "bound_s": st.get("idle_bound_s") or IDLE_RELEASE_S}
+        for c in read_copies(p):
+            cpath = (side_dir(p, c["name"]))
+            held = lease if lease and lease.get("id") == c.get("lease") else None
+            by_path[f"copy:{c['name']}"] = {"kind": "copy", "slot": st["slot"], "name": c["name"], "lease": held,
+                                            "dir": str(cpath), "idle_s": st.get("idle_for_s") if held else
+                                            int(time.time() - (c.get("ts") or 0)), "bound_s": IDLE_RELEASE_S}
+    out = []
+    for line in ps_text.splitlines():
+        parts = line.split(None, 6)
+        if len(parts) < 7 or not parts[0].isdigit():
+            continue
+        m = APP_MAIN.match(parts[6].strip())
+        if not m:
+            continue
+        bundle = m.group(1)
+        if ".app/" in bundle:  # a helper inside an app bundle (its renderer, file helper): the app counts once
+            continue
+        base = Path(bundle).name
+        under = "/cmux-warm/" in bundle or "/cmux-side/" in bundle or "/side-root/" in bundle
+        if "cmux" not in base.lower() or "park-display" in base or not (under or "DEV" in base):
+            continue
+        try:
+            started = time.mktime(time.strptime(" ".join(parts[1:6]), LSTART))
+        except ValueError:
+            started = None
+        known = by_path.get(bundle) or next((v for k, v in by_path.items() if k.startswith("copy:") and
+                                             bundle.startswith(v.get("dir", "\0") + "/")), None)
+        # Not this loop's: a by-hand side copy, a Linux slot's app (warm-slot's linux_slot runs it from
+        # ~/Applications/linux-slot), an iOS live pair's Mac app, a dev-build-try install. Listed, never quit here.
+        kind = (known or {}).get("kind") or ("side-copy" if under else "linux-slot" if "/linux-slot/" in bundle else
+                                             "ios-live" if "/ios-live/" in bundle else
+                                             "dev-build-try" if "try" in base.lower() else "other")
+        lease = (known or {}).get("lease")
+        out.append({"pid": int(parts[0]), "app": bundle, "name": (known or {}).get("name") or base,
+                    "kind": kind, "slot": (known or {}).get("slot"), "started_at": started,
+                    "lease_id": (lease or {}).get("id"), "holder": (lease or {}).get("holder"),
+                    "idle_s": (known or {}).get("idle_s"), "bound_s": (known or {}).get("bound_s") or IDLE_RELEASE_S})
+    return out
 
 
 def remote_health(args) -> int:
@@ -3449,6 +3735,9 @@ def build_parser() -> argparse.ArgumentParser:
     want.add_argument("--sha")
     s.add_argument("--holder", required=True)
     s.add_argument("--ttl", type=int, required=True, help="seconds; renew pushes it out, keep-warm frees a lapsed one")
+    s.add_argument("--idle-release", type=int,
+                   help=f"seconds without use (a push, a loop verb, a CLI call) before keep-warm releases it "
+                        f"(default {IDLE_RELEASE_S})")
     s.add_argument("--release", action="store_true", help="also open the commit's Release app beside it (cmux app try)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_lease)
@@ -3456,6 +3745,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("renew")
     s.add_argument("--lease", required=True)
     s.add_argument("--ttl", type=int)
+    s.add_argument("--touch", action="store_true",
+                   help="also mark the lease used now; a plain renew is a heartbeat and does not keep an idle lease")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_renew)
 
@@ -3489,6 +3780,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = rsub.add_parser("keep-warm")
     s.add_argument("--idle-after", type=int, default=600)
     s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
+    s.add_argument("--idle-release", type=int, default=IDLE_RELEASE_S,
+                   help="seconds without use before a lease is released and an unleased slot's app quits")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("prebuild")
@@ -3525,6 +3818,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--id", required=True)
     s.add_argument("--holder", required=True)
     s.add_argument("--ttl", type=int, required=True)
+    s.add_argument("--idle-release", type=int)
     s.add_argument("--branch")
     s.add_argument("--pr", type=int)
     s.add_argument("--sha")
@@ -3535,12 +3829,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--slot", default="a")
     s.add_argument("--lease", required=True)
     s.add_argument("--ttl", type=int)
+    s.add_argument("--touch", action="store_true")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_renew)
     s = rsub.add_parser("refresh")
     s.add_argument("--slot", default="a")
     s.add_argument("--exact-tip", action="store_true")
     s.add_argument("--after-release", action="store_true")
+    s.add_argument("--ended-lease", help=argparse.SUPPRESS)  # the released lease's JSON: its app and copies quit
+    s.add_argument("--why", help=argparse.SUPPRESS)
     s.add_argument("--owner")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_refresh)
