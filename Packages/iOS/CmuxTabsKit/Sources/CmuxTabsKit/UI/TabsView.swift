@@ -83,7 +83,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let size: CGSize
     let safeTop: CGFloat
     /// The bottom of the host's navigation bar (`TabsKitTheme.Metrics.hostBar`): the safe area's
-    /// top under it. 0 without a host bar.
+    /// top under it. 0 without a host bar. Read live: the page and the grid share the one bar, so
+    /// a rotation on the page is already in it when the grid opens.
     var hostBarBottom: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -193,8 +194,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// (cmux-next real host, Back to Terminals: 63 pt short).
     @State private var gridTop: CGFloat = 0
     @State private var gridBottom: CGFloat = 0
-    @State private var gridBarBottom: CGFloat = 0
-    private var gridHostBarBottom: CGFloat { max(hostBarBottom, gridBarBottom) }
     private var gridSafeTop: CGFloat { max(safeTop, gridTop) }
     private var gridSafeBottom: CGFloat { max(safeBottom, gridBottom) }
     /// The grid's scroll position. A point is the layout's offset (0 at the top): the scroll view
@@ -243,7 +242,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
                        pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
-                       coveredLeading: coveredLeading, barBottom: gridHostBarBottom)
+                       coveredLeading: coveredLeading, barBottom: hostBarBottom)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -494,9 +493,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
         }
         .onChange(of: zoomState.phase == .overview ? safeBottom : -1) { _, bottom in
             if bottom >= 0 { gridBottom = bottom }
-        }
-        .onChange(of: zoomState.phase == .overview ? hostBarBottom : -1) { _, bottom in
-            if bottom >= 0 { gridBarBottom = bottom }
         }
         .onChange(of: zoomState.phase == .overview) { _, onGrid in
             if onGrid {
@@ -918,7 +914,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: gridHostBarBottom)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -1059,7 +1055,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: gridHostBarBottom)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
