@@ -228,6 +228,27 @@ fn a_stored_pin_inside_a_group_is_kept_when_the_daemon_opens_again() {
     mux.shutdown();
 }
 
+/// Every personal row in personal order: the workspace's public id (its key when it has
+/// none) and whether it is in a group.
+fn personal_rows(mux: &Arc<Mux>) -> Vec<(String, bool)> {
+    mux.read_registry_state(|connection| {
+        let mut statement = connection.prepare(
+            "SELECT workspace_key, group_id IS NOT NULL FROM personal_workspaces
+             ORDER BY position, session_id, workspace_key",
+        )?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(key, grouped)| {
+                let id = super::values::workspace_public_id_for_key(connection, &key)?;
+                Ok((id.unwrap_or(key), grouped))
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
 /// Classic import's order (ClassicUpgradeSimulationTests.groupedPinsKeepTheirSavedOrderBeforeUnpinnedMembers):
 /// each workspace is pinned first, then placed right after its group's last member in
 /// the personal order, with loose rows between the members. Pinned members list first;
@@ -246,7 +267,6 @@ fn group_members_placed_after_a_pin_keep_their_order() {
         ("loose second", false, false),
         ("pin second", true, true),
     ];
-    let mut order: Vec<(String, bool)> = Vec::new();
     for (name, member, pinned) in saved {
         let workspace = empty_workspace(&mux, name);
         if pinned {
@@ -257,26 +277,22 @@ fn group_members_placed_after_a_pin_keep_their_order() {
                 &format!("pin-{name}"),
             );
         }
-        if member {
-            let index = order.iter().rposition(|(_, member)| *member).map(|at| at + 1);
+        let place = if member {
+            // The app's index: right after the group's last member among the other rows
+            // (PersonalStore.index(afterLastMemberOf:)).
+            let others: Vec<(String, bool)> =
+                personal_rows(&mux).into_iter().filter(|(id, _)| *id != workspace).collect();
+            let index = others.iter().rposition(|(_, grouped)| *grouped).map(|at| at + 1);
             let mut place = json!({"workspace": workspace, "group": group});
             if let Some(index) = index {
                 place["index"] = json!(index);
-                order.insert(index, (workspace.clone(), true));
-            } else {
-                order.push((workspace.clone(), true));
             }
-            mutate(&mux, "workspace.place", place, &format!("place-{name}"));
+            place
         } else {
             // A loose one leaves the group its create put it in, as the import does (#37161).
-            order.push((workspace.clone(), false));
-            mutate(
-                &mux,
-                "workspace.place",
-                json!({"workspace": workspace, "group": null}),
-                &format!("loose-{name}"),
-            );
-        }
+            json!({"workspace": workspace, "group": null})
+        };
+        mutate(&mux, "workspace.place", place, &format!("place-{name}"));
     }
     let shown: Vec<String> = read(&mux, "workspace.list", json!({}))
         .as_array()
