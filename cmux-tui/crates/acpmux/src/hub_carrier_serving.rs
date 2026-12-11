@@ -158,8 +158,7 @@ impl HubCarrier {
             }
         };
         let first = Arc::new(Mutex::new(first));
-        let incoming =
-            Arc::new(Incoming { carrier: self.clone(), websocket });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         // Direct circuits are admitted as this registration's relay circuits are.
         self.direct.set_incoming(&incoming);
         'serve: loop {
