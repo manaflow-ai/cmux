@@ -91,8 +91,8 @@ done
 # The lease's 10 minutes start when it is granted, after the exclusive drain.
 acquired=$(date +%s)
 info=$(capture-host slot-info "$lease")
-host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' <<<"$info")
-slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' <<<"$info")
+host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
+slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
 echo "lease $lease host $host slot $slot"
 
 # capture-host launches only the build it is told (--commit, checked against the bundle): the

@@ -17,66 +17,38 @@ import os
 
 private let fallbackLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.engine")
 
-/// Owns every terminal surface and browser page in the process
-/// (architecture.md 4). Surfaces are keyed by tab, not by pane: a tab moved
-/// to another pane keeps its surface and the destination pane reparents the
-/// view (`SurfaceLedger`). Surfaces exist for tabs presented on screen or in
-/// the keep-alive band (off-screen columns within one viewport width, paused)
-/// plus an LRU of 8 recently hidden ones; older hidden surfaces are destroyed and re-attach
-/// from the daemon replay when shown. Previews of destroyed surfaces stay in a 32 MB image LRU.
+/// Owns every terminal surface and browser page in the process (architecture.md 4). Surfaces are keyed by tab,
+/// reparented on tab moves (`SurfaceLedger`), and evicted to a 32 MB preview LRU past the hidden warm budget.
 final class TabContentCache {
     private let daemon: DaemonService
     var terminals: [String: TerminalEntry] = [:]
     var browsers: [String: BrowserEntry] = [:] {
-        didSet { if browsers.count != oldValue.count { pageRequests.media.tabsChanged(); pageInstalls.bump(Set(browsers.keys).symmetricDifference(oldValue.keys), installed: false); for key in oldValue.keys where browsers[key] == nil { openTabFeed.stop(key); phonePictures?.stopFavicon(tab: key) } } } // a page that left takes its Switch to Tab row
+        didSet { if browsers.count != oldValue.count { pageRequests.media.tabsChanged(); pageInstalls.bump(Set(browsers.keys).symmetricDifference(oldValue.keys), installed: false); for key in oldValue.keys where browsers[key] == nil { openTabFeed.stop(key); pageRequests.media.toolbar.stop(key) } } } // a page that left takes its Switch to Tab row and its media hub count
     }
     let openTabFeed = OmniboxOpenTabFeed() // the omnibar engines' open-tab indexes, kept as pages open, navigate and close
-    var phonePictures: PhoneTabPictures? { didSet { phonePictures?.held = (keys: { [weak self] in self.map { Array(Set($0.browsers.keys).union($0.pageFrames?.keys ?? [])) } ?? [] }, picture: { [weak self] key in if let image = await self?.previewImage(for: key, maxPixelSize: CGSize(width: 576, height: 4096)) { return image }; return await self?.pageFrames?.lastPicture(key) }) } } // browser tabs' thumbnails and favicons for the phones' tab overview (and each tab's held picture for a phone: its page's, else its last on disk, so a tab restored and not shown or hibernated has its card; Leo 2026-11-24: "too many empty previews in the safari grid"); nil: none
     var ledger = SurfaceLedger<String, ObjectIdentifier>(capacity: WarmSetBudget.standard.terminalCapacity)
     var presenters: [ObjectIdentifier: WeakPresenter] = [:]
     var withdrawnBy: [String: WeakPresenter] = [:] // the pane that last withdrew each tab (`release`)
-    /// Every tab's content phase and visibility generation (plans/cmux-next/tab-lifecycle.md):
-    /// the only source of show and hide for terminal surfaces and pages (`TabContentCache+Lifecycle`).
-    var lifecycle = ContentLifecycle<String>()
-    /// Shown tabs whose content does not exist yet (a Chromium page being created): their `mount` token, answered at install.
+    var lifecycle = ContentLifecycle<String>() // content phase and visibility generation (tab-lifecycle.md)
     var pendingMounts: [String: ContentLifecycle<String>.Token] = [:]
-    /// How many hidden terminal surfaces stay warm (memory budget; pressure).
     var warmBudget = WarmSetBudget.standard
-    /// Set while a smaller warm budget evicts: surfaces close at once, with no last picture.
     var evictsAtOnce = false
     var onRelease: ((String) -> Void)?
-    /// Tab `key` is leaving the screen, before its pane shows another view (`AgentPanePictures.willLeaveScreen`).
     var onConceal: ((String) -> Void)?
-    /// Hibernates hidden pages (time, memory pressure) and restores them.
     var hibernation: BrowserHibernation?
-    /// Hibernated tabs, observed by the tab strips.
     let dormantTabs = DormantTabs()
     let previews = PreviewImageCache()
-    /// Evicted terminals' last frames: shown at once when the terminal is shown again, pictured
-    /// on demand for its hover card.
     var lastFrames = TerminalLastFrames()
     var pageFrames: BrowserPageFrames? // browser pages' last pictures, shown on a restored tab's first show
     var cardPictures: BrowserPageFrames?; lazy var terminalCards = TerminalCardPictures { [weak self] key, image in if self?.terminals[key] != nil { self?.keepCardPicture(image, for: key) } } // terminals' and chats' last card pictures on disk, for a tab not shown since the relaunch (#56159)
-    /// Releases terminals whose daemon tree dropped their tab (a closed workspace).
-    let goneTabs = GoneTabWatch(); let attachAhead = TerminalAttachAhead<DaemonTerminalIO> { $0.close() } // and visible terminals attached ahead of their surfaces (startup-tti)
-    /// Browser pages' hover card thumbnails (R131), at most `PreviewImageCache.pagePixelSize`
-    /// each, with the page version each shows (`BrowserTabState.pictureVersion`): a page is captured again only when
-    /// its version moved. Kept apart from `previews`, whose full-size page images hibernation shows.
+    let goneTabs = GoneTabWatch(); let attachAhead = TerminalAttachAhead<DaemonTerminalIO> { $0.close() }
     let pageThumbnails = PreviewImageCache(capacityBytes: 16 << 20)
-    var pageThumbnailVersions: [String: Int] = [:], pageThumbnailURLs: [String: String] = [:] // URLs: hibernation's (none for a blank one)
+    var pageThumbnailVersions: [String: Int] = [:], pageThumbnailURLs: [String: String] = [:]
     var pageCapturesInFlight: Set<String> = []
-    /// How long a leave capture may take before its thumbnail is dropped
-    /// (the capture runs on the main thread). Tests that do not test this
-    /// deadline use the shared 30 s test configuration.
     var pageCaptureDeadline: Duration = .seconds(2)
-    /// Pages revealed since their last hide: the next hide captures their
-    /// thumbnail (`TabContentCache+Lifecycle`).
-    var shownPages: Set<String> = []
-    /// Over the Chromium engine's stores, so both engines share them (``BrowserSharedStores``).
+    var shownPages: Set<String> = []; let owedHides = OwedPageHides { InputJournal.shared.append(window: nil, .content(tab: $0, event: $1)) } // a leaving page's hide while its pane's paint hold still shows it (`PaneController.showSelected`)
     let webKit: WebKitEngine
     let cef: CEFEngine
-    /// Pages visited in the default browser profile, shared by its omnibars for suggestions and
-    /// inline autocomplete (in memory, durable via `HistoryService`). Others: `history(for:)`.
     let history = InMemoryBrowserHistory()
     private(set) lazy var suggestionEngine = makeSuggestionEngine(history: history, profile: .default)
     var onSuggestionEngineCreated: ((OmniboxSuggestionEngine, BrowserProfileID) -> Void)? // bookmark feed, settings
@@ -125,59 +97,27 @@ final class TabContentCache {
     static func isBrowserPage(_ page: any BrowserTab) -> Bool {
         page is WebKitTab || page is CEFTab || page is DeferredBrowserTab
     }
-    /// Tabs whose deferred page the user started.
     var startedDeferred: Set<String> = []
-    /// Agent marks of tabs (`TabContentCache+AgentDriven`); kept across hibernation and restarts of the page.
     var agentMarks = TabAgentMarks()
-    /// Creates a Chromium page (asynchronous; a seam for tests).
     lazy var makeCEFTab: (BrowserTabConfiguration) async throws -> any BrowserTab = { [cef] in try await cef.makeUserTab($0) }
-    /// Makes a Chromium page in the current turn while Chromium runs (`ChromiumNewTabNow`; a seam for tests).
     lazy var chromiumNow = ChromiumNow(cef)
-    /// The remote-localhost store and navigation guard of a Chromium page for
-    /// a tab (`RemoteLocalhostService.configuration`). Nil result: the proxy
-    /// could not start, so the page must not load (never this Mac's localhost).
     var configureBrowser: SignInBrowserRouting.Configure?
     let browserRouting: SignInBrowserRouting
-    /// The avatar the toolbar's profile button draws for tab `key` (nil: its plain glyph).
     var profileBadge: ((String) -> BrowserProfileBadge?)?
-    /// The omnibar and tab-strip machine chip of tab `key` for a URL.
     var machineBadge: ((String, URL?) -> (text: String, help: String)?)?
-    /// The tab with durable id `key` on any machine (`browserTabs` only
-    /// knows the local daemon).
     var findTab: ((String) -> TabModel?)?
-    /// A CEF page finished its asynchronous creation; panes showing `key` re-show.
     var onBrowserReady: ((String) -> Void)?
-    /// Presentation changed: the blank-pane invariant, the input monitor and the browser host subscribe.
     let presentationChanges = PresentationChangeSubscribers()
     weak var sessionDelegate: (any TerminalSessionDelegate)?
-    /// Routes app shortcuts before a Chromium page window sees them (a CEF
-    /// page window is key, so `ShellWindow` never gets the key).
     weak var keyRouter: KeyRouter?
-    /// A page's chrome hands the keyboard back to page `key` (find bar
-    /// closed, address bar editing ended); the App routes it through the
-    /// window's focus coordinator.
     var onPageFocusRequest: ((String) -> Void)?
-    /// A provisional split's terminal tab got its daemon surface on a daemon (``awaitConfirm(_:of:daemon:)``).
     var onTerminalConfirmed: ((TabModel, DaemonService) -> Void)?
-    /// Every new page's chrome gets this (the page info bubble's registry router).
     var onBrowserEntryCreated: ((BrowserEntry) -> Void)?
-    /// The Extensions (puzzle) menu handler of Chromium tab `key` (the App's
-    /// action registry, `ExtensionMenuRouter`).
     var makeExtensionMenuHandler: ((String) -> (any ExtensionMenuHandling)?)?
-    /// Page `key`'s docked DevTools opened (and takes the keyboard) or
-    /// closed; the App routes it through the window's focus coordinator.
     var onDevToolsChange: ((String, BrowserDevToolsState, Bool) -> Void)?
-
-    /// The app's grid sender for every terminal it makes (``ResizeCoordinator``).
     let resizes: ResizeCoordinator
-    /// Each guest view by its session, with its tab (`TabContentCache+GuestTerminals`): a second window's view of a terminal.
     var guestTerminals: [ObjectIdentifier: (tab: String, entry: TerminalEntry)] = [:]
 
-    /// - Parameters:
-    ///   - fileInput: answers a WebKit browser tab's file input (the App's made-ahead panel; tests pass a stand-in).
-    ///   - afterFrame: runs work once the current pass's frame committed (a stand-in's page follows the key's
-    ///     frame); tests pass one that collects the work or runs it at once.
-    ///   - resizes: The app's grid sender (`AppServices.resizes`); tests get their own. `memoryPressure`: drops the WebKit tab made ahead (`WebKitSpareTab`).
     init(daemon: DaemonService, cef: CEFEngine = CEFEngine(stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()), fileInput: any WebFileInputAnswering,
          afterFrame: @escaping (@escaping @MainActor () -> Void) -> Void = { AfterFrameCommit().run($0) },
          resizes: ResizeCoordinator = ResizeCoordinator(), memoryPressure: MemoryPressureEvents? = nil, localhost: RemoteLocalhostService? = nil) {
@@ -190,6 +130,8 @@ final class TabContentCache {
         browserTabs = BrowserTabService(daemon: daemon, cef: cef, privacy: BrowserTabPrivacy { [weak localhost] in
             localhost?.isSignInApprovalTab($0) == true
         })
+        browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) }
+        browserTabs.isShown = { [weak self] key in self?.shownPages.contains(key) ?? false }
         wireNotices()
     }
 
@@ -203,7 +145,8 @@ final class TabContentCache {
 
     /// The surface for a daemon terminal tab, created (attached) on demand
     /// over `daemon`'s socket (the local daemon, or a Cloud machine's link).
-    func terminal(for tab: TabModel, daemon: DaemonService) -> TerminalEntry {
+    func terminal(for tab: TabModel, daemon: DaemonService, targetSize: CellSize? = nil,
+                  initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) -> TerminalEntry {
         let validity = daemon.terminalViewValidity(of: tab)
         // A provisional split's view stays: its own tab's confirm attaches it (`awaitConfirm`).
         if let entry = terminals[tab.id], entry.validity == validity || entry.gate != nil {
@@ -222,11 +165,11 @@ final class TabContentCache {
         // Paused (and not claiming geometry) until a visible pane presents it; a visible pane that waited for its surface attached it ahead (``attachAhead(_:daemon:)``).
         let render = ledger.isRendering(tab.id)
         let gate = ProvisionalTab.isProvisional(surface: tab.surface) ? TerminalTargetGate() : nil
-        let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in if !render { io.setVisible(false) }; return io } ?? newIO(for: tab, daemon: daemon, visible: render, gate: nil) : newIO(for: tab, daemon: daemon, visible: render, gate: gate)
+        let io = gate == nil ? attachAhead.take(tab.id, validity: validity).map { io in io.setVisible(render); return io } ?? newIO(for: tab, daemon: daemon, visible: render, gate: nil, targetSize: targetSize) : newIO(for: tab, daemon: daemon, visible: render, gate: gate, targetSize: targetSize)
         io.carry(heldInput)
-        let session = makeSession(io: io, tab: tab, daemon: daemon)
+        let session = makeSession(io: io, tab: tab, daemon: daemon, initialFrame: initialFrame, initialScale: initialScale)
         session.showsTerminal(identity, carrying: carried)
-        let entry = TerminalEntry(validity: validity, session: session, io: io, themeKey: TerminalThemeKey(machine: daemon.machineID, tab: tab),
+        let entry = TerminalEntry(validity: validity, session: session, io: io,
                                   store: daemon.store, surface: tab.surface, gate: gate)
         terminals[tab.id] = entry
         // The delegate builds a machine-aware link filter. Install it only
@@ -239,83 +182,67 @@ final class TabContentCache {
         return entry
     }
 
-    /// startup-tti: a visible pane waiting for its surface (one per frame) starts its terminal's attach now; the surface takes it (``TerminalAttachAhead``).
-    func attachAhead(_ tab: TabModel, daemon: DaemonService) { if terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) { attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: true, gate: nil) } } }
-    private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?) -> DaemonTerminalIO { // the daemon attachment of `tab`'s view: its making starts the attach
-        DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: tab.size ?? CellSize(cols: 80, rows: 24), cursorDefault: .user),
+    /// startup-tti: a visible pane waiting for its surface starts its attach now (`visible == false` sends `size: nil` so hidden prewarm never resizes the PTY).
+    @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true, targetSize: CellSize? = nil) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil, targetSize: visible ? targetSize : nil) } }
+    private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?, targetSize: CellSize? = nil) -> DaemonTerminalIO {
+        DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24), targetSize: visible ? targetSize : nil, cursorDefault: .user),
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
                          burstTrace: pageRequests.services?.burstTrace, policyBlocked: daemon.policyBlock.check, endpoint: { try await daemon.attachEndpoint() })
     }
-    /// Tab ids whose Ghostty surface has focus (first responder in the key
-    /// window), for `debug.focus`.
-    var focusedTerminalTabs: [String] {
-        terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted()
-    }
-
-    /// The tab id whose surface is `session`.
-    func tabKey(for session: TerminalSession) -> String? {
-        guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key
-    }
+    var focusedTerminalTabs: [String] { terminals.filter { $0.value.session.model.isFocused }.map(\.key).sorted() }
+    func tabKey(for session: TerminalSession) -> String? { guestTerminals[ObjectIdentifier(session)]?.tab ?? terminals.first { $0.value.session === session }?.key }
 
     // MARK: Browsers
 
     func browser(for key: String, url: URL?, profile: BrowserProfileID? = nil, loadsAfterFrame: Bool = false) -> BrowserEntry {
-        if let entry = browsers[key] { return entry }
+        if let entry = browsers[key] ?? webKit.takeTabAhead(BrowserTabID(rawValue: key)).map({ install($0, for: key) }) { return entry } // a stand-in's page, loading since its key's turn
         let profile = profile ?? browserProfile?(key) ?? .default
         if let page = MachineBrowserPages(cache: self).page(key: key, url: url, profile: profile) { return install(page, for: key) }
-        let tab = webKit.makeWebKitTab(id: BrowserTabID(rawValue: key), profile: profile, initialURL: pageRequests.staysOffThisMacLocalhost(key) ? nil : url, loadsAfter: loadsAfterFrame ? afterFrame : nil) // a stand-in's first load after its chrome and omnibar focus
+        let tab = webKit.makeWebKitTab(id: BrowserTabID(rawValue: key), profile: profile, initialURL: pageRequests.staysOffThisMacLocalhost(key) ? nil : url, loadsAfter: loadsAfterFrame ? afterFrame : nil)
         return install(tab, for: key)
     }
 
     func existingBrowser(_ key: String) -> BrowserEntry? { browsers[key] }
 
-    /// The page for a daemon browser tab on the engine its record names,
-    /// written back to the record (url, title, favicon) while it lives.
-    /// CEF starts lazily and creates tabs asynchronously (nil until ready); a New Tab page while it runs is made now.
-    /// A Chromium record opens in WebKit when CEF is missing or fails to
-    /// start (`ChromiumFallbackLog`: typed reason, one notice per process);
-    /// the record keeps naming Chromium, so a build with CEF restores it.
-    func browser(for tab: TabModel) -> BrowserEntry? {
+    func browser(for tab: TabModel, loadInBackground: Bool = false) -> BrowserEntry? {
         let key = tab.id
         let daemon = browserTabs.daemon(for: tab)
         claimAgentDriven(surface: tab.surface, key: key, pane: daemon.store.pane(containing: tab.surface)?.resourceID?.rawValue,
                          machine: daemon.machineID)
         // A close the daemon makes (`cmux tab close`, another client) frees the page too.
         goneTabs.track(key, in: browserTabs.daemon(for: tab).store) { [weak self] in self?.release($0) }
-        if let entry = browsers[key] ?? daemon.store.creations.standIn(replacedBy: tab.surface).flatMap({ moveBrowser($0, to: tab) ? browsers[key] : nil }) { return entry } // a stand-in's daemon tab takes its page, whichever asks first: one page, no blank frame (ask-08552f8ea0)
+        if let entry = browsers[key] ?? daemon.store.creations.standIn(replacedBy: tab.surface).flatMap({ moveBrowser($0, to: tab) ? browsers[key] : nil }) { if loadInBackground, let cefTab = entry.tab as? CEFTab { CEFBackgroundLoad.start(cefTab, inPane: ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services)) }; return entry } // a stand-in's daemon tab takes its page, whichever asks first: one page, no blank frame (ask-08552f8ea0)
         if pageRequests.claimCloseOnArrival(tab.surface) {
             // Its page closed before the tab appeared (BrowserPageRequests).
             Task { @MainActor [weak self] in self?.pageRequests.closeTab(key) }
             return nil
         }
         if let adopted = pageRequests.takeAdoption(for: tab) { return tracked(install(adopted, for: key), tab) }
-        // A stand-in's page and chrome come once its first frame (the tab selected on its themed pane) committed.
-        if ProvisionalTab.isProvisional(surface: tab.surface), framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
-            afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } }
-            return nil
-        }
-        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab)
-        // A browser tab on a Mac Screen address (dev builds before Mac Screen had its own tab
-        // kind, or restored from then): the Mac Screen tab replaces it, waiting for Connect.
-        if let url, MacScreenRecord.matches(url) {
-            pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url)
-            return nil
-        }
+        let url = MachineBrowserPages(cache: self).recordURL(tab) ?? recordURL(tab), isStandIn = ProvisionalTab.isProvisional(surface: tab.surface)
+        if let url, MacScreenRecord.matches(url) { pageRequests.services?.macScreenTabs.replaceBrowserTab(key, url: url); return nil }
         if let page = appPage(for: tab, url: url) { return page }
+        // Ready Chromium stand-in: pure-Swift CEFTab (`createAfterCommit` defers `createWindow`/`tab_add`), atomic chrome bind in Turn 0.
+        if isStandIn, tab.browserEngine == BrowserEngineTag.cef.rawValue, browserTabs.cefUnavailable() == nil,
+           !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
+        // Cold Chromium or WebKit stand-ins defer page creation until after the key's frame commits.
+        if isStandIn, framedStandIns.insert(key).inserted, pendingBrowsers.insert(key).inserted {
+            if tab.browserEngine != BrowserEngineTag.cef.rawValue, let url, MachineBrowserRecord(url: url) == nil, !pageRequests.staysOffThisMacLocalhost(key) { webKit.makeTabAhead(id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, url: url) }; afterFrame { [weak self] in if self?.pendingBrowsers.remove(key) != nil { self?.onBrowserReady?(key) } } // a WebKit page loads from this turn; the pane takes it after the frame
+            return nil
+        }
         if !browserTabs.wasOpenedHere(tab) {
             if crashedPages.contains(key), !startedDeferred.contains(key) { return deferred(tab, url: url) }
             onRestoredPageStart?(key)
         }
         guard tab.browserEngine == BrowserEngineTag.cef.rawValue else { return tracked(browserTabs.historyStarts.page(tab, url: url, cache: self) ?? browser(for: key, url: url, loadsAfterFrame: ProvisionalTab.isProvisional(surface: tab.surface)), tab) }
         if let reason = browserTabs.cefUnavailable() { return chromiumUnavailable(tab, url: url, reason: reason) }
-        if !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url) { return tracked(install(page, for: key), tab) }
-        guard pendingBrowsers.insert(key).inserted, cef.notePoint("page_task") else { return nil }
+        if !pendingBrowsers.contains(key), let page = ChromiumNewTabNow(cache: self).page(tab, url: url, pane: loadInBackground ? ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services) : nil, startsInBackground: loadInBackground) { return tracked(install(page, for: key), tab) }
+        guard pendingBrowsers.insert(key).inserted, cef.notePoint("page_task") else { if loadInBackground { chromiumNow.pendingBackgroundLoads.insert(key) }; return nil }
         let standIn = restoringStandIn(tab, url: url) // a restored tab's address while its page is made
         Task {
-            defer { pendingBrowsers.remove(key) }
+            defer { pendingBrowsers.remove(key); chromiumNow.pendingBackgroundLoads.remove(key) }
             let page: any BrowserTab
             do {
-                page = try await makeCEFTab(cef.noted("history", await browserTabs.historyStarts.chromium(tab, cef.noted("configured", await chromiumConfiguration(for: tab, key: key, url: url)), cache: self)))
+                page = try await makeCEFTab(cef.noted("history", await browserTabs.historyStarts.chromium(tab, cef.noted("configured", await chromiumConfiguration(for: tab, key: key, url: url, pane: loadInBackground ? ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services) : nil, startsInBackground: loadInBackground)), cache: self)))
             } catch {
                 if let standIn, browsers[key]?.tab === standIn { browsers.removeValue(forKey: key)?.close() }
                 guard let tab = browserTabs.tabModel(key), browsers[key] == nil else { return }
@@ -325,9 +252,9 @@ final class TabContentCache {
             }
             guard goneTabs.tracks(key) else { return page.close() } // closed while it started (release forgot it)
             (page as? CEFTab)?.refusesDownloadsUntilGesture = !browserTabs.wasOpenedHere(tab) // a restored page's own load downloads nothing
+            if chromiumNow.pendingBackgroundLoads.remove(key) != nil, let cefTab = page as? CEFTab { CEFBackgroundLoad.start(cefTab, inPane: ChromiumNewTabNow.paneID(for: tab, on: daemon, services: pageRequests.services)) }
             if let standIn, browsers[key]?.tab === standIn {
-                swapPage(key, with: page, asleep: standIn.state) // tracks the page by id and tells the pane
-                standIn.handOver(to: page)
+                swapPage(key, with: page, asleep: standIn.state); standIn.handOver(to: page)
                 if let tab = browserTabs.tabModel(key), let notice = browserTabs.takeNotice(for: tab) { browsers[key]?.state.showNotice(notice) }
                 return
             }
@@ -354,9 +281,9 @@ final class TabContentCache {
 
     /// The Chromium configuration of `tab` showing `url`, with its
     /// remote-localhost store. A failed proxy start leaves the page blank.
-    private func chromiumConfiguration(for tab: TabModel, key: String, url: URL?) async -> BrowserTabConfiguration {
+    private func chromiumConfiguration(for tab: TabModel, key: String, url: URL?, pane: BrowserPaneID? = nil, startsInBackground: Bool = false) async -> BrowserTabConfiguration {
         await chromiumConfiguration(for: tab, base: BrowserTabConfiguration(
-            id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, initialURL: url))
+            id: BrowserTabID(rawValue: key), profile: browserProfile?(key) ?? .default, initialURL: url, pane: pane, startsInBackground: startsInBackground))
     }
 
     /// `base` with the remote-localhost store of `tab` (every Chromium page a
@@ -366,37 +293,29 @@ final class TabContentCache {
         await browserRouting.configuration(for: tab, base: base, configure: configureBrowser)
     }
 
-    /// The surface the phones know tab `key` by (``PhoneTabPictures``): a tab of this Mac's daemon showing a page that is not incognito, or with no page yet (restored, not shown) and a last picture on disk.
-    func phoneSurface(_ key: String) -> UInt64? {
-        guard browsers[key] != nil || (pageFrames?.keys.contains(key) == true && !browserTabs.isIncognitoTab(key)), !cef.stores.offTheRecord.isOffTheRecord(browsers[key]?.tab.profileID ?? browserProfile?(key) ?? .default),
-              let tab = tabModel(key), browserTabs.daemon(for: tab).isLocal else { return nil }
-        return tab.surface.rawValue
-    }
-
     /// The tab with durable id `key` on any machine.
     func tabModel(_ key: String) -> TabModel? {
         browserTabs.tabModel(key) ?? findTab?(key)
     }
 
-    /// Re-creates Chromium page `key` in the other remote-localhost store
-    /// with `url` (its navigation left the store; `BrowserTabIntent.rerouteStore`).
-    /// The daemon record keeps the tab; the new page writes its URL back.
-    func reroute(_ key: String, to url: URL) {
-        guard let tab = tabModel(key), let entry = browsers[key], entry.tab.engineKind == .cef,
-              pendingBrowsers.insert(key).inserted else { return }
-        browserTabs.untrack(key)
-        browsers.removeValue(forKey: key)?.close()
-        Task {
-            defer { pendingBrowsers.remove(key) }
-            await browserRouting.replace(for: key, url: url, tabExists: { tabModel(key) != nil }) {
-                let configuration = await chromiumConfiguration(for: tab, key: key, url: url)
-                return try await makeCEFTab(configuration)
-            } install: { page in
-                install(page, for: key)
-                browserTabs.track(page, tabID: key)
-                onBrowserReady?(key)
-            }
-        }
+    /// Re-creates Chromium page `key` in the other store (`SignInBrowserRouting.reroute`).
+    func reroute(_ key: String, to url: URL?, closesImmediately: Bool = false) {
+        browserRouting.reroute(key, to: url, closesImmediately: closesImmediately, hooks: .init(
+            hasTab: { [weak self] in self?.tabModel(key) != nil }, entry: { [weak self] in self?.browsers[key] },
+            setPending: { [weak self] on in on ? (self?.pendingBrowsers.insert(key).inserted ?? false) : (self?.pendingBrowsers.remove(key) != nil) },
+            dropEntry: { [weak self] in self?.browserTabs.untrack(key); self?.browsers.removeValue(forKey: key)?.close() },
+            make: { [weak self] target in
+                guard let self, let tab = tabModel(key) else { return nil }
+                return try await makeCEFTab(await chromiumConfiguration(for: tab, key: key, url: target))
+            },
+            install: { [weak self] page, hadOld in
+                guard let self else { return nil }
+                if hadOld { browserTabs.untrack(key) }
+                let installed = install(page, for: key)
+                if hadOld { pageRequests.media.tabsChanged() }
+                browserTabs.track(page, tabID: key); return installed
+            },
+            ready: { [weak self] in self?.onBrowserReady?(key) }))
     }
 
     /// Move Tab to Browser Profile (data-model.md 5): an engine fixes a page's store when it makes it, so `key`'s page is
@@ -437,14 +356,14 @@ final class TabContentCache {
     @discardableResult
     func install(_ page: any BrowserTab, for key: String) -> BrowserEntry {
         page.delegate = pageRequests
-        if page.engineKind == .cef { page.keyRouter = keyRouter }
-        (page as? CEFTab)?.devToolsObserver = self
+        if let cef = page as? CEFTab { cef.keyRouter = keyRouter; cef.devToolsObserver = self }
         browserRouting.adopt(page, for: key)
         let incognito = cef.stores.offTheRecord.isOffTheRecord(page.profileID) ? incognitoMemory : nil
         let history = browserTabs.privacy.historySource(for: key, incognito?.history ?? history(for: page.profileID))
         let entry = BrowserEntry(tab: page, suggestionEngine: suggestionEngine(forPage: page), history: history)
         pageRequests.routeOmnibarOpens(of: entry.state, page: page)
         mount(entry, as: key)
+        if let rerouteURL = (page as? CEFTab)?.takePendingRerouteURL() { reroute(key, to: rerouteURL) }
         return entry
     }
 
@@ -455,7 +374,7 @@ final class TabContentCache {
         let page = entry.tab
         entry.state.tabKey = key
         showPendingNotice(on: entry, key: key); MachineBrowserPages(cache: self).wireChip(entry, page: page, key: key)
-        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }
+        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }; entry.state.onNewDocument = { [weak self, weak page] url, replaces in if page?.picturesAtHide == false, let self, self.pageThumbnailURLs[key].map({ $0 != url.absoluteString }) ?? replaces { self.forgetPagePicture(key, kept: true) } } // a page pictured only while shown keeps no picture of a page it left (a stale picture is worse than none): its picture names another URL, or none and the new document replaced a page
         serveAppPages(entry, key: key)
         entry.state.profileBadge = profileBadge?(key)
         onBrowserEntryCreated?(entry)
@@ -468,8 +387,7 @@ final class TabContentCache {
         pageRequests.proxiedTabs.adopt(store: (page as? CEFTab)?.machineStore, key: key)
         pageRequests.siteEngines.follow(entry.state, page: page) // browser.siteEngines for the pages it reaches (#45018)
         browsers[key] = entry
-        openTabFeed.follow(page, key: key) { [weak self] page in self?.suggestionEngine(forPage: page) }
-        phonePictures?.followFavicon(tab: key) { [weak page] in page?.favicon }
+        openTabFeed.follow(page, key: key) { [weak self] page in self?.suggestionEngine(forPage: page) }; pageRequests.media.toolbar.follow(page, key: key) // and the toolbars' media hub summary
         if let tab = page as? CEFTab { (tab.onReadyForKeys, tab.onLaunchMark) = ({ [weak self] in self?.onBrowserReady?(key) }, { DebugTimings.markLaunch($0) }) } // ready for keys (a restored page: its document loaded); its launch marks
         pageInstalls.bump([key])
         // Pages are kept by hibernation, never by the terminal warm set.
@@ -507,7 +425,8 @@ final class TabContentCache {
     /// first frame, not the new page's blank one.
     func swapPage(_ key: String, with page: any BrowserTab, asleep: BrowserTabState? = nil) {
         browserTabs.untrack(key)
-        browsers.removeValue(forKey: key)?.close()
+        let previous = browsers.removeValue(forKey: key)
+        previous?.close()
         install(page, for: key)
         if let asleep { browsers[key]?.state.holdAddress(whileWaking: asleep) }
         if !(page is HibernatedBrowserTab) { browserTabs.track(page, tabID: key) }
@@ -522,24 +441,29 @@ final class TabContentCache {
     func release(_ key: String, displacing: Bool = true) { // displacing false: the pane keeps its view (a stand-in's moved to its daemon tab)
         if displacing, terminals[key] != nil, browsers[key] == nil, ((presenter(of: key) ?? withdrawnBy[key]?.value) as? PaneController)?.holdsRelease(of: key, { [weak self] in self?.release(key) }) == true { return } // F1: every release of a closing pane's terminal waits for its landing (its presenter first, else the pane that owned and withdrew it: Cmd-W withdraws first); a page goes now
         withdrawnBy[key] = nil
-        phonePictures?.forget(tab: key)
         onRelease?(key)
         // A closed tab is mirrored nowhere any more (`TabMirrors`); a stand-in moving to its daemon tab keeps nothing to drop.
         if displacing { pageRequests.services?.tabMirrors.remove(key) }
         if let owner = ledger.remove(key), displacing { presenters[owner]?.value?.surfaceWasDisplaced(key) }
         applyLifecycle(lifecycle.send(.removed(key)))
-        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); standInTerminals.forget(key)
+        pendingMounts[key] = nil; framedStandIns.remove(key); pendingBrowsers.remove(key); chromiumNow.pendingBackgroundLoads.remove(key); browserRouting.forgetReroute(key); standInTerminals.forget(key); webKit.takeTabAhead(BrowserTabID(rawValue: key))?.close()
         if displacing { pageFrames?.remove(key); cardPictures?.remove(key); terminalCards.forget(key) } // a closed tab's last pictures go with it
         hibernation?.forget(key)
         agentMarks.forget(key)
         pageRequests.services?.remoteViewPages.forget(key)
         terminals.removeValue(forKey: key)?.close(); attachAhead.drop(key)
         goneTabs.forget(key)
-        browsers.removeValue(forKey: key)?.close(); pageInstalls.forget(key)
+        if let browser = browsers.removeValue(forKey: key) {
+            if displacing {
+                AfterFrameCommit().run { browser.close() }
+            } else {
+                browser.close()
+            }
+        }
+        pageInstalls.forget(key)
         browserTabs.untrack(key)
         previews.remove(key); if displacing { lastFrames.remove(key) } // a closed tab's last frame goes with it (#32315)
-        pageThumbnails.remove(key)
-        pageThumbnailVersions[key] = nil; pageThumbnailURLs[key] = nil
+        forgetPagePicture(key)
         shownPages.remove(key)
         presentationChanges.notify(changed: [key])
     }

@@ -7,10 +7,7 @@ import { FLOAT_MARGIN, type SessionInfoPlacement } from "../session-info/session
 import { useUnderSessionInfo } from "../session-info/underSessionInfo";
 import { ComputerUsePreviewCard } from "./ComputerUsePreviewCard";
 import {
-  computerUsePreviewDocked,
   setComputerUsePreviewControls,
-  useComputerUsePreviewControls,
-  useComputerUsePreviewMoves,
   useComputerUsePreviewRoom,
   type ComputerUsePreview,
 } from "./computerUsePreview";
@@ -71,7 +68,7 @@ type Props = {
   chat?: boolean;
   sessionInfo?: SessionInfoPlacement;
   dropTarget?: boolean;
-  /// Labs > Show Preview Features off (the shipped default): no drag, no Full Size, no chip. The other
+  /// Labs > Show Preview Features off (the shipped default): no drag, no Full Size. The other
   /// variants show the card with it on.
   labsOff?: boolean;
 };
@@ -111,15 +108,11 @@ function GalleryComputerUsePreview({ preview, chat, sessionInfo, dropTarget, lab
     setComputerUsePreviewControls(!labsOff);
     return () => setComputerUsePreviewControls(true);
   }, [labsOff]);
-  const movable = useComputerUsePreviewControls();
-  // As the pane does (App.tsx): no card in a pane too narrow to keep its room. A close, a drag, a
-  // resize or the chip goes through the page's store, which the card draws at once (no host here
+  // As the pane does (App.tsx): no card in a pane too narrow for it. A close, a drag or a
+  // resize goes through the page's store, which the card draws at once (no host here
   // to echo it).
   const room = useComputerUsePreviewRoom();
   const shown = room ? preview : null;
-  // Moved, larger or hidden, the card no longer sits beside the column: the column takes its room back.
-  const moved = useComputerUsePreviewMoves(shown);
-  const beside = moved !== null && computerUsePreviewDocked(moved, movable) && !sessionInfo;
   // As Session Info does (SessionInfo.tsx SessionInfoPresence): it publishes where the card under it goes.
   useUnderSessionInfo(shell, sessionInfo !== undefined, sessionInfo === "push", FLOAT_MARGIN, UNDER_HEADER);
   return (
@@ -132,8 +125,8 @@ function GalleryComputerUsePreview({ preview, chat, sessionInfo, dropTarget, lab
       // here was 0 and the shell's overflow clip hid the card: a click on Hide Preview missed it.
       style={{ position: "relative", height: "100vh" }}
     >
-      {/* With Session Info open, the column keeps no room of its own for the card (App.tsx previewBeside). */}
-      <div className="acpmux-main" data-cu-preview={beside ? "" : undefined}>
+      {/* The card floats over the chat: the column keeps no room for it (App.tsx). */}
+      <div className="acpmux-main">
         <div className="acpmux-stage" style={{ height: "100%" }}>
           <ComputerUsePreviewCard preview={shown} onClose={() => {}} />
           {chat && (
@@ -170,16 +163,10 @@ const closeHover: Play = async (ctx) => {
   await ctx.hover({ role: "button", name: "Hide Preview" });
 };
 
-/// A close: the card gives way to its Show Preview chip, where the card sat.
+/// A close: the card is dismissed for that run, with nothing left where it sat.
 const close: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Hide Preview" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-hidden]"));
-};
-
-/// The chip brings the card back.
-const showAgain: Play = async (ctx) => {
-  await ctx.click({ role: "button", name: "Show Preview" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview:not([data-hidden])"));
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview") === null);
 };
 
 /// A press on the card that moves drags it: down on the card, across to the pane's bottom left, up.
@@ -192,10 +179,10 @@ const drag =
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-placed]"));
   };
 
-/// Full Size, from the card's button.
+/// Full Size (enlarged floating card), from the card's button.
 const fullSize: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Full Size" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-full]"));
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-expanded]"));
 };
 
 /// Each variant its own session: a move stays in the page's store for its session.
@@ -269,7 +256,7 @@ export default componentEntry<Props>({
       },
     },
     "beside-chat": {
-      note: "The column keeps the card's room: the prompt wraps before the card, nothing runs under it. Narrow panes show no card.",
+      note: "The card floats over the chat's top right: the column keeps its full width and never moves for the card. Narrow panes show no card.",
       props: { preview: running, chat: true },
     },
     "beside-inspector": {
@@ -292,8 +279,7 @@ export default componentEntry<Props>({
       checks: {
         layoutShiftMax: {
           value: 0.025,
-          reason:
-            "The click enlarges the card and the column takes back the room it kept for the small card (measured 0.014-0.016): the reflow is the design.",
+          reason: "The click enlarges the card: its own box grows over the chat's top right; the column never moves.",
         },
       },
     },
@@ -310,32 +296,18 @@ export default componentEntry<Props>({
       },
     },
     close: {
-      note: 'A close: the card gives way to a small Show Preview chip where it sat (Leo, 2026-11-22, asking for "the ability to drag it around and" hide it). Before, the card was gone with no way back.',
+      note: "A close dismisses the card for the session: it leaves, and no Show Preview chip stays where it sat (2026-12-01: the chip's dark pill read as clutter).",
       props: { preview: as("cua_gallery_close") },
       play: close,
       checks: {
         layoutShiftMax: {
           value: 0.002,
-          reason:
-            "Hide leaves the smaller Show Preview chip, so the column takes back the rest of the card's room (measured 0.0005).",
+          reason: "Hide takes the card away; nothing else in the pane moves.",
         },
       },
     },
-    "hidden-chip": {
-      note: "Hidden: only the chip, the Computer Use eye and Show Preview, at the card's top right. A click brings the card back with its newest frame.",
-      props: { preview: { ...as("cua_gallery_chip"), hidden: true } },
-    },
-    "hidden-chip-moved": {
-      note: "Hidden after a drag to the bottom left: the chip sits where the card was, so it comes back where it was put.",
-      props: { preview: { ...as("cua_gallery_chip_moved"), hidden: true, place: { x: 0, y: 1, size: "small" } } },
-    },
-    "hidden-chip-show": {
-      note: "The chip clicked: the card is back where it was.",
-      props: { preview: { ...as("cua_gallery_chip_show"), hidden: true } },
-      play: showAgain,
-    },
     dragged: {
-      note: "Dragged to the pane's bottom left: the card stays inside the pane at any size, and the column takes its room back.",
+      note: "Dragged to the pane's bottom left: the card stays inside the pane at any size, over the chat.",
       props: { preview: { ...as("cua_gallery_dragged"), place: { x: 0, y: 1, size: "small" } }, chat: true },
     },
     "dragged-middle": {

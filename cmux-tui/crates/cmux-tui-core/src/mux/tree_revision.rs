@@ -68,6 +68,7 @@ pub(super) fn changes_tree(event: &MuxEvent) -> bool {
         | MuxEvent::FeedViewChanged { .. }
         | MuxEvent::FeedReportsChanged { .. }
         | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
         | MuxEvent::KeybindingsChanged(_)
         // A chat's link shares (agent_session_shares.rs): not in list-workspaces.
         | MuxEvent::AgentSessionShareChanged { .. }
@@ -87,6 +88,8 @@ pub(super) fn changes_tree(event: &MuxEvent) -> bool {
         | MuxEvent::ComputerUsePreview(_)
         // A live swap's report (live_auto.rs): no tree field.
         | MuxEvent::SwapDone(_)
+        // An offer to turn on an agent's hooks (agent_resume_offer.rs): no tree field.
+        | MuxEvent::AgentResumeOffer(_)
         // `chat.list`'s own index (mux/chat_index.rs), not a list-workspaces field.
         | MuxEvent::ChatsChanged { .. } => false,
         MuxEvent::SurfaceResized { .. }

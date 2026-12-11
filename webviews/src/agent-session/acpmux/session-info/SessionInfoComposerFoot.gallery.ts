@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample prompts and replies), not shipped UI.
-// Session Info over the chat while the composer grows (Leo, 2026-10-31: "THE FACT THIS SHIT FUCKING
+// Session Info over the chat while the composer grows (Leo, 2026-10-31: "The fact this stuff
 // EXPANDS WHEN THE COMPOSER GROWS OR SHRINKS IS... ok i guess but i feel like should have an
 // animation... or maybe it should be out of focus when typing...? or idk i actually feel like there's
 // decent behaviour here sometimes the claude code/chatgpt desktop just straight up make it a popover

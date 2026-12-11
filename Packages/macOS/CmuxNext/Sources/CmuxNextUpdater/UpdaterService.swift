@@ -447,7 +447,12 @@ public final class UpdaterService {
             controller.downloadsUpdatesInBackground = false
             // Paused: Sparkle reads `SUEnableAutomaticChecks` at start, before the settings apply, for its
             // launch check and its schedule. ``configure`` writes the setting's own value back once unpaused.
-            if pausesAutomaticUpdates { defaults.set(false, forKey: UpdateSettings.automaticChecksKey) }
+            // A launch whose own arguments already read false (``AutomaticUpdatePause/launchTurnsOffAutomaticChecks(arguments:)``)
+            // writes nothing: its off is this launch's only, never the person's.
+            let checksKey = UpdateSettings.automaticChecksKey
+            if pausesAutomaticUpdates, defaults.object(forKey: checksKey) == nil || defaults.bool(forKey: checksKey) {
+                defaults.set(false, forKey: checksKey)
+            }
             self.controller = controller
         } else {
             #if DEBUG || CMUX_BENCH_HOOKS
@@ -525,12 +530,7 @@ public final class UpdaterService {
             return
         }
         controller.actionDelegate = self
-        // A found build known pulled never downloads, even when downloads are automatic.
-        controller.refusesUpdate = { [weak self] in self?.isKnownPulled($0) ?? false }
-        controller.prepareUpdate = { [weak self] in
-            guard let self else { return }
-            await self.pulledWatch.refresh().value
-        }
+        wireSparkleUpdateGates(on: controller)
         let pulledListReady = pulledWatch.start(controller: controller)
         // Do not let Sparkle's launch/background check race the pulled-build list. Until that
         // read completes, a pulled appcast item is not yet known to ``refusesUpdate`` and could

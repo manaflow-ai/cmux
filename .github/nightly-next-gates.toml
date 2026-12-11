@@ -1,0 +1,65 @@
+# What decides whether a feat-cmux-next commit can become a NIGHTLY: the whole list, in the order
+# scripts/cmux-next/request-nightly-next.sh checks it. A check that is not a [[gate]] here does not
+# hold the feed. A commit a gate refuses is passed over, never waited for: the nightly-next tick
+# walks back commit by commit to the newest one every gate passes (nightly-next-tick.yml on main).
+# tests/test_nightly_next_gates.py keeps this file and the script's refusals the same: a new
+# refusal in the script needs its gate here, and a gate here needs its refusal there.
+#
+# refusals: what the script prints after "not promoting <sha>: " when the gate refuses.
+# off: the switch that turns the gate off, when it has one.
+
+[[gate]]
+id = "notary-switch"
+passes = "the commit's nightly.yml carries the switch that pauses notarization"
+refusals = ["its nightly.yml has no NIGHTLY_NEXT_NOTARY_PAUSED gate"]
+
+[[gate]]
+id = "release-compile"
+passes = "the build fleet's Release compile of the commit, or of the nearest ancestor with the same app, is not red; a verdict still pending does not refuse (the nightly's own Release compile is then the check)"
+refusals = ["precheck red: ", "not prechecked yet: "]
+off = "NIGHTLY_NEXT_PRECHECK=0"
+
+[[gate]]
+id = "page-strings"
+passes = "the generated page strings are fresh (gen-strings --check)"
+refusals = ["its generated page strings are stale"]
+
+[[gate]]
+id = "web-bundles"
+passes = "the web bundles of the commit's web inputs built green and are published under their source key"
+refusals = ["$web_bundles_reason; an older commit whose web bundles built is promoted"]
+off = "NIGHTLY_NEXT_WEB_BUNDLES=0"
+
+[[gate]]
+id = "web-bundle-matrix"
+passes = "web-bundle-matrix.yml did not post a failure for the commit (no status yet passes)"
+refusals = ["$web_matrix_reason; an older green commit is promoted"]
+off = "NIGHTLY_NEXT_WEB_MATRIX=0"
+
+[[gate]]
+id = "cmux-tui-tree"
+passes = "the commit's own cmux-tui tree is published and verified, and its tree-commit marker is written"
+refusals = [
+  "the nightly cannot resolve a published cmux-tui tree for it yet",
+  "its tree is ready but it has no tree-commit marker yet",
+  "read failure on its tree-commit marker",
+]
+
+[[gate]]
+id = "direct-push-quarantine"
+passes = "no direct push to feat-cmux-next at or before the commit failed the direct-push gates without a later push that passes them"
+refusals = ["quarantined since direct push "]
+
+# Checks people take for gates. None of them holds the feed.
+
+[[not_a_gate]]
+check = "the cmux-tui tree's daemon tests (cmux-tui artifacts: cmux_next_ daemon tests)"
+why = "they run after the tree is published and report on their own; no nightly waits for them (scripts/cmux-next/tree-commit-marker.sh, since 2026-10-28)"
+
+[[not_a_gate]]
+check = "red jobs on feat-cmux-next (the cmux-next post-merge batch, Rust tests, Linux checks)"
+why = "a red base job is its owner's to revert or fix forward; only the Release compile verdict above is read, and the nightly's own compile, checks and launch smoke gate what it publishes"
+
+[[not_a_gate]]
+check = "publish the Mac live update (cmux-tui artifacts), and its wait for the signed Screen Sharing helper"
+why = "delivery for `cmux app try`; the tree and its marker are written before it and do not need it"

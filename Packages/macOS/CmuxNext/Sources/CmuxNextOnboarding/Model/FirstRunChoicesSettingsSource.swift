@@ -27,6 +27,7 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         shuffleID,
         "van-gogh-starry-night", "hokusai-great-wave", "friedrich-wanderer", "dahl-dresden-moonlight", "monet-water-lilies-setting-sun",
         "hiroshige-kanbara-snow", "van-gogh-almond-blossom", "bruegel-hunters-snow", "roerich-himalayas", "vermeer-pearl-earring",
+        "friedrich-forest-moonlight", "el-greco-view-of-toledo",
     ]
     /// Shuffle Paintings' `appearance.background` value: a new painting each day.
     nonisolated static let shuffleID = "daily"
@@ -42,8 +43,8 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
 
     /// Every path a pick writes, as the step offers them.
     nonisolated static let pickPaths: [[String]] = [
-        NewTabTemplate.configPath, DensitySetting.configPath, BackdropSelectionSetting.configPath,
-        WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
+        NewTabTemplate.configPath, ChromeStyleSetting.configPath, DensitySetting.configPath, InterfaceSizeSetting.configPath,
+        BackdropSelectionSetting.configPath, WindowBackgroundSetting.opacityPath, WindowBackgroundSetting.materialPath, newChatsInPath,
     ]
     /// `agentPane.newChatsIn` (Settings > Start New Chats In).
     nonisolated static let newChatsInPath = ["agentPane", "newChatsIn"]
@@ -117,12 +118,15 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         let template = snapshot.root.value(at: ["tabs", "newTabTemplate"])?.stringValue
         let background = snapshot.root.value(at: ["appearance", "background"])?.stringValue
         let runIn = snapshot.root.value(at: Self.newChatsInPath)?.stringValue
+        let textSize = snapshot.root.value(at: InterfaceSizeSetting.configPath)?.doubleValue
         return FirstRunChoices(workStyle: template == "terminal" ? .terminal : .gui,
                                density: Self.density(snapshot.density),
                                background: background == "none" ? nil : background,
                                opacity: snapshot.windowBackground.opacity,
                                material: snapshot.windowBackground.material.flatMap { FirstRunMaterial(rawValue: $0.rawValue) },
-                               chatsRunIn: runIn == "cloud" ? .cloud : .local)
+                               chatsRunIn: runIn == "cloud" ? .cloud : .local,
+                               textSize: textSize,
+                               chromeStyle: snapshot.chromeStyle)
     }
 
     /// The density setting as a preset id: unset is Settings' Default.
@@ -168,7 +172,9 @@ public final class FirstRunChoicesSettingsSource: FirstRunChoicesSource {
         if new.workStyle != old.workStyle { pickedWorkStyle = new.workStyle }
         var writes: [(path: [String], value: JSONValue?)] = []
         if new.workStyle != old.workStyle { writes.append((NewTabTemplate.configPath, new.workStyle == .terminal ? .string("terminal") : nil)) }
+        if new.chromeStyle != old.chromeStyle { writes.append((ChromeStyleSetting.configPath, ChromeStyleSetting.fileValue(new.chromeStyle))) }
         if new.density != old.density { writes.append((DensitySetting.configPath, .string(new.density))) }
+        if new.textSize != old.textSize { writes.append((InterfaceSizeSetting.configPath, new.textSize.map(JSONValue.number))) }
         if new.background != old.background { writes.append((BackdropSelectionSetting.configPath, new.background.map(JSONValue.string))) }
         if new.opacity != old.opacity { writes.append((WindowBackgroundSetting.opacityPath, new.opacity.map(JSONValue.number))) }
         if new.material != old.material { writes.append((WindowBackgroundSetting.materialPath, new.material.map { .string($0.rawValue) })) }

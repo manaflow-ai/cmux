@@ -41,7 +41,7 @@ pub(super) async fn move_steps(
     } else if let Source::Peer { name, .. } = source {
         // That machine's own path, as its daemon reports it; its checkout is read there.
         let path = cwd.to_string_lossy();
-        if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+        if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
             bail!("its folder {path:?} on {name} is not a plain absolute path: pass --cwd");
         }
         cwd
@@ -87,6 +87,7 @@ pub(super) async fn move_steps(
     // The chat's own history lands there too, and its copy over the link is what takes long.
     let history = info.get("historyBytes").and_then(Value::as_u64).unwrap_or(0);
     let wire = link::wire_bytes(history);
+    let stage = std::time::Instant::now();
     let pick = targets.pick(src, &group, need.saturating_add(history), &harness, wire);
     let target = waiting(&o.name, "choosing the machine", pick).await?;
     o.host = Some(target.name.clone());
@@ -118,6 +119,7 @@ pub(super) async fn move_steps(
             eprintln!("move: {text}");
         }
     }
+    o.stages.add("target", stage);
     if let Some(why) = remote.lacks(&harness) {
         bail!("{} cannot take it: {why}", target.name);
     }
@@ -127,7 +129,7 @@ pub(super) async fn move_steps(
         &home,
         checkout.as_ref(),
         &remote.home,
-        args.leave_dirty || args.carry_changes,
+        args.leave_dirty || args.carries_changes(),
         target_cwd,
     )
     .map_err(|e| {
@@ -135,7 +137,7 @@ pub(super) async fn move_steps(
         // A detached HEAD or missing origin must never be shown as a proceed button.
         if o.preflight.dirty == Some(true)
             && !args.leave_dirty
-            && !args.carry_changes
+            && !args.carries_changes()
             && plan::plan_folder(&cwd, &home, checkout.as_ref(), &remote.home, true, target_cwd)
                 .is_ok()
         {
@@ -145,10 +147,12 @@ pub(super) async fn move_steps(
     })?;
     // The target is asked what `transfer_receive` will ask, before anything is frozen or copied:
     // a refusal it can give without the bytes ends the move (and the dry run) here, in its words.
+    let stage = std::time::Instant::now();
     let opened =
         waiting(&o.name, "opening the target's daemon", target_ask::open(&target, &remote)).await?;
     let ask = target_ask::ask(&opened.dst, &id, &info, args.as_harness.as_deref());
     let asked = waiting(&o.name, "asking the target to take it", ask).await;
+    o.stages.add("ask", stage);
     let mut offer = crate::chat_secrets::Offered::default();
     let answer = match asked {
         Ok(answer) => {
@@ -230,32 +234,150 @@ pub(super) async fn move_steps(
         target: target.name.clone(),
         verbose: true,
     };
+    let stage = std::time::Instant::now();
     let staged =
         super::transfer::precopy(&mut src_end, &mut dst_end, &dst_init, &id, &live).await?;
+    o.stages.add("precopy", stage);
     if staged.is_none() {
         super::transfer::whole_freeze_refusal(&mut src_end, &id).await?;
     }
-    let mut begun = begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await?;
+    // The folder too: made on the target while the chat still runs (`session_move_prestage.rs`).
+    let stage = std::time::Instant::now();
+    let of =
+        folder::FolderOf { cwd: &cwd, home: &home, target: &target, remote: &remote, args, source };
+    let ahead = folder::stage(&of, o).await?;
+    if ahead.is_some() {
+        o.stages.add("prestage", stage);
+    }
+    if args.cwd.is_none() && !args.leave_dirty {
+        data::output(source.ssh(), "command -v python3 >/dev/null && command -v lsof >/dev/null")
+            .await
+            .context("source move cleanup requires Python 3 and lsof; source has not frozen")?;
+        data::output(Some(&target.ssh), "command -v python3 >/dev/null")
+            .await
+            .context("destination checkout readback requires Python 3; source has not frozen")?;
+    }
+    // Registered build/cache data pre-copies before the chat freezes. A checkout root,
+    // rather than its session subfolder, owns the relative lane-data paths.
+    let stage = std::time::Instant::now();
+    let mut lane_data = if let Some(c) = &checkout {
+        waiting(
+            &name,
+            "pre-copying its lane data",
+            data::precopy(source.ssh(), &target.ssh, &c.top),
+        )
+        .await?
+    } else {
+        None
+    };
+    o.stages.add("data.precopy", stage);
+    if let Some(data) = &lane_data {
+        o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
+        o.data_paths = data.paths();
+    }
+    let stage = std::time::Instant::now();
+    let mut begun =
+        match begin_waiting(&mut src_end, &id, &name, watch, args, staged.as_ref()).await {
+            Ok(begun) => begun,
+            Err(e) => {
+                if let Some(data) = &mut lane_data
+                    && let Err(e) = data.cleanup(&target.ssh).await
+                {
+                    tracing::warn!(error = %e, "lane-data stage cleanup failed");
+                }
+                return Err(e);
+            }
+        };
+    o.stages.add("freeze", stage);
+    o.stages.froze();
+    let stage = std::time::Instant::now();
     begun.as_harness = args.as_harness.clone();
-    let prepared = waiting(
-        &name,
-        "making its folder on the target",
-        prepare(&cwd, &home, &target, &remote, args, source, o),
-    )
-    .await;
+    let prepared =
+        waiting(&name, "making its folder on the target", prepare(&of, o, ahead.as_ref())).await;
+    o.stages.add("folder", stage);
     let record = match prepared {
         Ok(record) => record,
         Err(e) => {
             super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            if let Some(data) = &mut lane_data
+                && let Err(e) = data.cleanup(&target.ssh).await
+            {
+                tracing::warn!(error = %e, "lane-data stage cleanup failed");
+            }
+            o.stages.thawed();
             return Err(e);
         }
     };
-    let (record, same_folder) = record;
+    let (mut record, same_folder) = record;
+    if let (Some(data), Some(c)) = (&mut lane_data, &checkout) {
+        let stage = std::time::Instant::now();
+        let finishing = async {
+            let there =
+                record.get("cwd").and_then(Value::as_str).context("move target has no folder")?;
+            let mut top = PathBuf::from(there);
+            for _ in cwd
+                .strip_prefix(&c.top)
+                .context("session folder is outside its checkout")?
+                .components()
+            {
+                if !top.pop() {
+                    bail!("target folder is shorter than the source subfolder");
+                }
+            }
+            data.finish(source.ssh(), &target.ssh, &c.top, &top).await
+        };
+        let installed = waiting(&name, "finishing its lane data", finishing).await;
+        o.data_bytes = Some((data.bytes_copied, data.bytes_delta));
+        o.stages.add("data.delta", stage);
+        if let Err(e) = data.cleanup(&target.ssh).await {
+            tracing::warn!(error = %e, "lane-data stage cleanup failed");
+        }
+        if let Err(e) = installed {
+            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            o.stages.thawed();
+            return Err(e);
+        }
+        record.set("laneData", json!(o.data_paths));
+    }
+    let source_top = checkout.as_ref().map(|c| c.top.clone()).unwrap_or_else(|| cwd.clone());
+    let readback = async {
+        let mut destination_top =
+            PathBuf::from(record.get("cwd").and_then(Value::as_str).context("target has no cwd")?);
+        if let Some(c) = &checkout {
+            for _ in cwd.strip_prefix(&c.top)?.components() {
+                destination_top.pop();
+            }
+        }
+        // same_folder describes a complete copy for namespace rebinding, not physical
+        // path identity. Only a complete copy can retire its source. Explicit folder
+        // overrides retain their source, as do checkouts another local session uses.
+        let retire_source = args.cwd.is_none()
+            && !args.leave_dirty
+            && same_folder
+            && cleanup::exclusive(src, &id, &source_top).await?;
+        if retire_source {
+            let stage = std::time::Instant::now();
+            o.readback =
+                Some(cleanup::readback(source, &target.ssh, &source_top, &destination_top).await?);
+            o.stages.add("readback", stage);
+        }
+        Ok::<_, anyhow::Error>(retire_source)
+    }
+    .await;
+    let retire_source = match readback {
+        Ok(retire) => retire,
+        Err(e) => {
+            super::transfer::abort_move(&mut src_end, &id, &begun).await;
+            o.stages.thawed();
+            return Err(e);
+        }
+    };
     let there = record.get("cwd").and_then(Value::as_str).map(|cwd| super::transfer::There {
         cwd: cwd.to_owned(),
         same_folder,
         offer,
     });
+    let stage = std::time::Instant::now();
     let finished = waiting(
         &name,
         "copying the chat to the target",
@@ -271,6 +393,8 @@ pub(super) async fn move_steps(
         ),
     )
     .await;
+    o.stages.add("copy", stage);
+    o.stages.thawed();
     src_end.close().await;
     let moved = match finished {
         Ok(moved) => moved,
@@ -284,6 +408,30 @@ pub(super) async fn move_steps(
     o.there = moved.get("sessionId").and_then(Value::as_str).map(str::to_owned);
     if let Some(there) = o.there.clone() {
         o.arrival_key = Some(arrival_key(&target, &there));
+    }
+    if retire_source {
+        let stage = std::time::Instant::now();
+        let verified = async {
+            let there = o.there.as_deref().context("committed target has no session id")?;
+            let info =
+                dst_end.client().request(method::MUX_INFO, json!({"sessionId": there})).await?;
+            if info.get("cwd").and_then(Value::as_str) != o.cwd.as_deref() {
+                bail!("committed target cwd did not read back; source retained");
+            }
+            if !cleanup::exclusive(src, &id, &source_top).await? {
+                bail!("another source session now uses the checkout; source retained");
+            }
+            cleanup::retire(source, &source_top, o.readback.as_ref().context("missing readback")?)
+                .await
+        }
+        .await;
+        o.stages.add("cleanup", stage);
+        match verified {
+            Ok(()) => o.source_retained = false,
+            Err(e) => {
+                o.error = Some(format!("session moved, but source cleanup did not complete: {e:#}"))
+            }
+        }
     }
     if args.resume_there
         && let Some(there) = o.there.clone()

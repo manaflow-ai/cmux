@@ -4,39 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_enum! {
-    HomeInviteStatus {
-        Pending = "pending",
-        PendingApproval = "pending_approval",
-        Accepted = "accepted",
-        Revoked = "revoked",
-        Expired = "expired",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInviteDelivery {
-    pub state: HomeDeliveryState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider_id: Option<String>,
-    pub at: Timestamp,
-}
-
-/// An ordinary image attachment the sender uploaded to this conversation (intent, then PUT; image/jpeg or image/webp, at most 512000 bytes); the owner refuses a hash it does not hold with the same type and size. Fetch it with POST /v1/home/attachments/url {hash: image.hash}.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeLinkPreviewImage {
-    pub hash: HomeSha256,
-    pub mime_type: HomeLinkPreviewImageMimeType,
-    pub byte_count: i64,
-}
-
-wire_enum! {
-    HomeLinkPreviewImageMimeType {
-        ImageJpeg = "image/jpeg",
-        ImageWebp = "image/webp",
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HomeMessage {
     pub id: MessageId,
@@ -632,6 +599,7 @@ wire_enum! {
         GithubRequireOrgAdmin = "github.requireOrgAdmin",
         GithubRepoAllowList = "github.repoAllowList",
         GithubAllowWorkflows = "github.allowWorkflows",
+        GithubAllowPersonalLoginProxy = "github.allowPersonalLoginProxy",
         IntegrationsAllowedProviders = "integrations.allowedProviders",
         McpServer = "mcp.server",
         McpRemoteTransport = "mcp.remoteTransport",
@@ -680,10 +648,22 @@ wire_enum! {
 /// ES256 (P-256) public key of an install.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PublicJwk {
-    pub kty: LitEc,
-    pub crv: LitP256,
+    pub kty: PublicJwkKty,
+    pub crv: PublicJwkCrv,
     pub x: String,
     pub y: String,
+}
+
+wire_enum! {
+    PublicJwkKty {
+        Ec = "EC",
+    }
+}
+
+wire_enum! {
+    PublicJwkCrv {
+        P256 = "P-256",
+    }
 }
 
 /// One device's APNs registration.
@@ -902,4 +882,19 @@ pub struct SsoConnection {
     pub jit: SsoConnectionJit,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+wire_enum! {
+    SsoConnectionKind {
+        Oidc = "oidc",
+        Saml = "saml",
+    }
+}
+
+wire_enum! {
+    SsoConnectionState {
+        Draft = "draft",
+        Active = "active",
+        Disabled = "disabled",
+    }
 }

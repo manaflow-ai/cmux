@@ -8,8 +8,9 @@ Bug report: "My user settings have `"terminal": {"font": {"family": "Iosevka", "
 
 Contract. In every layer, an object member whose value is null is unset: it is as if the layer did not contain that
 key at all, at any depth, wherever the object sits. A key that no layer sets is absent from the resolved settings
-(`get` returns its default, `as_dict` does not contain it). An environment variable set to the empty string is
-unset in the same way. Items of a keyed list that match by id merge exactly as two objects merge. Everything else
+(`get` returns its default, `as_dict` does not contain it). An object a layer does set stays, even when every
+member is unset: `{"y": {"z": null}}` with nothing below sets `y` to `{}`. An environment variable set to the empty
+string is unset in the same way. Items of a keyed list that match by id merge exactly as two objects merge. Everything else
 the module docstring and the docstrings of `Settings` describe stays as it is.
 
 ## `argvquote.py`

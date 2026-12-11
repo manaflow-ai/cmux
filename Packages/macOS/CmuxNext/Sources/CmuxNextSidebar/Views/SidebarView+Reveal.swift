@@ -29,21 +29,30 @@ extension SidebarViewComponents {
         appliedChromeReveal = target
         minimalHiddenBands = (top: target.topBand == 0, bottom: target.bottomBand == 0)
         // A fade only, under Reduce Motion at once (the gate snaps): every piece keeps its frame.
+        // A view the Create a Space page clears keeps its 0 until the page goes (``reapplyChromeReveal``).
+        let free = { (view: NSView) in !self.composerCovers(view) }
         Motion.feedback.animate(.hover, in: self) {
             newButton.animator().alphaValue = target.newButton
             newWorkspaceOptionsButton.animator().alphaValue = target.newButton
-            profileBar.animator().alphaValue = target.spaces
-            aboveFade.animator().alphaValue = target.topBand
-            belowFade.animator().alphaValue = belowRegion.restAlpha(hiddenByMode: target.bottomBand == 0)
+            if free(profileBar) { profileBar.animator().alphaValue = target.spaces }
+            if free(aboveFade) { aboveFade.animator().alphaValue = target.topBand }
+            if free(belowFade) { belowFade.animator().alphaValue = belowRegion.restAlpha(hiddenByMode: target.bottomBand == 0) }
             footerRegion.animator().alphaValue = target.footer
             searchButton.animator().alphaValue = target.footer
             liveButton.animator().alphaValue = target.footer * (live.isLive ? 1 : 0.7)
             liveModeBadge?.animator().alphaValue = target.footer
-            for view in minimalChromeViews { view.animator().alphaValue = target.rest }
+            for view in minimalChromeViews where free(view) { view.animator().alphaValue = target.rest }
         }
         fadeLine(aboveLine, to: target.topBand)
         // The faded footer's height goes to the list (or comes back) with the fade (``SidebarFooterCollapseMotion``).
         needsLayout = true
+    }
+
+    /// Applies the reveal again to every piece, also one whose target did not change: the Create a Space page
+    /// cleared them while it showed.
+    func reapplyChromeReveal() {
+        appliedChromeReveal = nil
+        setChromeRevealed(isChromeRevealed)
     }
 
     /// The height the list takes from the sidebar's bottom chrome now (``SidebarFooterCollapseMotion``): in
@@ -84,7 +93,7 @@ extension SidebarViewComponents {
     /// view, edit mode's bar) and the controls with their own piece of ``SidebarChromeReveal``.
     private var revealExemptViews: [NSView] {
         [edgeFade, aboveFade, belowFade, priorityPanelView, footer, footerRegion, profileBar,
-         newButton, newWorkspaceOptionsButton, searchButton, liveButton] + [liveModeBadge, editBar].compactMap { $0 }
+         newButton, newWorkspaceOptionsButton, searchButton, liveButton] + [liveModeBadge, editBar, spaceComposerView, leavingComposer, outgoingComposer].compactMap { $0 }
     }
 
     /// Every other view in the sidebar: the cards, the card stack, the Update Available button,
@@ -99,9 +108,11 @@ extension SidebarViewComponents {
     /// Gives a view that joined the sidebar since the last reveal (a card that came) the
     /// rest opacity at once, so a card that arrives with the pointer away arrives hidden: its own entrance
     /// (``SidebarCardTransition``) would otherwise draw it over the model value until it ends. Runs in `layout()`.
+    /// The Create a Space page lays out last, so the views it clears stay clear (``layoutSpaceComposer(bottom:)``).
     func applyRestReveal() {
+        defer { layoutSpaceComposer(bottom: footer.frame.minY) }
         let alpha = (appliedChromeReveal ?? chromeReveal(revealed: isChromeRevealed)).rest
-        for view in minimalChromeViews where view.alphaValue != alpha {
+        for view in minimalChromeViews where view.alphaValue != alpha && !composerCovers(view) {
             // A view in the middle of the hover fade is already headed there: its model value is the target.
             view.alphaValue = alpha
             if alpha == 0 { SidebarCardTransition().clear(view.layer) }

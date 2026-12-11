@@ -45,7 +45,7 @@ seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-h
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
-# found it not writable and skipped the seed: job 141573963774 (hetzner-2-16, 2026-11-30) rebuilt all 231 units in
+# found it not writable and skipped the seed: job 141573963774 (a Linux host, 2026-11-30) rebuilt all 231 units in
 # 12 min 26 s. So the path is made (or, when an earlier run of this step left it owned by one runner user, re-made)
 # setgid and group-writable for the box's shared cache group (pool.sh adds every runner user to cmux-cache), with a
 # default ACL so files cargo writes later stay group-writable whatever the umask. A path some other owner made (the
@@ -95,6 +95,19 @@ target_is_warm() {
   [[ -d "$1" ]] && [[ -n "$(find "$1" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]
 }
 
+# An overlay older than CMUX_CLIPPY_SEED_STALE_MIN minutes (240; a restore takes under 2) beside the target or in this
+# TMPDIR is a dead run's: a SIGKILL or a lost runner skips the EXIT trap. Only this script's own names are touched.
+sweep_stale_overlays() {
+  # Both homes an overlay has: beside the target (.clippy-seed-ws.*) and $TMPDIR (clippy-seed-ws.*, the fallback).
+  local min="${CMUX_CLIPPY_SEED_STALE_MIN:-240}" dir
+  [[ "$min" =~ ^[0-9]+$ ]] || return 0
+  for dir in "${1:-}" "${TMPDIR:-/tmp}"; do
+    [[ -n "$dir" && -d "$dir" ]] || continue
+    find "$dir" -maxdepth 1 \( -name 'clippy-seed-ws.??????*' -o -name '.clippy-seed-ws.??????*' \) -user "$(id -u)" \
+      -mmin "+$min" -exec rm -rf -- {} + 2>/dev/null || true
+  done
+}
+
 restore() {
   local target="${1:-}" start=$SECONDS inputs overlay stamp
   [[ -n "$target" ]] || { echo "usage: $0 restore TARGET" >&2; return 2; }
@@ -109,18 +122,34 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
+  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: one Linux host's runner2 tmp held two,
+  # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
+  # included (TERM, INT, HUP exit through the EXIT trap); one a SIGKILL left behind is swept by age on the next restore.
   mkdir -p "$target"
   # The delta next to the target, on its filesystem: cargo-target-delta.sh apply hard-links it in (cp -a --link) and
   # falls back to copying every byte when that fails across filesystems. From $TMPDIR the 77,774-file delta was copied,
   # 54 s and 52 s of the 273 s and 194 s restores (compile jobs 142203384937, 142203935658, 2026-11-30).
+  # The target exists (mkdir above), so cd resolves it as realpath -m did, with no GNU-only flag
+  # (scripts/measure/tests/gnu-only-realpath.test.sh); a target it cannot enter falls back to $TMPDIR, as mktemp does.
   local beside
-  beside="$(dirname -- "$(realpath -m -- "$target")")"
+  beside="$(CDPATH='' cd -- "$target" 2>/dev/null && pwd -P)" && beside="$(dirname -- "$beside")" || beside="${TMPDIR:-/tmp}"
+  sweep_stale_overlays "$beside"
   overlay="$(mktemp -d "$beside/.clippy-seed-ws.XXXXXX" 2>/dev/null || mktemp -d "${TMPDIR:-/tmp}/clippy-seed-ws.XXXXXX")" || return 0
   stamp="$overlay.stamp"
-  bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
-    || echo "clippy base seed: dependency entry not restored"
-  bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
-    || echo "clippy base seed: workspace delta not restored"
+  # The EXIT trap also fires after restore has returned, when its locals are gone: under set -u it printed
+  # "overlay: unbound variable" at the end of every restore (fast-gates compile job 142484468710, 2026-12-01).
+  # It reads the names with a default and is cleared once the overlay is removed below.
+  trap '[[ -z "${overlay:-}" ]] || rm -rf -- "$overlay" "$overlay.stamp" "$overlay.stamp.list"' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  # Each archive has its own destination. Wait for both before applying the overlay.
+  # Keep these as direct children so r2-cache can detect if this restore was killed.
+  local deps_pid overlay_pid
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" &
+  deps_pid=$!
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" &
+  overlay_pid=$!
+  wait "$deps_pid" || echo "clippy base seed: dependency entry not restored"
+  wait "$overlay_pid" || echo "clippy base seed: workspace delta not restored"
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
   local delta=""
   if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \
@@ -129,8 +158,8 @@ restore() {
   else
     echo "clippy base seed: delta not applied"
   fi
-  rm -f -- "$stamp" "$stamp.list"
-  [[ ! -d "$overlay" ]] || rm -rf -- "$overlay"
+  rm -rf -- "$overlay" "$stamp" "$stamp.list"
+  trap - EXIT TERM INT HUP
   # The seed is the base's `--workspace` resolve: cmux-tui-clippy-changed.py lints with `--workspace` over it once
   # (a `-p` subset resolves other features and rebuilt 44 crates on #48371), and consumes this marker.
   # Only with the workspace delta: on the dependencies alone `--workspace` would check every member from nothing.
@@ -160,11 +189,11 @@ verdict_key_for() { # BASE: the key of the newest recorded verdict at or before 
   [[ -n "$shas" ]] || return 0
   # One curl, its HEADs in parallel over one connection; the first sha in first-parent order that has one wins.
   # r2-cache.sh save packs .tar.zst where zstd is installed, else .tar.gz: ask for both.
-  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" <<<"$shas" \
+  found="$(sed -e "s|.*|url = \"$url&.tar.zst\"\nurl = \"$url&.tar.gz\"|" < <(printf '%s\n' "$shas") \
       | curl -sI --parallel --parallel-max 64 --connect-timeout 5 --max-time 20 -o /dev/null \
           -w '%{http_code} %{url_effective}\n' --config - 2>/dev/null \
       | awk -v pre="$url" '$1 == 200 { sub(".*" pre, "", $2); sub("[.]tar[.](zst|gz)$", "", $2); print $2 }' \
-      | grep -Fx -f - <(cat <<<"$shas") | head -n 1)"
+      | grep -Fx -f - <(cat < <(printf '%s\n' "$shas")) | head -n 1)"
   [[ -n "$found" ]] && echo "cmux-tui-clippy-verdict-v1-$found"
   return 0
 }

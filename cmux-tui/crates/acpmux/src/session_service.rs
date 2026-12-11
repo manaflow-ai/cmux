@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{ServiceRefusal, SessionGate};
 
@@ -212,16 +212,13 @@ impl SessionGate for ConfiguredSessionGate {
         // machines): this machine's own read of the hub's book must list the dialer too.
         // A machine that just joined reaches here before the hub's next book does: wait for
         // the book a few seconds rather than refuse the dialer.
-        let listed = cmux_tui_util::retry::Patience::new("the hub book", BOOK_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(100), std::time::Duration::from_secs(1))
-            .run_async(|| (), {
-                let hub = &hub;
-                move || async move {
-                    hub.mesh_book_machine(from).ok_or(cmux_tui_util::retry::Attempt::Retry(()))
-                }
-            })
-            .await;
+        // A miss asks for a fresh read rather than waiting for the timed one, then waits for a
+        // dialer a read dropped a moment ago (`Hub::mesh_book_find_settled`).
+        let listed = hub
+            .mesh_book_find_settled(from, false, BOOK_WAIT)
+            .await
+            .map(|(_, host)| host)
+            .ok_or(());
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
@@ -231,8 +228,8 @@ impl SessionGate for ConfiguredSessionGate {
             ));
         };
         tokio::task::spawn_blocking(move || {
-            let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-            let account = crate::cli::cloud_join::machine_user_id();
+            let consent = crate::cloud_join::consent_status_for(&json!({}));
+            let account = crate::cloud_join::machine_user_id();
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
@@ -249,7 +246,7 @@ impl SessionGate for ConfiguredSessionGate {
                 Decision::Refuse { refusal, ask } => {
                     if ask {
                         // The app on this machine shows its one ask (`lastRefusal`).
-                        let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                        let _ = crate::cloud_join::record_consent_refusal_from(
                             SIGNED_IN_MACHINES,
                             Some(host.as_str()),
                         );

@@ -116,3 +116,32 @@ fn prints_in_psis_shape() {
         })
     );
 }
+
+const PSI_CALM: &str = "some avg10=0.00 avg60=0.00 avg300=0.00 total=511382440\n\
+                        full avg10=0.00 avg60=0.00 avg300=0.00 total=432437144\n";
+
+#[test]
+fn psi_parses_in_percent() {
+    let text = "some avg10=9.24 avg60=5.09 avg300=2.75 total=516237980\n\
+                full avg10=2.81 avg60=1.75 avg300=1.09 total=434290431\n";
+    let m = parse_psi(text, 7).unwrap();
+    assert_eq!(m.source, Source::Psi);
+    assert_eq!(m.some, Avgs { avg10: 9.24, avg60: 5.09, avg300: 2.75 });
+    assert_eq!(m.full, Avgs { avg10: 2.81, avg60: 1.75, avg300: 1.09 });
+    assert_eq!(m.covered_secs, 7);
+    assert_eq!(parse_psi("some avg10=1.00 avg60=1.00 avg300=1.00 total=1\n", 0), None);
+    assert_eq!(parse_psi("", 0), None);
+}
+
+#[test]
+fn the_kernels_psi_wins_over_the_vmstat_estimate() {
+    // a 48-core dedicated host: a reclaim stall somewhere in every second drove the estimate to ~100%
+    // while the kernel's PSI read 0.00. With PSI read, the kernel's number is the reading.
+    let mut a = StallAverages::default();
+    let t0 = Instant::now();
+    run(&mut a, t0, 0, 600, (1, 0));
+    assert!(a.get().unwrap().some.avg10 > 99.9, "the estimate saturates: {:?}", a.get());
+    a.push_psi(parse_psi(PSI_CALM, 600).unwrap());
+    let m = a.get().unwrap();
+    assert_eq!((m.source, m.some.avg10, m.full.avg10), (Source::Psi, 0.0, 0.0));
+}

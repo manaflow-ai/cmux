@@ -23,6 +23,9 @@ person's Mac.
   more keys at a typist's pace with `debug.key` stamped with the send time (CLOCK_UPTIME_RAW), so the wait
   for the app's main thread counts too, and reads `typing_stats` (perf.ts: keydown to frame, to paint, to
   the edit's work, and the native posts the keys made). Then deletes what it typed.
+- In Chromium those keys go to the page's child window (`target: page`), which exists only with in-tree pages off (on
+  by default): the app launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py) and the run stops when it reports another
+  mode.
 - `--cdp-port`: a CPU profile of the page over the longest draft's keys (cdp-page-profile.mjs); with `--probe`,
   the host's places pushes and the page's long tasks over every draft's keys instead (cdp-page-probe.mjs).
 
@@ -39,6 +42,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import BenchApp  # noqa: E402
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -97,6 +101,9 @@ env = {"CMUX_NEXT_CEF_EXTRA_SWITCHES": ":".join(switches)} if switches else None
 config = {"appearance": {"backgroundOpacity": 1}}
 for section, values in json.loads(opts.config or "{}").items():
     config[section] = values  # a section given replaces the bench's own (the person's appearance has no opacity)
+# The keys go to the New Tab page's child window in Chromium (TARGET: debug.key target page), which exists only with
+# in-tree pages off, and they are on by default. BenchApp passes the switch to the app.
+in_tree_mode.apply("off")
 app = BenchApp(opts.app, out=OUT, env=env, config=config)
 if opts.overlay:
     with open(os.path.join(app.scratch, "web-dev.json"), "w") as f:
@@ -189,6 +196,9 @@ def type_text(text, gap):
 
 results = {"label": opts.label, "overlay": opts.overlay, "config": config, "keys": opts.keys, "drafts": {}}
 try:
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        raise SystemExit(in_tree_problem)
     wait(lambda: len(((rpc("debug.focus").get("windows") or [{}])[0].get("topology") or [])) >= 2, 20)
     if opts.workspaces:
         start = time.monotonic()

@@ -40,6 +40,20 @@ if ! command -v dpkg-query >/dev/null 2>&1; then
   fail "dpkg-query, so it cannot check for: $*; provision them on that machine"
 fi
 
+# One caller at a time on a runner, and each reads what is missing only once it holds the lock. Steps that run
+# side by side call this for the same package: cmux-next-guards.yml's tooling-tests runs 4 steps at a time, and
+# tt-remote-p10k and tt-cli-path-folder-access each install zsh. On a fresh runner without zsh, the second
+# caller's apt-get update found /var/lib/apt/lists/lock held by the first one's, its install read the runner's
+# empty lists ("Package 'zsh' has no installation candidate"), and the step failed while the other step installed
+# zsh a few seconds later (cmux#75578, jobs 146025129491 and 146079193268, 2026-12-06). Behind the lock, the
+# second caller finds zsh installed and runs no apt-get.
+if command -v flock >/dev/null 2>&1; then
+  lock="${APT_ENSURE_LOCK:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/apt-ensure.lock}"
+  if ! { exec 9>>"$lock" && flock -w 900 9; }; then
+    echo "apt-ensure: could not hold $lock within 900 s; going on without it" >&2
+  fi
+fi
+
 missing=()
 while IFS= read -r package; do missing+=("$package"); done < <(missing_packages "$@")
 if [ "${#missing[@]}" -eq 0 ]; then
@@ -57,8 +71,31 @@ fi
 
 echo "apt-ensure: installing ${missing[*]}"
 export DEBIAN_FRONTEND=noninteractive
-${as_root[@]+"${as_root[@]}"} apt-get update || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
-${as_root[@]+"${as_root[@]}"} apt-get install -y "${missing[@]}"
+# 9>&-: a service a package starts must not inherit the lock and hold it after this script ends.
+# A mirror that stalls mid-download used to hang apt-get until the step's 5-minute timeout killed the job (cmux#77422,
+# jobs 147536483084 and 147566106785, 2026-12-08: both stopped after the last index Get). Bound every apt-get: a
+# 20 s network timeout, 3 retries, and a hard `timeout` per attempt, with a second attempt of each.
+apt_opts=(-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=3)
+# Through scripts/ci/timeout.sh: a bare `timeout` is GNU's on Linux and missing on a Mac, so cmux's
+# CiScriptsCallPortableTimeout guard refuses it (tests/test_cmux_next_fast_gates.py). A copy kept without timeout.sh
+# beside it runs unbounded, still under apt's own network limits above.
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+bounded() {
+  local limit="$1"; shift
+  if [ -f "$here/timeout.sh" ]; then bash "$here/timeout.sh" --kill-after=5 "$limit" "$@"; else "$@"; fi
+}
+updated=0
+for attempt in 1 2; do
+  if bounded 50 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" update 9>&-; then updated=1; break; fi
+  echo "apt-ensure: apt-get update attempt $attempt failed or timed out" >&2
+done
+[ "$updated" -eq 1 ] || echo "apt-ensure: apt-get update failed; trying the install with the current lists" >&2
+installed=0
+for attempt in 1 2; do
+  if bounded 80 ${as_root[@]+"${as_root[@]}"} apt-get "${apt_opts[@]}" install -y "${missing[@]}" 9>&-; then installed=1; break; fi
+  echo "apt-ensure: apt-get install attempt $attempt failed or timed out" >&2
+done
+[ "$installed" -eq 1 ] || true
 
 still=()
 while IFS= read -r package; do still+=("$package"); done < <(missing_packages "${missing[@]}")

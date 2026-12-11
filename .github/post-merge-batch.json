@@ -20,6 +20,7 @@
         "scripts/ci/git_tree.py",
         "scripts/ci/affected_jobs_replay.py",
         "scripts/ci/tree_result.py",
+        "scripts/ci/apt-retry.sh",
         ".github/actions/tree-result/**",
         "tests/test_ci_tree_result.py",
         "tests/test_ci_affected_jobs.py",
@@ -211,6 +212,10 @@
         "scripts/cmux-next/lib/**",
         "scripts/cmux-next/fast-tier*",
         "scripts/ci/fleet-test-products.py",
+        "scripts/measure/chat-renderer-placement.py",
+        "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/measure/chat-disk-growth.py",
+        "scripts/measure/chats-felt-fleet.py",
         "scripts/cmux-next/quarantine.json",
         "scripts/cmux-next/bundle-ghostty-resources.sh",
         "scripts/cmux-next/cef-manifest.json",
@@ -239,7 +244,22 @@
         "ci/run",
         "scripts/ci/ci_steps.py",
         ".github/workflows/pr-pipeline.yml",
-        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml"
+        ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
+        "ci/steps.d/lifecycle-accounts-walk.toml",
+        "scripts/lifecycle/accounts-walk.*",
+        "ci/steps.d/head-compile-verdicts-macos.toml",
+        "scripts/ci/head-compile.sh",
+        "scripts/ci/cmux-tui-compile-beside.sh",
+        "tests/test_head_compile.py",
+        "AppIcon.icon/**",
+        "Packages/macOS/CmuxNext/Package.swift",
+        "Packages/macOS/CmuxNext/Tests/**",
+        "Packages/macOS/CmuxNext/ci-target-graph.json",
+        "ci/steps.d/ci-target-graph.toml",
+        "ci/steps.d/ios-stable-assets-car.toml",
+        "cmux-next-ios/App/Assets.xcassets/**",
+        "cmux-next-ios/scripts/stable-assets-car.sh",
+        "cmux-next-ios/scripts/test-stable-assets-car.sh"
       ],
       "jobs": {"mac": "mac"}
     },
@@ -261,7 +281,9 @@
         "Packages/Shared/CmuxHomeCore/**",
         "Packages/Shared/CmuxLiveCode/**",
         "Packages/Shared/CmuxScreenKit/**",
+        "Packages/Shared/CmuxSentryTelemetry/**",
         "Packages/Shared/CmuxSpinner/**",
+        "Packages/Shared/CmuxTelemetryUplink/**",
         "Packages/Shared/CmuxTheme/**",
         "Packages/Shared/CmuxVNC/**",
         "Packages/Shared/CmuxVNCWebRTC/**",
@@ -349,7 +371,13 @@
         "cmux-tui/vendor/terminput-crossterm/**",
         "cmux-tui/crates/cmux-local-url/**",
         "cmux-tui/crates/cmux-proxy/**",
-        "scripts/ci/ios-sim-linux-test.sh"
+        "scripts/ci/ios-sim-linux-test.sh",
+        "scripts/ci/ios_kit_measured_alone.py",
+        "cmux-tui/crates/cmux-action-catalog/**",
+        "cmux-tui/crates/cmux-focus-core/**",
+        "cmux-tui/crates/cmux-layout-reducer/**",
+        "cmux-tui/crates/cmux-mobile-workspaces-list/**",
+        "cmux-tui/crates/cmux-motion/**"
       ],
       "jobs": {"ios": "ios", "ios-macos": "ios macos"}
     },
@@ -372,6 +400,7 @@
         "!webviews/src/**/*.test.ts",
         "!webviews/src/**/*.test.tsx",
         "!webviews/src/**/*.md",
+        "!webviews/src/pages/settings/testDom.ts",
         "webviews/src/gallery/fixtures/**",
         "webviews/dev-server/**",
         "webviews/scripts/gallery/entries.ts",
@@ -541,6 +570,7 @@
         "scripts/ci/cmux_tui_manifest_sweep.py",
         "scripts/ci/cmux_tui_tree_handoff.py",
         "scripts/ci/deadline_http.py",
+        "scripts/ci/job_deadline.py",
         "scripts/ci/gh_pages.py",
         "scripts/ci/verify_cmux_tui_publication.py",
         "tests/test_cmux_tui_headless_debug_workflow.py",
@@ -695,7 +725,9 @@
         "schemas/window-registry/vectors.json",
         "scripts/ci/cmux-next-daemon-tests.sh",
         "schemas/window-registry-store/vectors.json",
-        ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py"
+        ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py",
+        "schemas/settings/source/agent-pane-display.json",
+        "scripts/ci/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },
@@ -712,7 +744,8 @@
         "inventory": "inventory",
         "api-compat": "api-compat",
         "acpmux-protocol-ir": "acpmux protocol IR is current",
-        "remote-web-wasm": "cmux remote web wasm"
+        "remote-web-wasm": "cmux remote web wasm",
+        "remote-web-interop": "cmux remote web against the daemon"
       }
     },
     "ghosttykit-release-check": {

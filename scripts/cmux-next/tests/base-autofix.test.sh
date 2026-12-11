@@ -283,6 +283,49 @@ for f in acpmux-protocol.json acpmux-abi.surface.json; do
   [[ "$(cat "$ir/$spec/$f")" == new ]] || fail "$f must be blessed"
   grep -q "^fixed: blessed $spec/$f" "$tmp/out" || fail "a blessed $f must be reported"
 done
+# --acpmux-ir also regenerates the wire manifests (cmux-tui/spec/wire) with each protocol's manifest test and
+# CMUX_UPDATE_WIRE_MANIFEST=1: five merges between 12-04 and 12-06 changed the wire and none regenerated them, and the
+# post-merge batch's manifest tests stayed red. A stand-in cargo plays the tests: it writes the manifest of the
+# package it is asked for, and fails for the package WIRE_FAIL names; that file is put back and left.
+wr="$tmp/wire"; wire=cmux-tui/spec/wire
+mkdir -p "$wr/$wire" "$tmp/wirebin"
+for pkg in acpmux cmux-remote-protocol cmux-transport; do
+  mkdir -p "$wr/cmux-tui/crates/$pkg"; printf '[package]\nname = "%s"\n' "$pkg" > "$wr/cmux-tui/crates/$pkg/Cargo.toml"
+done
+for f in acpmux.json cmux-remote.json relay-frame.json mobile-link.json; do echo old > "$wr/$wire/$f"; done
+cat > "$tmp/wirebin/cargo" <<'SH'
+#!/bin/sh
+printf '%s\n' "$PWD $CMUX_UPDATE_WIRE_MANIFEST $*" >> "$CARGO_ARGS"
+case "$*" in *"-p acpmux --lib"*) exit 0 ;; esac
+case "$*" in
+  *"-p acpmux "*) pkg=acpmux; out=acpmux.json ;;
+  *"-p cmux-remote-protocol "*) pkg=cmux-remote-protocol; out=cmux-remote.json ;;
+  *"-p cmux-transport "*) pkg=cmux-transport; out=relay-frame.json ;;
+  *) exit 2 ;;
+esac
+[ -n "$CMUX_UPDATE_WIRE_MANIFEST" ] || exit 3
+echo new > "spec/wire/$out"
+if [ "$WIRE_FAIL" = "$pkg" ]; then
+  echo "thread 'manifest_is_current' panicked at crates/$pkg/tests/wire_lockstep.rs:1:1:"
+  exit 101
+fi
+SH
+chmod +x "$tmp/wirebin/cargo"
+git -C "$wr" init -q && git -C "$wr" add -A && git -C "$wr" -c user.name=t -c user.email=t@t commit -qm fixture
+rm -f "$tmp/wire-args"
+CARGO_ARGS="$tmp/wire-args" PATH="$tmp/wirebin:$PATH" bash "$FIX" --no-fmt "$wr" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --acpmux-ir"
+[[ ! -e "$tmp/wire-args" ]] || fail "the wire manifests must be regenerated only with --acpmux-ir"
+WIRE_FAIL=cmux-remote-protocol CARGO_ARGS="$tmp/wire-args" PATH="$tmp/wirebin:$PATH" bash "$FIX" --no-fmt --acpmux-ir "$wr" > "$tmp/out" 2>&1 || fail "the fixer must succeed when a manifest test fails"
+grep -qx "$wr/cmux-tui 1 test --locked -p acpmux --test wire_lockstep -- --exact manifest_is_current" "$tmp/wire-args" || fail "acpmux.json must come from acpmux's manifest test: $(cat "$tmp/wire-args")"
+grep -qx "$wr/cmux-tui 1 test --locked -p cmux-remote-protocol --lib -- --exact wire_lockstep::wire_lockstep_manifest_is_current" "$tmp/wire-args" || fail "cmux-remote.json must come from cmux-remote-protocol's manifest test: $(cat "$tmp/wire-args")"
+grep -qx "$wr/cmux-tui 1 test --locked -p cmux-transport --test wire_lockstep -- --exact wire_lockstep_manifest_is_current" "$tmp/wire-args" || fail "relay-frame.json must come from cmux-transport's manifest test: $(cat "$tmp/wire-args")"
+for f in acpmux.json relay-frame.json; do
+  [[ "$(cat "$wr/$wire/$f")" == new ]] || fail "$f must be regenerated"
+  grep -q "^fixed: regenerated $wire/$f" "$tmp/out" || fail "a regenerated $f must be reported"
+done
+[[ "$(cat "$wr/$wire/cmux-remote.json")" == old ]] || fail "a manifest whose test failed must be put back"
+grep -q "^left: $wire/cmux-remote.json not regenerated .*panicked at" "$tmp/out" || fail "a failed manifest test must be reported: $(cat "$tmp/out")"
+[[ "$(cat "$wr/$wire/mobile-link.json")" == old ]] || fail "a manifest no test here writes must be left alone"
 # --phone-api regenerates the phone's API contract with cmux-mobile-host's phone_api_contract test (#54186 changed
 # the acpmux protocol at the skipped tier and left phone-api.json stale on feat-cmux-next). A stand-in cargo plays
 # the test: it writes both files, and fails like the compat check when PHONE_BREAK says a break has no rule; then
@@ -304,6 +347,14 @@ SH
 chmod +x "$tmp/pabin/cargo"
 git -C "$pa" init -q && git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm fixture
 rm -f "$tmp/pa-args"
+# A host with no phone_api_contract test (#73277 put cmux-mobile-host back to 11-22, before the test) has nothing to
+# regenerate with: cargo must not be asked for a test target that is not there ("no test target named
+# phone_api_contract", run 48434772571), and the files are left with a note.
+CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed on a host without the contract test"
+[[ ! -e "$tmp/pa-args" ]] || fail "a host without phone_api_contract.rs must not run cargo for it: $(cat "$tmp/pa-args")"
+grep -q "^left: $pdir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)" "$tmp/out" || fail "a host without the contract test must be reported: $(cat "$tmp/out")"
+mkdir -p "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests"; : > "$pa/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
+git -C "$pa" add -A && git -C "$pa" -c user.name=t -c user.email=t@t commit -qm "contract test"
 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed without --phone-api"
 [[ ! -e "$tmp/pa-args" ]] || fail "the phone API must be regenerated only with --phone-api"
 PHONE_BREAK=1 CARGO_ARGS="$tmp/pa-args" PATH="$tmp/pabin:$PATH" bash "$FIX" --no-fmt --phone-api "$pa" > "$tmp/out" 2>&1 || fail "the fixer must succeed when the contract test fails"
@@ -317,9 +368,9 @@ for f in phone-api.json phone-api.surface.json; do
 done
 # The phoneapi area follows the contract's inputs, including the acpmux spec 5b regenerates in the same run.
 for path in cmux-tui/crates/acpmux/spec/acpmux-protocol.json cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/api.rs cmux-next-ios/rust/Cargo.lock; do
-  grep -qx 'phoneapi=true' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"$path")" || fail "$path must turn the phoneapi repair on"
+  grep -qx 'phoneapi=true' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "$path"))") || fail "$path must turn the phoneapi repair on"
 done
-grep -qx 'phoneapi=false' <<<"$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" <<<"cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs")" || fail "an unrelated iOS crate must not turn the phoneapi repair on"
+grep -qx 'phoneapi=false' < <(printf '%s\n' "$(bash "$ROOT_DIR/scripts/cmux-next/autofix-areas.sh" < <(printf '%s\n' "cmux-next-ios/rust/crates/cmux-mobile-tailnet/src/lib.rs"))") || fail "an unrelated iOS crate must not turn the phoneapi repair on"
 # Both bots pass the phoneapi area on as --phone-api: the pull request's own autofix makes the change carry its
 # contract (#59376 went red at 65a872b1 and b6f7f3ed on another merge's drift), the base autofix is the backstop.
 for wf in cmux-next-pr-autofix.yml cmux-next-base-autofix.yml; do
@@ -422,4 +473,45 @@ ABI_REQUIRE_LOCK=1 CARGO_ARGS="$tmp/abi-args" PATH="$tmp/abibin:$PATH" \
   || fail "combined lock and daemon repair failed"
 [[ "$(cat "$abi/$surface")" == new ]] || fail "daemon refresh ran before lock repair"
 grep -q "^fixed: refreshed $surface" "$tmp/out" || fail "combined daemon repair was not reported"
+# --cargo-only: the cargo repairs alone, for the base autofix workflow's cargo-repairs job on a warm pool target (the
+# autofix job's one-shot VM built the acpmux bless cold past its 900 s budget); --no-api-compat: the autofix job after
+# that job's patch, where --sdk still makes the bindings. base-autofix-cargo-repairs.test.sh tests the hand-off.
+ir="$tmp/cargo-only"
+mkdir -p "$ir/$spec" "$ir/cmux-tui/crates/cmux-api-compat" "$ir/cmux-tui/spec" "$tmp/cobin"
+printf '[package]\nname = "acpmux"\n' > "$ir/cmux-tui/crates/acpmux/Cargo.toml"
+printf '[package]\nname = "cmux-api-compat"\n' > "$ir/cmux-tui/crates/cmux-api-compat/Cargo.toml"
+echo old > "$ir/$spec/acpmux-protocol.json"; echo old > "$ir/$spec/acpmux-abi.surface.json"
+echo old > "$ir/cmux-tui/spec/api-compat.surface.json"
+cat > "$tmp/cobin/cargo" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CARGO_ARGS"
+case "$*" in
+  *acpmux*) echo new > crates/acpmux/spec/acpmux-protocol.json; echo new > crates/acpmux/spec/acpmux-abi.surface.json ;;
+  *api-compat-check*) echo new > spec/api-compat.surface.json ;;
+esac
+SH
+chmod +x "$tmp/cobin/cargo"
+# A stand-in tree-inputs check: --cargo-only must not make the reports every run makes.
+mkdir -p "$tmp/cofix/scripts/cmux-next" "$tmp/cofix/scripts/ci"
+cp "$FIX" "$tmp/cofix/scripts/cmux-next/base-autofix.sh"
+: > "$tmp/cofix/scripts/cmux-next/base-autofix-frozen.txt"
+printf 'import sys\nprint("blob cmux-tui/missing.txt", file=sys.stderr)\n' > "$tmp/cofix/scripts/ci/check_cmux_tui_tree_inputs.py"
+git -C "$ir" init -q && git -C "$ir" add -A && git -C "$ir" -c user.name=t -c user.email=t@t commit -qm fixture
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --cargo-only --no-fmt --api-compat --acpmux-ir "$ir" > "$tmp/out" 2>&1 || fail "--cargo-only failed"
+grep -qx "fixed: blessed $spec/acpmux-protocol.json" "$tmp/out" || fail "--cargo-only did not bless the acpmux IR"
+grep -qx "fixed: refreshed cmux-tui/spec/api-compat.surface.json" "$tmp/out" || fail "--cargo-only --api-compat did not refresh the daemon ABI surface"
+grep -q "tree input" "$tmp/out" && fail "--cargo-only made the tree-inputs report"
+git -C "$ir" checkout -q -- .
+rm -f "$tmp/co-args"
+# The autofix job after the patch: --sdk regenerates the bindings, --no-api-compat leaves the surface to the patch.
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk --no-api-compat "$ir" > "$tmp/out" 2>&1 || fail "--sdk --no-api-compat failed"
+[[ ! -e "$tmp/co-args" ]] || fail "--no-api-compat still ran cargo: $(cat "$tmp/co-args")"
+grep -q "tree input blob cmux-tui/missing.txt" "$tmp/out" || fail "a full run lost the tree-inputs report"
+# --sdk alone still refreshes the surface (the fallback when the cargo-repairs job did not run).
+CARGO_ARGS="$tmp/co-args" PATH="$tmp/cobin:$PATH" bash "$tmp/cofix/scripts/cmux-next/base-autofix.sh" \
+  --no-fmt --sdk "$ir" > "$tmp/out" 2>&1 || fail "--sdk failed"
+grep -q api-compat-check "$tmp/co-args" || fail "--sdk no longer refreshes the daemon ABI surface"
+
 echo "base autofix: ok"

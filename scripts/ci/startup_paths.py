@@ -178,7 +178,7 @@ class CuaSession:
     the process that read it, so a `cua-driver call click` in a new process refused the `<snapshot_id>:<index>` token
     from the read before it ("Call get_window_state, then pass <snapshot_id>:5"): startup-matrix fresh-install step
     d23d68c1 at 150dce56, all three rounds, Open never pressed. Reading and pressing in one process keeps the snapshot
-    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on cmux18)."""
+    (leo-workspace tools/mac_prompt_sweep.py McpSession, the same cause on a fleet mini)."""
 
     def __init__(self, argv: list[str], timeout: float = 60.0):
         self.timeout, self.n = timeout, 0
@@ -578,6 +578,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     prompt: dict = {}
     before = smoke.defaults_before(bundle_id)  # just before the `open`, inside the round's DefaultsAside
     found, home_at, snap, buffer, exited = None, None, None, b"", False
+    looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
     opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -612,7 +613,10 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                 elif answer is not None:
                     prompt.setdefault("look_error", answer.get("error"))
             if home_at is None and "first_window_frame_committed" in marks:
-                snap = smoke.snapshot(root / "s.sock", timeout=2.0) or snap
+                got = smoke.snapshot(root / "s.sock", timeout=2.0)
+                looks["asked"] += 1
+                looks["answered"] += got is not None
+                snap = got or snap
                 if smoke.home_rendered(snap, marks):
                     home_at = elapsed
             if home_at is not None and elapsed >= home_at + seconds and (
@@ -646,7 +650,34 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
                launch_snapshot_applied="launch_snapshot_applied" in marks,
                open_stderr=opener.stderr.read().decode(errors="replace")[-400:] if opener.stderr else "")
     out["gate"] = gate_log(opened_wall, until_wall)
+    if home_at is None:
+        out["home_probe"] = dict(looks, last=home_probe(snap, smoke.shown_workspaces))
     return out
+
+
+def home_probe(snap: dict | None, shown_workspaces=None) -> dict | None:
+    """What the last snapshot showed while Home was awaited: each window (visible, workspace) and each tab of a
+    shown workspace (page, kind, selected in its pane). Kept on a row whose Home never showed, so the failure says
+    which part of `home_tab` missed: startup-matrix fresh-install round 1, step ab09f657 at 6863a5ae, marked
+    reveal.home at 8137 ms and painted Home's page, yet 150 s of snapshots never matched and none was kept."""
+    if snap is None:
+        return None
+    topology = snap.get("topology") or {}
+    windows = [{"visible": w.get("visible"), "workspace": w.get("workspace")}
+               for w in topology.get("windows") or [] if isinstance(w, dict)]
+    shown = {w["workspace"] for w in windows} | (shown_workspaces(snap) if shown_workspaces else set())
+    tabs = []
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict):
+                        tabs.append({"workspace": workspace.get("id"), "kind": tab.get("kind"),
+                                     "page": tab.get("page"), "selected": tab.get("id") == (pane or {}).get("selected_tab"),
+                                     "pane_selection": (pane or {}).get("selected_tab") is not None})
+    return {"windows": windows, "docks": snap.get("window_docks"), "tabs": tabs[:40]}
 
 
 def timings(marks: dict, arrivals: dict, home_at: float | None, prompt: dict) -> dict:
@@ -728,6 +759,19 @@ class SyntheticLoad:
 
 
 def self_test() -> int:
+    probe = home_probe({"topology": {"windows": [{"visible": True, "workspace": "w", "key": "win"}, {"visible": False, "workspace": "x"}],
+                                     "workspaces": [{"id": "w", "screens": [{"panes": [
+                                         {"selected_tab": "t2", "tabs": [{"id": "t1", "kind": "page", "page": "home-dock"},
+                                                                         {"id": "t2", "kind": "terminal"}]}]}]},
+                                                    {"id": "ws_h", "key": "h", "screens": [{"panes": [
+                                                        {"selected_tab": "t3", "tabs": [{"id": "t3", "kind": "page", "page": "home-dock"}]}]}]}]},
+                        "window_docks": [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}]},
+                       lambda snap: {d["workspace"] for d in snap["window_docks"]})
+    assert probe["tabs"] == [{"workspace": "w", "kind": "page", "page": "home-dock", "selected": False, "pane_selection": True},
+                             {"workspace": "w", "kind": "terminal", "page": None, "selected": True, "pane_selection": True},
+                             {"workspace": "ws_h", "kind": "page", "page": "home-dock", "selected": True, "pane_selection": True}], probe
+    assert probe["docks"] == [{"window": "win", "edge": "left", "workspace": "h", "hidden": False}], probe
+    assert home_probe(None) is None
     assert quarantine_value(now=0x6739A000, ident="ab") == "0083;6739a000;Safari;AB"
     opened = parse_log_time("2026-11-17 00:40:01.000000+0000")
     lines = [json.dumps({"timestamp": "2026-11-17 00:40:00.500000+0000", "processImagePath": "/usr/libexec/syspolicyd",

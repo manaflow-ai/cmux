@@ -4,6 +4,7 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::server::{Command, handle_command};
 use cmux_json::JsonSet as _;
 
@@ -76,6 +77,62 @@ fn another_epoch_or_a_seq_never_given_gets_none() {
     let base = ring.record(&[(1, 0)], 0);
     assert_eq!(ring.since(&DeltaCursor { epoch: "other".into(), seq: base }), None);
     assert_eq!(ring.since(&cursor(&ring, base + 1)), None, "a seq from the future");
+}
+
+/// A held list snapshot pins the cursor its first page gave: a change bigger than the ring, and
+/// many after it, stay answerable from that cursor; with no pin they leave the ring as before.
+#[test]
+fn a_pinned_cursor_stays_answerable_past_the_rings_capacity() {
+    let tree = |round: u64| (1..=20u64).map(|id| (id, round)).collect::<Vec<_>>();
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 4).with_pinned_capacity(100);
+    let base = ring.record(&tree(0), 0);
+    // Twenty ids at once into a ring of four, then one-id changes: all held past the pin.
+    ring.record_pinned(&tree(1), 0, Some(base));
+    let mut rows = tree(1);
+    for round in 2..=5u64 {
+        rows[0].1 = round;
+        ring.record_pinned(&rows, 0, Some(base));
+    }
+    let delta = ring.since(&cursor(&ring, base)).expect("the pinned cursor is answered");
+    assert_eq!(delta.ids.len(), 20);
+    assert_eq!(ring.held(), 24);
+    // A later cursor is answered too, with only what came after it.
+    assert_eq!(ids(&ring.since(&cursor(&ring, base + 1)).unwrap()), vec![1]);
+
+    // The pin is gone (its snapshot was released): the next change trims the ring to its
+    // capacity, and the old cursor is older than the ring again.
+    rows[1].1 = 9;
+    ring.record_pinned(&rows, 0, None);
+    assert!(ring.held() <= 4, "held {}", ring.held());
+    assert_eq!(ring.since(&cursor(&ring, base)), None);
+    assert_eq!(ids(&ring.since(&cursor(&ring, ring.seq() - 1)).unwrap()), vec![2]);
+
+    // The same changes with no pin at all: the big change leaves at once, as before.
+    let mut unpinned = WorkspaceDeltaRing::new("e".into(), 4).with_pinned_capacity(100);
+    let base = unpinned.record(&tree(0), 0);
+    unpinned.record(&tree(1), 0);
+    assert_eq!(unpinned.since(&cursor(&unpinned, base)), None);
+}
+
+/// Past the pinned capacity the oldest seqs leave even while pinned: the pinned cursor is then
+/// older than the ring (`since_stale`), and the ring's memory stays bounded.
+#[test]
+fn a_pinned_ring_is_bounded_and_says_stale_past_its_bound() {
+    let tree = |round: u64| (1..=10u64).map(|id| (id, round)).collect::<Vec<_>>();
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 4).with_pinned_capacity(25);
+    let base = ring.record(&tree(0), 0);
+    ring.record_pinned(&tree(1), 0, Some(base));
+    ring.record_pinned(&tree(2), 0, Some(base));
+    assert!(ring.since(&cursor(&ring, base)).is_some(), "20 ids: within the bound of 25");
+    ring.record_pinned(&tree(3), 0, Some(base));
+    assert!(ring.held() <= 25, "held {}", ring.held());
+    assert_eq!(ring.since(&cursor(&ring, base)), None, "30 ids: past the bound");
+    // A newer pinned cursor is still answered from what stayed.
+    assert_eq!(ring.since(&cursor(&ring, ring.seq() - 1)).map(|delta| delta.ids.len()), Some(10));
+    for round in 4..=40u64 {
+        ring.record_pinned(&tree(round), 0, Some(base));
+        assert!(ring.held() <= 25, "held {} at round {round}", ring.held());
+    }
 }
 
 fn run(mux: &Arc<Mux>, request: Value) -> Value {

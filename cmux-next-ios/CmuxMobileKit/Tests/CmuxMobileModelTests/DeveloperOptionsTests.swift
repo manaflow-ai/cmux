@@ -4,17 +4,7 @@ import Testing
 
 /// Production launches remove stored developer settings, and mock content
 /// needs the explicit developer switch.
-///
-/// Serialized: one test writes `UserDefaults.argumentDomain`, which is
-/// process-wide, so a test running beside it reads its `setupComplete=NO`
-/// over its own suite's stored value (flaked on cmux#51591, run 45367758224).
-@Suite(.serialized) struct DeveloperOptionsTests {
-    #if canImport(Darwin)
-    static let appleUserDefaults = true
-    #else
-    static let appleUserDefaults = false
-    #endif
-
+@Suite struct DeveloperOptionsTests {
     @Test func productionSanitizationRemovesEveryDeveloperKey() throws {
         let suite = "cmuxMobile.tests.developer-options.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -24,8 +14,15 @@ import Testing
         defaults.set(true, forKey: DeveloperOptions.relayOnlyKey)
         defaults.set("scroll,tui", forKey: DeveloperOptions.terminalDemoPhasesKey)
         defaults.set(true, forKey: "cmuxMobile.setupComplete")
+        defaults.set("today", forKey: "devswitch.tabs.history")
+        defaults.set("b", forKey: "devswitch.some.lane")
+        defaults.set("today", forKey: "tabs-history-style")
 
         DeveloperOptions.removeStoredValues(from: defaults)
+
+        // Every developer switch goes too, catalog or not: feature code reads them in any build.
+        #expect(DevSwitches.storedKeys(in: defaults).isEmpty)
+        #expect(defaults.object(forKey: "tabs-history-style") == nil)
 
         for key in DeveloperOptions.storedKeys {
             #expect(defaults.object(forKey: key) == nil, "\(key) survived")
@@ -34,40 +31,27 @@ import Testing
         #expect(defaults.bool(forKey: "cmuxMobile.setupComplete"))
     }
 
-    /// A launch argument starts setup and setup can still finish it: before
-    /// seeding, the argument domain hides the app's own write (the App Review
-    /// gate's onboarding walk stayed on "Choose a space").
-    /// Apple's argument domain only: swift-corelibs-foundation (the Linux run) keeps a replaced volatile
-    /// argument domain's old values, so this runs on the iOS simulator (cmux-next-ios-kit.yml).
-    @Test(.enabled(if: Self.appleUserDefaults)) func launchArgumentSeedsSetupCompleteInsteadOfPinningIt() throws {
-        let suite = "cmuxMobile.tests.developer-options.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        // The argument domain is the process's, read by every suite: a launch value on the real
-        // key here showed "NO" to AccountPreferencesTests running beside it (#53107; the
-        // intermittent read in #50907). The same seeding runs on a key only this test reads.
-        #expect(DeveloperOptions.launchSeededKeys.contains("cmuxMobile.setupComplete"))
-        let key = "cmuxMobile.tests.setupComplete.\(UUID().uuidString)"
-        let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defer {
-            defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
-            defaults.removePersistentDomain(forName: suite)
+    /// Settings > Internal is cmux INTERNAL's alone: no other shipping bundle id has it, and what
+    /// it stores counts only where it is offered.
+    @Test func internalSettingsAreTheInternalBuildsAlone() throws {
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.app.internal", environment: [:]))
+        for other in ["com.cmux.app", "com.cmux.app.beta", "dev.cmux.mobile", "dev.cmux.mobile.prod", nil] {
+            #expect(!InternalSettings.isOffered(bundleIdentifier: other, environment: [:]), "\(other ?? "nil") has the section")
         }
-        var arguments = original
-        arguments[key] = "NO"
-        arguments["cmuxMobile.tests.other"] = "YES"
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        // The bug: the argument hides setup's write.
-        defaults.set(true, forKey: key)
-        #expect(!defaults.bool(forKey: key))
+        // A DEBUG build can show it for a simulator check.
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.mobile", environment: [InternalSettings.environmentKey: "1"]))
 
-        DeveloperOptions.seedLaunchArguments(into: defaults, keys: [key])
-
-        #expect(!defaults.bool(forKey: key), "the launch value is the starting value")
-        defaults.set(true, forKey: key)
-        #expect(defaults.bool(forKey: key), "setup's write takes effect")
-        let after = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        #expect(after[key] == nil)
-        #expect(after["cmuxMobile.tests.other"] as? String == "YES", "other launch arguments stay")
+        let suite = "cmuxMobile.tests.internal-settings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        defaults.set("length", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == "length")
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: false) == nil)
+        // A value the section does not offer is no choice.
+        defaults.set("proxy", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        #expect(InternalSettings.workspacesIndicators.map(\.value).contains(InternalSettings.workspacesIndicatorDefault))
     }
 
     @Test func storedKeysCoverTheDeveloperPage() {

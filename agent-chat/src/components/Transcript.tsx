@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui-components/react/popover";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Block, ChangedFile, SessionActions } from "../session";
 import { fileDiffCacheKey } from "../session";
 import { agentChatText } from "../i18n";
@@ -17,8 +17,11 @@ import { toolDetailHoverTitle } from "../toolDetail";
 export type ToolBlockVariant = "card" | "inline" | "rail" | "oneliner" | "terminal";
 export const TOOL_BLOCK_VARIANT: ToolBlockVariant = "inline";
 
-const DISCLOSURE_OPEN_MS = 180;
-const DISCLOSURE_COLLAPSE_MS = 130;
+// Keep disclosure motion below a single perceptual beat. The content stays
+// opaque while its measured height changes, so an opening never shows a blank
+// frame between the trigger and the first line of content.
+export const DISCLOSURE_OPEN_MS = 90;
+export const DISCLOSURE_COLLAPSE_MS = 75;
 
 export function disclosureShouldRender(open: boolean, present: boolean): boolean {
   return open || present;
@@ -26,8 +29,11 @@ export function disclosureShouldRender(open: boolean, present: boolean): boolean
 
 export function disclosureHeightKeyframes(open: boolean, from: number, measuredHeight: number, fromOpacity = from > 0 ? 1 : 0): Keyframe[] {
   const to = open ? measuredHeight : 0;
+  const startOpacity = open && from === 0 ? 1 : fromOpacity;
   return [
-    { height: `${Math.max(0, from)}px`, opacity: fromOpacity },
+    { height: `${Math.max(0, from)}px`, opacity: startOpacity },
+    // Do not fade open. Height is the only visual change; this prevents a
+    // blank intermediate frame when children mount at the start of a reveal.
     { height: `${Math.max(0, to)}px`, opacity: open ? 1 : 0 },
   ];
 }
@@ -119,7 +125,10 @@ function DisclosureMotion({ open, className, children }: { open: boolean; classN
     animationRef.current = animation;
     setAnimating(true);
     node.style.height = `${currentHeight}px`;
-    node.style.opacity = String(currentOpacity);
+    // A newly mounted disclosure has no visible height yet. Make its content
+    // visible before the height animation starts so the first painted frame
+    // contains real content instead of a transparent blank.
+    node.style.opacity = String(open && currentHeight === 0 ? 1 : currentOpacity);
 
     animation.onfinish = () => {
       if (animationRef.current !== animation) return;
@@ -202,6 +211,35 @@ export function ActivityIndicatorBlock({ label, startedAt }: { label: "Thinking"
       <span className="activity-label">{label}</span>
       {elapsed >= 3 ? <span className="activity-elapsed tabular-nums"> · {elapsed}s</span> : null}
       <span className="activity-hint">esc to interrupt</span>
+    </div>
+  );
+}
+
+function useDelayedVisible(show: boolean, delayMs = 300): boolean {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (!show) {
+      setVisible(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisible(true), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [delayMs, show]);
+  return visible;
+}
+
+export function TranscriptLoadingBlock({ loading }: { loading: boolean }) {
+  const visible = useDelayedVisible(loading);
+  if (!loading) return null;
+  return (
+    <div
+      className="transcript-loading"
+      data-visible={visible ? "true" : "false"}
+      role="status"
+      aria-label="Loading conversation"
+      aria-hidden={visible ? undefined : true}
+    >
+      <span className="transcript-loading-slot">{visible ? <Spinner size={12} /> : null}</span>
     </div>
   );
 }
@@ -973,9 +1011,10 @@ function PreviousMessagesDisclosure({ count, expanded, onToggle }: { count: numb
   );
 }
 
-export function Blocks({
+export const Blocks = memo(function Blocks({
   blocks,
   status,
+  historyLoading = false,
   actions,
   onFork,
   forkPending,
@@ -990,6 +1029,7 @@ export function Blocks({
 }: {
   blocks: Block[];
   status?: string;
+  historyLoading?: boolean;
   actions: SessionActions;
   onFork: () => void;
   forkPending: boolean;
@@ -1060,7 +1100,8 @@ export function Blocks({
       })}
       {virtualized ? <div style={{ height: virtual.range.bottom }} /> : null}
       {canFoldHistory && historyExpanded ? <button type="button" className="turn-history-collapse" onClick={() => setHistoryExpanded(false)}>{agentChatText("hideOlderMessages")}</button> : null}
+      {historyLoading ? <TranscriptLoadingBlock loading={historyLoading} /> : null}
       {activity.show ? <ActivityIndicatorBlock key={activityKey} label={activity.label} startedAt={activityStartedAt} /> : null}
     </div>
   );
-}
+});
