@@ -1542,8 +1542,6 @@ jobs:
 
       - &ci-infra-scripts-early
         name: Run cmux-infra's CI scripts at ci-stable, before a later checkout
-        # The job's own overlay runs once, after its last checkout; this step serves the scripts/ci a step
-        # runs before that (RFD 0284 step 3: no checkout carries scripts/ci). Guard: tests/test_ci_scripts_from_overlay.py.
         timeout-minutes: 3
         working-directory: ${{ github.workspace }}
         shell: bash

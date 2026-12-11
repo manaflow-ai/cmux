@@ -191,7 +191,8 @@ jobs:
             scripts/ci/api_call_log/
             .gitmodules
           sparse-checkout-cone-mode: false
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      - &lay-ci-stable-scripts-ci-rfd-0284-step
+        name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -475,14 +476,9 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - &make-laid-scripts-ci-runnable-rfd-0284
+        name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
@@ -1207,17 +1203,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: Wait for the owning tree publisher
         id: wait
         env:
@@ -1835,13 +1822,7 @@ jobs:
             /scripts/ci/api_call_log/
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Compile the commit on the fleet's warm target
         id: check
         shell: bash
@@ -1894,13 +1875,7 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Plan the Linux legs to build again
         id: plan
         env:
@@ -1988,13 +1963,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Watch for a build leg queued past its bound
         id: watch
         env:
@@ -2321,13 +2290,7 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Move a rate-limited gh call to the next pool
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: '0'
@@ -3328,28 +3291,10 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies
         run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
@@ -4719,13 +4664,7 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Prepare the commit prefix from the published tree
         id: adopt
         env:
@@ -4996,13 +4935,7 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Re-run the runs that deferred to this tree
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -5079,13 +5012,7 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Two runs skip the check. A deferring run whose owner has not published
       # yet (adopt-commit-manifest state pending): the owner re-runs it once the
       # tree is published, and that attempt adopts and is checked here. And a
@@ -5184,17 +5111,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: Unit-test the parity verdict and the stub tools
         run: |
           python3 tests/test_ci_macho_parity.py
@@ -5324,13 +5242,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # otool and codesign in the run-time check come from the selected Xcode.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -5381,13 +5293,7 @@ jobs:
                   raise SystemExit(f"checksum mismatch for {path.name}")
           PY
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail
@@ -5519,28 +5425,10 @@ jobs:
           name: cmux-tui-aarch64-unknown-linux-musl
           path: assets/tree
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies for the tree
         run: scripts/ci/restore-linux-gnu-copies.sh assets/tree
@@ -6178,17 +6066,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: Write the daemon-tests marker
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6274,13 +6153,7 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Every push whose tree is published and tested asks, as point-feat-channel moves: also one whose
       # tree another run published and tested (publish-tree-tested is then skipped). Most pushes keep
       # the tree key of the one before, whose set is signed already: those dispatch nothing. The key names the run's concurrency group, so a burst of pushes of one new key signs once.
@@ -6396,17 +6269,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the channel at this tree once it is daemon-tested
@@ -6467,17 +6331,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
       - name: Point the Windows channel at this tree
@@ -6550,17 +6405,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: Write the tree-commit markers
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6573,17 +6419,8 @@ jobs:
         # published late (more than 40 commits behind the tip by then) is marked by the next run.
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6693,13 +6530,7 @@ jobs:
           permission-actions: write
           permission-pull-requests: read
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Re-run the runs of commits whose tree is published and manifest missing
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6788,13 +6619,7 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"write","contents":"read","pull_requests":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: "scripts/ci"
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Start the cmux-next tree jobs a refused tree notify left
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || steps.cmux-bot-token.outputs.token || github.token }}
@@ -6901,17 +6726,8 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         continue-on-error: true
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -6999,17 +6815,8 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
       # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
       # judged as the server against each of them, with the channel's current commit as the base. The job summary
@@ -7225,17 +7032,8 @@ jobs:
             fi
           fi
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *make-laid-scripts-ci-runnable-rfd-0284
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         run: bash scripts/ci/ensure-openssl-pq.sh
@@ -7347,13 +7145,7 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Dispatch the image roll
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7429,13 +7221,7 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 5
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Send gh calls through the budget wrapper
         run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
 
