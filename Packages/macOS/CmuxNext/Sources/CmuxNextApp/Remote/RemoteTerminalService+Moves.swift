@@ -164,7 +164,7 @@ extension RemoteTerminalService {
                     _ = try await homeConnection.moveTabToSplit(created.surface, pane: paneHandle, edge: edge ?? (direction == .right ? .right : .bottom),
                                                                 ratio: ratio, keepFocus: keepFocus)
                 }
-                createdSurface = created.surface; placed?(created.surface); if direction == nil, placed == nil { controller?.selectWhenReported(surface: created.surface) } // shown as a local new tab is (a script's stays in the background)
+                createdSurface = created.surface; placed?(created.surface); if direction == nil, placed == nil, !keepFocus, let services = self?.services, !HomeDockOpens.opensBeside(pane, services: services) { services.paneController(for: pane)?.selectWhenReported(surface: created.surface) } // shown as a local new tab is; a script's stays in the background, Home's dock opens nothing in itself
                 // The terminal exists and is placed; a command that cannot be typed is reported, not rolled back.
                 if let text = command.map({ $0 + "\n" }) ?? typing, !text.isEmpty {
                     guard let resource else { return ActionWorkFailure(RemoteStrings.machineHasNoTerminal) }
