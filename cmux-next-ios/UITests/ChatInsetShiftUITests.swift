@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Chat-zero lane S1: the paths that can move an agent chat's rows with no finger on them and that
