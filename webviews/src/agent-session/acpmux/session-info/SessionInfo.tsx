@@ -83,7 +83,7 @@ import {
 } from "./sessionInfoState";
 import { OutputsSection } from "./OutputsSection";
 import { sessionInfoLists, type SessionInfoProcess } from "./processes";
-import type { OutputArtifact } from "./outputsSectionModel";
+import type { OutputArtifact, OutputLink } from "./outputsSectionModel";
 import { ServersSection } from "./ServersSection";
 import { SubagentLimitStepper } from "./SubagentLimitStepper";
 import { SubagentCountsMeta, SubagentsSection } from "./SubagentsSection";
@@ -354,6 +354,7 @@ export function SessionInfo({
   made,
   artifacts = 0,
   documents = [],
+  links = [],
   rows = [],
   outputFiles,
   produced: givenProduced,
@@ -424,6 +425,8 @@ export function SessionInfo({
   artifacts?: number;
   /// Documents the chat produced (OutputsSection `outputArtifacts`).
   documents?: readonly OutputArtifact[];
+  /// URLs surfaced in the chat's completed replies.
+  links?: readonly OutputLink[];
   /// Opens a document in the side panel beside the chat.
   onOpenDocument?: (artifact: Artifact) => void;
   /// The chat's rows, for its gallery.
@@ -779,10 +782,12 @@ export function SessionInfo({
   // Rows Outputs lists (OutputsSection): documents, the gallery's one row, and files.
   const outputCount =
     produced.length +
+    links.length +
     outputs.length +
     (onOpenDocument ? documents.length : 0) +
     (artifacts > 0 && rows.length > 0 ? 1 : 0);
-  const outputsShown = produced.length + outputs.length + artifacts + (onOpenDocument ? documents.length : 0) > 0;
+  const outputsShown =
+    produced.length + links.length + outputs.length + artifacts + (onOpenDocument ? documents.length : 0) > 0;
   const outputsSection = outputsShown && (
     <SessionInfoSection
       id="outputs"
@@ -793,8 +798,10 @@ export function SessionInfo({
     >
       <OutputsSection
         produced={produced}
+        links={links}
         repository={repository}
         onOpenProduced={openOnGitHub}
+        onOpenLink={onOpenUrl}
         files={outputs}
         artifacts={artifacts}
         documents={documents}

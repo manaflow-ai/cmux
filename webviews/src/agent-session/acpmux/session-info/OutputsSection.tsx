@@ -7,10 +7,8 @@
 // pushed), each a link glyph and a short label ("PR #923", "#7395", a short sha), opening the App's
 // GitHub page or github.com (pullRequestDiff.ts `openOnGitHub`): a coding chat's work is what it
 // published, so it leads (Leo, 2026-11-07, "at least do what [the reference] has here with outputs").
-// Never the web links its replies gave:
-// those are pages it read or cited, not things it made (Lucas, 2026-11-05: "outputs should be images,
-// files, ect generate directly through that chat"). Five rows show, then a whole-row Show more
-// (SessionInfoFold), as under Changes and Subagents.
+// Reply links are included with the other things the session surfaced. Five rows show, then a whole-row
+// Show more (SessionInfoFold), as under Changes and Subagents.
 import type { Artifact } from "../conversation/artifactPreview";
 import type { OutputFile } from "./chatOutputs";
 import { producedLabel, type ProducedLink } from "./producedLinks";
@@ -24,7 +22,7 @@ import { heightAbove, useFoldMotion } from "./foldMotion";
 import { SessionInfoFold } from "./SessionInfoSection";
 import { useScrollEdges } from "../summary/scrollEdges";
 import "./outputsEdge.css";
-import { OUTPUTS_SHOWN, type OutputArtifact } from "./outputsSectionModel";
+import { OUTPUTS_SHOWN, type OutputArtifact, type OutputLink } from "./outputsSectionModel";
 import { WindowedRows } from "./WindowedRows";
 import { WithFacts } from "../chips/FactsHoverCard";
 
@@ -76,10 +74,32 @@ export function ProducedRow({
   );
 }
 
+function OutputLinkRow({ link, onOpen }: { link: OutputLink; onOpen?: (url: string) => void }) {
+  const content = (
+    <>
+      <Icon name="link" size={ROW_ICON} row />
+      <span className="acpmux-session-info-row__name">{link.label}</span>
+    </>
+  );
+  return onOpen ? (
+    <button
+      type="button"
+      className="acpmux-session-info-row acpmux-session-info-row--button"
+      onClick={() => onOpen(link.url)}
+    >
+      {content}
+    </button>
+  ) : (
+    <div className="acpmux-session-info-row">{content}</div>
+  );
+}
+
 export function OutputsSection({
   produced = [],
+  links = [],
   repository,
   onOpenProduced,
+  onOpenLink,
   files,
   artifacts,
   documents = [],
@@ -89,10 +109,13 @@ export function OutputsSection({
 }: {
   /// The pull requests, issues and commits the chat produced (producedLinks.ts).
   produced?: readonly ProducedLink[];
+  /// URLs surfaced in the chat's completed replies (outputsSectionModel.ts).
+  links?: readonly OutputLink[];
   /// The chat folder's `owner/name`.
   repository?: string;
   /// Opens a produced row's GitHub page (pullRequestDiff.ts `openOnGitHub`).
   onOpenProduced?: (url: string) => void;
+  onOpenLink?: (url: string) => void;
   /// The files the chat made for the person (chatOutputs.ts), never its code edits.
   files: readonly OutputFile[];
   /// How many images and renders the gallery holds.
@@ -110,6 +133,11 @@ export function OutputsSection({
     ...produced.map((link) => (
       <li key={link.key}>
         <ProducedRow link={link} repository={repository} onOpen={onOpenProduced} />
+      </li>
+    )),
+    ...links.map((link) => (
+      <li key={`output-link:${link.url}`}>
+        <OutputLinkRow link={link} onOpen={onOpenLink} />
       </li>
     )),
     ...(onOpenDocument

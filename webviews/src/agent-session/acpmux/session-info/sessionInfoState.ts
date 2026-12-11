@@ -60,7 +60,7 @@ export const DEFAULT_SECTIONS: SessionInfoSections = {
   usage: false,
   connectors: false,
   changes: true,
-  sources: false,
+  sources: true,
   servers: true,
   subagents: true,
   tasks: true,
