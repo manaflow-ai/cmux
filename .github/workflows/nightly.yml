@@ -552,9 +552,10 @@ jobs:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           sha=${CI_INFRA_REF_SHA:-}
-          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -z "${CI_INFRA_PIN:-}" ] && [ -d "$m" ]; then
-            sha=$(git --git-dir="$m" rev-parse --verify -q "refs/heads/ci-infra/stable^{commit}" 2>/dev/null) || sha=
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -z "${CI_INFRA_PIN:-}" ]; then
+            for m in "${CMUX_GIT_MIRROR_LINUX:-/var/lib/cmux-git/cmux.git}" "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+              [ -d "$m" ] && sha=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify -q "refs/heads/ci-infra/stable^{commit}" 2>/dev/null) && break || sha=
+            done
           fi
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "ci-infra/stable for this run: ${sha:0:12}"
           else echo "no local ci-infra/stable commit: later jobs each resolve ci-infra/stable"; fi
@@ -774,9 +775,8 @@ jobs:
           fi
           # Why: docs/ci/nightly-workflow-notes/t-work-tree.md
           t="$work/tree"
+          mkdir -p "$t" || fail "no room for the cmux-infra tree"
           g() { git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
-          git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
-            && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
           # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
           what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
           missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
@@ -788,21 +788,38 @@ jobs:
             missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
           }
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md
-          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
-          if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
-          else
-            want=$(perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 git -c http.extraheader= ls-remote \
-              https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
+          run_to() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
+          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want= got= try=0
+          for m in "${CMUX_GIT_MIRROR_LINUX:-/var/lib/cmux-git/cmux.git}" "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
+            if git -c safe.directory="$m" --git-dir="$m" cat-file -e "${ref}^{tree}" 2>/dev/null \
+              && git -c safe.directory="$m" --git-dir="$m" archive "$ref" scripts/ci .cmux-infra-sha 2>/dev/null | tar -x -C "$t" \
+              && [ -d "$t/scripts/ci" ] && [ -f "$t/.cmux-infra-sha" ]; then
+              want=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify -q "${ref}^{commit}" 2>/dev/null) || want=
+              got=mirror; break
+            fi
+            rm -rf "$t/scripts" "$t/.cmux-infra-sha"
+          done
+          if [ -z "$got" ]; then
+            if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
+            else
+              want=$(run_to 20 git -c http.extraheader= ls-remote \
+                https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
+            fi
+            if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
+              t="$cache/$want" got=cache
+              touch "$t/.complete" 2>/dev/null || true
+            fi
           fi
-          got= try=0
-          if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
-            t="$cache/$want" got=cache
-            touch "$t/.complete" 2>/dev/null || true
+          if [ -z "$got" ]; then
+            git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
+              && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
           fi
           while [ -z "$got" ] && [ "$try" -lt 2 ]; do
             try=$((try + 1))
-            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
+            if run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 \
+              --filter=blob:none origin "$ref" 2> "$work/fetch.err" \
+              && run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 checkout -q --detach FETCH_HEAD 2>> "$work/fetch.err"; then
               got=git; break
             fi
             sed 's/^/  git: /' "$work/fetch.err" >&2 || true
