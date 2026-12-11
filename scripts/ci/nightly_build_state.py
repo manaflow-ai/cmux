@@ -95,7 +95,10 @@ IMPORT_SOURCES = ('*.swift', '*.h', '*.hh', '*.hpp', '*.hxx', '*.inc', '*.def', 
 IMPORT_LINE = re.compile(r'^[+-](?![+-]).*\bimport\s|^[+-]\s*#\s*(import|include|include_next)\b'
                          r'|^[+-]\s*@import\b'
                          r'|^[+-](?![+-])\s*#\s*(if|ifdef|ifndef|elif|elseif|else|endif)\b')
-STRUCTURE_PATHS = re.compile(r'(^|/)(Package\.swift|[^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
+# SwiftPM manifests feed Xcode's package graph. Xcode rebuilds the affected package targets in place, so a
+# manifest-only edit must keep unrelated targets' DerivedData available. Package.resolved remains in KEY_PATHS
+# because changing the resolved graph can change any package binary.
+STRUCTURE_PATHS = re.compile(r'(^|/)([^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
                              r'|[^/]+\.xcscheme|[^/]+\.entitlements|[^/]+\.xcfilelist)$')
 # Top-level trees the Release app build never reads (no project or package in it references them), so
 # a change there leaves the kept DerivedData valid.
@@ -104,7 +107,7 @@ OUTSIDE_APP_BUILD = ('Prototypes/',)
 # packages (the macOS project reads cmux-next-ios only as an input of the cmux-mobile-host cargo phase, which builds
 # a separate executable) and scripts/ (the project compiles App/, its fixture and the local packages; scripts/ gives
 # it shell and Python tools). An import line there cannot leave stale autolink data in a kept object, so the import
-# rule skips them; their structure files (entitlements, Package.swift) still count.
+# rule skips them; their structure files (entitlements) still count.
 IMPORT_OUTSIDE_APP_BUILD = (*OUTSIDE_APP_BUILD, 'cmux-next-ios/', 'Packages/iOS/', 'scripts/')
 # A Swift package target's own source directory: the unit whose import set the clean rule compares.
 SWIFT_TARGET_UNIT = re.compile(r'^(?P<unit>(?:.+/)?Sources/[^/]+)/.+\.swift$')

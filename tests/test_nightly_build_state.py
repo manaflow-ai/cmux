@@ -101,6 +101,7 @@ class DedicatedBuilder(unittest.TestCase):
         self.workspace.mkdir()
         self.git('init', '-q')
         self.commit({'Sources/a.swift': 'let a = 1\n', 'Package.resolved': '{}\n',
+                     'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n',
                      state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_A')})
         saved = {name: os.environ.pop(name) for name in state.BUILD_SETTINGS if name in os.environ}
         self.addCleanup(os.environ.update, saved)
@@ -151,6 +152,15 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertEqual((mode, kept_object), ('mode=incremental', True))
         # The app bundle is rebuilt each time, so what a later step added never ships again.
         self.assertFalse(kept_app)
+
+    def test_a_package_manifest_rebuilds_affected_targets_incrementally(self):
+        # SwiftPM feeds the changed manifest into its package graph and Xcode recompiles the affected target.
+        # The kept DerivedData remains available for unrelated targets, so a manifest-only edit must not force a
+        # whole-app clean build. Package.resolved remains a clean trigger because it can move every package binary.
+        self.build()
+        self.commit({'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n// add one dependency\n'})
+        mode, kept_object, _ = self.build()
+        self.assertEqual((mode, kept_object), ('mode=incremental', True))
 
     def test_package_tests_trees_feed_only_test_targets(self):
         """PACKAGE_TESTS skips Packages/*/*/Tests/: no product and no non-test target outside Tests/ may
@@ -235,7 +245,7 @@ class DedicatedBuilder(unittest.TestCase):
         lines = [json.loads(line) for line in (self.kept_tree() / state.BUILD_LOG).read_text().splitlines()]
         self.assertEqual([line['mode'] for line in lines], ['clean', 'incremental'])
         self.assertIn('no earlier build', lines[0]['why'])
-        self.assertIn('Package.swift changed', lines[1]['note'])
+        self.assertEqual(lines[1]['note'], '')
 
     def test_a_failed_checkpoint_write_never_fails_the_job(self):
         self.build(finish=False)
@@ -555,9 +565,9 @@ class HostBuildRoot(unittest.TestCase):
 
     def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
-        self.commit({'Package.swift': '// targets\n'})
+        self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})
         out = self.build('2')
-        self.assertIn('NEXT Release build: incremental DerivedData (1 since the last clean build; Package.swift changed: '
+        self.assertIn('NEXT Release build: incremental DerivedData (1 since the last clean build; cmux.xcodeproj/project.pbxproj changed: '
                       'Xcode rebuilds what it reaches)', out)
         self.assertIn('kept=yes', out)
 

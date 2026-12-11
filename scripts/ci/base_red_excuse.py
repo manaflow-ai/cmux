@@ -7471,6 +7471,59 @@ def cut_refusal(name: str, base: str, read: int) -> str:
             f"runs still unread; not a verdict: retry after {at}")
 
 
+# A base job its runner lost is no verdict (cmux#78673 at 70789d6c, 2026-12-09). main's run 48360744924 (a
+# workflow_dispatch, cancelled) had job 148521543339 concluded `failure` with no step failed: its runner went away, and
+# GitHub stored no log for it (HTTP 404). base_verdicts yielded it as the newest base verdict, the log read 404'd, and
+# the judgement exited 3 ("not judged") on every retry for over an hour, so the land queue only retried. A failed job
+# with a read step list and no failed step judged nothing: it is passed over for an older verdict, like a job refused
+# at setup. Detector: tests/test_base_red_excuse.py LostRunnerIsNoBaseVerdict.
+def runner_lost(job: dict) -> bool:
+    """Whether JOB is a failed job whose steps were read and none failed: a lost runner or a job cut off, no verdict."""
+    steps = job.get("steps") or []
+    return (job.get("conclusion") == "failure" and bool(steps)
+            and not any(step.get("conclusion") in ("failure", "cancelled", "timed_out") for step in steps))
+
+
+# A base verdict at the merge-base commit itself (2026-12-09). The window (BASE_RUNS_PAGE newest base runs) misses a
+# workflow the base runs rarely or path-filtered: its run at the PR's merge-base can be older than the window. Before
+# refusing with "no BASE run of its workflow has a verdict", the base's own runs of the workflow at the merge-base
+# commit are read (one list, at most MERGE_BASE_RUN_READS job lists inside the judgement's BASE_JOB_READS budget, so
+# the judgement's time bound is unchanged). Only a base run (not a pull request's) at exactly that commit counts: it
+# tested the tree the PR was built on. It is compared like any base verdict, so a pass there refuses the red as the
+# PR's own and only a red that matches the head's is excused: nothing is excused for want of evidence.
+# Detector: tests/test_base_red_excuse.py MergeBaseCommitVerdict.
+MERGE_BASE_RUN_READS = 3
+
+
+def merge_base_commit_verdict(sha: str, name: str, workflow, github, evidence: "Evidence", base_jobs: dict,
+                              job_reads: dict) -> tuple[dict | None, dict | None]:
+    """(run, job) of the newest completed base run of WORKFLOW at SHA's merge-base commit with a verdict for job NAME,
+    or (None, None). None for a stacked parent's base, whose verdicts are its PR's own checks."""
+    if evidence.parent is not None:
+        return None, None
+    merge_base = evidence.merge_base(sha)
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base or ""):
+        return None, None
+    runs = sorted((run for run in evidence.queried(workflow, f"head_sha={merge_base}", 20)
+                   if run.get("event") not in PR_EVENTS and run.get("status") == "completed"
+                   and tested_sha(run) == merge_base),
+                  key=lambda run: run.get("created_at") or "", reverse=True)
+    window = {run["id"] for run in evidence.runs(workflow)}
+    # Runs of the window were read already and gave no verdict (base_verdicts); only the merge-base's others count.
+    runs = [run for run in runs if run["id"] not in window]
+    for run in runs[:MERGE_BASE_RUN_READS]:
+        if base_jobs.get(run["id"]) is None:
+            listed = budgeted_run_jobs(evidence.verdict_repo, run, github, workflow, name, job_reads)
+            if listed is None:
+                break  # the judgement's job-list budget is spent: the refusal below says so (search_cut)
+            base_jobs[run["id"]] = listed
+        found = joined_legs(base_jobs[run["id"]], name)
+        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
+                and not runner_lost(found)):
+            return run, found
+    return None, None
+
+
 def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", base_jobs: dict,
                   job_reads: dict, suites: SuiteChecks | None = None):
     """(run, job) for each completed BASE run with a verdict for job NAME, newest first, read lazily: the window of
@@ -7505,7 +7558,8 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
         if found is not None and replaced_while_waiting(repo, base_jobs[candidate_run["id"]], found, github,
                                                         REPLACED_READS):
             continue
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
+                and not runner_lost(found)):
             seen.add(candidate_run["id"])
             yield candidate_run, found
     if name in SUITE_JOBS:
@@ -11517,6 +11571,15 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                              f"(no {base} run has a verdict for it) but runs on pushes to {branch}; its {branch} "
                              "runs are the base verdicts below")
                 base, evidence = branch, other
+        if (base_run is None and base in INTEGRATION_BRANCHES
+                and search_cut_any(job_reads, (workflow, name), (caller, caller_name)) is None):
+            # Only when the window was read whole: a cut search is retried, not judged on another run (cut_refusal).
+            base_run, base_job = merge_base_commit_verdict(sha, name, workflow, github, evidence, base_jobs,
+                                                           job_reads)
+            if base_run is not None:
+                verdicts = iter([(base_run, base_job)])
+                audit.append(f"base for '{name}': no run in the {base} window has a verdict for it; {base} run "
+                             f"{base_run['id']} at the merge-base {tested_sha(base_run)[:12]} is the base verdict")
         # A quota-only red with no red base verdict to share is Infra (github_quota_only); a red base verdict keeps
         # its comparison below, which may excuse it as the base's.
         quota = ((github_quota_only(view) if view is not UNPLACED else unplaced_quota_only(got.unplaced))
