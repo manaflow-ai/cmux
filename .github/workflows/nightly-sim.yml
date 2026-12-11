@@ -46,10 +46,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-sim
+      # A pull request runs this directly: a hosted runner keeps the fetch off the owned Linux queue.
+      runner: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || '' }}
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   simulate:
     name: nightly-sim (simulate nightly.yml scenarios and lint it)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         timeout-minutes: 5
@@ -134,6 +144,19 @@ jobs:
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
       # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
       - name: Nightly timing model stays within the p90 budget

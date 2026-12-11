@@ -30,6 +30,13 @@ concurrency:
 permissions: {}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-tree-loop
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   pass:
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     runs-on: cmux-need-xl
@@ -37,6 +44,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -47,6 +55,19 @@ jobs:
             scripts/cmux-next
             cmux-tui
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Every workflow shares the installation's hourly API limit: passes 48713573284 and 48714873631
       # (2026-12-11) failed on HTTP 403 "API rate limit exceeded for installation" at their dispatch. A refused
       # gh call now waits for the reset and tries again (scripts/ci/gh_budget_wait.sh), inside the job's timeout.

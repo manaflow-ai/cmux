@@ -140,7 +140,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            # A step's name is prose: "Stage ci-stable scripts/ci outside checkout" downloads to RUNNER_TEMP and
+            # reads nothing (cmux-next-compile-preflight.yml).
+            if tree and not laid and any(r in str({k: v for k, v in step.items() if k != "name"}) for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -270,6 +272,34 @@ jobs:
                 corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci").replace(
                     'LAID: "scripts/ci"', f'LAID: "{cwd}/scripts/ci"')
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
+
+    def test_a_step_name_is_not_a_read_and_a_second_tree_needs_its_own_lay(self) -> None:
+        """cmux#80357's mint reads .ci-pool-mint/scripts/ci after its own checkout: the lay before it goes there."""
+        wf = f"""on: push
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  build:
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@abc
+      - name: Stage ci-stable scripts/ci outside the checkout
+        uses: actions/download-artifact@x
+        with:
+          path: ${{{{ runner.temp }}}}/ci-infra-overlay
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Mint the CI pool's tokens
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py
+"""
+        got = findings("w.yml", wf, {"scripts/ci"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("Mint the CI pool", got[0])
+        lay = (f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n        with:\n"
+               "          path: .ci-pool-mint/scripts/ci\n" + keep_step(".ci-pool-mint/scripts/ci"))
+        fixed = wf.replace("      - name: Mint", lay + "      - name: Mint")
+        self.assertEqual(findings("w.yml", fixed, {"scripts/ci"}), [])
 
 
 if __name__ == "__main__":
