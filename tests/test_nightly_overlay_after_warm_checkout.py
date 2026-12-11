@@ -12,7 +12,8 @@ class NightlyScriptsAfterWarmCheckout(unittest.TestCase):
     def test_warm_checkouts_have_no_remote_overlay_step(self) -> None:
         text = WF.read_text(encoding="utf-8")
         runs = [line for line in text.splitlines()
-                if re.match(r"^\s+run: bash .*nightly-steps/warm-checkout\.sh\s*$", line)]
+                if re.match(r"^\s+run: (?:&warm-checkout-run )?bash .*nightly-steps/warm-checkout\.sh\s*$", line)
+                or re.match(r"^\s+run: \*warm-checkout-run\s*$", line)]
         self.assertGreaterEqual(len(runs), 2, "warm-checkout.sh steps not found")
         self.assertIsNone(re.search(r"(?m)^\s*-\s*\*ci-infra-scripts\s*$", text))
 
