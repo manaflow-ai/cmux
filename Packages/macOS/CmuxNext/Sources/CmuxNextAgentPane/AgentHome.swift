@@ -48,7 +48,7 @@ public nonisolated struct AgentHome: Sendable, Equatable {
             let typed = anchor.count > 1 && anchor.hasSuffix("/") ? String(anchor.dropLast()) : anchor
             for root in [typed, (anchor as NSString).standardizingPath] {
                 guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
-                      let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+                      let canonical = AcpmuxPathPolicy.stableCanonical(root) else { continue }
                 return canonical + base.dropFirst(root.count)
             }
         }
@@ -181,10 +181,22 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// ``standard``'s ``emptyTrashPending(using:)`` with `FileManager.trashItem`, off the main
     /// thread (at launch and after each closed-history delete).
     public static func emptyStandardTrashPendingInBackground() {
-        guard let home = standard else { return }
         // task-owner: one sweep of the trash-pending folder; nothing waits for it
         Task.detached(priority: .utility) {
-            home.emptyTrashPending { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+            // ``standard`` itself reads the disk the first time (its anchors), so it is read here too.
+            standard?.emptyTrashPending { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+        }
+    }
+
+    /// Reads ``anchors`` and the home folder into ``AcpmuxPathPolicy/stableCanonical(_:)``'s memory off the
+    /// main thread, at launch: after it, ``standard``, ``AgentPanePrimaryRoot/resolve()`` and the reply links'
+    /// home read no disk on the main actor (https://github.com/manaflow-ai/cmux/issues/79960).
+    public static func warmInBackground() {
+        // task-owner: one read of a few folders at launch; nothing waits for it
+        Task.detached(priority: .userInitiated) {
+            AcpmuxPathPolicy.warmStableFolders(anchors.flatMap { [$0, ($0 as NSString).standardizingPath] } + [NSHomeDirectory()])
+            // Reads the home folder's sensitive folders too (`/` is inside none of them, so each is read).
+            _ = AgentPaneTransport.isSensitiveHomeFolder("/", home: NSHomeDirectory())
         }
     }
 

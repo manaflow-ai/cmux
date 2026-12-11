@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import CmuxNextWakeups
 public import Foundation
 
@@ -89,13 +90,43 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
         UserDefaults.standard.string(forKey: "com.apple.sound.beep.sound").flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The app's loader: a kept file or a path by reference (NSSound reads the file when it plays);
-    /// a name is the system's cached lookup, copied so this instance's volume never changes another
-    /// player's.
+    /// The app's loader: a sound on ``SoundLane``, loaded and played off the main thread
+    /// (https://github.com/manaflow-ai/cmux/issues/79960). A kept file or a path loads by reference
+    /// (NSSound reads the file when it plays); a name is the system's cached lookup, copied so this
+    /// instance's volume never changes another player's.
     public static func nsSound(_ name: String, _ file: URL?) -> (any NotificationSoundOutput)? {
-        if let file { return NSSound(contentsOf: file, byReference: true) }
         let path = (name as NSString).expandingTildeInPath
-        return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        return LaneSound {
+            if let file { return NSSound(contentsOf: file, byReference: true) }
+            return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        }
+    }
+}
+
+/// A ``NotificationSoundOutput`` whose `NSSound` lives on ``SoundLane``: loading and playing it never
+/// waits on the main thread. Its calls run on the lane in the order they were made.
+final class LaneSound: NotificationSoundOutput {
+    private let key = "notification." + UUID().uuidString
+    private let load: @Sendable () -> NSSound?
+
+    var volume: Float = 1 {
+        didSet { SoundLane.setVolume(key, volume) }
+    }
+
+    init(load: @escaping @Sendable () -> NSSound?) {
+        self.load = load
+    }
+
+    deinit { SoundLane.forget(key) }
+
+    @discardableResult func play() -> Bool {
+        SoundLane.play(key, volume: volume, load: load)
+        return true
+    }
+
+    @discardableResult func stop() -> Bool {
+        SoundLane.stop(key)
+        return true
     }
 }
 
