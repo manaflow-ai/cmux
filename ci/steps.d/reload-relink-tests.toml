@@ -15,7 +15,11 @@ inputs = [
   "tests/test_reload_relink_keeps_output.py",
   "tests/test_reload_relink_keeps_tag_lock.py",
 ]
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py). Both run; either red fails the step
+# (before, the first file's red was dropped: no set -e).
 run = '''
-scripts/ci/new_red_only.sh reload-relink-tests -- python3 tests/test_reload_relink_keeps_output.py
-scripts/ci/new_red_only.sh reload-relink-tests -- python3 tests/test_reload_relink_keeps_tag_lock.py
+status=0
+scripts/ci/new_red_only.sh "reload relink keeps output" -- python3 tests/test_reload_relink_keeps_output.py || status=1
+scripts/ci/new_red_only.sh "reload relink keeps tag lock" -- python3 tests/test_reload_relink_keeps_tag_lock.py || status=1
+exit "$status"
 '''
