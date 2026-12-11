@@ -546,7 +546,10 @@
     "nightly.yml#retry-nightly-next": {
       "class": "portable-checks"
     },
-    "nightly.yml#close-nightly-failure-issue": {
+    "nightly-close-failure-issue.yml#close-nightly-failure-issue": {
+      "class": "portable-checks"
+    },
+    "nightly-classic-handoff.yml#nightly-handoff-gate": {
       "class": "portable-checks"
     },
     "nightly.yml#pick-nightly-build-runner": {
@@ -580,10 +583,6 @@
     },
     "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
     "nightly.yml#promote-nightly-next": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "nightly.yml#publish-nightly": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
