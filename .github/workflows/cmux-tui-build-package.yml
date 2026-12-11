@@ -1851,14 +1851,13 @@ jobs:
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
-          DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
         shell: bash
         run: |
           set -euo pipefail
           cache_target=cmux-tui/target
-          if [[ "$DARWIN_ON_LINUX" != true && -L "$cache_target" ]]; then
+          if [[ -L "$cache_target" ]]; then
             # Stripping only unlinks workspace outputs. A hardlinked snapshot keeps
-            # the complete persistent tree and publishes the dependency cache too.
+            # the complete persistent tree for either Linux cross-build route.
             cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
             if [[ "$(stat -c %d cmux-tui/target/.)" == "$(stat -c %d "$cache_target")" ]]; then
               cp -al cmux-tui/target/. "$cache_target/"
