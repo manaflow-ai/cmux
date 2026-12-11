@@ -718,12 +718,12 @@ impl Hub {
                 }
             }
             cursor = chunk.next;
-            if capped || ended || cursor <= from {
+            // A chunk may have consumed malformed or filtered lines without yielding one. The
+            // marks are still the read cursor, so take another chunk while the source says more
+            // bytes remain even when `next` stayed at `from`.
+            if capped || ended || (cursor <= from && chunk.at_end) {
                 break;
             }
-        }
-        if let Some(e) = failed {
-            return Err(e);
         }
         Ok((last, digest, capped))
     }

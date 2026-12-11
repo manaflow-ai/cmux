@@ -145,7 +145,14 @@ impl LogFilter<'_> {
 
     fn keeps(&self, line: &[u8]) -> bool {
         self.kinds.is_none_or(|kinds| {
-            record_kind(line).is_some_and(|kind| kinds.iter().any(|k| k.as_bytes() == kind))
+            record_kind(line).map_or_else(
+                || {
+                    super::log_line::parse_record(line)
+                        .ok()
+                        .is_some_and(|record| kinds.iter().any(|kind| kind == &record.kind))
+                },
+                |kind| kinds.iter().any(|k| k.as_bytes() == kind),
+            )
         })
     }
 }
@@ -438,6 +445,10 @@ impl LocalStore {
         // Listed again at most once a read, at the end of a full last segment.
         let mut relisted = false;
         let mut last: Option<u64> = None;
+        // The cursor advances over every readable line, including lines the filter drops. A
+        // filtered chunk can otherwise return its input `from` and make a caller stop while the
+        // mark has already moved past skipped payloads.
+        let mut read_last: Option<u64> = None;
         // The first kept line: its segment, offset and segment file.
         let mut first: Option<(u32, u64, u64)> = None;
         // Whole kept lines are `out[..kept]`; bytes read after them and not yet split wait in
@@ -491,6 +502,9 @@ impl LocalStore {
                     chunk.at_end = false;
                     tail = at..start + n;
                     break 'read;
+                }
+                if let Some(seq) = seq {
+                    read_last = Some(seq);
                 }
                 if keep {
                     first.get_or_insert((segment.index, offset, segment.id));
@@ -558,7 +572,7 @@ impl LocalStore {
             out.shrink_to(kept);
         }
         chunk.read += segment.read;
-        if let Some(last) = last {
+        if let Some(last) = read_last.or(last) {
             chunk.next = last.saturating_add(1);
         }
         let mark = |seq: u64, index: u32, offset: u64, file: u64| LogMark {
