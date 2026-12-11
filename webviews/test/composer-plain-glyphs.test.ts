@@ -73,6 +73,9 @@ await requireBrowserLane("composer-plain-glyphs.test.ts", async () => {
 
   const open = async (engine: string, entry: string, variant: string, accent?: string) => {
     const page = await browsers.get(engine)!.newPage({ viewport: { width: 760, height: 600 } });
+    // Claude's look, whose Send and Stop are plain glyphs: Codex's (the default since #42247) fills
+    // them, as Codex desktop does (composerLook.css).
+    await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
     await page.goto(stageURL(entry, variant, accent));
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 120_000,
@@ -203,7 +206,7 @@ await requireBrowserLane("composer-plain-glyphs.test.ts", async () => {
       const problems: string[] = [];
       for (const [name, variant, selector] of [
         ["Stop", "working", `${CHAT_BOX} .acpmux-cancel`],
-        // One send control (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"): a typed prompt turns
+        // One send control (Leo 2026-10-31: "The two send buttons"): a typed prompt turns
         // Stop's slot into Send, which steers as Return does; no second ↵ control.
         ["the steering Send", "working-steer", `${CHAT_BOX} .acpmux-send:not(.acpmux-cancel)`],
       ] as const) {

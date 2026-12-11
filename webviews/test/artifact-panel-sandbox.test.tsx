@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "cmux-agent://pane/index.html",
@@ -44,12 +45,9 @@ Object.assign(scope, replacements);
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 const button = (label: string) =>
@@ -142,7 +140,7 @@ test("the shared page host previews passive HTML and SVG and grants scripts only
   }
 });
 
-test("render-card versions retain the original CDN-capable render endpoint", async () => {
+test("render-card versions use the offline sandboxed artifact endpoint", async () => {
   const { ArtifactPanel } = await import("../src/agent-session/acpmux/conversation/ArtifactPanel");
   const code = '<script src="https://cdn.jsdelivr.net/npm/chart.js"></script><canvas id="chart"></canvas>';
   const versions = [code, code + '<script>new Chart(document.getElementById("chart"), {})</script>'].map((code) => ({
@@ -153,10 +151,10 @@ test("render-card versions retain the original CDN-capable render endpoint", asy
   }));
   act(() => root!.render(<ArtifactPanel artifact={versions[0]!} versions={versions} onClose={() => {}} />));
   act(() => button("Run")!.click());
-  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/frame");
+  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/artifact");
   act(() => button("Next version")!.click());
   act(() => button("Run")!.click());
-  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/frame");
+  expect(host.querySelector("iframe")?.getAttribute("src")).toBe("cmux-agent://render/artifact");
   expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 });
 

@@ -65,6 +65,15 @@ public enum ActionTargetTitles {
         registry.register(action)
     }
 
+    /// Disabled context-menu rows whose greyed-out state is self-explanatory, so they omit the
+    /// extra subtitle/tooltip descriptor in right-click menus (#66977). The CLI, MCP and palette
+    /// still receive the refusal reason from ``ActionTargetReasons``.
+    static let quietDisabledRows: Set<ActionID> = [
+        "palette.closeOtherWorkspaces",
+        "palette.closeWorkspacesBelow",
+        "workspace.archiveOtherWorkspaces",
+    ]
+
     /// Applies the target's title, its toggle state and the target-aware
     /// disabled reason (Chromium in a build without CEF) to a context menu item.
     static func decorate(_ item: NSMenuItem, id: ActionID, invocation: ActionInvocation, in registry: ActionRegistry) {
@@ -72,11 +81,17 @@ public enum ActionTargetTitles {
         if let title = action?.targetTitle?(invocation) { item.title = title }
         if let on = action?.targetState?(invocation) { item.state = on ? .on : .off }
         // A row a person can run past its reason (Sign In, then the action) says what the click does.
-        if let reason = registry.personRecovery(for: id, invocation)?.note
-            ?? ActionTargetReasons.reason(for: id, invocation: invocation, in: registry) {
-            if #available(macOS 14.4, *) { item.subtitle = reason }
-            item.toolTip = reason
+        // One with no note (it waits for cmux to finish starting) reads as an enabled row.
+        let recovery = registry.personRecovery(for: id, invocation)
+        if let note = recovery?.note {
+            if #available(macOS 14.4, *) { item.subtitle = note }
+            item.toolTip = note
             hideShortcut(of: item)
+        } else if let reason = ActionTargetReasons.reason(for: id, invocation: invocation, in: registry),
+                  !Self.quietDisabledRows.contains(id) {
+            // Keep disabled right-click rows single-line with no prose subtitle (matching native macOS/Chrome);
+            // the refusal reason stays on hover tooltip and in CLI/MCP/palette.
+            item.toolTip = reason
         }
     }
 

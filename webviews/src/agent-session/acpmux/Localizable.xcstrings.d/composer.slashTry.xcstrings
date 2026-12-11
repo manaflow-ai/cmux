@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.slashTry" : {
+      "comment" : "Agent pane: the slash menu's description of /try, which asks the chat's agent to run another build of cmux (a pull request, branch or commit) in this app or another copy on this Mac with `cmux app try` (appTryCommand.ts)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جرّب إصدارًا آخر من cmux هنا: طلب دمج أو فرع أو commit (التراجع يعيده)"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isprobajte drugu verziju cmuxa ovdje: PR, granu ili commit (undo je vraća)"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv en anden build af cmux her: en PR, branch eller commit (undo sætter den tilbage)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einen anderen cmux-Build hier ausprobieren: PR, Branch oder Commit (undo stellt ihn zurück)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try another build of cmux here: a PR, branch or commit (undo puts it back)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prueba otra compilación de cmux aquí: un PR, rama o commit (undo la revierte)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Essayer une autre version de cmux ici : une PR, une branche ou un commit (undo la remet)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova un'altra build di cmux qui: una PR, un branch o un commit (undo la ripristina)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別の cmux ビルドをここで試す: PR、ブランチ、コミット (undo で元に戻す)"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សាកល្បង cmux build ផ្សេងទៀតនៅទីនេះ៖ PR, branch ឬ commit (undo ដាក់វាត្រឡប់វិញ)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기서 다른 cmux 빌드 사용해 보기: PR, 브랜치 또는 커밋 (undo로 되돌림)"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prøv en annen build av cmux her: en PR, gren eller commit (undo setter den tilbake)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wypróbuj tu inną kompilację cmux: PR, gałąź lub commit (undo ją przywraca)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Experimente outra build do cmux aqui: um PR, branch ou commit (undo a desfaz)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попробовать другую сборку cmux здесь: PR, ветку или коммит (undo вернёт прежнюю)"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ลอง cmux บิลด์อื่นที่นี่: PR, branch หรือ commit (undo คืนค่าเดิม)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Burada başka bir cmux derlemesini deneyin: PR, dal veya commit (undo geri alır)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спробувати іншу збірку cmux тут: PR, гілку чи коміт (undo поверне попередню)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thử một bản dựng cmux khác tại đây: PR, nhánh hoặc commit (undo đưa về như cũ)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在这里试用另一个 cmux 构建：PR、分支或提交（undo 可还原）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在這裡試用另一個 cmux 組建：PR、分支或提交（undo 可還原）"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

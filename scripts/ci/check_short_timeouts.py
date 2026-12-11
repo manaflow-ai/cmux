@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -42,6 +43,12 @@ SWIFT_SOCKET_TIMEOUT = re.compile(r"\bSO_(?:SNDTIMEO|RCVTIMEO)\b")
 RUST_DURATION = re.compile(rf"\bDuration::from_(secs|millis)\(\s*({NUM})\s*\)")
 RUST_CONST_NAME = re.compile(r"\b(?:const|static)\s+\w*(?:TIMEOUT|BUDGET|DEADLINE|WAIT)\w*\b", re.I)
 RUST_TIMEOUT_CALL = re.compile(r"(?:tokio::time::timeout|\.timeout\s*\(|\bwait_timeout\b)")
+# A `const`/`static` whose own name says it spaces tries (a backoff's first or largest step, a retry or
+# reconnect wait, a poll interval, a progress note) is no timeout, whatever TIMEOUT constant is declared or
+# called next to it; a name that also says TIMEOUT, BUDGET or DEADLINE is still judged as one.
+RUST_CONST_DECL = re.compile(r"\b(?:const|static)\s+(\w+)\s*:")
+RUST_GATE_NAME = re.compile(r"TIMEOUT|BUDGET|DEADLINE", re.I)
+RUST_PACE_NAME = re.compile(r"BACKOFF|RETRY|RECONNECT|RESTART|FIRST_WAIT|POLL|INTERVAL|NOTE|PAUSE|EVERY", re.I)
 
 TS_HARD_TIMEOUT = re.compile(
     rf"\b(?:[A-Za-z_]*timeout(?:Ms|_ms)|[A-Za-z_]*deadline)\b\s*(?:\??\s*:\s*[^=,;]+)?(?:=|:)[^;\n]*?({NUM})\b",
@@ -64,25 +71,68 @@ def _mask(text: str) -> str:
     return _MASK_TOKEN.sub(blank, text)
 
 
+# A test-only attribute: `#[cfg(test)]`, or `#[cfg(all(..., test, ...))]` with `test` one of all's own predicates
+# (cmux#66007 sharded acpmux's test modules behind `#[cfg(all(test, acpmux_tests_cli))]` and the like; a predicate
+# may hold one level of parentheses, `all(test, not(target_os = "linux"))`). `any(test, ...)` and `not(test)` are not.
+_CFG_PREDICATE = r"(?:[^(),]|\([^()]*\))+"
+RUST_TEST_CFG = re.compile(
+    r"#\s*\[\s*cfg\s*\(\s*(?:test|all\s*\(\s*(?:" + _CFG_PREDICATE + r",\s*)*test\s*(?:,\s*" + _CFG_PREDICATE
+    + r")*,?\s*\))\s*\)\s*\]"
+)
+_WHERE = re.compile(r"\bwhere\b")
+
+
+def _test_item_end(masked: str, start: int) -> int | None:
+    """The index of the last character of the item a test-only attribute ending at START gates, never past it: its
+    `;` when it ends with one at the top level (`mod tests;`, a `use`, a `const`); its `,` (a struct field, an enum
+    variant, a struct literal's field; not a `where` clause's); the character before a `}` that closes the scope
+    around it (the last field, with no comma); else the `}` closing its first block. Before, a `#[cfg(test)] mod
+    tests;` blanked everything up to the end of the next block, so the production code after it (agent_login.rs's
+    URL_WAIT, login_env.rs's TIMEOUT) was never scanned. Only a `,` waits out a generic's `<...>` (`impl<A, B>`;
+    a comparison's or an arrow's `<`/`>` is not one: rustfmt spaces a comparison, and `->`, `=>`, `>=`), so a
+    misread `<` can at most end the item at its next `;` or block, never later."""
+
+    depth = 0
+    angles = 0
+    for i in range(start, len(masked)):
+        char = masked[i]
+        before = masked[i - 1] if i > 0 else " "
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth = max(depth - 1, 0)
+        elif char == "<" and (before.isalpha() or before in "_:"):
+            angles += 1
+        elif char == ">" and angles and not before.isspace() and before not in "-=" and masked[i + 1 : i + 2] != "=":
+            angles -= 1
+        elif depth:
+            continue
+        elif char == ";":
+            return i
+        elif char == "," and not angles and not _WHERE.search(masked, start, i):
+            return i
+        elif char == "}":
+            return i - 1
+        elif char == "{":
+            braces = 0
+            for j in range(i, len(masked)):
+                if masked[j] == "{":
+                    braces += 1
+                elif masked[j] == "}":
+                    braces -= 1
+                    if braces == 0:
+                        return j
+            return None
+    return None
+
+
 def _strip_rust_test_modules(masked: str) -> str:
-    """Blank ``#[cfg(test)] mod ... { ... }`` blocks in already-masked Rust."""
+    """Blank each test-only item (``#[cfg(test)] mod ... { ... }``, ``#[cfg(all(test, ...))] fn ...``) in
+    already-masked Rust."""
 
     out = list(masked)
-    marker = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
-    for match in reversed(list(marker.finditer(masked))):
-        opening = masked.find("{", match.end())
-        if opening < 0:
-            continue
-        depth = 0
-        closing = None
-        for i in range(opening, len(masked)):
-            if masked[i] == "{":
-                depth += 1
-            elif masked[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    closing = i
-                    break
+    for match in reversed(list(RUST_TEST_CFG.finditer(masked))):
+        closing = _test_item_end(masked, match.end())
         if closing is None:
             continue
         for i in range(match.start(), closing + 1):
@@ -96,8 +146,31 @@ def _value(number: str, unit: str) -> float:
     return value if unit in {"milliseconds", "millis"} else value * 1000
 
 
+def _rust_test_file(rel: str) -> bool:
+    """A Rust file only a test build compiles: ``*_tests.rs``, or any file in a ``tests`` or
+    ``*_tests`` folder (``#[cfg(test)] mod outbound_queue_tests;`` whose cases are files)."""
+
+    if not rel.endswith(".rs"):
+        return False
+    folders = rel.split("/")[:-1]
+    return rel.endswith("_tests.rs") or any(f == "tests" or f.endswith("_tests") for f in folders)
+
+
+# Past the line above, a reason may sit higher in the comment or attribute block right above the hit: one that
+# wraps onto a second line, or sits above `#[cfg(...)]` or a Swift `@attribute`, still belongs to the timeout.
+_COMMENT_OR_ATTRIBUTE = re.compile(r"^\s*(?://|/\*|\*|#\[|#!\[|@\w)")
+
+
 def _commented(lines: list[str], line: int) -> bool:
-    return any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines))
+    # The hit's own line, and the line above whatever it holds (a call's first line can carry the reason).
+    if any(TIMEOUT_COMMENT.search(lines[i]) for i in (line, line - 1) if 0 <= i < len(lines)):
+        return True
+    above = line - 1
+    while 0 <= above < len(lines) and _COMMENT_OR_ATTRIBUTE.match(lines[above]):
+        if TIMEOUT_COMMENT.search(lines[above]):
+            return True
+        above -= 1
+    return False
 
 
 def _hit(hits: list[dict], pattern: str, line: int, source: str, lines: list[str]) -> None:
@@ -110,7 +183,7 @@ def scan_source(text: str, rel: str) -> list[dict]:
 
     if Path(rel).suffix not in SOURCE_SUFFIXES or not any(rel.startswith(p) for p in PATH_PREFIXES):
         return []
-    if rel.endswith("_tests.rs"):
+    if _rust_test_file(rel):
         return []
     raw_lines = text.splitlines()
     masked = _mask(text)
@@ -146,8 +219,16 @@ def scan_source(text: str, rel: str) -> list[dict]:
         for match in RUST_DURATION.finditer(masked):
             index = bisect.bisect_right(line_starts, match.start()) - 1
             value = _value(match.group(2), match.group(1))
+            declared = RUST_CONST_DECL.search(lines[index]) if index < len(lines) else None
+            pace = (
+                declared is not None
+                and declared.start() < match.start()
+                and RUST_PACE_NAME.search(declared.group(1)) is not None
+                and RUST_GATE_NAME.search(declared.group(1)) is None
+            )
             context = "\n".join(lines[max(0, index - 3) : min(len(lines), index + 4)])
-            if value < FLOOR_MS and (RUST_CONST_NAME.search(context) or RUST_TIMEOUT_CALL.search(context)):
+            gate = not pace and bool(RUST_CONST_NAME.search(context) or RUST_TIMEOUT_CALL.search(context))
+            if value < FLOOR_MS and gate:
                 raw = raw_lines[index] if index < len(raw_lines) else ""
                 _hit(hits, "rust-duration", index + 1, raw, raw_lines)
     return hits
@@ -168,7 +249,7 @@ def source_files(root: Path) -> Iterable[tuple[str, Path]]:
             if not raw:
                 continue
             path = root / raw
-            if path.suffix in SOURCE_SUFFIXES and not raw.endswith("_tests.rs"):
+            if path.suffix in SOURCE_SUFFIXES and not _rust_test_file(raw):
                 yield raw, path
         return
     for prefix in PATH_PREFIXES:
@@ -179,7 +260,7 @@ def source_files(root: Path) -> Iterable[tuple[str, Path]]:
             if not path.is_file() or path.suffix not in SOURCE_SUFFIXES:
                 continue
             rel = path.relative_to(root).as_posix()
-            if rel.endswith("_tests.rs"):
+            if _rust_test_file(rel):
                 continue
             yield rel, path
 
@@ -224,6 +305,22 @@ def problems(found: dict[str, int], allow: dict) -> list[str]:
         if not isinstance(entry, dict) or not str(entry.get("reason", "")).strip():
             errors.append(f"{key}: allowlist entry needs a non-empty reason")
     return errors
+
+
+GUARD_CHECK_RESULTS_ENV = "CMUX_GUARD_CHECK_RESULTS"
+
+
+def report_guard_checks(errors: list[str]) -> None:
+    """One red guard check per problem line, in the guard runner's "<passed 0|1><TAB><check>" format, so a base
+    red on this step excuses only the problems the base has (a count line changes when a change adds another
+    timeout to the same file). Without it, cmux#42296's new acpmux hub/shutdown.rs timeout landed as "red on the
+    base too" (cmuxterm-hq docs/handbook/base-red-excused-for-ever.md)."""
+    path = os.environ.get(GUARD_CHECK_RESULTS_ENV, "")
+    if not path:
+        return
+    with open(path, "a", encoding="utf-8") as handle:
+        for error in errors:
+            handle.write("0\t" + " ".join(error.split()) + "\n")
 
 
 def update(path: Path, found: dict[str, int], previous: dict) -> None:

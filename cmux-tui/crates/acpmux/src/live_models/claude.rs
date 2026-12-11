@@ -77,16 +77,27 @@ pub(super) async fn list(child: &mut Probe) -> Result<Vec<LiveModel>> {
 
 /// The models in a `list_models` or `initialize` payload (`{models: [...]}`
 /// or the array itself), without disabled rows, the "default" choice and
-/// update notices, each id once.
+/// update notices, each id once. The release the "default" choice resolves
+/// to (`resolvedModel`) is the CLI's default model (`is_default`), so a picker
+/// names it ("Opus 5.5") instead of "Default".
 pub fn parse(payload: &Value) -> Vec<LiveModel> {
     let rows = payload.as_array().or_else(|| payload.get("models").and_then(Value::as_array));
     let mut out: Vec<LiveModel> = Vec::new();
+    let mut default = None;
     for row in rows.into_iter().flatten() {
+        if text(row, "value") == Some("default") {
+            default = default.or_else(|| default_id(row));
+        }
         if let Some(model) = row_model(row)
             && !out.iter().any(|m| m.id == model.id)
         {
             out.push(model);
         }
+    }
+    if let Some(default) = default
+        && let Some(model) = out.iter_mut().find(|m| m.id == default)
+    {
+        model.is_default = true;
     }
     out
 }
@@ -100,14 +111,20 @@ fn split_context(value: &str) -> (&str, bool) {
     }
 }
 
-/// The `--model` id: a family alias (`opus`) stays bare; a versioned value
-/// (`opus-5-5`) takes the `claude-` prefix, or the resolved model's id.
+/// The `--model` id: use the live resolved release when an alias names one,
+/// so an older catalog cannot map it to a previous release. Unresolved aliases stay bare.
 fn launch_id(value: &str, resolved: &str) -> String {
     let id = if value.is_empty() { resolved } else { value };
-    if id.is_empty() || id.starts_with("claude-") || !id.chars().any(|c| c.is_ascii_digit()) {
+    if id.is_empty() || id.starts_with("claude-") {
         return id.to_owned();
     }
-    if resolved.starts_with("claude-") { resolved.to_owned() } else { format!("claude-{id}") }
+    if resolved.starts_with("claude-") {
+        resolved.to_owned()
+    } else if !id.chars().any(|c| c.is_ascii_digit()) {
+        id.to_owned()
+    } else {
+        format!("claude-{id}")
+    }
 }
 
 fn row_model(row: &Value) -> Option<LiveModel> {
@@ -156,9 +173,23 @@ fn row_model(row: &Value) -> Option<LiveModel> {
     })
 }
 
+/// The launch id the "default" choice resolves to (`claude-opus-5-5`,
+/// `claude-sonnet-5-5[1m]`), as `row_model` names that release's own row.
+fn default_id(row: &Value) -> Option<String> {
+    let (id, wide) = split_context(text(row, "resolvedModel")?);
+    let mut id = launch_id(id, id);
+    if id.is_empty() {
+        return None;
+    }
+    if wide {
+        id.push_str("[1m]");
+    }
+    Some(id)
+}
+
 /// The display name, else the description's first part (`Opus 5.5 · ...`),
-/// else the id. A description that extends the name (`Opus` -> `Opus 5.5`)
-/// is the better name.
+/// else the id, without a leading `Claude ` vendor word. A description that
+/// extends the name (`Opus` -> `Opus 5.5`) is the better name.
 fn name(row: &Value, id: &str) -> String {
     let display = text(row, "displayName").unwrap_or("");
     let head =
@@ -167,5 +198,8 @@ fn name(row: &Value, id: &str) -> String {
         && head.len() > display.len()
         && head.to_lowercase().starts_with(&display.to_lowercase());
     let picked = if extends || display.is_empty() { head } else { display };
+    // A gateway row names the vendor ("Claude Fable 5.2"); Claude Code's own rows and the
+    // picker's other rows do not, so the name is derived the same way for both.
+    let picked = picked.strip_prefix("Claude ").filter(|rest| !rest.is_empty()).unwrap_or(picked);
     if picked.is_empty() { id.to_owned() } else { picked.to_owned() }
 }

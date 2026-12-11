@@ -76,14 +76,15 @@ final class PaletteScopeChipView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         label.stringValue = chip.title
-        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.smallIconSize)
+        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.iconSize)
         rule.wantsLayer = true
         rule.isHidden = style != .header || !isTop
         [icon, label, rule].forEach(addSubview)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(PaletteStrings.chipAccessibility(chip.title))
-        themedToolTip = isTop ? PaletteStrings.chipAccessibility(chip.title) : PaletteStrings.backTo(chip.title)
+        // The chip shows its title: no tooltip (a1315's cut 2). VoiceOver hears where a click goes.
+        setAccessibilityHelp(isTop ? nil : PaletteStrings.backTo(chip.title))
         setAccessibilityIdentifier("palette.scopeChip.\(chip.scope.rawValue)")
     }
 
@@ -92,15 +93,23 @@ final class PaletteScopeChipView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    /// The icon's square: measured and laid out with the same value.
-    static var iconBox: CGFloat { Metrics.smallIconSize + Metrics.space1 }
+    /// The icon's square: matches row glyphs (`Metrics.iconSize`) so the scope chip icon lines up with the list below.
+    static var iconBox: CGFloat { Metrics.iconSize }
+
+    /// Leading padding inside a `.token` chip: aligns the chip's leading icon with `PaletteLayout.gutter`
+    /// while the chip itself sits `PaletteLayout.scopeChipInset` from the card's leading edge.
+    private var tokenLeadingPadding: CGFloat { max(Metrics.space3, PaletteLayout.gutter - PaletteLayout.scopeChipInset) }
+    /// Trailing padding inside a `.token` chip: gives the label optical clearance from the concentric corner curve.
+    private var tokenTrailingPadding: CGFloat { max(tokenLeadingPadding, Metrics.space4 + Metrics.space2) }
 
     var preferredHeight: CGFloat {
-        style == .token ? PaletteText.height(label) + Metrics.space2 * 2 : max(PaletteText.height(label), Metrics.iconSize)
+        style == .token
+            ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
+            : max(PaletteText.height(label), Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {
-        let padding = style == .token ? Metrics.space3 * 2 : 0
+        let padding = style == .token ? tokenLeadingPadding + tokenTrailingPadding : 0
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         return padding + Self.iconBox + Metrics.space2 + PaletteText.fittingWidth(label) + ruleSpace
     }
@@ -133,20 +142,22 @@ final class PaletteScopeChipView: NSView {
                 }
                 layer?.borderColor = Palette.separator.cgColor
                 layer?.borderWidth = ink.outlined ? Metrics.dividerThickness : 0
-                layer?.cornerRadius = bounds.height / 2
+                layer?.cornerCurve = .continuous
+                layer?.cornerRadius = PaletteLayout.scopeChipCornerRadius(fitting: bounds.size)
             } else {
                 layer?.backgroundColor = nil
                 layer?.borderWidth = 0
             }
         }
-        let inset = style == .token ? Metrics.space3 : 0
+        let leadingInset = style == .token ? tokenLeadingPadding : 0
+        let trailingInset = style == .token ? tokenTrailingPadding : 0
         let iconSize = Self.iconBox
-        icon.frame = NSRect(x: inset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
+        icon.frame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
         let labelHeight = PaletteText.height(label)
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         let labelX = icon.frame.maxX + Metrics.space2
         label.frame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
-                                          width: max(0, bounds.width - labelX - inset - ruleSpace), height: labelHeight))
+                                          width: max(0, bounds.width - labelX - trailingInset - ruleSpace), height: labelHeight))
         let ruleHeight = Metrics.iconSize
         rule.frame = NSRect(x: bounds.width - Metrics.dividerThickness, y: (bounds.height - ruleHeight) / 2,
                             width: Metrics.dividerThickness, height: ruleHeight)
@@ -162,7 +173,8 @@ final class PaletteScopeChipView: NSView {
 /// keyword. A click enters the scope like Tab.
 final class PaletteKeywordHintView: NSView {
     var onClick: (() -> Void)?
-    private let label = PaletteText.label(Typography.caption, tone: .secondary)
+    /// Yab's right end hint: the words at 13.5 in the muted ink, 8 before the ⇥ plate.
+    private let label = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let keys = PaletteKeycapsView()
 
     override init(frame: NSRect) {
@@ -186,7 +198,10 @@ final class PaletteKeywordHintView: NSView {
         needsLayout = true
     }
 
-    var fittingWidth: CGFloat { PaletteText.fittingWidth(label) + Metrics.space2 + keys.intrinsicContentSize.width }
+    /// The words' text, 8, the plate; the label's frame starts its cell's inset before the text.
+    var fittingWidth: CGFloat {
+        PaletteText.fittingWidth(label) - PaletteText.textInset(label) * 2 + PaletteLayout.hintWordsToKeys + keys.intrinsicContentSize.width
+    }
 
     override func mouseDown(with event: NSEvent) { onClick?() }
 
@@ -197,10 +212,12 @@ final class PaletteKeywordHintView: NSView {
 
     override func layout() {
         super.layout()
+        label.refreshFont()
+        let inset = PaletteText.textInset(label)
         let labelSize = NSSize(width: PaletteText.fittingWidth(label), height: PaletteText.height(label))
         let keySize = keys.intrinsicContentSize
-        label.frame = pixelAligned(NSRect(x: 0, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
-        keys.frame = pixelAligned(NSRect(x: labelSize.width + Metrics.space2, y: (bounds.height - keySize.height) / 2,
+        label.frame = pixelAligned(NSRect(x: -inset, y: (bounds.height - labelSize.height) / 2, width: labelSize.width, height: labelSize.height))
+        keys.frame = pixelAligned(NSRect(x: labelSize.width - inset * 2 + PaletteLayout.hintWordsToKeys, y: (bounds.height - keySize.height) / 2,
                                          width: keySize.width, height: keySize.height))
     }
 }

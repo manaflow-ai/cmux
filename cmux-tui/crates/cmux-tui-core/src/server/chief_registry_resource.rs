@@ -8,7 +8,7 @@
 //! connection bound with `conversation-bind` to the participant id of a live
 //! record. The person's page (`chief-profile-ws-v1`): an authenticated
 //! WebSocket acting as `user_local` that is no remote client and no bound
-//! agent, and is either page `home-channels` or `home-messages` admitted with a credential
+//! agent, and is either page `home-channels` admitted with a credential
 //! bound to that page (`page-credential {page}`, the app's Channels page on
 //! its Chief owner) or no page with the daemon's own credential (a
 //! pairing-store credential is refused: a paired device can send any Origin);
@@ -63,6 +63,7 @@ use crate::conversation_store::{ConversationEvent, LOCAL_USER};
 use crate::resource_router::ParsedResourceRequest;
 use crate::workspace_registry::Actor;
 
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use ResourceOperation as Op;
 
 pub(super) const fn handles(operation: ResourceOperation) -> bool {
@@ -185,19 +186,14 @@ fn answer_locked(
         let caller = caller(mux, client, store)?;
         match operation {
             Op::ChiefProfileList => {
-                let chiefs: Vec<Value> = store
-                    .list()
-                    .map_err(|e| internal(operation, &e))?
-                    .iter()
-                    .map(chief_registry::wire)
-                    .collect();
+                let records = store.list().map_err(|e| internal(operation, &e))?;
                 let deleted = store.deleted().map_err(|e| internal(operation, &e))?;
-                Ok(json!({"chiefs": chiefs, "deleted": deleted}))
+                Ok(crate::chief_policy::list_response(&records, deleted))
             }
             Op::ChiefProfileGet => {
                 let chief = chief_field(fields);
                 match store.get(chief).map_err(|e| internal(operation, &e))? {
-                    Some(record) => Ok(chief_registry::wire(&record)),
+                    Some(record) => Ok(crate::chief_policy::get_response(&record)),
                     None => Err(refused(operation, &Refusal::NotFound)),
                 }
             }
@@ -337,6 +333,7 @@ fn mutate(
     write: RegistryWrite<'_>,
 ) -> Result<Value, ResourceError> {
     let RegistryWrite { operation, fields, key, adoptee } = write;
+    crate::chief_policy::check_write_allowed(operation)?;
     // Owner only, from a terminal, before anything else is checked: no page
     // (a WebSocket or the host's page relay, with or without a page id), no
     // Chief, no paired or remote device (caller() refuses those).
@@ -459,6 +456,7 @@ fn mutate(
         Caller::Chief(me) if manages => super::chief_manage::actor(me),
         _ => audit_actor(mux, client, caller, request_actor, agent_claim),
     };
+    crate::chief_policy::sanitize_update_tools(operation, &mut profile, before.as_ref());
     let body = json!({"operation": operation.wire_name(), "fields": Value::Object(fields.clone())});
     let outcome = store
         .mutate(&actor, &key, operation.wire_name(), &body, |tx| match operation {
@@ -540,8 +538,10 @@ fn mutate(
                 PENDING_BRAIN.with(|slot| *slot.borrow_mut() = Some(pending));
             }
             let (_, generation) = mux.registry_identity();
-            Ok(json!({"value": chief_registry::wire(&record), "generation": generation,
-                      "revision": record.rev.to_string(), "replayed": replayed}))
+            Ok(
+                json!({"value": crate::chief_policy::get_response(&record), "generation": generation,
+                      "revision": record.rev.to_string(), "replayed": replayed}),
+            )
         }
         Err(Refusal::KeyConflict(committed)) => {
             Err(ResourceError::idempotency_conflict(&key, &committed))
@@ -741,7 +741,7 @@ pub(super) fn avatar_change(
 }
 
 fn caller(mux: &Mux, client: u64, store: &ChiefStore) -> Result<Caller, ResourceError> {
-    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
     let principal = mux.conversation_principal(client);
     let forbidden = || {
         crate::request_origin::forbidden(
@@ -755,7 +755,7 @@ fn caller(mux: &Mux, client: u64, store: &ChiefStore) -> Result<Caller, Resource
     if !unix {
         // The person's page (chief-profile-ws-v1): an authenticated WebSocket
         // as `user_local`, no bound agent, and either no page with the
-        // daemon's own credential, or page home-channels or home-messages admitted with a
+        // daemon's own credential, or page home-channels admitted with a
         // credential bound to that page. A pairing-store credential (an
         // approved pairing; the app's person credential shares the store) is
         // refused with or without a page Origin: a native client can send any
@@ -781,9 +781,7 @@ pub(super) fn person_page(mux: &Mux, client: u64) -> bool {
         .as_deref()
     {
         None => !ws.person,
-        Some(page) => {
-            matches!(page, "home-channels" | "home-messages") && ws.scoped_page && !ws.person
-        }
+        Some(page) => page == "home-channels" && ws.scoped_page && !ws.person,
     });
     admitted
         && !mux.is_remote_client(client)

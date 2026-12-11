@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { ChiefDock } from "./ChiefDock";
 import type { AcpmuxSessionEntry } from "./sessionList";
+import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -62,6 +63,7 @@ afterEach(async () => {
       root!.unmount();
     });
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -79,7 +81,11 @@ const chat = (sessionId: string, fields: Partial<AcpmuxSessionEntry> = {}): Acpm
   ...fields,
 });
 
-async function render(sessions: AcpmuxSessionEntry[], defaultExpanded = false): Promise<HTMLElement> {
+async function render(
+  sessions: AcpmuxSessionEntry[],
+  defaultExpanded = false,
+  onNewChat: () => void = () => {},
+): Promise<HTMLElement> {
   const container = installDom();
   await act(async () => {
     root = createRoot(container);
@@ -88,7 +94,7 @@ async function render(sessions: AcpmuxSessionEntry[], defaultExpanded = false): 
         sessions={sessions}
         defaultExpanded={defaultExpanded}
         onSelect={() => {}}
-        onNewChat={() => {}}
+        onNewChat={onNewChat}
         onMoveToTab={() => {}}
       />,
     );
@@ -115,7 +121,7 @@ test("a remote session card puts the session name before its secondary machine",
 
 const label = (button: Element) => button.getAttribute("aria-label");
 
-test("folded, the cards behind the mascot take no Tab stop", async () => {
+test("folded, the cards behind the rail take no Tab stop", async () => {
   const dock = await render([chat("a", { indicator: "working" }), chat("b"), chat("c")]);
   const stops = tabStops(dock);
   expect(stops.every((button) => !button.closest(".acpmux-chief-dock-cards"))).toBe(true);
@@ -147,7 +153,7 @@ test("a card's close button says it folds the dock", async () => {
   expect(label(close)).toBe("Collapse");
 });
 
-test("Escape folds the open dock and leaves focus on the mascot", async () => {
+test("Escape folds the open dock and leaves focus on the rail's expand button", async () => {
   const dock = await render([chat("a"), chat("b")], true);
   const card = dock.querySelector<HTMLButtonElement>(".acpmux-chief-card-main")!;
   card.focus();
@@ -155,16 +161,16 @@ test("Escape folds the open dock and leaves focus on the mascot", async () => {
     card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
   expect(dock.dataset.expanded).toBe("false");
-  expect(dock.ownerDocument.activeElement).toBe(dock.querySelector(".acpmux-chief-dock-mascot"));
+  expect(dock.ownerDocument.activeElement).toBe(dock.querySelectorAll(".acpmux-chief-dock-rail button")[2]);
 });
 
-test("a card's close pressed from the keyboard leaves focus on the mascot, not the page", async () => {
+test("a card's close pressed from the keyboard leaves focus on the rail's expand button, not the page", async () => {
   const dock = await render([chat("a")], true);
   const close = dock.querySelector<HTMLButtonElement>(".acpmux-chief-card-dismiss")!;
   close.focus();
   await act(async () => close.click());
   expect(dock.dataset.expanded).toBe("false");
-  expect(dock.ownerDocument.activeElement).toBe(dock.querySelector(".acpmux-chief-dock-mascot"));
+  expect(dock.ownerDocument.activeElement).toBe(dock.querySelectorAll(".acpmux-chief-dock-rail button")[2]);
 });
 
 test("a modified Escape does not fold the dock", async () => {
@@ -180,10 +186,10 @@ test("a modified Escape does not fold the dock", async () => {
 
 test("Escape on a folded dock is left for the window", async () => {
   const dock = await render([chat("a")]);
-  const mascot = dock.querySelector<HTMLButtonElement>(".acpmux-chief-dock-mascot")!;
+  const expand = dock.querySelectorAll<HTMLButtonElement>(".acpmux-chief-dock-rail button")[2]!;
   const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   await act(async () => {
-    mascot.dispatchEvent(event);
+    expand.dispatchEvent(event);
   });
   expect(event.defaultPrevented).toBe(false);
 });
@@ -193,4 +199,16 @@ test("the badge counts every chat that waits, not only the four cards drawn", as
   const dock = await render([...waiting, chat("quiet")]);
   expect(dock.querySelectorAll(".acpmux-chief-card")).toHaveLength(4);
   expect(dock.querySelector(".acpmux-chief-dock-badge")!.textContent).toBe("5");
+});
+
+test("with no chats the open dock says so and offers New chat, with no art", async () => {
+  let started = 0;
+  const dock = await render([], true, () => (started += 1));
+  const empty = dock.querySelector<HTMLElement>(".acpmux-chief-dock-stack .ui-illustrated-empty")!;
+  expect(empty.querySelector("p")?.textContent).toBe("No chats yet");
+  expect(empty.querySelector("img")).toBeNull();
+  const button = empty.querySelector<HTMLButtonElement>("button")!;
+  expect(button.textContent).toBe("New chat");
+  await act(async () => button.click());
+  expect(started).toBe(1);
 });

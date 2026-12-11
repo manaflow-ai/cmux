@@ -50,7 +50,7 @@ import Testing
         defer { harness.window.closeAfterTest() }
         let m = harness.strip.metrics
         // Lawrence msg 19596: plus a few title characters, so a crowded tab never reads as "…".
-        let expected = faviconAndCloseWidth(m) + TabStripMetrics.crowdedTitleRoom
+        let expected = faviconAndCloseWidth(m) + m.crowdedTitleRoom
         #expect(m.minInactiveTabWidth == expected, "minimum \(m.minInactiveTabWidth), favicon + title + x need \(expected)")
         #expect(m.crowdedMinimumWidth == expected)
         #expect(m.faviconCloseWidth == faviconAndCloseWidth(m))
@@ -65,7 +65,8 @@ import Testing
         defer { harness.window.closeAfterTest() }
         let m = harness.strip.metrics
         let cell = try #require(harness.strip.cells[TabID("tab3")])
-        #expect(abs(cell.frame.width - m.minInactiveTabWidth) < 0.5, "tab3 is \(cell.frame.width) wide")
+        // Helium's shares are half points (Compact's x is 4.5 pt from the tab's end); the slot is laid out on whole points.
+        #expect(abs(cell.frame.width - m.minInactiveTabWidth) <= 0.5, "tab3 is \(cell.frame.width) wide")
         cell.isHovered = true
         #expect(cell.visibility.showsIcon && cell.visibility.showsClose, "\(cell.visibility)")
         let close = try #require(cell.closeButtonRect, "a hovered tab at the minimum has no x")
@@ -74,11 +75,38 @@ import Testing
                           width: cell.iconLayer.bounds.width, height: cell.frame.height)
         #expect(cell.iconLayer.opacity == 1)
         #expect(icon.minX >= pill.minX && icon.width == m.iconSize, "favicon \(icon) in pill \(pill)")
-        // The x's click target is the drawn button plus 2 pt a side (TabStripView.isInCloseButton): 20 pt.
-        let target = close.insetBy(dx: -2, dy: -2)
+        // The x's click target (TabStripView.isInCloseButton): the drawn button grown to at least 20 pt.
+        let target = m.closeHitRect(close)
         #expect(target.width >= 20, "close target \(target.width) pt, under Apple's 20 pt macOS minimum")
-        #expect(target.maxX <= pill.maxX + 0.01, "close target \(target) leaves the pill \(pill)")
+        #expect(target.maxX <= cell.bounds.maxX + 0.01, "close target \(target) leaves its tab's slot \(cell.bounds)")
         #expect(target.minX >= icon.maxX - 0.01, "close target \(target) covers the favicon \(icon)")
+    }
+
+    /// Leo 2026-11-27 (ask-3729c9c563): "why dont your tabs have any names/letters showing up?" The x or a status mark
+    /// takes the trailing slot, so the room left must still pass the 3-character floor that hides a sliver. At every
+    /// density: a flat 32 pt room left Comfortable's hovered tab 24.5 pt under a 26 pt floor, and its title went blank
+    /// on hover (Lucas 2026-12-03).
+    @Test(arguments: DensityPreset.allCases)
+    func aHoveredTabAtTheMinimumKeepsRoomForThreeTitleCharacters(_ preset: DensityPreset) throws {
+        let design = DesignSettings.shared
+        let before = design.densityTokens
+        design.densityTokens = preset.tokens
+        defer { design.densityTokens = before }
+        design.tabOverflow = .shrink
+        design.setOverride(.tabMinInactiveWidth, nil)
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let m = harness.strip.metrics
+        let titleX = m.tabBackgroundInset + m.contentLeadingInset + m.iconSize + m.iconTitleSpacing
+        let closeX = m.minInactiveTabWidth - m.tabBackgroundInset - m.contentTrailingInset - m.closeButtonSize
+        let room = closeX - m.titleCloseSpacing - titleX
+        let floor = max(m.titleMinVisibleWidth, ceil(Typography.tabTitle.pointSize * 0.55 * 3))
+        #expect(room >= floor, "\(preset): \(room) pt of title beside the x, the floor is \(floor)")
+        // The real cell: hovered at the minimum, it shows its x (Default and roomier: the reported case) and keeps its title.
+        let cell = try #require(harness.strip.cells[TabID("tab3")])
+        cell.isHovered = true
+        if preset.scaleFactor >= 1 { #expect(cell.visibility.showsClose, "\(preset): \(cell.visibility)") }
+        #expect(cell.titleLayer.opacity == 1, "\(preset): a hovered tab at the minimum hid its title")
     }
 
     @Test func minimumTabWidthSettingOverridesTheDefault() {

@@ -1,6 +1,7 @@
 //! Split and viewport layout commands, creation receipts, attached resizes, and daemon shutdown/handoff.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn split_ids_serialize_stably_and_both_ratio_commands_work() {
@@ -10,9 +11,19 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     let second = mux.split(first_pane, SplitDir::Right, None).unwrap();
     let second_pane = mux.with_state(|state| state.pane_of(second.id).unwrap());
 
-    let before =
-        handle_command(&mux, mux.local_test_client(0), Command::ListWorkspaces, &test_writer())
-            .unwrap();
+    let before = handle_command(
+        &mux,
+        mux.local_test_client(0),
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
+        &test_writer(),
+    )
+    .unwrap();
     let split = before["workspaces"][0]["screens"][0]["layout"]["split"]
         .as_u64()
         .expect("protocol v8 split id");
@@ -25,9 +36,19 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     }))
     .unwrap();
     handle_command(&mux, mux.local_test_client(0), request.cmd, &test_writer()).unwrap();
-    let after_exact =
-        handle_command(&mux, mux.local_test_client(0), Command::ListWorkspaces, &test_writer())
-            .unwrap();
+    let after_exact = handle_command(
+        &mux,
+        mux.local_test_client(0),
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
+        &test_writer(),
+    )
+    .unwrap();
     assert_eq!(after_exact["workspaces"][0]["screens"][0]["layout"]["split"], split);
     let exact_ratio = after_exact["workspaces"][0]["screens"][0]["layout"]["ratio"]
         .as_f64()
@@ -43,9 +64,19 @@ fn split_ids_serialize_stably_and_both_ratio_commands_work() {
     }))
     .unwrap();
     handle_command(&mux, mux.local_test_client(0), legacy.cmd, &test_writer()).unwrap();
-    let after_legacy =
-        handle_command(&mux, mux.local_test_client(0), Command::ListWorkspaces, &test_writer())
-            .unwrap();
+    let after_legacy = handle_command(
+        &mux,
+        mux.local_test_client(0),
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
+        &test_writer(),
+    )
+    .unwrap();
     assert_eq!(after_legacy["workspaces"][0]["screens"][0]["layout"]["split"], split);
     let legacy_ratio = after_legacy["workspaces"][0]["screens"][0]["layout"]["ratio"]
         .as_f64()
@@ -75,9 +106,19 @@ fn workspace_tree_exposes_stable_resource_ids_for_startup_attach_and_receipts() 
         ContentPublicId::Browser(_) => panic!("workspace started with a browser"),
     };
 
-    let tree =
-        handle_command(&mux, mux.local_test_client(0), Command::ListWorkspaces, &test_writer())
-            .unwrap();
+    let tree = handle_command(
+        &mux,
+        mux.local_test_client(0),
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
+        &test_writer(),
+    )
+    .unwrap();
 
     for (path, prefix) in [
         (&tree["workspaces"][0]["resource_id"], "ws_"),
@@ -99,11 +140,21 @@ fn projected_split_ratio_range_failure_is_not_reported_as_unknown() {
     let first = mux.new_workspace(None, Some((80, 22))).unwrap();
     let pane = mux.with_state(|state| state.pane_of(first.id).unwrap());
     mux.new_pane_right(pane, 0.5, Some((38, 22))).unwrap();
-    let split =
-        handle_command(&mux, mux.local_test_client(0), Command::ListWorkspaces, &test_writer())
-            .unwrap()["workspaces"][0]["screens"][0]["layout"]["split"]
-            .as_u64()
-            .expect("viewport projection exposes a stable split");
+    let split = handle_command(
+        &mux,
+        mux.local_test_client(0),
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
+        &test_writer(),
+    )
+    .unwrap()["workspaces"][0]["screens"][0]["layout"]["split"]
+        .as_u64()
+        .expect("viewport projection exposes a stable split");
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
 
@@ -331,6 +382,8 @@ fn create_terminal_rejects_partial_dimensions() {
                 env: None,
                 keep: false,
                 detached: false,
+                create_workspace: false,
+                workspace_name: None,
                 mutation: MutationRequest::default(),
             },
             &test_writer(),
@@ -359,6 +412,8 @@ fn mutation_specific_raw_terminal_create_updates_public_projection_once() {
         env: None,
         keep: false,
         detached: false,
+        create_workspace: false,
+        workspace_name: None,
         mutation: MutationRequest {
             origin: Some("raw-projection-test".to_string()),
             mutation_id: Some("raw-terminal-create-once".to_string()),
@@ -412,7 +467,7 @@ fn creation_receipts_replay_exact_surfaces_across_control_connections() {
         }))
     };
     let register = |writer: &MessageWriter, attempt_keys: bool| {
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let mut capabilities = vec![CREATION_RECEIPTS_CAPABILITY.to_string()];
         if attempt_keys {
             capabilities.push(CREATION_ATTEMPT_KEYS_CAPABILITY.to_string());
@@ -430,6 +485,7 @@ fn creation_receipts_replay_exact_surfaces_across_control_connections() {
                 device_name: None,
                 device_id: None,
                 api_revision: None,
+                api_version: None,
                 version: None,
                 install: None,
                 remote: None,
@@ -526,7 +582,7 @@ fn browser_receipt_targets_an_exact_empty_workspace_without_focus_state() {
     let workspace = mux.create_empty_workspace(None, None, None).unwrap().workspace;
     let selectors = mux.resource_selectors_for_workspace(Some(workspace)).unwrap();
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     handle_command(
         &mux,
         client,
@@ -540,6 +596,7 @@ fn browser_receipt_targets_an_exact_empty_workspace_without_focus_state() {
             device_name: None,
             device_id: None,
             api_revision: None,
+            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -620,7 +677,7 @@ fn creation_selector_fallbacks_are_negotiated_atomic_and_durably_replayed() {
         }))
     };
     let register = |capabilities: &[&str], writer: &MessageWriter| {
-        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         handle_command(
             &mux,
             client,
@@ -636,6 +693,7 @@ fn creation_selector_fallbacks_are_negotiated_atomic_and_durably_replayed() {
                 device_name: None,
                 device_id: None,
                 api_revision: None,
+                api_version: None,
                 version: None,
                 install: None,
                 remote: None,
@@ -685,15 +743,15 @@ fn attached_terminal_resizes_follow_the_latest_view_until_claimed() {
 
     let first_writer = test_writer();
     let first_stream = first_writer.start_stream(&attach_overflow_json(surface.id)).unwrap();
-    let first = mux.control_clients.register(ClientTransport::Unix, first_writer.clone());
-    mux.control_clients.attach_surface(first, surface.id, first_stream.clone()).unwrap();
-    mux.control_clients.commit_surface(first, surface.id, first_stream.id, None).unwrap();
+    let first = mux.control_clients().register(ClientTransport::Unix, first_writer.clone());
+    mux.control_clients().attach_surface(first, surface.id, first_stream.clone()).unwrap();
+    mux.control_clients().commit_surface(first, surface.id, first_stream.id, None).unwrap();
 
     let second_writer = test_writer();
     let second_stream = second_writer.start_stream(&attach_overflow_json(surface.id)).unwrap();
-    let second = mux.control_clients.register(ClientTransport::Unix, second_writer.clone());
-    mux.control_clients.attach_surface(second, surface.id, second_stream.clone()).unwrap();
-    mux.control_clients.commit_surface(second, surface.id, second_stream.id, None).unwrap();
+    let second = mux.control_clients().register(ClientTransport::Unix, second_writer.clone());
+    mux.control_clients().attach_surface(second, surface.id, second_stream.clone()).unwrap();
+    mux.control_clients().commit_surface(second, surface.id, second_stream.id, None).unwrap();
 
     let first_result = handle_command(
         &mux,
@@ -731,7 +789,7 @@ fn attached_terminal_resizes_follow_the_latest_view_until_claimed() {
     assert!(mux.client_size_participates(surface.id, first));
     assert!(!mux.client_size_participates(surface.id, second));
 
-    let clients = mux.control_clients.list_json(first);
+    let clients = mux.control_clients().list_json(first);
     let clients = clients.as_array().unwrap();
     let recorded_size = |client: u64| {
         let record =
@@ -749,10 +807,10 @@ fn resize_after_attached_surface_close_is_superseded() {
     let surface = mux.new_workspace(None, Some((80, 24))).unwrap();
     let surface_id = surface.id;
     let writer = test_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let stream = writer.start_stream(&attach_overflow_json(surface_id)).unwrap();
-    mux.control_clients.attach_surface(client, surface_id, stream.clone()).unwrap();
-    mux.control_clients.commit_surface(client, surface_id, stream.id, None).unwrap();
+    mux.control_clients().attach_surface(client, surface_id, stream.clone()).unwrap();
+    mux.control_clients().commit_surface(client, surface_id, stream.id, None).unwrap();
 
     mux.close_surface(surface_id).unwrap();
     let response = handle_command(
@@ -776,7 +834,7 @@ fn daemon_shutdown_is_local_fenced_and_queues_ack_first() {
     let rejected_writer =
         MessageWriter::new(QueuedSink { outbound: rejected_outbound.clone(), control: None });
     let websocket =
-        rejected.control_clients.register(ClientTransport::WebSocket, rejected_writer.clone());
+        rejected.control_clients().register(ClientTransport::WebSocket, rejected_writer.clone());
     let (_, generation) = rejected.registry_identity();
     assert!(handle_message(
         &rejected,
@@ -795,7 +853,7 @@ fn daemon_shutdown_is_local_fenced_and_queues_ack_first() {
     assert!(response["error"].as_str().unwrap().contains("trusted local"));
     assert!(!rejected.daemon_shutdown_requested());
 
-    let local = rejected.control_clients.register(ClientTransport::Unix, rejected_writer.clone());
+    let local = rejected.control_clients().register(ClientTransport::Unix, rejected_writer.clone());
     assert!(handle_message(
         &rejected,
         local,
@@ -835,9 +893,10 @@ fn daemon_shutdown_is_local_fenced_and_queues_ack_first() {
     let accepted_outbound = Arc::new(BoundedOutbound::default());
     let accepted_writer =
         MessageWriter::new(QueuedSink { outbound: accepted_outbound.clone(), control: None });
-    let local = accepted.control_clients.register(ClientTransport::Unix, accepted_writer.clone());
+    let local = accepted.control_clients().register(ClientTransport::Unix, accepted_writer.clone());
     let (interactive_writer, interactive_outbound) = captured_writer();
-    let interactive = accepted.control_clients.register(ClientTransport::Unix, interactive_writer);
+    let interactive =
+        accepted.control_clients().register(ClientTransport::Unix, interactive_writer);
     let (_, generation) = accepted.registry_identity();
     assert!(handle_message(
         &accepted,
@@ -861,8 +920,8 @@ fn daemon_shutdown_is_local_fenced_and_queues_ack_first() {
     assert_eq!(response["data"]["accepted"], true);
     assert_eq!(response["data"]["pid"], std::process::id());
     assert_eq!(response["data"]["generation"], generation);
-    assert!(accepted.control_clients.contains(local));
-    assert!(!accepted.control_clients.contains(interactive));
+    assert!(accepted.control_clients().contains(local));
+    assert!(!accepted.control_clients().contains(interactive));
     let requester_shutdown = pop_json(&accepted_outbound);
     assert_eq!(requester_shutdown["event"], DAEMON_SHUTDOWN_EVENT);
     let shutdown = pop_json(&interactive_outbound);
@@ -883,13 +942,13 @@ fn daemon_reconnect_shutdown_notice_carries_restart() {
         mux.mark_server_lifecycle_ready();
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
         let (tui_writer, tui_outbound) = captured_writer();
-        let tui = mux.control_clients.register(ClientTransport::Unix, tui_writer);
+        let tui = mux.control_clients().register(ClientTransport::Unix, tui_writer);
         let capabilities = Some(vec![DAEMON_SHUTDOWN_RESTART_CAPABILITY.to_string()]);
-        mux.control_clients.set_info(tui, None, Some("tui".into()), capabilities).unwrap();
+        mux.control_clients().set_info(tui, None, Some("tui".into()), capabilities).unwrap();
         let (sdk_writer, sdk_outbound) = captured_writer();
-        let sdk = mux.control_clients.register(ClientTransport::Unix, sdk_writer);
+        let sdk = mux.control_clients().register(ClientTransport::Unix, sdk_writer);
         let (_, generation) = mux.registry_identity();
         let mut request = json!({
             "id": 95,
@@ -902,8 +961,8 @@ fn daemon_reconnect_shutdown_notice_carries_restart() {
         }
         assert!(handle_message(&mux, requester, &request.to_string(), &writer));
         assert!(mux.daemon_shutdown_requested(), "{restart:?}");
-        assert!(!mux.control_clients.contains(tui));
-        assert!(!mux.control_clients.contains(sdk));
+        assert!(!mux.control_clients().contains(tui));
+        assert!(!mux.control_clients().contains(sdk));
         let response: Value = serde_json::from_str(&outbound.try_pop().unwrap()).unwrap();
         assert_eq!(response["ok"], true, "{response}");
         let requester_notice = pop_json(&outbound);
@@ -920,8 +979,8 @@ fn daemon_shutdown_waits_for_ack_flush_before_disconnecting_the_owner() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound, flush_entered, release_flush) = blocking_flush_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
-    let interactive = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let interactive = mux.control_clients().register(ClientTransport::Unix, test_writer());
     let (_, generation) = mux.registry_identity();
     let request = json!({
         "id": 97,
@@ -939,7 +998,7 @@ fn daemon_shutdown_waits_for_ack_flush_before_disconnecting_the_owner() {
         .expect("shutdown did not wait for the response flush");
     assert!(!mux.daemon_shutdown_requested());
     assert!(matches!(
-        mux.control_clients.state.try_lock(),
+        mux.control_clients().state.try_lock(),
         Err(std::sync::TryLockError::WouldBlock)
     ));
 
@@ -948,12 +1007,12 @@ fn daemon_shutdown_waits_for_ack_flush_before_disconnecting_the_owner() {
         .recv_timeout(Duration::from_secs(2))
         .expect("shutdown did not flush the requester shutdown notice");
     assert!(!mux.daemon_shutdown_requested());
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
     release_flush.send(()).unwrap();
     assert!(worker.join().unwrap());
     assert!(mux.daemon_shutdown_requested());
-    assert!(mux.control_clients.contains(requester));
-    assert!(!mux.control_clients.contains(interactive));
+    assert!(mux.control_clients().contains(requester));
+    assert!(!mux.control_clients().contains(interactive));
     let response = pop_json(&outbound);
     assert_eq!(response["ok"], true);
     let shutdown = pop_json(&outbound);
@@ -969,7 +1028,7 @@ fn undecodable_requests_reply_with_their_request_id() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
 
@@ -1001,12 +1060,20 @@ fn undecodable_requests_reply_with_their_request_id() {
     }
 }
 
+/// The refusal a message gets once the daemon's shutdown or handoff began: not executed, with the
+/// stable code a client waits on for the shutdown notice.
+fn assert_refused_unexecuted(reply: &Value, id: u64) {
+    assert_eq!(reply["id"], id, "{reply}");
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(reply["error_code"], DAEMON_SHUTDOWN_PENDING_CODE, "{reply}");
+}
+
 #[test]
 fn shutdown_requester_waits_for_owner_eof_and_rejects_pipelined_mutations() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let (_, generation) = mux.registry_identity();
@@ -1024,7 +1091,7 @@ fn shutdown_requester_waits_for_owner_eof_and_rejects_pipelined_mutations() {
     // shutdown flag that this test needs as its precondition.
     assert!(handle_message(&mux, requester, &shutdown, &writer));
     assert!(mux.daemon_shutdown_requested());
-    assert!(mux.control_clients.contains(requester));
+    assert!(mux.control_clients().contains(requester));
     assert!(writer.is_open());
     let response = pop_json(&outbound);
     assert_eq!(response["ok"], true);
@@ -1040,6 +1107,8 @@ fn shutdown_requester_waits_for_owner_eof_and_rejects_pipelined_mutations() {
     .to_string();
     assert!(!handle_connection_message(&mux, requester, &pipelined, &writer, &scheduler,));
     assert_eq!(mux.with_state(|state| state.workspaces.len()), workspace_count);
+    // Refused unexecuted before the close, never dispatched (shutdown_refusal.rs).
+    assert_refused_unexecuted(&pop_json(&outbound), 99);
     assert!(outbound.try_pop().is_none());
 }
 
@@ -1048,10 +1117,10 @@ fn daemon_handoff_fences_pipelined_messages_before_shutdown_flag() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
     mux.commit_daemon_handoff_after_ack(requester, || Ok(())).unwrap();
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
     assert!(!mux.daemon_shutdown_requested());
 
     let scheduler =
@@ -1065,6 +1134,8 @@ fn daemon_handoff_fences_pipelined_messages_before_shutdown_flag() {
     .to_string();
     assert!(!handle_connection_message(&mux, requester, &pipelined, &writer, &scheduler));
     assert_eq!(mux.with_state(|state| state.workspaces.len()), workspace_count);
+    // Refused unexecuted before the close, never dispatched (shutdown_refusal.rs).
+    assert_refused_unexecuted(&pop_json(&outbound), 99);
     assert!(outbound.try_pop().is_none());
 }
 
@@ -1078,9 +1149,9 @@ fn daemon_shutdown_pending_handoff_refuses_pipelined_messages_and_keeps_the_conn
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
 
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
@@ -1112,7 +1183,7 @@ fn daemon_shutdown_pending_handoff_refuses_pipelined_messages_and_keeps_the_conn
     assert_eq!(refused["error"]["details"]["reason"], "daemon_handoff_pending");
 
     assert!(writer.is_open());
-    assert!(mux.control_clients.contains(requester));
+    assert!(mux.control_clients().contains(requester));
     assert!(outbound.try_pop().is_none());
 
     // A failed handoff leaves the same connection fully usable.
@@ -1132,7 +1203,7 @@ fn daemon_shutdown_force_preserves_the_identity_fence() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let owner_writer = test_writer();
-    let owner = mux.control_clients.register(ClientTransport::Unix, owner_writer.clone());
+    let owner = mux.control_clients().register(ClientTransport::Unix, owner_writer.clone());
     handle_command(
         &mux,
         owner,
@@ -1146,6 +1217,7 @@ fn daemon_shutdown_force_preserves_the_identity_fence() {
             device_name: None,
             device_id: None,
             api_revision: None,
+            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -1155,7 +1227,7 @@ fn daemon_shutdown_force_preserves_the_identity_fence() {
     .unwrap();
 
     let (requester_writer, outbound) = captured_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, requester_writer.clone());
+    let requester = mux.control_clients().register(ClientTransport::Unix, requester_writer.clone());
     let (_, generation) = mux.registry_identity();
     assert!(handle_message(
         &mux,
@@ -1198,8 +1270,9 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
     let owned = test_mux();
     let requester_writer = test_writer();
     let owner_writer = test_writer();
-    let requester = owned.control_clients.register(ClientTransport::Unix, requester_writer.clone());
-    let owner = owned.control_clients.register(ClientTransport::Unix, owner_writer.clone());
+    let requester =
+        owned.control_clients().register(ClientTransport::Unix, requester_writer.clone());
+    let owner = owned.control_clients().register(ClientTransport::Unix, owner_writer.clone());
     handle_command(
         &owned,
         owner,
@@ -1213,6 +1286,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             device_name: None,
             device_id: None,
             api_revision: None,
+            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -1231,6 +1305,8 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             end_terminals: false,
             keep_layout: false,
             restart: None,
+            if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1242,8 +1318,8 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
     let requester_writer = test_writer();
     let late_writer = test_writer();
     let requester =
-        fenced.control_clients.register(ClientTransport::Unix, requester_writer.clone());
-    let late = fenced.control_clients.register(ClientTransport::Unix, late_writer.clone());
+        fenced.control_clients().register(ClientTransport::Unix, requester_writer.clone());
+    let late = fenced.control_clients().register(ClientTransport::Unix, late_writer.clone());
     let (_, generation) = fenced.registry_identity();
     handle_command(
         &fenced,
@@ -1255,6 +1331,8 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             end_terminals: false,
             keep_layout: false,
             restart: None,
+            if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1272,6 +1350,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             device_name: None,
             device_id: None,
             api_revision: None,
+            api_version: None,
             version: None,
             install: None,
             remote: None,
@@ -1286,47 +1365,47 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
 fn daemon_handoff_rejects_clients_registered_after_the_fence() {
     let mux = test_mux();
     let requester_writer = test_writer();
-    let requester = mux.control_clients.register(ClientTransport::Unix, requester_writer);
+    let requester = mux.control_clients().register(ClientTransport::Unix, requester_writer);
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
 
     let late_writer = test_writer();
-    let late = mux.control_clients.register(ClientTransport::Unix, late_writer.clone());
+    let late = mux.control_clients().register(ClientTransport::Unix, late_writer.clone());
 
-    assert!(!mux.control_clients.contains(late));
+    assert!(!mux.control_clients().contains(late));
     assert!(!late_writer.is_open());
 
     mux.cancel_daemon_handoff(requester);
     let retry_writer = test_writer();
-    let retry = mux.control_clients.register(ClientTransport::Unix, retry_writer.clone());
-    assert!(mux.control_clients.contains(retry));
+    let retry = mux.control_clients().register(ClientTransport::Unix, retry_writer.clone());
+    assert!(mux.control_clients().contains(retry));
     assert!(retry_writer.is_open());
 }
 
 #[test]
 fn daemon_handoff_requester_disconnect_releases_the_reservation() {
     let mux = test_mux();
-    let requester = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let requester = mux.control_clients().register(ClientTransport::Unix, test_writer());
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
 
     assert!(disconnect_client(&mux, requester, false));
-    assert!(!mux.control_clients.daemon_handoff_pending());
+    assert!(!mux.control_clients().daemon_handoff_pending());
 
     let retry_writer = test_writer();
-    let retry = mux.control_clients.register(ClientTransport::Unix, retry_writer.clone());
-    assert!(mux.control_clients.contains(retry));
+    let retry = mux.control_clients().register(ClientTransport::Unix, retry_writer.clone());
+    assert!(mux.control_clients().contains(retry));
     assert!(retry_writer.is_open());
 }
 
 #[test]
 fn daemon_handoff_ack_commit_holds_the_requester_removal_lock() {
     let mux = test_mux();
-    let requester = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let requester = mux.control_clients().register(ClientTransport::Unix, test_writer());
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
 
     mux.commit_daemon_handoff_after_ack(requester, || {
         assert!(matches!(
-            mux.control_clients.state.try_lock(),
+            mux.control_clients().state.try_lock(),
             Err(std::sync::TryLockError::WouldBlock)
         ));
         Ok(())
@@ -1334,23 +1413,23 @@ fn daemon_handoff_ack_commit_holds_the_requester_removal_lock() {
     .unwrap();
 
     assert!(disconnect_client(&mux, requester, false));
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
 }
 
 #[test]
 fn committed_daemon_handoff_requester_disconnect_keeps_the_fence() {
     let mux = test_mux();
-    let requester = mux.control_clients.register(ClientTransport::Unix, test_writer());
+    let requester = mux.control_clients().register(ClientTransport::Unix, test_writer());
     mux.begin_daemon_handoff(requester, DaemonHandoffRequest::unfenced(false)).unwrap();
     mux.commit_daemon_handoff_after_ack(requester, || Ok(())).unwrap();
     mux.request_daemon_shutdown();
 
     assert!(disconnect_client(&mux, requester, false));
-    assert!(mux.control_clients.daemon_handoff_pending());
+    assert!(mux.control_clients().daemon_handoff_pending());
 
     let retry_writer = test_writer();
-    let retry = mux.control_clients.register(ClientTransport::Unix, retry_writer.clone());
-    assert!(!mux.control_clients.contains(retry));
+    let retry = mux.control_clients().register(ClientTransport::Unix, retry_writer.clone());
+    assert!(!mux.control_clients().contains(retry));
     assert!(!retry_writer.is_open());
 }
 
@@ -1376,7 +1455,7 @@ fn pane_and_screen_close_detach_views_without_closing_terminal_hosts() {
         let command = if close_screen {
             Command::CloseScreen { screen, end_terminals: false }
         } else {
-            Command::ClosePane { pane, end_terminals: false }
+            Command::ClosePane { pane, end_terminals: false, close_sizing: None }
         };
         handle_command(&mux, mux.local_test_client(0), command, &test_writer()).unwrap();
 
@@ -1402,14 +1481,14 @@ fn daemon_reconnect_restart_does_not_outlive_its_reservation() {
     let mux = test_mux();
     mux.mark_server_lifecycle_ready();
     let (writer, _outbound) = captured_writer();
-    let first = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let first = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     mux.begin_daemon_handoff(first, DaemonHandoffRequest::unfenced(false)).unwrap();
-    mux.control_clients.set_daemon_handoff_restart(first, Some(true));
-    assert_eq!(mux.control_clients.daemon_handoff_restart(), Some(true));
-    mux.control_clients.remove(first);
-    assert_eq!(mux.control_clients.daemon_handoff_restart(), None);
+    mux.control_clients().set_daemon_handoff_restart(first, Some(true));
+    assert_eq!(mux.control_clients().daemon_handoff_restart(), Some(true));
+    mux.control_clients().remove(first);
+    assert_eq!(mux.control_clients().daemon_handoff_restart(), None);
 
-    let second = mux.control_clients.register(ClientTransport::Unix, writer);
+    let second = mux.control_clients().register(ClientTransport::Unix, writer);
     mux.begin_daemon_handoff(second, DaemonHandoffRequest::unfenced(false)).unwrap();
-    assert_eq!(mux.control_clients.daemon_handoff_restart(), None);
+    assert_eq!(mux.control_clients().daemon_handoff_restart(), None);
 }

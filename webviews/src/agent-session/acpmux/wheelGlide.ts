@@ -2,6 +2,7 @@
 import { MOTION_MS } from "../../motion/scale.generated";
 import { wheelTarget } from "../../scrollers";
 import { isAgentMotionOff } from "../shared/motion";
+import type { CubicBezier } from "../../ui/cubicBezier";
 import { animateScrollBy, reducedMotion, stopScroll } from "./threadMinimap/scrollMotion";
 import { wheelPixels } from "./wheelPassThrough";
 
@@ -14,11 +15,43 @@ export function isWheelNotch(event: Pick<WheelEvent, "deltaY" | "deltaMode"> & {
   if (!legacy) return false;
   if (Math.abs(Math.abs(legacy) - 3 * Math.abs(event.deltaY)) < 1) {
     if (Number.isInteger(event.deltaY * 64)) return false;
+    if (legacy % 12 !== 0 || Math.abs(Math.abs(legacy) - 3 * Math.abs(event.deltaY)) >= 0.05) return false;
     const fixed = (Math.abs(event.deltaY) / 40) * 65536;
-    return Math.abs(fixed - Math.round(fixed)) < 1e-3;
+    return Math.abs(fixed - Math.round(fixed)) < 1e-5;
   }
-  return legacy % 120 === 0;
+  return legacy % 120 === 0 && Number.isInteger(event.deltaY);
 }
+
+/// Sent (not bubbling) on the scroller when a notch's glide starts, from the wheel's own handler, and
+/// when it ends: on its last step, or when anything cancels it (another input, a jump, a hidden page,
+/// removal). A notch is the reader's own distance eased over a motion step: the reader's scroll is
+/// under way until the end event, whatever `scrollend` events its writes fire meanwhile (Chromium
+/// fires one after each). A notch that lands on a glide still easing continues it: no end between.
+export const WHEEL_GLIDE_START_EVENT = "acpmux-wheel-glide-start";
+export const WHEEL_GLIDE_END_EVENT = "acpmux-wheel-glide-end";
+
+function announce(node: HTMLElement, type: string): void {
+  // A stand-in scroller (a unit test's) may have no document or events of its own.
+  if (typeof node.dispatchEvent !== "function") return;
+  const Event_ = node.ownerDocument?.defaultView?.Event ?? globalThis.Event;
+  if (Event_) node.dispatchEvent(new Event_(type));
+}
+
+/// What eases a notch's distance. `by`: the view goes `distance` px over `duration` ms on `curve`
+/// (`toEnd`: it is headed to the content's end, and follows it); `finished` is called once, when the
+/// ride lands or is replaced or cancelled; it returns what is left of the way. `stop`: ends the ride
+/// where it is. The default writes the scroller on the shared scroll clock (scrollMotion.ts); a list
+/// whose scroller only its engine writes gives its own (list/useListInput.ts).
+export type WheelMover = {
+  by(
+    distance: number,
+    duration: number,
+    curve: CubicBezier,
+    toEnd: boolean,
+    finished: () => void,
+  ): { remaining(): number };
+  stop(): void;
+};
 
 /// Owns only notch input, on the existing single scroll clock. No anchor or follow-state writes.
 /// A replacement jump, native wheel, other input, hidden page/pane, session switch or removal ends
@@ -31,16 +64,25 @@ export function isWheelNotch(event: Pick<WheelEvent, "deltaY" | "deltaMode"> & {
 /// 2026-10-29: "why is it sometimes blocking me from scrolling up further?"). So a passive listener
 /// watches the wheel, and the cancelling one is there until the first precise (trackpad, Mos) event
 /// and again from the next notch, which scrolls natively.
-export function installWheelGlide(node: HTMLElement): { stop(): void; remove(): void } {
-  let ride: { remaining(): number } | undefined;
-  const finished = () => {
-    ride = undefined;
+export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop(): void; remove(): void } {
+  const move: WheelMover = mover ?? {
+    by: (distance, duration, curve, toEnd, finished) =>
+      animateScrollBy(node, distance, duration, curve, toEnd, finished),
+    stop: () => stopScroll(node),
   };
+  let ride: { remaining(): number } | undefined;
+  /// The glide that announced its start and has not announced its end.
+  let gliding: object | undefined;
+  /// Timestamp of the last non-notch (precise/trackpad/Mos) wheel event: prevents a single pixel-mode
+  /// event that happens to land on a 120-unit legacy multiple from hijacking an active smooth gesture.
+  let lastPreciseAt = Number.NEGATIVE_INFINITY;
   const stop = () => {
-    if (ride) stopScroll(node);
+    if (ride) move.stop();
     ride = undefined;
   };
   const onWheel = (event: WheelEvent) => {
+    const now = performance.now();
+    const inPreciseGesture = event.deltaMode === 0 && now - lastPreciseAt < 200;
     if (
       event.defaultPrevented ||
       !event.cancelable ||
@@ -49,6 +91,7 @@ export function installWheelGlide(node: HTMLElement): { stop(): void; remove(): 
       event.shiftKey ||
       event.altKey ||
       Math.abs(event.deltaY) <= Math.abs(event.deltaX) ||
+      inPreciseGesture ||
       !isWheelNotch(event) ||
       wheelTarget(event) !== node ||
       isAgentMotionOff() ||
@@ -77,16 +120,38 @@ export function installWheelGlide(node: HTMLElement): { stop(): void; remove(): 
       return;
     }
     event.preventDefault();
-    ride = animateScrollBy(node, distance, duration, [0.22, 1, 0.36, 1], wanted >= max, finished);
+    // One glide from the first notch to the last: a notch that replaces the ride in flight ends that
+    // ride (its `finished` runs inside animateScrollBy) without announcing an end in between.
+    const continues = gliding !== undefined;
+    const mine = {};
+    gliding = mine;
+    if (!continues) announce(node, WHEEL_GLIDE_START_EVENT);
+    const finished = () => {
+      if (gliding !== mine) return;
+      gliding = undefined;
+      ride = undefined;
+      announce(node, WHEEL_GLIDE_END_EVENT);
+    };
+    // Single clicks use a crisp ease-out; continuing notches in a wheel spin use a gentler cubic
+    // ease-out so velocity stays continuous instead of spiking on every click.
+    const curve: CubicBezier = continues ? [0.33, 1, 0.68, 1] : [0.22, 1, 0.36, 1];
+    ride = move.by(distance, duration, curve, wanted >= max, finished);
+    if (gliding !== mine) ride = undefined;
   };
   let armed = true;
   node.addEventListener("wheel", onWheel, { passive: false });
   const watch = (event: WheelEvent) => {
     if (!event.deltaY || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    const now = performance.now();
     const notch = isWheelNotch(event);
-    if (notch === armed) return;
-    armed = notch;
-    if (notch) node.addEventListener("wheel", onWheel, { passive: false });
+    if (!notch) {
+      lastPreciseAt = now;
+      stop();
+    }
+    const shouldArm = notch && (event.deltaMode !== 0 || now - lastPreciseAt >= 200);
+    if (shouldArm === armed) return;
+    armed = shouldArm;
+    if (shouldArm) node.addEventListener("wheel", onWheel, { passive: false });
     else node.removeEventListener("wheel", onWheel);
   };
   node.addEventListener("wheel", watch, { passive: true });

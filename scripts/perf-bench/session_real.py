@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""session_real.py: ONE shared bench session of the size of the person who uses the app.
+"""session_real.py: ONE shared bench session of the size of a large session of real use.
 
-His session, read from his one session daemon on 2026-11-10: 826 workspaces, 858 panes, 1600 tabs,
+The size, read from one session daemon on 2026-11-10: 826 workspaces, 858 panes, 1600 tabs,
 798 terminals, 170 agents, 13 clients. Every bench owner uses this script (or the HOME it saved)
 for the `real` session arm; nobody writes a second "800" maker.
 
@@ -17,7 +17,7 @@ bench row talk about the same session. With pick(i, k, n) = "k of n, spread even
 
 PTY limit. macOS has `kern.tty.ptmx_max` PTYs for the whole machine (511 on the bench minis and
 on a default Mac), and the daemon keeps a reserve (PTY_RESERVE 64, pty_reclaim.rs). So 798 shells
-never run at one time, in his session neither: the daemon parks idle ones (`park-tabs`; the tab
+never run at one time, in a real session neither: the daemon parks idle ones (`park-tabs`; the tab
 stays, its shell starts again when its workspace is shown). `make` does the same on purpose:
 the agent terminals and `--live-shells` plain terminals keep a shell, the others are parked. It
 prints the split and the limit; it never makes fewer terminals than asked without an error.
@@ -28,7 +28,7 @@ box; a spinner line and a title at 10 Hz and one output line a second while it w
 its state through the product's own path, the hook helper every cmux-tui terminal exports
 (`$CMUX_TUI_HOOK claude <event>`). So the daemon's agent roster, the sidebar's agent marks and the
 restore rule ("a kept tab whose terminal ran an agent starts again at launch") all see an agent.
-`--agents-working` of them work (the default 8 is a guess of his usual state, written in each
+`--agents-working` of them work (the default 8 is a guess of the usual state, written in each
 result); the others wait at their prompt and print nothing.
 
 Commands (make, counts, agents, clients, measure and map take `--socket <daemon socket>` or
@@ -37,8 +37,9 @@ tagged DEV build; build and launch take `--app <bundle>`; save, install and unin
   make     make the session in a running daemon, in batches; print the counts read back and the time
   counts   print the counts read back from the daemon (and from the app with --app-socket)
   agents   start the agent program in every agent terminal (after `make --no-agents`, or after a
-           restore: a restored agent terminal has a new shell, its program is not run again)
-  clients  hold N more control connections open, as his 13 clients do, until killed
+           restore: a restored agent terminal has a new shell, or the real CLI that the product's
+           "Resume Agents After Restart" started; that CLI is ended by its exact PIDs first)
+  clients  hold N more control connections open, as the session's 13 clients do, until killed
   measure  memory of app + daemon + terminal hosts, process count, PTYs, idle CPU, main wakes/s
   map      the first map: 20 runs each of workspace switch, tab switch, new tab, split, workspace
            close on the app's own clocks (p50 / p95 / max)
@@ -76,6 +77,7 @@ Only on a fleet mini, never on a person's Mac: `make` starts hundreds of process
 """
 
 import argparse
+import tempfile
 import json
 import os
 import pwd
@@ -88,6 +90,16 @@ import subprocess
 import sys
 import time
 import uuid
+sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))  # made_workspace.py, also when this file is loaded by its path
+try:
+    from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+except ImportError:  # a copy of this script outside scripts/: the same helper (scripts/cmux-next/safe_log.py)
+    def safe_print(*args, **kwargs):
+        try:
+            print(*args, **kwargs)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_PROGRAM = os.path.join(HERE, "session_real_agent.zsh")
@@ -95,6 +107,17 @@ REAL = {"workspaces": 826, "panes": 858, "tabs": 1600, "terminals": 798, "agents
 PTY_RESERVE = 64  # cmux-tui pty_reclaim.rs: the PTYs the daemon keeps free for new terminals
 NAME = re.compile(r"^real-(\d{4})$")
 EXIT_FAULTS = 3  # the command ran to its end and wrote its output, but the result has failures
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def end_with(command, faults):
@@ -697,28 +720,226 @@ def host_facts():
 AGENT_COMMAND = re.compile(r"session_real_agent\.zsh \S+ (real-\d{4})(?:\s|$)")
 
 
-def agent_programs(conn, tabs, rows=None):
-    """{name: pid} of the agent programs that run in the agent terminals of THIS daemon, from the daemon's own record:
-    `terminal-resources` gives the process of each of its terminals and the tree below it; a terminal runs its agent
-    when one of those processes has the agent program with the terminal's own name as its command. Never by the
-    program's name alone over the host, so another tag's programs do not count. Only for a daemon that has the
-    command (``has_terminal_resources``); a reply that is not OK stops the command (exit 1), it is never read as
-    "0 programs" or as "not judged". `rows` ({pid: (ppid, start, command)}) is for tests."""
+# The CLI that the product's "Resume Agents After Restart" starts in a restored agent terminal of this session: the
+# stored record of the bench program is a Claude session `session-real-<name>`, so the product types
+# `claude --resume session-real-<name>` and the real CLI runs (measured 2026-11-10, aws-m4pro-3: 157 of 170 terminals,
+# 12.6 GB). The program path has no space and the session id is the one this tool gave that terminal's bench program.
+RESUMED_CLI = re.compile(r"^(?:\S*/)?claude\s(?:.*\s)?--resume session-real-(real-\d{4})(?:\s|$)")
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+
+
+def is_shell(command):
+    """True for `login` and for a shell that runs no script (`-zsh`, `/bin/zsh`, `-/bin/zsh -l`): a shell with a
+    script or a command (`/bin/sh /path/claude ...`, `zsh -f program`) is a program, not a prompt."""
+    words = command.split()
+    if not words:
+        return False
+    name = os.path.basename(words[0].lstrip("-"))
+    return name == "login" or (name in SHELLS and all(word.startswith("-") for word in words[1:]))
+
+
+def children_of(rows):
+    """{pid: [the pids whose parent it is]} of `rows` ({pid: (ppid, start, command)})."""
+    children = {}
+    for other, (parent, _, _) in rows.items():
+        children.setdefault(parent, []).append(other)
+    return children
+
+
+def below(pid, rows, children=None):
+    """The pids in `rows` ({pid: (ppid, start, command)}) that have `pid` as an ancestor (`children`: `children_of(rows)`,
+    when the caller asks for many)."""
+    children = children_of(rows) if children is None else children
+    found, todo = set(), [pid]
+    while todo:
+        for other in children.get(todo.pop(), ()):
+            if other not in found and other != pid:
+                found.add(other)
+                todo.append(other)
+    return found
+
+
+def started_seconds_ago(start, now):
+    """How long ago a process started, from its `ps lstart` text (`Tue Nov 10 18:29:37 2026`); None when not readable."""
+    try:
+        return now - time.mktime(time.strptime(" ".join(start.split()), "%a %b %d %H:%M:%S %Y"))
+    except (ValueError, OverflowError, AttributeError):
+        return None
+
+
+def agent_terminal_states(conn, tabs, rows=None, now=None):
+    """{name: state} of each agent terminal, from the daemon's `terminal-resources` (its own terminals only) and the
+    process table. A state is ("program", pid): the bench agent program with this terminal's name runs;
+    ("resumed", {pid: start}): the real CLI that the product's resume started for this terminal's bench session runs,
+    with the processes below it; ("shell", seconds): only shells, the newest one started `seconds` ago (None: not
+    known); ("other", text): another program runs or what runs is not known, it is not this tool's; ("none", None):
+    the daemon has no terminal for the tab (a dead tab). Only the terminal's own process (`pid`) and the processes
+    below it in the process table count: a listed PID that is not there (a PID that another process took between the
+    daemon's reply and the table) makes the terminal "other", so it gets no start line and no signal in this read.
+    A reply that is not OK stops the command (exit 1)."""
     reply = conn.call("terminal-resources", surfaces=[tab["surface"] for _, tab in tabs])
     if not reply.get("ok"):
         raise SystemExit(f"session_real: the daemon did not answer terminal-resources: {reply.get('error')!r}; "
                          "the agent programs cannot be counted")
     rows = process_rows() if rows is None else rows
+    children = children_of(rows)
     by_surface = {terminal.get("surface"): terminal for terminal in (reply.get("data") or {}).get("terminals") or []}
-    found = {}
+    states = {}
     for number, tab in tabs:
-        terminal, name = by_surface.get(tab["surface"]) or {}, f"real-{number:04d}"
-        for pid in [terminal.get("pid")] + [process.get("pid") for process in terminal.get("processes") or []]:
-            named = AGENT_COMMAND.search(rows.get(pid, (0, "", ""))[2]) if pid else None
+        name, terminal = f"real-{number:04d}", by_surface.get(tab["surface"])
+        if terminal is None:
+            states[name] = ("none", None)
+            continue
+        root = terminal.get("pid")
+        if root not in rows:
+            states[name] = ("other", "the daemon names no live process for this terminal: what runs in it is not known")
+            continue
+        tree = {root} | below(root, rows, children)
+        listed = [pid for pid in dict.fromkeys([root] + [process.get("pid") for process in terminal.get("processes") or []])
+                  if pid in rows]
+        pids = [pid for pid in listed if pid in tree]
+        if len(pids) < len(listed):
+            outside = next(pid for pid in listed if pid not in tree)
+            states[name] = ("other", f"pid {outside} of the daemon's list is not below this terminal's process: {rows[outside][2][:90]}")
+            continue
+        ages = [started_seconds_ago(rows[pid][1], time.time() if now is None else now) for pid in pids]
+        state = ("shell", min(ages) if ages and None not in ages else None)
+        for pid in pids:
+            command = rows[pid][2]
+            named = AGENT_COMMAND.search(command)
             if named and named.group(1) == name:
-                found[name] = pid
+                state = ("program", pid)
                 break
-    return found
+            resumed = RESUMED_CLI.search(command)
+            if resumed and resumed.group(1) == name:
+                # The CLI and what it started, in this terminal only: each pid with its start time.
+                mine = {pid} | (below(pid, rows, children) & set(pids))
+                state = ("resumed", {one: rows[one][1] for one in sorted(mine)})
+            elif state[0] == "shell" and not is_shell(command):
+                state = ("other", command[:120])
+        if state[0] == "resumed":
+            # Another program beside the resumed CLI and its own processes: not this tool's, nothing is ended.
+            extra = [rows[pid][2][:120] for pid in pids if pid not in state[1] and not is_shell(rows[pid][2])]
+            if extra:
+                state = ("other", extra[0])
+        if state[0] in ("shell", "resumed") and terminal.get("truncated"):
+            state = ("other", "the daemon cut the process list of this terminal: what runs in it is not known")
+        states[name] = state
+    return states
+
+
+def agent_programs(conn, tabs, rows=None):
+    """{name: pid} of the agent programs that run in the agent terminals of THIS daemon, from the daemon's own record
+    (`agent_terminal_states`). Never by the program's name alone over the host, so another tag's programs do not
+    count. Only for a daemon that has the command (``has_terminal_resources``)."""
+    return {name: state[1] for name, state in agent_terminal_states(conn, tabs, rows).items() if state[0] == "program"}
+
+
+def end_resumed(resumed, sig=signal.SIGTERM, rows=None, kill=None):
+    """Sends `sig` to each process of `resumed` ({pid: start}) that is still the same process (same start time):
+    exact PIDs that the daemon listed in a terminal of its own, never a name. The pids it signalled."""
+    rows = process_rows() if rows is None else rows
+    done = []
+    for pid, start in resumed.items():
+        if pid in rows and rows[pid][1] == start:
+            try:
+                (kill or os.kill)(pid, sig)
+                done.append(pid)
+            except (ProcessLookupError, PermissionError):
+                pass
+    return done
+
+
+RETYPE_SECONDS = 8   # a start line that did not start the program (typed at the moment the product typed its own) is typed again
+# The product types its resume command into a new shell at the shell's prompt: it waits for the prompt for at most 10 s
+# and then for a quiet prompt for at most 10 s more (terminal_respawn/prefill.rs, PROMPT_WAIT two times: 20 s at the
+# worst; measured 5 to 10 s at load 12 to 27). A shell younger than that, plus 5 s for the shim to start the CLI and
+# for the 1 s steps of the process table's start times, gets no start line yet, so the line does not go into a CLI
+# that starts in that moment. (If one still starts later: nothing more is typed into it and the next round ends it.)
+SHELL_SETTLE_SECONDS = 25
+KILL_SECONDS = 5     # a resumed CLI that does not end on SIGTERM gets SIGKILL after this
+OTHER_SECONDS = 10   # another program for this long is not a start-up step (the product's shim, the wrapper): it stays
+
+
+def start_agents(tabs, states_now, send, restart, end, state_of, settle, clock=time.time, sleep=time.sleep):
+    """Brings each agent terminal to the bench agent program, in rounds, until all run it or `settle` seconds passed.
+    `states_now()` gives {name: (kind, detail)} (`agent_terminal_states`). Each round reads the states one time and
+    sends its start lines FIRST, with nothing between the read and the lines (no process table, no signal, no
+    restart), so a line goes only into what the read saw as a shell. Then, per terminal:
+    - "program": the bench program runs: nothing, never a line;
+    - "resumed": the real CLI that the product's "Resume Agents After Restart" started: `end(pids, SIGTERM)` one time,
+      SIGKILL after KILL_SECONDS; nothing is typed into it, the start line is typed when a later read sees only the shell;
+    - "none": the daemon has no terminal (a dead tab): `restart(tab)` one time; a later read sees its new shell;
+    - "shell": `send(number, tab, state)` when its newest shell is SHELL_SETTLE_SECONDS old (the product's own
+      resume command comes before that); again after RETYPE_SECONDS when the program did not start;
+    - "other": another program, or not known: never typed into, never signalled; after OTHER_SECONDS it is not waited for;
+    - "unknown" (a daemon without `terminal-resources`): `restart` for a dead tab, the start line one time, as the
+      tool did before.
+    Returns the counts, the last states, `not_typed` (no line went in) and `held_back` (of those: the shell was too
+    young when the time ended)."""
+    names = {f"real-{number:04d}": (rank, number, tab) for rank, (number, tab) in enumerate(tabs)}
+    result = {"started": 0, "restarted_shells": 0, "already_running": 0, "restart_failed": [], "ended_resumed": {},
+              "resumed_killed": [], "rounds": 0}
+    typed, restarted, ended, failed, other_since, young, first = {}, set(), {}, set(), {}, set(), True
+    deadline = clock() + settle
+    while True:
+        states = states_now()
+        result["rounds"] += 1
+        late, young = clock() >= deadline, set()
+        for name, (rank, number, tab) in names.items():   # 1. the start lines, right after the read
+            kind, detail = states.get(name, ("none", None))
+            if name in failed or kind not in ("shell", "unknown"):
+                continue
+            if kind == "shell" and detail is not None and detail < SHELL_SETTLE_SECONDS:
+                young.add(name)
+                continue
+            if late or (kind == "unknown" and (name in typed or (tab.get("dead") and name not in restarted))):
+                continue
+            if name in typed and clock() - typed[name] < RETYPE_SECONDS:
+                continue
+            if send(number, tab, state_of(rank)):
+                result["started"] += 0 if name in typed else 1
+                typed[name] = clock()
+        pending = 0
+        for name, (rank, number, tab) in names.items():   # 2. the signals and the restarts; the next read sees their result
+            kind, detail = states.get(name, ("none", None))
+            if kind == "program":
+                result["already_running"] += 1 if first else 0
+                continue
+            if name in failed or (kind == "unknown" and name in typed):
+                continue
+            if kind == "other":
+                pending += 1 if clock() - other_since.setdefault(name, clock()) < OTHER_SECONDS else 0
+                continue
+            other_since.pop(name, None)
+            pending += 1
+            if late:
+                continue
+            if kind == "resumed":
+                if name not in ended:
+                    if end(detail, signal.SIGTERM):
+                        ended[name] = clock()
+                        result["ended_resumed"][name] = sorted(detail)
+                elif clock() - ended[name] >= KILL_SECONDS and name not in result["resumed_killed"]:
+                    end(detail, signal.SIGKILL)
+                    result["resumed_killed"].append(name)
+            elif (kind == "none" or (kind == "unknown" and tab.get("dead"))) and name not in restarted:
+                error = restart(tab)
+                if error:
+                    result["restart_failed"].append({"terminal": name, "error": error})
+                    failed.add(name)
+                else:
+                    restarted.add(name)
+                    result["restarted_shells"] += 1
+        first = False
+        if not pending or clock() >= deadline:
+            break
+        sleep(0.5)
+    result["states"] = states
+    result["not_typed"] = sorted(name for name, state in states.items()
+                                 if state[0] in ("shell", "none", "unknown") and name not in typed and name not in failed)
+    result["held_back"] = sorted(name for name in result["not_typed"] if name in young)
+    return result
 
 
 def has_terminal_resources(identity):
@@ -748,7 +969,7 @@ def agent_programs_by_socket(daemon_socket, rows=None, read=None):
 
 
 def agents(args):
-    """Starts the agent program in every agent terminal that has a shell and no agent yet."""
+    """Starts the agent program in every agent terminal that has no agent program yet (`start_agents`)."""
     mix = mix_of(args)
     daemon_socket, _ = sockets(args)
     conn = Conn(daemon_socket)
@@ -764,61 +985,78 @@ def agents(args):
     # a restore, with no program in their shells), so "runs" is read from the processes of this daemon's terminals.
     exact = has_terminal_resources(conn.must("identify"))
 
-    def programs_now():
-        return agent_programs(conn, tabs) if exact else agent_programs_by_socket(daemon_socket)
+    def states_now():
+        if exact:
+            return agent_terminal_states(conn, tabs)
+        running = agent_programs_by_socket(daemon_socket)
+        return {f"real-{number:04d}": ("program", running[f"real-{number:04d}"]) if f"real-{number:04d}" in running
+                else ("unknown", None) for number, _ in tabs}
 
-    running = programs_now()
-    started = restarted = skipped = 0
-    waiting, restart_failed = [], []
-    for rank, (number, tab) in enumerate(tabs):
-        surface = tab["surface"]
-        if f"real-{number:04d}" in running and not tab.get("dead") and not args.force:
-            skipped += 1
-            continue
-        if tab.get("dead"):
-            reply = conn.call("restart-tab", surface=surface)
-            if not reply.get("ok") and reply.get("error_code") != "tab-not-dead":
-                print(f"restart-tab real-{number:04d}: {reply.get('error')!r}", flush=True)
-                restart_failed.append({"terminal": f"real-{number:04d}", "error": str(reply.get("error"))[:200]})
-                continue
-            restarted += 1
-        waiting.append((number, surface, agent_state(rank, args)))
-    deadline = time.time() + args.settle
-    while waiting and time.time() < deadline:
-        still = []
-        for number, surface, state in waiting:
-            reply = conn.call("send", surface=surface, text=agent_command(number, state))
-            if reply.get("ok"):
-                started += 1
-            else:
-                still.append((number, surface, state))  # the new shell is not in the tab yet
-        waiting = still
-        if waiting:
-            time.sleep(0.5)
-    expected = len(tabs) - len(waiting) - len(restart_failed)
+    def send(number, tab, state):
+        return bool(conn.call("send", surface=tab["surface"], text=agent_command(number, state)).get("ok"))  # not OK: the new shell is not in the tab yet
+
+    def restart(tab):
+        reply = conn.call("restart-tab", surface=tab["surface"])
+        if reply.get("ok") or reply.get("error_code") == "tab-not-dead":
+            return None
+        print(f"restart-tab {tab['surface']}: {reply.get('error')!r}", flush=True)
+        return str(reply.get("error"))[:200]
+
+    table = {"at": 0.0, "rows": {}}
+
+    def end(resumed, sig):
+        # One process table for the signals of a round (it had one `ps` per terminal: 157 in a row at 826). A PID
+        # gets the signal only when this table still has it with the start time that the state read saw.
+        if time.time() - table["at"] > 1:
+            table.update(rows=process_rows(), at=time.time())
+        return end_resumed(resumed, sig, table["rows"])
+
+    did = start_agents(tabs, states_now, send, restart, end, lambda rank: agent_state(rank, args), args.settle)
+    states = did.pop("states")
+    restart_failed, not_typed, held_back = did["restart_failed"], did.pop("not_typed"), did.pop("held_back")
+    expected = len(tabs) - len(not_typed) - len(restart_failed) - sum(1 for state in states.values() if state[0] in ("other", "resumed"))
     settle_agents(conn, expected, args.settle)
-    programs = programs_now()
+    states = states_now()  # what runs now, after the wait for the reports: the count below is never an older read
     deadline = time.time() + min(args.settle, 15)
-    while len(programs) < expected and time.time() < deadline:  # a shell takes a moment to `exec` the program
-        time.sleep(0.5)
-        programs = programs_now()
+    while sum(1 for state in states.values() if state[0] == "program") < expected and time.time() < deadline:
+        time.sleep(0.5)  # a shell takes a moment to `exec` the program
+        states = states_now()
+    programs = sum(1 for state in states.values() if state[0] == "program")
+    other = {name: state[1] for name, state in states.items() if state[0] == "other"}
+    resumed_left = sorted(name for name, state in states.items() if state[0] == "resumed")
     after = counts(conn)
     print("SESSION-REAL-AGENTS " + json.dumps({
-        "started": started, "restarted_shells": restarted, "already_running": skipped, "not_started": len(waiting),
-        "restart_failed": len(restart_failed), "agent_terminals": len(tabs), "agent_programs_running": len(programs),
+        "started": did["started"], "restarted_shells": did["restarted_shells"], "already_running": did["already_running"],
+        "not_started": len(not_typed), "held_back_young_shell": len(held_back), "restart_failed": len(restart_failed), "agent_terminals": len(tabs),
+        "agent_programs_running": programs,
         "agent_programs_scope": "the agent terminals of this daemon (its terminal-resources)" if exact else
                                 "a lower bound, not judged: programs whose CMUX_TUI_SOCKET is this daemon's (the daemon has no terminal-resources)",
+        "resumed_cli_ended": len(did["ended_resumed"]), "resumed_cli_killed": len(did["resumed_killed"]),
+        "resumed_cli_left": len(resumed_left), "other_programs": len(other), "rounds": did["rounds"],
         "after": after}), flush=True)
-    end_with("agents", agents_faults(len(tabs), len(programs) if exact else None, after.get("agents"), len(waiting), restart_failed))
+    end_with("agents", agents_faults(len(tabs), programs if exact else None, after.get("agents"), len(not_typed), restart_failed,
+                                     other, resumed_left, len(held_back), args.settle))
 
 
-def agents_faults(agent_terminals, programs, listed, not_started, restart_failed):
+def agents_faults(agent_terminals, programs, listed, not_started, restart_failed, other=None, resumed_left=(), held_back=0,
+                  settle=None):
     """Why the `agents` result is not the session asked for (empty: it is)."""
     faults = []
+    if other:
+        first = sorted(other)[0]
+        faults.append(f"{len(other)} agent terminals run another program; nothing was typed into them and nothing was ended: "
+                      f"first {first}: {other[first]}")
+    if resumed_left:
+        faults.append(f"{len(resumed_left)} agent terminals still run the real CLI that the product's resume started "
+                      f"(`claude --resume session-real-<name>`): first {resumed_left[0]}")
     if restart_failed:
         faults.append(f"restart-tab failed for {len(restart_failed)} agent terminals: first {json.dumps(restart_failed[0])}")
-    if not_started:
-        faults.append(f"{not_started} agent terminals took no input")
+    if held_back:
+        faults.append(f"{held_back} agent terminals got no start line: their shell was younger than {SHELL_SETTLE_SECONDS} s when "
+                      f"--settle {settle:g} ended (the product types its resume command into a new shell in that time); "
+                      "give a longer --settle")
+    if not_started - held_back > 0:
+        faults.append(f"{not_started - held_back} agent terminals took no input")
     if programs is not None and programs != agent_terminals:  # None: the daemon cannot say (no terminal-resources)
         faults.append(f"{programs} agent programs run in this daemon's terminals, the session has {agent_terminals} agent terminals")
     if listed is None or listed < agent_terminals:
@@ -833,7 +1071,7 @@ def steady_clients(listed):
     """The clients of a `list-clients` reply that stay: not the asking connection, and either named (the app's
     connections and every bench client call `set-client-info`) or connected for STEADY_SECONDS or more. An agent's
     hook call is an unnamed connection for a moment (p50 0.3 s): it is in the daemon's list, and it is not one of
-    the person's clients."""
+    the session's own clients."""
     return [client for client in listed if isinstance(client, dict) and not client.get("self")
             and (client.get("name") or (client.get("connected_seconds") or 0) >= STEADY_SECONDS)]
 
@@ -879,7 +1117,7 @@ def clients(args):
             if not by_socket:
                 time.sleep(min(0.25, left))
                 continue
-            for sock in select.select(list(by_socket), [], [], min(0.25, left))[0]:
+            for sock in _readable(list(by_socket), min(0.25, left)):
                 try:
                     while True:
                         chunk = sock.recv(1 << 20)
@@ -1061,7 +1299,7 @@ def measure(args):
     wakes_before = soft("debug.hangs", {"clear": True}).get("main_wakes")
     before = {pid: procs.counters(pid) for pid in role}
     started = time.time()
-    time.sleep(args.seconds)
+    time.sleep(args.seconds)  # sleep-ok: window 1, the measured idle window itself
     elapsed = time.time() - started
     hangs = soft("debug.hangs")
     after = {pid: procs.counters(pid) for pid in role}
@@ -1070,7 +1308,7 @@ def measure(args):
     # frame, so its wakes are not in window 1.
     soft("debug.frames", {"action": "start"})
     frame_started = time.time()
-    time.sleep(min(5.0, args.seconds))
+    time.sleep(min(5.0, args.seconds))  # sleep-ok: window 2, the display link's recording window
     frames = soft("debug.frames", {"action": "stop", "raw": True})
     frame_seconds = time.time() - frame_started
     intervals, busy = frames.get("intervals_ms") or [], frames.get("main_ms") or []
@@ -1172,6 +1410,27 @@ class AppDriver:
         keys = {w.get("key"): w.get("name") for w in self.daemon.must("list-workspaces").get("workspaces", [])}
         return {keys.get(w.get("key")): w.get("id") for w in self.topology().get("workspaces") or [] if w.get("id")}
 
+    def settled_step(self, action, timeout=15.0, **args):
+        """`step`, then wait until the app's action budget has the action's committed frame and the topology reads
+        the same twice in a row: the app is at rest before the next timed run."""
+        before = self.last_sequence()
+        reply = self.step(action, **args)
+        deadline = time.monotonic() + timeout
+        committed, last = False, None
+        while time.monotonic() < deadline:
+            if not committed:
+                recent = self.soft("debug.action_budget", {"limit": 16}).get("recent") or []
+                committed = any(r.get("sequence", 0) > before and r.get("id") == action and r.get("commit_ms") is not None
+                                for r in recent)
+            else:
+                now = self.topology()
+                if now == last:
+                    return reply
+                last = now
+            time.sleep(0.2)
+        print(f"session_real: {action} not at rest in {timeout:.0f} s (committed {committed}); going on", flush=True)
+        return reply
+
     def last_sequence(self):
         recent = self.soft("debug.action_budget", {"limit": 4}).get("recent") or []
         return max((r.get("sequence", 0) for r in recent), default=0)
@@ -1181,13 +1440,14 @@ class AppDriver:
         before = self.last_sequence()
         self.soft("debug.hangs", {"clear": True})
         if timer:
-            self.soft(timer, {"action": "start"})
+            # Each row of the timer then has the key window changes of its switch (`timer_key_changes`).
+            self.soft(timer, {"action": "start", "key_changes": True})
         self.soft("debug.frames", {"action": "start"})
-        time.sleep(0.1)  # a few frames at rest before the action
+        time.sleep(0.1)  # sleep-ok: the recording holds a few frames at rest before the action
         started = time.monotonic()
         reply = self.act(action, **args)
         reply_ms = (time.monotonic() - started) * 1000
-        time.sleep(settle)  # the action's frames land
+        time.sleep(settle)  # sleep-ok: the frame recording window after the action (its frames are the row)
         frames = self.soft("debug.frames", {"action": "stop", "raw": True})
         timed = self.soft(timer, {"action": "stop"}) if timer else {}
         hangs = self.soft("debug.hangs")
@@ -1200,6 +1460,8 @@ class AppDriver:
             "commit_ms": own.get("commit_ms"), "budget_id": own.get("id"), "outcome": own.get("outcome"),
             "timer_commit_ms": samples[0].get("commit_ms") if samples else None,
             "timer_late_vsyncs": samples[0].get("late_vsyncs") if samples else None,
+            # No count from a recording whose span ring filled (the row says it): later marks are missing.
+            "timer_key_changes": samples[0].get("key_changes") if samples and not samples[0].get("key_marks_full") else None,
             "frames": len(intervals), "refresh_ms": frames.get("refresh_ms"),
             "max_frame_ms": max(intervals) if intervals else None, "max_main_ms": max(busy) if busy else None,
             "late_frames": sum(1 for i in intervals if frames.get("refresh_ms") and i > frames["refresh_ms"] * 1.5),
@@ -1223,7 +1485,7 @@ class AppDriver:
 def summarize(name, rows, note=""):
     out = {"row": name, "runs": len(rows), "errors": sum(1 for r in rows if r.get("error")), "note": note}
     measured = [r for r in rows if not r.get("error")]  # a failed run is counted in `errors`, not in the times
-    for key in ("commit_ms", "timer_commit_ms", "reply_ms", "max_frame_ms", "max_main_ms", "main_max_gap_ms"):
+    for key in ("commit_ms", "timer_commit_ms", "reply_ms", "max_frame_ms", "max_main_ms", "main_max_gap_ms", "timer_key_changes"):
         out[key] = spread([r.get(key) for r in measured])
     out["late_frames_total"] = sum(r.get("late_frames") or 0 for r in rows)
     out["refresh_ms"] = next((r.get("refresh_ms") for r in rows if r.get("refresh_ms")), None)
@@ -1276,6 +1538,19 @@ def map_faults(asked, rows, runs, failed, skipped, untimed_errors):
     return faults
 
 
+def bench_workspace(app):
+    """The id of a new workspace for map's rows: `workspace.newAtBottom` made it (made_workspace.py reads the answer)."""
+    try:
+        from made_workspace import made_workspace  # noqa: PLC0415  (only map needs it)
+    except ImportError:  # a copy of this script with no made_workspace.py beside it
+        raise SystemExit("session_real: map needs made_workspace.py (scripts/perf-bench) beside this file") from None
+    made = app.act("workspace.newAtBottom")
+    bench = made_workspace(made, app.topology)
+    if not bench:
+        raise SystemExit(f"session_real: workspace.newAtBottom made no workspace: {str(made)[:300]}")
+    return bench
+
+
 def map_rows(args):
     """The first map of the app at this session: 20 runs per action, the app's own clocks."""
     wanted = set(args.rows.split(",")) if args.rows else None
@@ -1299,7 +1574,7 @@ def map_rows(args):
         if wanted and name not in wanted:
             return
         if time.time() > deadline:
-            print(f"SESSION-REAL-ROW-SKIPPED {name}: the time budget of this run ended", flush=True)
+            safe_print(f"SESSION-REAL-ROW-SKIPPED {name}: the time budget of this run ended", flush=True)
             skipped.append(name)
             return
         sampler = None
@@ -1313,7 +1588,7 @@ def map_rows(args):
         try:
             raw[name] = make()
         except (RuntimeError, OSError, ValueError, KeyError) as error:
-            print(f"SESSION-REAL-ROW-FAILED {name}: {type(error).__name__}: {error}", flush=True)
+            safe_print(f"SESSION-REAL-ROW-FAILED {name}: {type(error).__name__}: {error}", flush=True)
             app.unusable.append({"action": name, "error": str(error)})
             failed.append((name, f"{type(error).__name__}: {error}"))
             return
@@ -1329,19 +1604,13 @@ def map_rows(args):
     real = sorted(name for name in ids if name and NAME.match(name))
     if len(real) < 44:
         raise SystemExit(f"session_real: the app shows {len(real)} workspaces of a `make` session; map needs it")
-    made = app.act("workspace.newAtBottom")
-    bench = next((i for i in made.get("created", []) if str(i).startswith("ws_")), None)
-    if not bench:
-        raise SystemExit(f"session_real: workspace.newAtBottom made no workspace: {str(made)[:300]}")
-    app.step("goToWorkspace", workspace=bench)
-    time.sleep(1.5)
+    bench = bench_workspace(app)
+    app.settled_step("goToWorkspace", workspace=bench)
 
     def switch_warm():
         other = ids[real[0]]
-        app.step("goToWorkspace", workspace=other)
-        time.sleep(1.0)
-        app.step("goToWorkspace", workspace=bench)
-        time.sleep(1.0)
+        app.settled_step("goToWorkspace", workspace=other)
+        app.settled_step("goToWorkspace", workspace=bench)
         return [app.timed("goToWorkspace", timer="debug.workspace_switch", workspace=(other, bench)[i % 2]) for i in range(runs)]
 
     cold = cold_targets(real, runs)
@@ -1351,8 +1620,7 @@ def map_rows(args):
 
     def tab_switch():
         app.step("goToWorkspace", workspace=bench)
-        app.step("newSurface")
-        time.sleep(1.5)
+        app.settled_step("newSurface")
         return [app.timed("nextSurface", timer="debug.tab_switch") for _ in range(runs)]
 
     def new_tab():
@@ -1442,7 +1710,9 @@ def process_rows():
 
 
 BUNDLE = re.compile(r"/cmux DEV ([^/]+)\.app/Contents/")
-OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)@(\d+)(?:\s|$)")
+# A terminal host's `--owner <bundle id>:<tag>@<daemon pid>`, or a holder's `--owner <bundle id>:<tag>` (no pid: a holder
+# outlives each daemon; host_session.rs holder_owner_args).
+OWNER = re.compile(r"(?:^|\s)--owner ([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)(?:@(\d+))?(?:\s|$)")
 
 
 def slug(name):
@@ -1453,8 +1723,8 @@ def tag_processes(tag, rows, exclude=()):
     """The commands in `rows` ({pid: (ppid, start, command)}) that are processes of `tag`, by what each one says
     itself, as whole words: a daemon of the tag's session (`--session cmux-app-<tag>`), a process that runs from a
     `cmux DEV <name>.app` bundle whose name gives this tag (the name is not always the tag: `cmux DEV Chrome Parity
-    v2.app` is chrome-parity-v2), and a terminal host that names the tag (`--owner <bundle id>:<tag>@<pid>`; a host
-    stays after its daemon). Never a substring of another tag's name."""
+    v2.app` is chrome-parity-v2), and a terminal host or holder that names the tag (`--owner <bundle id>:<tag>@<pid>`,
+    a holder's without `@<pid>`; both stay after their daemon). Never a substring of another tag's name."""
     session = re.compile(r"(?:^|\s)--session(?:=|\s+)cmux-app-" + re.escape(tag) + r"(?:\s|$)")
     found = {}
     for pid, (_, _, command) in rows.items():
@@ -1663,6 +1933,84 @@ def uninstall(args):
 APP_ENV = {"CMUX_MOCK_KEYCHAIN": "1"}
 
 
+# ---------------------------------------------------------------- the launch sample
+
+SAMPLE_UNDER = ("FirstFrameGate.open()", "AppDelegate.finishLaunching", "applicationDidFinishLaunching")
+
+
+def sample_main_thread(text):
+    """The main thread of a `sample` report: (interval ms, [(depth, samples, symbol)]), the frames in the report's
+    order (a frame's children follow it, each two columns deeper). ([] when the report has no main thread.)"""
+    interval = re.search(r"every (\d+(?:\.\d+)?) millisecond", text)
+    frames, inside = [], False
+    for line in text.split("Call graph:", 1)[-1].splitlines():
+        lead = re.match(r"[ +!:|]*", line).end()
+        row = re.match(r"(\d+) (.*)", line[lead:])
+        if not row:
+            if inside:
+                break  # the blank line after the call graph
+            continue
+        if row.group(2).startswith("Thread_"):
+            if inside:
+                break  # the next thread
+            inside = "com.apple.main-thread" in row.group(2)
+            continue
+        if inside:
+            frames.append((lead, int(row.group(1)), row.group(2).split("  (in ", 1)[0].strip()))
+    return (float(interval.group(1)) if interval else None), frames
+
+
+def sample_under(frames, name, top=10, path=4):
+    """What the main thread did under its heaviest frame whose symbol holds `name`: that frame's samples and its
+    callees, heaviest first, each with the heaviest chain of calls below it (`path` frames), so a callee that is a
+    closure is named by what it calls. None when no frame holds `name`."""
+    found = [i for i, frame in enumerate(frames) if name in frame[2]]
+    if not found:
+        return None
+    start = max(found, key=lambda i: frames[i][1])  # the first of the heaviest: the outermost
+
+    def callees(at):
+        depth, out = frames[at][0], []
+        for i in range(at + 1, len(frames)):
+            if frames[i][0] <= depth:
+                break
+            if frames[i][0] == depth + 2:
+                out.append(i)
+        return sorted(out, key=lambda i: -frames[i][1])
+
+    def chain(at):
+        out = []
+        while len(out) < path:
+            below = callees(at)
+            if not below:
+                break
+            at = below[0]
+            out.append(f"{frames[at][1]} {frames[at][2]}")
+        return out
+
+    return {"symbol": frames[start][2], "samples": frames[start][1], "frames_named": len(found),
+            "callees": [{"symbol": frames[i][2], "samples": frames[i][1], "below": chain(i)} for i in callees(start)[:top]]}
+
+
+def start_sample(pid, seconds, path):
+    """A `sample` of `pid` for `seconds`, its report to `path`: the process, this script's own to wait for or to end."""
+    return subprocess.Popen(["sample", str(pid), str(seconds), "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def launch_sample_report(path, seconds, names=SAMPLE_UNDER):
+    """The part of a launch's `sample` that a result keeps: the file, and the main thread under each of `names`."""
+    out = {"path": path, "seconds": seconds, "note": "a sampled launch is slower: its times are not for a table"}
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            interval, frames = sample_main_thread(handle.read())
+    except OSError as error:
+        return {**out, "error": str(error)}
+    roots = [frame for frame in frames if frame[0] == min(f[0] for f in frames)] if frames else []
+    out.update(interval_ms=interval, main_thread_samples=sum(frame[1] for frame in roots),
+               under={name: sample_under(frames, name) for name in names})
+    return out
+
+
 def launch(args):
     """Starts the bench app ON its saved session and says how long the restore takes, then runs the other
     commands against it and quits it as a bench does ("End Sessions, Keep Layout"). Needs the GUI session of a
@@ -1676,6 +2024,7 @@ def launch(args):
     app = BenchApp(args.app, out=args.out, env=dict(APP_ENV), fresh_state=False, socket_only=args.socket_only)
     result = {"tag": tag, "want_workspaces": None, "host": host_facts(), "steps": {}, "socket_only": args.socket_only}
     held, installed = None, False
+    sampler = {}  # `--sample-launch`: the `sample` this launch started, and its file
     failures = []  # each one makes this command end with exit 1, after the quit and the uninstall
     stop_on_signals()  # a SIGTERM (a hold's watchdog) in the install or the steps runs the quit and the uninstall below
 
@@ -1701,8 +2050,15 @@ def launch(args):
                 want = (json.load(handle).get("asked") or {}).get("workspaces")
         result["want_workspaces"] = want
         started = time.monotonic()
+
+        def sample_from_spawn(process):
+            # A `sample` of the whole launch, from the spawn (`--sample-launch`): which step holds the main thread.
+            if args.sample_launch:
+                sampler["path"] = os.path.join(args.out, "launch.sample.txt")
+                sampler["process"] = start_sample(process.pid, args.sample_launch, sampler["path"])
+
         try:
-            app.launch(timeout=args.timeout)
+            app.launch(timeout=args.timeout, on_start=sample_from_spawn)
         except SystemExit:
             result["launch_failed_sample"] = sample("launch-failed.sample.txt")
             raise
@@ -1744,6 +2100,13 @@ def launch(args):
                 daemon.close()
             except (RuntimeError, OSError, ValueError, SystemExit) as error:
                 result["kept_terminals_error"] = str(error)
+        if sampler:
+            try:
+                sampler["process"].wait(timeout=args.sample_launch + 120)  # `sample` writes its report after its seconds
+            except subprocess.TimeoutExpired:
+                sampler["process"].kill()  # the PID this script started
+                failures.append(f"the launch sample did not end {args.sample_launch + 120} s after it began")
+            result["launch_sample"] = launch_sample_report(sampler["path"], args.sample_launch)
         try:
             marks = app_rpc(app.socket, "debug.timings", timeout=60) or {}
             result["launch_marks_ms"] = marks.get("launch_ms_since_process_start")
@@ -1802,6 +2165,8 @@ def launch(args):
             if code:
                 failures.append(f"step {key}: exit {code}")
     finally:
+        if sampler and sampler["process"].poll() is None:
+            sampler["process"].kill()  # the PID this script started: a launch that failed before the sample ended
         launch_end(args, app, tag, held, installed, result, failures)
     if failures:
         raise SystemExit("session_real: the launch had failures: " + "; ".join(failures))
@@ -1891,7 +2256,7 @@ def tag_of_app(app):
 def hosts_of(daemon_pid, rows):
     """The pids in `rows` of the terminal hosts that name this daemon pid as their owner (`--owner ...@<pid>`)."""
     return sorted(pid for pid, (_, _, command) in rows.items()
-                  if (found := OWNER.search(command)) and int(found.group(3)) == daemon_pid)
+                  if (found := OWNER.search(command)) and found.group(3) and int(found.group(3)) == daemon_pid)
 
 
 def end_build_daemon(daemon, sock, rows=process_rows, connect=None, kill=os.kill, wait=30):
@@ -1946,7 +2311,7 @@ def build(args):
     state = os.path.join(to.path, "state", "tui")
     os.makedirs(state)
     home = OwnFolder(os.path.join(to.path, "build-home"), "build home")
-    sock = f"/private/tmp/session-real-{os.getpid()}.sock"
+    sock = os.path.join(tempfile.mkdtemp(prefix="session-real-", dir="/private/tmp"), "tui.sock")  # a mkdtemp dir: a guessable /tmp name could be planted by another account
     env = dict(os.environ, HOME=home.path, XDG_CONFIG_HOME=home.path + "/.config", XDG_STATE_HOME=home.path + "/.local/state",
                XDG_DATA_HOME=home.path + "/.local/share", XDG_CACHE_HOME=home.path + "/.cache",
                CMUX_TUI_CONFIG=os.path.join(home.path, "config.json"), SHELL="/bin/zsh")
@@ -2036,13 +2401,14 @@ def main():
     p = sub.add_parser("agents")
     target(p)
     size(p)
-    p.add_argument("--force", action="store_true", help="send the start line also to a terminal the daemon lists an agent for")
+    p.add_argument("--force", action="store_true", help="no effect now (kept for old callers): a terminal gets the start line when no agent program runs in it, "
+                        "read from the processes; a running agent program never gets a line")
     p.set_defaults(run=agents)
 
     p = sub.add_parser("clients")
     target(p)
-    p.add_argument("--count", type=int, default=REAL["clients"] - 1, help="connections to hold (his 13 = the app + 12)")
-    p.add_argument("--total", type=int, default=0, help="hold as many as make the daemon's client list this long (his is 13)")
+    p.add_argument("--count", type=int, default=REAL["clients"] - 1, help="connections to hold (the session's 13 = the app + 12)")
+    p.add_argument("--total", type=int, default=0, help="hold as many as make the daemon's client list this long (the session's is 13)")
     p.add_argument("--seconds", type=float, default=0, help="0 = until killed")
     p.add_argument("--ready-file", help="write the read-back count here (JSON) when the connections are held")
     p.set_defaults(run=clients)
@@ -2100,6 +2466,9 @@ def main():
     p.add_argument("--quit-timeout", type=float, default=60)
     p.add_argument("--restore-timeout", type=float, default=45, help="how long to wait for the app's restart of the kept agent terminals")
     p.add_argument("--socket-only", action="store_true", help="a host with no GUI session: counts, memory and processes only, never a frame time")
+    p.add_argument("--sample-launch", type=int, default=0, metavar="SECONDS",
+                   help="a `sample` of the app from its spawn for this long (<out>/launch.sample.txt): the result names what the main "
+                        "thread did under the first-frame gate and the launch. A sampled launch is slower: its times are not for a table")
     p.add_argument("--steps", default="counts", help="comma list, each `command[:arguments]`: counts, agents, clients[:total], "
                    "measure[:--seconds N], map[:--runs N ...], make[:...], still[:name], wait[:seconds]")
     p.set_defaults(run=launch)

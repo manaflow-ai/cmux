@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.browser.addressBarLayout.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«منفصل» يمنح شريط البحث صفًا خاصًا به. «مضغوط» يضعه في شريط علامات التبويب، قبل علامات التبويب."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Odvojeno“ daje traci za pretragu vlastiti red. „Kompaktno“ je stavlja u traku kartica, ispred kartica."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Separat“ giver søgelinjen sin egen række. „Kompakt“ placerer den i fanebjælken, før fanerne."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Separat“ gibt der Suchleiste eine eigene Zeile. „Kompakt“ setzt sie in die Tableiste, vor die Tabs."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Separada» da a la barra de búsqueda su propia fila. «Compacta» la coloca en la barra de pestañas, antes de las pestañas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« Séparée » donne à la barre de recherche sa propre rangée. « Compacte » la place dans la barre d’onglets, avant les onglets."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Separato” assegna alla barra di ricerca una riga propria. “Compatto” la colloca nella barra delle schede, prima delle schede."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「分離」では検索バーを専用の行に置きます。「コンパクト」ではタブバーの中、タブの前に置きます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«ដាច់ដោយឡែក» ផ្តល់ឱ្យរបារស្វែងរកនូវជួរផ្ទាល់ខ្លួន។ «បង្រួម» ដាក់វាក្នុងរបារផ្ទាំង នៅមុខផ្ទាំង។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘분리’는 검색 막대를 별도의 행에 둡니다. ‘컴팩트’는 탭 막대 안, 탭 앞에 둡니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Separat» gir søkelinjen sin egen rad. «Kompakt» plasserer den i fanelinjen, foran fanene."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Osobny” daje paskowi wyszukiwania własny wiersz. „Kompaktowy” umieszcza go na pasku kart, przed kartami."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Separado” dá à barra de busca uma linha própria. “Compacto” a coloca na barra de abas, antes das abas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Отдельно»: строка поиска занимает собственный ряд. «Компактно»: она находится на панели вкладок, перед вкладками."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“แยก” ให้แถบค้นหามีแถวของตัวเอง “กะทัดรัด” วางแถบค้นหาไว้ในแถบแท็บ ก่อนแท็บ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Ayrı”, arama çubuğuna kendi satırını verir. “Kompakt”, onu sekme çubuğuna, sekmelerin önüne yerleştirir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Окремо»: рядок пошуку має власний ряд. «Компактно»: він розташований на панелі вкладок, перед вкладками."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Riêng” đặt thanh tìm kiếm trên một hàng riêng. “Gọn” đặt thanh tìm kiếm trong thanh tab, trước các tab."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“单独”让搜索栏独占一行。“紧凑”将搜索栏放在标签栏中，位于标签页之前。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「分開」讓搜尋列獨佔一列。「緊湊」將搜尋列放在標籤列中，位於分頁之前。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

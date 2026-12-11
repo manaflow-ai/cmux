@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// The spare Chromium window and the page made ahead in it (`CEFSpareWindow`), for the warmup that
@@ -11,6 +12,33 @@ extension CEFEngine {
     public func prepareSpareWindow() -> Bool {
         adoptStores()
         return CEFRuntime.shared.spareWindow.prepare(runtime: .shared)
+    }
+
+    /// The one off-the-record profile every cmux page shares (the App's page host), begun at the first
+    /// ask: a page keeps nothing on disk, and no profile of the person's touches it. From then on its
+    /// store keeps a spare Chromium window of its own (`CEFSpareWindow`), so each page after the first
+    /// joins a window made at an idle moment (`preparePageSpareWindow`) instead of building one.
+    public func cmuxPageProfile() -> BrowserProfileID {
+        let runtime = CEFRuntime.shared
+        if let pages = runtime.pageSpareWindow { return pages.profile }
+        let profile = stores.offTheRecord.begin()
+        runtime.usePageSpareWindow(profile: profile)
+        return profile
+    }
+
+    /// True when the cmux pages' store has no spare window and one may be made now (Chromium runs).
+    public var wantsPageSpareWindow: Bool {
+        let runtime = CEFRuntime.shared
+        guard let pages = runtime.pageSpareWindow else { return false }
+        return pages.host == nil && runtime.state == .ready && runtime.acceptsNewBrowsers
+    }
+
+    /// Builds the cmux pages' spare window (`wantsPageSpareWindow`), unless another Chromium window is
+    /// being built. Call at an idle moment: it holds the main thread. True when it started.
+    @discardableResult
+    public func preparePageSpareWindow() -> Bool {
+        adoptStores()
+        return CEFRuntime.shared.pageSpareWindow?.prepare(runtime: .shared) ?? false
     }
 
     /// Closes the untaken spare Chromium window and its waiting page, if up (`debug.cef drop_spare`: what
@@ -36,18 +64,39 @@ extension CEFEngine {
         set { CEFRuntime.shared.arriving.onSettled = newValue }
     }
 
-    /// Memory pressure holds the spare page (`CEFSpareWindow.holdPages`): true closes the waiting one
-    /// and makes none; false lets the next idle moment make it again.
-    public func holdSparePages(_ held: Bool) {
-        CEFRuntime.shared.spareWindow.holdPages(held)
+    /// Memory pressure from `events` holds the spare page (`CEFSpareWindow.follow`: closed, and none made until normal).
+    public func followMemoryPressure(_ events: MemoryPressureEvents) {
+        CEFRuntime.shared.spareWindow.follow(events)
+    }
+
+    /// A web tab is likely soon (`ChromiumWarmup.webTabLikely`): a web spare window and page released while no
+    /// web page was live (`CEFSpareWindow.webPagesChanged`) are asked for again at the next idle moment.
+    public func webPageLikely() {
+        CEFRuntime.shared.spareWindow.webPageLikely(runtime: .shared)
     }
 
     /// `none`, `creating`, `live`, `taken` or `closed` (`debug.cef`).
     public var spareWindowState: String { CEFRuntime.shared.spareWindow.state.rawValue }
 
-    /// `waiting` or `none`: the spare page made ahead (`debug.cef` `spare_page`).
+    /// `waiting` or `none`: the spare page made ahead (`debug.cef` `spare_page`, `debug.hibernation` `cef_spare_page`).
     public var sparePageState: String { CEFRuntime.shared.spareWindow.pageState }
 
-    /// Spare pages a new tab took in this process (`debug.cef` `spare_pages_taken`).
-    public var sparePagesTaken: Int { CEFRuntime.shared.spareWindow.pagesTaken }
+    /// The spare windows' `debug.cef` fields, as Foundation values:
+    /// - `spare_window`: the web spare window's state (``spareWindowState``);
+    /// - `spare_page`: ``sparePageState``; `spare_pages_taken`: spare pages a new tab
+    ///   took in this process;
+    /// - `spare_release`: `held`, `pending` (no web page is live; the quiet period runs) or `released` (the web spare
+    ///   window and page closed while no web page is live);
+    /// - `page_spare_window`: the cmux pages' spare window, `none` before the first cmux page; and
+    ///   `page_placeholders_adopted`: cmux pages that took its placeholder browser (`CEFPaneHost.adoptPlaceholder`);
+    /// - `thaw_visibility` `{reads, views}`: DevTools thaws whose page read its visibility again, and the page views
+    ///   that read it (`CEFRuntime.thawDevToolsFreeze`).
+    public var spareFields: [String: Any] {
+        let runtime = CEFRuntime.shared
+        let spare = runtime.spareWindow, reads = runtime.thawVisibilityReads
+        return ["spare_window": spare.state.rawValue, "spare_page": sparePageState, "spare_pages_taken": spare.pagesTaken,
+                "spare_release": spare.releaseState, "page_spare_window": runtime.pageSpareWindow?.state.rawValue ?? "none",
+                "page_placeholders_adopted": runtime.pageSpareWindow?.placeholdersAdopted ?? 0,
+                "thaw_visibility": ["reads": reads.reads, "views": reads.views]]
+    }
 }

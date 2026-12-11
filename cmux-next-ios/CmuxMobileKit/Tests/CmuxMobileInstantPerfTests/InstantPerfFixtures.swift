@@ -1,3 +1,4 @@
+import CmuxMobileChief
 import CmuxMobileTransport
 import Foundation
 
@@ -75,9 +76,20 @@ enum HomeInboxFixture {
     private static let small = encode(rows(.small))
     private static let god = encode(rows(.god))
 
-    static func encode(_ rows: [[String: Any]]) -> Data {
+    static func encode(_ rows: [[String: Any]], _ extra: [String: Any] = [:]) -> Data {
+        var data: [String: Any] = ["me": "user_local", "rows": rows]
+        data.merge(extra) { _, new in new }
         // A fixture is always valid JSON.
-        try! JSONSerialization.data(withJSONObject: ["ok": true, "data": ["rows": rows]])
+        return try! JSONSerialization.data(withJSONObject: ["ok": true, "data": data])
+    }
+
+    /// What a windowing host (cmux-mobile-host `InboxWindow`) sends the first screen: the first
+    /// ``MacHomeRows/firstWindow`` rows of the list, `offset` 0 and the list's `total`.
+    static func firstWindowWire(_ size: InstantPerfSize) -> Data { size == .small ? smallWindow : godWindow }
+    private static let smallWindow = window(.small)
+    private static let godWindow = window(.god)
+    private static func window(_ size: InstantPerfSize) -> Data {
+        encode(Array(rows(size).prefix(MacHomeRows.firstWindow)), ["offset": 0, "total": rowCount(size)])
     }
 
     /// The reference "now" of every fixture: 2026-11-10T00:00:00Z.
@@ -131,6 +143,10 @@ struct AgentChatLog: Sendable {
     /// Each turn's id and the index of its last record (`turn_result`), oldest first.
     let turnIDs: [String]
     let turnEnds: [Int]
+    /// Records as acpmux sends them cut (`toolOutputMaxBytes`), made once per log and shared by
+    /// every fake over it: the Mac's cost of a page is not the phone's, and the fake's own cost
+    /// does not grow with the record (``InstantPerfAcpmux``).
+    let cuts = CutLines()
 
     var count: Int { records.count }
     var totalBytes: Int { bytes.reduce(0, +) }
@@ -165,6 +181,10 @@ enum AgentChatFixture {
     static let small = generate(Spec(records: 40, seed: 0x4348_4154_0040, images: 1, subagentDepth: 1, subagentEvery: 6))
     /// A short chat a little over one open page (400 records), so a scroll up has a page to read.
     static let smallPaged = generate(Spec(records: 450, seed: 0x4348_4154_0450, images: 2))
+    /// Two full pages (the open page, then a whole older page of 400 records), so the older page a
+    /// scroll up reads is as big as god's: `smallPaged`'s is the ~50 records left over, and god / small
+    /// then measured the page's size (1.4x on a Mac, every run since 2026-12-10), not the chat's.
+    static let smallTwoPages = generate(Spec(records: 900, seed: 0x4348_4154_0900, images: 2))
     /// 50,000 records over six months: tool outputs up to 2 MB, subagents 5 deep, 200 images.
     static let god = generate(Spec(
         records: 50_000, seed: 0x4348_4154_C350,
@@ -327,14 +347,23 @@ enum AgentChatFixture {
 // MARK: - A fake acpmux over a fixture log
 
 /// A fake Mac's acpmux serving `log`'s first `end` records, as acpmux pages them
-/// (`daemon_chat_open.rs`: newest page before `beforeSeq`, or oldest first after `afterSeq`;
+/// (`daemon_chat_open.rs`: the newest page between `afterSeq` and `beforeSeq`, or oldest first
+/// after `afterSeq` when it comes alone;
 /// `limit` records, `maxBytes` of whole records with at least one). Moving `end` is the Mac
 /// writing records while the phone is away. Pages are cut by index arithmetic, so the fake's
 /// own cost does not grow with the log's length; only the page it sends costs.
+/// `toolOutputMaxBytes` cuts a tool call record past it as acpmux does (`hub/tool_output_cut.rs`):
+/// each record's cut line is made once per log and kept (``AgentChatLog/cuts``), as every other
+/// record is a prebuilt line: the Mac's own cost is not the phone's.
 final class InstantPerfAcpmux: @unchecked Sendable {
     let log: AgentChatLog
     private let lock = NSLock()
     private var visible: Int
+    /// Each page sent (`_acpmux/attach` and `_acpmux/events` replies), oldest first: the record
+    /// indices it held and its bytes.
+    private var eventReplies: [(records: ClosedRange<Int>?, bytes: Int)] = []
+
+    var eventReplyLog: [(records: ClosedRange<Int>?, bytes: Int)] { lock.withLock { eventReplies } }
 
     init(_ log: AgentChatLog, end: Int? = nil) {
         self.log = log
@@ -347,64 +376,318 @@ final class InstantPerfAcpmux: @unchecked Sendable {
     }
 
     func link() -> MockMacLink {
-        MockMacLink { [self] _, data in
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let method = object["method"] as? String else { return [] }
-            let id = object["id"].map { "\($0)" } ?? "null"
-            let params = object["params"] as? [String: Any] ?? [:]
-            func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
-            let end = self.end
-            switch method {
-            case "initialize": return [reply(#"{"protocolVersion":1}"#)]
-            case "_acpmux/watch":
-                return [reply(#"{"sessions":[{"sessionId":"s1","name":"Fix","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
-            case "_acpmux/attach":
-                return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"lastSeq":\#(end),\#(page(params, end: end))}"#)]
-            case "_acpmux/events":
-                return [reply("{\(page(params, end: end))}")]
-            default:
-                return [reply("{}")]
-            }
+        MockMacLink { [self] _, data in respond(data) }
+    }
+
+    /// A channel to this fake over a phone's link: each reply lands `rtt` after its request,
+    /// and the link carries `bytesPerSecond`, one reply after another (`LatencyChannel`).
+    func channel(rtt: Duration, bytesPerSecond: Double) -> LatencyChannel {
+        LatencyChannel(rtt: rtt, bytesPerSecond: bytesPerSecond) { [self] data in respond(data) }
+    }
+
+    /// acpmux's replies to one request line.
+    func respond(_ data: Data) -> [Data] {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let method = object["method"] as? String else { return [] }
+        let id = object["id"].map { "\($0)" } ?? "null"
+        let params = object["params"] as? [String: Any] ?? [:]
+        func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
+        let end = self.end
+        switch method {
+        case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+        case "_acpmux/watch":
+            return [reply(#"{"sessions":[{"sessionId":"s1","name":"Fix","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
+        case "_acpmux/attach":
+            let (json, records) = page(params, end: end)
+            let data = reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"lastSeq":\#(end),\#(json)}"#)
+            lock.withLock { eventReplies.append((records, data.count)) }
+            return [data]
+        case "_acpmux/events":
+            let (json, records) = page(params, end: end)
+            let data = reply("{\(json)}")
+            lock.withLock { eventReplies.append((records, data.count)) }
+            return [data]
+        default:
+            return [reply("{}")]
         }
     }
 
-    private func page(_ params: [String: Any], end: Int) -> String {
+    private func page(_ params: [String: Any], end: Int) -> (json: String, records: ClosedRange<Int>?) {
+        let cutOver = (params["toolOutputMaxBytes"] as? NSNumber)?.intValue
+        /// Record `index` as sent, and its bytes.
+        func sent(_ index: Int) -> (line: String, bytes: Int) {
+            guard let cutOver, cutOver > 0, log.bytes[index] > cutOver else { return (log.records[index], log.bytes[index]) }
+            let line = log.cuts.line(index, cap: cutOver) {
+                ToolOutputCutModel.cut(log.records[index], bytes: log.bytes[index], max: cutOver)
+            }
+            return (line, line.utf8.count)
+        }
         let limit = max((params["limit"] as? NSNumber)?.intValue ?? 400, 1)
         // acpmux caps a page at 1 MiB when the request names no cap (hub/paging.rs `page_bytes`).
         let maxBytes = (params["maxBytes"] as? NSNumber)?.intValue ?? 1_048_576
         var picked: [Int] = []
         var more = false
-        if let after = (params["afterSeq"] as? NSNumber)?.intValue {
+        let after = (params["afterSeq"] as? NSNumber)?.intValue
+        let beforeSeq = (params["beforeSeq"] as? NSNumber)?.intValue
+        if let after, beforeSeq == nil {
             // Oldest first after `after`: seq after + 1 is index `after`.
             var index = max(after, 0)
             var bytes = 0
             while index < end, picked.count < limit {
-                if !picked.isEmpty, bytes + log.bytes[index] > maxBytes { break }
-                bytes += log.bytes[index]
+                let size = sent(index).bytes
+                if !picked.isEmpty, bytes + size > maxBytes { break }
+                bytes += size
                 picked.append(index)
                 index += 1
             }
             more = index < end
         } else {
-            let before = (params["beforeSeq"] as? NSNumber)?.intValue ?? (end + 1)
+            // The newest records with `after < seq < before` (both optional), as acpmux reads
+            // an attach with no `afterSeq` or with `beforeSeq` (server/requests.rs).
+            let lower = max(after ?? 0, 0) // indices from this one
+            let before = beforeSeq ?? (end + 1)
             let upper = min(before - 1, end) // indices below this
             if params["kinds"] as? [String] == ["user_message"] {
-                let eligible = log.prompts.prefix(while: { $0 < upper })
+                let eligible = log.prompts.prefix(while: { $0 < upper }).filter { $0 >= lower }
                 picked = Array(eligible.suffix(limit))
                 more = eligible.count > picked.count
+            } else if params["joinChunks"] as? Bool == true {
+                // A streamed reply's chunks joined, one record a run (acpmux `hub/chunk_join.rs`):
+                // a chunk the record after it goes on with adds its text to that record, takes no
+                // slot of `limit`, and the record names the run's first seq (`msg._joinedFrom`).
+                // Linear in the page: a run keeps its texts newest first and is written out once,
+                // at the end. Prepending each chunk's text and rebuilding the run's line at every
+                // join was quadratic in the run and, timed with the read, doubled chat_older_page
+                // and chat_open_last_messages (#76315).
+                var lines: [(line: String, chunk: JoinableChunk?)] = []
+                var index = upper - 1
+                var bytes = 0
+                var oldest = upper
+                while index >= lower {
+                    let (line, size) = sent(index)
+                    let chunk = JoinableChunk(line)
+                    // A Bool first: a copy of the run held through the join would copy its texts each time.
+                    let joins = chunk.map { chunk in
+                        lines.last?.chunk.map { run in
+                            run.same == chunk.same && run.textBytes + chunk.textBytes <= 32 * 1024 && bytes + chunk.textBytes <= maxBytes
+                        } ?? false
+                    } ?? false
+                    if joins, let chunk {
+                        lines[lines.count - 1].chunk?.prepend(chunk, from: index + 1)
+                        bytes += chunk.textBytes
+                    } else {
+                        if lines.count == limit || (!lines.isEmpty && bytes + size > maxBytes) { break }
+                        bytes += size
+                        lines.append((line, chunk))
+                    }
+                    oldest = index
+                    index -= 1
+                }
+                more = index >= lower
+                let json = #""hasMore":\#(more),"events":[\#(lines.reversed().map { $0.chunk?.joinedLine ?? $0.line }.joined(separator: ","))]"#
+                return (json, lines.isEmpty ? nil : oldest...(upper - 1))
             } else {
                 var index = upper - 1
                 var bytes = 0
-                while index >= 0, picked.count < limit {
-                    if !picked.isEmpty, bytes + log.bytes[index] > maxBytes { break }
-                    bytes += log.bytes[index]
+                while index >= lower, picked.count < limit {
+                    let size = sent(index).bytes
+                    if !picked.isEmpty, bytes + size > maxBytes { break }
+                    bytes += size
                     picked.append(index)
                     index -= 1
                 }
                 picked.reverse()
-                more = index >= 0
+                more = index >= lower
             }
         }
-        return #""hasMore":\#(more),"events":[\#(picked.map { log.records[$0] }.joined(separator: ","))]"#
+        let json = #""hasMore":\#(more),"events":[\#(picked.map { sent($0).line }.joined(separator: ","))]"#
+        return (json, picked.first.flatMap { first in picked.last.map { first...$0 } })
+    }
+}
+
+/// A chunk record's line in parts (the fake's `joinChunks`): what a run's records share, and its text.
+private struct JoinableChunk {
+    /// Up to `"dir"`: the record's own seq and time.
+    var head: Substring
+    /// From `"dir"` to the text, and what follows the text: the same for every chunk of a run.
+    var same: String
+    var before: Substring
+    var after: Substring
+    /// The run's texts, newest first (a page is read newest first); written out oldest first.
+    var texts: [Substring]
+    var textBytes: Int
+    /// The seq of the run's first chunk, once another chunk joined.
+    var from: Int?
+
+    init?(_ line: String) {
+        guard line.contains(#""kind":"agent_message_chunk""#) || line.contains(#""kind":"agent_thought_chunk""#),
+              let dir = line.range(of: #""dir":"#),
+              let marker = line.range(of: #""content":{"type":"text","text":""#, range: dir.upperBound..<line.endIndex) else { return nil }
+        // The text ends at its first quote that no backslash escapes (by bytes: both are ASCII).
+        let utf8 = line.utf8
+        var end = marker.upperBound
+        var escaped = false
+        while end < utf8.endIndex {
+            let byte = utf8[end]
+            if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { break }
+            end = utf8.index(after: end)
+        }
+        guard end < utf8.endIndex else { return nil }
+        head = line[..<dir.lowerBound]
+        before = line[dir.lowerBound..<marker.upperBound]
+        after = line[end...]
+        same = String(before) + after
+        let text = line[marker.upperBound..<end]
+        texts = [text]
+        textBytes = text.utf8.count
+    }
+
+    /// `older`, the chunk just before this run in the log, joins it at seq `from`.
+    mutating func prepend(_ older: JoinableChunk, from: Int) {
+        texts.append(contentsOf: older.texts)
+        textBytes += older.textBytes
+        self.from = from
+    }
+
+    /// The run as one record, nil while no other chunk joined it (the line goes as it was).
+    var joinedLine: String? {
+        guard let from else { return nil }
+        var out = String(head)
+        out.reserveCapacity(head.utf8.count + before.utf8.count + textBytes + after.utf8.count + 24)
+        out += before.replacingOccurrences(of: #""msg":{"#, with: #""msg":{"_joinedFrom":\#(from),"#)
+        for text in texts.reversed() { out += text }
+        out += after
+        return out
+    }
+}
+
+/// Cut record lines by index and cap (``AgentChatLog/cuts``).
+final class CutLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [Int: [Int: String]] = [:]
+
+    func line(_ index: Int, cap: Int, make: () -> String) -> String {
+        if let line = lock.withLock({ lines[index]?[cap] }) { return line }
+        let line = make()
+        lock.withLock { lines[index, default: [:]][cap] = line }
+        return line
+    }
+}
+
+/// acpmux's cut of a tool call record's oversized output (cmux-tui acpmux
+/// `hub/tool_output_cut.rs`, `cut_tool_output`), for the fake: each output string over 1 KiB (a
+/// `content` text block's text, every `rawOutput` string) keeps its head, an even share of half
+/// of `max`, ending after a newline in its second half; the update says
+/// `_meta.acpmux.cut {bytes, seq}`. Diffs and other records go whole.
+enum ToolOutputCutModel {
+    static let minBytes = 1024
+
+    static func cut(_ line: String, bytes: Int, max: Int) -> String {
+        guard var record = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              record["dir"] as? String == "in",
+              ["tool_call", "tool_call_update"].contains(record["kind"] as? String ?? ""),
+              var msg = record["msg"] as? [String: Any], var params = msg["params"] as? [String: Any],
+              var update = params["update"] as? [String: Any] else { return line }
+        var count = 0
+        func countLong(_ value: Any) {
+            if let text = value as? String, text.utf8.count > minBytes { count += 1 }
+            (value as? [Any])?.forEach(countLong)
+            (value as? [String: Any])?.values.forEach(countLong)
+        }
+        let blocks = update["content"] as? [[String: Any]] ?? []
+        for block in blocks where block["type"] as? String == "content" {
+            if let inner = block["content"] as? [String: Any], inner["type"] as? String == "text", let text = inner["text"] { countLong(text) }
+        }
+        if let raw = update["rawOutput"] { countLong(raw) }
+        guard count > 0 else { return line }
+        let share = Swift.max(Swift.max(max / 2, minBytes) / count, minBytes)
+        var cutAny = false
+        func head(_ text: String) -> String {
+            let utf8 = Array(text.utf8)
+            guard utf8.count > minBytes, utf8.count > share else { return text }
+            var end = share
+            while end > 0, (utf8[end] & 0xC0) == 0x80 { end -= 1 }
+            var kept = Array(utf8[..<end])
+            if let newline = kept.lastIndex(of: 0x0A), newline >= end / 2 { kept = Array(kept[...newline]) }
+            cutAny = true
+            return String(decoding: kept, as: UTF8.self)
+        }
+        func cutStrings(_ value: Any) -> Any {
+            if let text = value as? String { return head(text) }
+            if let items = value as? [Any] { return items.map(cutStrings) }
+            if let map = value as? [String: Any] { return map.mapValues(cutStrings) }
+            return value
+        }
+        if update["content"] != nil { update["content"] = blocks.map { block -> [String: Any] in
+            guard block["type"] as? String == "content", var inner = block["content"] as? [String: Any],
+                  inner["type"] as? String == "text", let text = inner["text"] as? String else { return block }
+            var block = block
+            inner["text"] = head(text)
+            block["content"] = inner
+            return block
+        } }
+        if let raw = update["rawOutput"] { update["rawOutput"] = cutStrings(raw) }
+        guard cutAny else { return line }
+        var meta = update["_meta"] as? [String: Any] ?? [:]
+        var acpmux = meta["acpmux"] as? [String: Any] ?? [:]
+        acpmux["cut"] = ["bytes": bytes, "seq": record["seq"] ?? 0]
+        meta["acpmux"] = acpmux
+        update["_meta"] = meta
+        params["update"] = update
+        msg["params"] = params
+        record["msg"] = msg
+        guard let data = try? JSONSerialization.data(withJSONObject: record) else { return line }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
+// MARK: - A phone's link to the fake
+
+/// A channel with a phone's link between it and the fake Mac: each reply lands `rtt` after its
+/// request at the soonest, and the link carries `bytesPerSecond`, one reply after another (a
+/// big page holds up the replies behind it, as one link does). In-process links answer in
+/// microseconds, which hides what a read costs a person scrolling up a chat on a phone.
+final class LatencyChannel: LinkChannel, @unchecked Sendable {
+    let id: UInt32 = 1
+    private let rtt: Duration
+    private let bytesPerSecond: Double
+    private let respond: @Sendable (Data) -> [Data]
+    private let inbox: AsyncStream<Data>
+    private let continuation: AsyncStream<Data>.Continuation
+    private let lock = NSLock()
+    private var iterator: AsyncStream<Data>.AsyncIterator
+    /// When the link is done carrying the replies sent so far.
+    private var linkFree = ContinuousClock.now
+
+    init(rtt: Duration, bytesPerSecond: Double, respond: @escaping @Sendable (Data) -> [Data]) {
+        self.rtt = rtt
+        self.bytesPerSecond = bytesPerSecond
+        self.respond = respond
+        (inbox, continuation) = AsyncStream.makeStream()
+        iterator = inbox.makeAsyncIterator()
+    }
+
+    func send(_ data: Data) async throws {
+        let sent = ContinuousClock.now
+        for reply in respond(data) {
+            let carry = Duration.seconds(Double(reply.count) / bytesPerSecond)
+            let lands = lock.withLock { () -> ContinuousClock.Instant in
+                linkFree = max(linkFree, sent + rtt) + carry
+                return linkFree
+            }
+            let continuation = continuation
+            Task.detached {
+                try? await Task.sleep(until: lands, clock: .continuous) // test: the link's delay
+                continuation.yield(reply)
+            }
+        }
+    }
+
+    func receive() async throws -> Data? {
+        await iterator.next()
+    }
+
+    func close(code: String, reason: String) async {
+        continuation.finish()
     }
 }

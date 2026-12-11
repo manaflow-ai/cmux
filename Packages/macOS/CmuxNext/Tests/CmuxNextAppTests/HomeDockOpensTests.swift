@@ -7,7 +7,7 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// home-chief-pane.md H1 and H5. Leo 2026-10-21: "JUST MAKE THE TAB FUCKING THING SHOW UP ON THE MAIN
+/// home-chief-pane.md H1 and H5. Leo 2026-10-21: "Just make the tab thing show up on the main
 /// PANE TOO". Home's pinned dock takes the tabs a person drags in (`allow_tabs`), but nothing opens in
 /// it: a terminal, browser, file or page tab the CLI, MCP, a script or the app makes there moves to a
 /// column right of it, and an open in the background leaves the focus in Home.
@@ -154,7 +154,7 @@ struct HomeDockOpensTests {
                 return
             }
             if kind == "page" {
-                #expect(services.pages.openStoreTab(.inbox, in: dock, window: window, focus: true, created: placed) != nil)
+                #expect(services.pages.openStoreTab(.keybindings, in: dock, window: window, focus: true, created: placed) != nil)
             } else {
                 // A non-nil typing value uses the asynchronous path, without an optimistic tab.
                 dock.newTerminalTab(typing: kind == "typed terminal" ? ":\r" : nil, placementOwner: true, then: placed)
@@ -213,12 +213,12 @@ struct HomeDockOpensTests {
             let original = try #require(dock.stripModel.selectedID)
             let create = services.pages.createStoreTab
             var fail: CheckedContinuation<Void, Never>?
-            services.pages.createStoreTab = { _, _, _, _, _ in
+            services.pages.createStoreTab = { _, _, _, _, _, _ in
                 await withCheckedContinuation { fail = $0 }
                 throw DaemonError.notConnected
             }
             defer { services.pages.createStoreTab = create; fail?.resume() }
-            let view = try #require(services.pages.openStoreTab(.inbox, in: dock, window: window,
+            let view = try #require(services.pages.openStoreTab(.keybindings, in: dock, window: window,
                                                               focus: request != "background"))
             try await PasswordManagerRouteTests.until({ fail != nil })
             #expect(dock.stripModel.selectedID == original, "the provisional page selected itself in Home")
@@ -265,9 +265,9 @@ struct HomeDockOpensTests {
                     target: Self.target(dock.pane), arguments: ["path": .string(file.path)], origin: .cli)))
                 try await Self.untilBeside(home, dock.pane, "file open")
             } else {
-                #expect(services.pages.openNew(.inbox, in: window, focus: false) != nil)
-                let right = try await Self.untilBeside(home, dock.pane, "Inbox page")
-                #expect(right.tabs.contains { $0.page == InternalPageID.inbox.rawValue })
+                #expect(services.pages.openNew(.keybindings, in: window, focus: false) != nil)
+                let right = try await Self.untilBeside(home, dock.pane, "Keyboard Shortcuts page")
+                #expect(right.tabs.contains { $0.page == InternalPageID.keybindings.rawValue })
             }
         }
     }

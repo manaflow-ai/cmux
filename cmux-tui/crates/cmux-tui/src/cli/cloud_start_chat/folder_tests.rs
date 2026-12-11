@@ -14,6 +14,9 @@ fn parse_refuses_what_start_session_would() {
         vec!["--prompt", "x", "--timeout", "soon"],
         vec!["--prompt", "x", "--bogus"],
         vec!["--prompt"],
+        // A Cloud machine's agents use its model route: no login flag to pass one.
+        vec!["--prompt", "x", "--login", "pass"],
+        vec!["--prompt", "x", "--login", "none"],
         vec!["--prompt", "x", "--login", "github"],
         vec!["--prompt", "x", "--login", ""],
         vec!["--prompt", "x", "--login"],
@@ -69,8 +72,13 @@ fn from_folder_is_an_existing_folder_of_this_mac_answered_canonical() {
 /// `cloud start-session --from-folder` sends it (`app::run_action`).
 #[test]
 fn relative_from_folder_of_start_chat_is_of_the_working_directory() {
-    let folder = std::fs::canonicalize("src").unwrap().to_string_lossy().into_owned();
-    for spelled in ["src", "./src/../src"] {
+    // Cargo runs these tests in the manifest's folder, whichever package that is, so the folder is made there
+    // rather than assumed (cmux-tui-lib's folder has no `src`: its sources are ../cmux-tui/src).
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let name = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
+    let folder = std::fs::canonicalize(dir.path()).unwrap().to_string_lossy().into_owned();
+    for spelled in [name.clone(), format!("./{name}/../{name}")] {
+        let spelled = spelled.as_str();
         let parsed = request(&["--prompt", "x", "--from-folder", spelled]);
         assert_eq!(parsed.from_folder.as_deref(), Some(folder.as_str()), "{spelled}");
     }
@@ -219,4 +227,15 @@ fn a_folder_refusal_is_its_reason_not_the_help() {
     assert_eq!(refusal(&both), None, "--cwd with --from-folder is a usage error");
     let parsed = parse(&strings(&["--prompt", "x", "--bogus"]), || Ok(String::new()));
     assert_eq!(parsed.map_err(|error| refusal(&error).is_none()), Err(true));
+}
+
+/// `--allow-large` is a flag of the start, never taken out of a prompt: `--prompt --allow-large`
+/// and `-- --allow-large` send that text.
+#[test]
+fn allow_large_is_a_flag_never_a_prompt() {
+    assert!(request(&["--prompt", "x", "--allow-large"]).allow_large);
+    let asked = request(&["--prompt", "--allow-large"]);
+    assert_eq!((asked.prompt.as_deref(), asked.allow_large), (Some("--allow-large"), false));
+    let literal = request(&["--", "--allow-large"]);
+    assert_eq!((literal.prompt.as_deref(), literal.allow_large), (Some("--allow-large"), false));
 }

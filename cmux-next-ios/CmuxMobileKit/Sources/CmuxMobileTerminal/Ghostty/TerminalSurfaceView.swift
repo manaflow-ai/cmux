@@ -35,6 +35,16 @@ final class TerminalSurfaceView: UIView {
     /// before it returns (D6), so a write delivered while this is set is
     /// theirs; any other write is Ghostty's own, which prediction never sees.
     var isEncodingUserInput = false
+    /// Set for the whole of `perform` (key releases and preedit too) and for
+    /// a scroll's wheel or a tap's click: the person's gesture, but not
+    /// necessarily a key. Only ``isEncodingUserInput`` marks a key; a
+    /// write delivered while that is clear goes as a reply, never as keys
+    /// that were "not sent".
+    var isPerformingInput = false
+    /// Input went out that the keyboard did not type itself (the key bar, a paste, the
+    /// composer, a hardware key command): the keyboard's context no longer matches the
+    /// prompt, so its next insert re-announces the document (`insertText`).
+    var keyboardContextStale = true
     /// The person typed, pressed a key or pasted (before the bytes go out).
     var onUserInput: (() -> Void)?
     var onEvent: ((TerminalSurfaceEvent) -> Void)?
@@ -54,7 +64,15 @@ final class TerminalSurfaceView: UIView {
     private var app: CmuxMobileGhosttyApp?
     private let outputQueue = DispatchQueue(label: "cmuxMobile.terminal.output", qos: .userInteractive)
     private var inputBox: InputBox?
+    /// Output that came before Ghostty had this view's size, fed in order once it has it
+    /// (`feedPendingOutput`). Ghostty makes a surface at a placeholder size (800 x 600 pixels,
+    /// 36 x 12 cells on a phone) and a page makes its view at no size; bytes parsed there stay
+    /// wrapped at that grid, because a mirror's resize keeps the rows as they are.
     private var pendingOutput: [Data] = []
+    #if DEBUG
+    /// DEBUG: batches that reached the surface before Ghostty had the view's size (they waited).
+    private(set) var debugFeedsBeforeSize = 0
+    #endif
     private(set) var draws = 0
     /// The last row given to `scroll(toRow:)`.
     private var pinnedRow: Int?
@@ -63,10 +81,22 @@ final class TerminalSurfaceView: UIView {
     private var defaultsObserver: (any NSObjectProtocol)?
     /// Predictive local echo (`TerminalSurfacePrediction`), made with the surface.
     private(set) var prediction: TerminalSurfacePrediction?
+    /// The Mac the session runs on: the surface shows that Mac's terminal theme
+    /// (``CmuxMobileTerminalThemes``), live, and none of the phone's own colors.
+    var themeMacID: String? {
+        didSet { if themeMacID != oldValue { applyHostTheme() } }
+    }
+    /// The terminal theme shown now; nil until a Mac ever sent one.
+    private(set) var hostTheme: CmuxMobileTerminalTheme?
+    /// The theme given to Ghostty last (the surface may not exist when ``hostTheme`` changes).
+    private var surfaceTheme: CmuxMobileTerminalTheme?
+    /// The shown theme changed: the page around the surface repaints with it.
+    var onHostTheme: ((CmuxMobileTerminalTheme) -> Void)?
+    private var themeObserver: (any NSObjectProtocol)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = CmuxMobileGhosttyApp.background
+        backgroundColor = CmuxMobileTerminalThemes.shared.theme(for: nil)?.backgroundColor ?? CmuxMobileGhosttyApp.background
         isOpaque = true
         isAccessibilityElement = true
         accessibilityLabel = "Terminal"
@@ -79,6 +109,7 @@ final class TerminalSurfaceView: UIView {
     isolated deinit {
         if let commitObserver { CFRunLoopObserverInvalidate(commitObserver) }
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
+        if let themeObserver { NotificationCenter.default.removeObserver(themeObserver) }
         for observer in appStateObservers { NotificationCenter.default.removeObserver(observer) }
         guard let surface else { return }
         let ref = SurfaceRef(surface)
@@ -142,14 +173,17 @@ final class TerminalSurfaceView: UIView {
         surface = ghostty_surface_new(app.app, &config)
         guard let surface else { return }
         prediction = TerminalSurfacePrediction(view: self, alternateScreen: showsAlternateScreen)
+        if let hostTheme { prediction?.setColors(background: hostTheme.backgroundColor, foreground: hostTheme.foregroundColor) }
+        // Before any output reaches the queue: the first frame already has the Mac's colors.
+        surfaceTheme = nil
+        applyHostTheme()
+        observeHostThemes()
         // Ghostty draws only while the surface can be seen (`updateOcclusion`).
         observeAppState()
+        // Also its focus: focused while seen (`updateOcclusion`).
         updateOcclusion()
-        ghostty_surface_set_focus(surface, true)
         syncSize()
-        let queued = pendingOutput
-        pendingOutput.removeAll()
-        for data in queued { feed(data) }
+        feedPendingOutput()
         onEvent?(.cellSize)
         observePresents()
         observeFontSize()
@@ -162,6 +196,12 @@ final class TerminalSurfaceView: UIView {
     private var appStateObservers: [any NSObjectProtocol] = []
     /// The last value given to `ghostty_surface_set_occlusion` (true = draws).
     private(set) var drawsFrames: Bool?
+    /// The surface can be seen: in a window, with the app in the foreground.
+    /// Kept before the Ghostty surface exists too.
+    private(set) var isShown = false
+    /// `isShown` changed. The screen paces a hidden page's output by it
+    /// (`TerminalViewController.feedsHidden`).
+    var onShownChange: ((Bool) -> Void)?
 
     /// Ghostty draws only while this surface can be seen: in a window, with
     /// the app in the foreground (the Mac app's `WindowDrawPolicy` pauses
@@ -170,12 +210,24 @@ final class TerminalSurfaceView: UIView {
     /// shown again, Ghostty draws its current content. A warm tab behind
     /// another and every terminal in the background drew a frame per output
     /// batch before (renderer audit 2026-10-26).
+    ///
+    /// Its focus follows: a surface nobody can see is not focused, so a
+    /// program that asked for focus reports (DECSET 1004) hears that the
+    /// phone's page left, and Ghostty's renderer stops its cursor blink
+    /// timer. It was set focused once at creation and never cleared.
     private func updateOcclusion() {
-        guard let surface else { return }
         let visible = window != nil && !appInBackground
-        guard visible != drawsFrames else { return }
+        if visible != isShown {
+            isShown = visible
+            onShownChange?(visible)
+        }
+        guard let surface, visible != drawsFrames else { return }
         drawsFrames = visible
         ghostty_surface_set_occlusion(surface, visible)
+        ghostty_surface_set_focus(surface, visible)
+        // Seen again: a frame of what was parsed while hidden (no batch asks
+        // for one then, `setNeedsTerminalDraw`).
+        if visible { ghostty_surface_refresh(surface) }
     }
 
     private func observeAppState() {
@@ -199,6 +251,46 @@ final class TerminalSurfaceView: UIView {
     /// Settings → Terminal → Font size applies to open terminals at once:
     /// Ghostty re-measures its cells and reports the new cell size, and the
     /// screen re-fits the grid from it.
+    // MARK: The host's terminal theme
+
+    /// Repaints when the Mac this terminal runs on sends a new terminal theme.
+    private func observeHostThemes() {
+        guard themeObserver == nil else { return }
+        themeObserver = NotificationCenter.default.addObserver(
+            forName: CmuxMobileTerminalThemes.didChange, object: nil, queue: .main
+        ) { [weak self] note in
+            let macID = note.userInfo?[CmuxMobileTerminalThemes.macIDKey] as? String
+            MainActor.assumeIsolated {
+                guard let self, macID == self.themeMacID || self.themeMacID == nil else { return }
+                self.applyHostTheme()
+            }
+        }
+    }
+
+    /// Gives the surface its Mac's terminal theme: the app config with every theme key reset and
+    /// the Mac's lines over it.
+    ///
+    /// On the main thread, like every surface call but the output ones (ghostty.h, "Threading
+    /// contract for a surface in a manual mode"). Ghostty applies a config change by setting the
+    /// cell size again and resizing the terminal to the size it reads then. On the output queue
+    /// that read could come before the page's `ghostty_surface_set_size` on the main thread and the
+    /// resize after it: the terminal went back to the unsized 36 x 12 grid while the surface
+    /// reported the page's, and the Mac's screen was parsed there.
+    func applyHostTheme() {
+        guard let theme = CmuxMobileTerminalThemes.shared.theme(for: themeMacID) else { return }
+        if theme != hostTheme {
+            hostTheme = theme
+            backgroundColor = theme.backgroundColor
+            prediction?.setColors(background: theme.backgroundColor, foreground: theme.foregroundColor)
+            onHostTheme?(theme)
+        }
+        guard theme != surfaceTheme, let surface, let app,
+              let config = app.themedConfig(theme, fontSize: Double(fontSize)) else { return }
+        surfaceTheme = theme
+        ghostty_surface_update_config(surface, config)
+        ghostty_config_free(config)
+    }
+
     private func observeFontSize() {
         guard defaultsObserver == nil else { return }
         defaultsObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -218,6 +310,11 @@ final class TerminalSurfaceView: UIView {
         let action = "set_font_size:\(size)"
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(strlen($0))) }
         ghostty_surface_refresh(surface)
+        // The theme's config carries a font size too: give it the new one.
+        if hostTheme != nil {
+            surfaceTheme = nil
+            applyHostTheme()
+        }
     }
 
     override func layoutSubviews() {
@@ -227,6 +324,19 @@ final class TerminalSurfaceView: UIView {
     }
 
     private var lastPixelSize: (UInt32, UInt32) = (0, 0)
+    /// Ghostty has this view's size (`syncSize` gave it one). Until then its terminal is at the
+    /// placeholder grid, and the screen feeds it nothing (`TerminalViewController.pumpOutput`).
+    var hasSize: Bool { surface != nil && lastPixelSize.0 > 0 && lastPixelSize.1 > 0 }
+    /// Ghostty got this view's first size: output that waited for it can go.
+    var onFirstSize: (() -> Void)?
+
+    /// Hands Ghostty the output that came before it had the view's size, in order.
+    private func feedPendingOutput() {
+        guard hasSize, !pendingOutput.isEmpty else { return }
+        let queued = pendingOutput
+        pendingOutput.removeAll()
+        for data in queued { feed(data) }
+    }
     private var lastScale: CGFloat = 0
     /// The scale the surface draws at: its window's screen, else the last
     /// one it had in a window, so a page out of its window keeps the scale
@@ -252,12 +362,16 @@ final class TerminalSurfaceView: UIView {
         let scale = renderScale
         let size = (UInt32(bounds.width * scale), UInt32(bounds.height * scale))
         guard size.0 > 0, size.1 > 0, size != lastPixelSize || scale != lastScale else { return }
+        let first = !hasSize
         lastPixelSize = size
         viewportEpoch += 1
         prediction?.gridChanged()
         if scale != lastScale { ghostty_surface_set_content_scale(surface, scale, scale) }
         lastScale = scale
         ghostty_surface_set_size(surface, size.0, size.1)
+        // The first size: the output that waited for it is parsed at it.
+        feedPendingOutput()
+        if first { onFirstSize?() }
         if let pinnedRow { scrollViewport(pinnedRow) }
         // Out of a window nothing shows: the next frame in one draws it.
         if window != nil { drawNow() }
@@ -387,6 +501,25 @@ final class TerminalSurfaceView: UIView {
         return readRows(tag: GHOSTTY_POINT_ACTIVE, from: 0, through: grid.rows - 1)
     }
 
+    #if DEBUG
+    /// DEBUG: the active area one line per row (a rectangle read: soft wraps not joined).
+    func debugActiveRows() -> [String] {
+        guard let surface, grid.rows > 0, grid.columns > 0 else { return [] }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_ACTIVE, coord: GHOSTTY_POINT_COORD_EXACT,
+                                          x: UInt32(grid.columns - 1), y: UInt32(grid.rows - 1)),
+            rectangle: true
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return [] }
+        defer { ghostty_surface_free_text(surface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return [] }
+        return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+            .components(separatedBy: "\n")
+    }
+    #endif
+
     /// The rows numbered the way the scrollbar counts them, at this moment
     /// (`TerminalRowSpace`): the scrollbar's total and the viewport's top.
     func rowReader(totalRows: Int, viewportTop: Int) -> TerminalRowReader {
@@ -409,6 +542,14 @@ final class TerminalSurfaceView: UIView {
         defer { ghostty_surface_free_text(surface, &text) }
         guard let pointer = text.text, text.text_len > 0 else { return "" }
         return String(decoding: UnsafeRawBufferPointer(start: pointer, count: Int(text.text_len)), as: UTF8.self)
+    }
+
+    /// The grid the terminal itself has now (`ghostty_surface_grid`): the grid its bytes are
+    /// parsed at. ``grid`` is the size the surface was last given, which can differ from it.
+    var terminalGrid: (columns: Int, rows: Int) {
+        guard let surface else { return (0, 0) }
+        let grid = ghostty_surface_grid(surface)
+        return (Int(grid.columns), Int(grid.rows))
     }
 
     /// Columns and rows of the local grid.
@@ -450,9 +591,14 @@ final class TerminalSurfaceView: UIView {
     /// main thread). `transform` (the row shift) runs there first, in feed
     /// order. `completion` runs on the main thread once Ghostty parsed the
     /// batch, after a draw was requested. The screen keeps one batch in
-    /// flight (`TerminalViewController`'s output pump).
+    /// flight (`TerminalViewController`'s output pump). Until Ghostty has
+    /// the view's size the batch waits in `pendingOutput` and `completion`
+    /// runs at once.
     func feed(_ data: Data, transform: (@Sendable (Data) -> Data)? = nil, completion: (@MainActor () -> Void)? = nil) {
-        guard let surface else {
+        guard let surface, hasSize else {
+            #if DEBUG
+            if self.surface != nil { debugFeedsBeforeSize += 1 }
+            #endif
             pendingOutput.append(transform?(data) ?? data)
             completion?()
             return
@@ -504,9 +650,14 @@ final class TerminalSurfaceView: UIView {
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(strlen($0))) }
     }
 
-    /// Asks the renderer for a frame.
+    /// Frames asked of the renderer through `setNeedsTerminalDraw`. For tests and benches.
+    private(set) var drawRequests = 0
+
+    /// Asks the renderer for a frame. None while the surface cannot be seen:
+    /// it draws nothing then, and shown again it asks for one (`updateOcclusion`).
     func setNeedsTerminalDraw() {
-        guard let surface else { return }
+        guard let surface, drawsFrames != false else { return }
+        drawRequests += 1
         ghostty_surface_refresh(surface)
     }
 
@@ -792,12 +943,12 @@ final class TerminalSurfaceView: UIView {
         perform([.paste(text)])
     }
 
-    // MARK: Paste control (Codex QA F14)
+    // MARK: Paste configuration
 
-    /// What the key bar's system paste control may hand this view: text.
-    /// A tap on a `UIPasteControl` is the person's explicit paste, so iOS
-    /// asks nothing ("Allow Paste" appeared for every new clipboard when the
-    /// key read the pasteboard itself).
+    /// What may be pasted or dropped onto this view: text. With a paste
+    /// configuration UIKit hands this view text dropped on it, and text from
+    /// a system paste control, through `paste(itemProviders:)`. The key row's
+    /// Paste key reads the pasteboard itself (`paste(_:)`).
     func configurePasteControlTarget() {
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.utf8PlainText.identifier])
     }

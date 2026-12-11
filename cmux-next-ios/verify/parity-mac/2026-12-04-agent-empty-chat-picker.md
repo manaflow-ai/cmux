@@ -1,0 +1,7 @@
+# A new agent chat's model, mode and effort picker before its first message
+
+- Section: Agents
+- Mac sends: `_acpmux/harnesses` (each harness's `start` model and effort, its `reported` modes and effort option, `remote.modes`) and `_acpmux/models` (each harness's models, `topModels`, each model's `efforts`), read when the chat opens; the first message's `agent-session-start {harness, model}` and, before its prompt, `session/set_config_option` (effort) and `session/set_mode`
+- Phone: the composer's picker on an agent tab no one sent a message in, and on a chat opened from New Tab before the Mac made it: the harness's models, Mode and Effort, the values in force the Mac's start values until picked; loading until the Mac answers; the last values kept per Mac at once; the picks are what the first message starts the chat with
+- State: works
+- Notes: Aziz, 2026-12-04: "I can't see the model / effort / etc picker in the composer bar unless I send a message first in GUI chat for agents on iOS", and "make sure all the real picker values are fetched from the Mac beforehand". The Mac's New Tab page draws its pickers from the same two replies (webviews `ComposerPickers`, `direct/catalog.ts`). The Mode menu lists every mode the Mac offers, as on a started chat (T45 (2026-12-06); with this phone's Full access turned off on the Mac, the Mac refuses a mode that does not ask). A Mac that does not answer gives no picker values; the phone has no list of its own. Tests: `EmptyChatPickerTests`, `AgentCatalogCacheTests`, `AgentPickerEmptyTabUITests`.

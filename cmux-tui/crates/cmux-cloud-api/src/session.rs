@@ -147,16 +147,19 @@ pub async fn mint_session(
         .map_err(|_| {
         refused(0, "", "the cmux API's answer is not a client session".to_owned())
     })?;
-    checked_session(session, machine.id(), credential).map_err(|message| refused(0, "", message))
+    checked_session(session, machine.id(), credential, scope.origin())
+        .map_err(|message| refused(0, "", message))
 }
 
 /// The session when it is for `machine`, every field this command prints is plain (no secret can
-/// hide in it), and the token goes only to the provider's API: https on freestyle.sh, or this
-/// machine (a fake in development), with no user, query or fragment.
+/// hide in it), and the token goes only to the provider's API: https on freestyle.sh, the cmux
+/// API that minted it (`api_origin`, which already holds the credential), or this machine (a fake
+/// in development), with no user, query or fragment.
 pub fn checked_session(
     session: Session,
     machine: &str,
     credential: &str,
+    api_origin: &str,
 ) -> Result<Session, String> {
     let bad = |what: &str| Err(format!("the cmux API's answer has an unusable {what}"));
     if session.machine != machine {
@@ -210,19 +213,23 @@ pub fn checked_session(
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     let freestyle = url.scheme() == "https"
         && url.host_str().is_some_and(|h| h == "freestyle.sh" || h.ends_with(".freestyle.sh"));
+    // The cmux API's own origin: https only (a plain-http origin is the local case below).
+    let minting_api = url.scheme() == "https" && url.origin().ascii_serialization() == api_origin;
     let bare = url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
         && matches!(url.path(), "" | "/");
-    if !bare || !(freestyle || (local && matches!(url.scheme(), "http" | "https"))) {
+    if !bare || !(freestyle || minting_api || (local && matches!(url.scheme(), "http" | "https"))) {
         return bad("provider API");
     }
     Ok(session)
 }
 
-/// The cmux API's client-session refusal codes. `known_code` prints only these, from this table.
-const KNOWN_CODES: [&str; 19] = [
+/// The cmux API's client-session refusal codes. `known_code` prints only these and the codes of
+/// cmux-platform's Cloud refusal table ([`cmux_cloud_machine::refusals::PLATFORM`]: the VM limit,
+/// a rate limit, a machine's state), each from its own table.
+const KNOWN_CODES: [&str; 27] = [
     // The machine exec route's refusals (cmux-platform MachineGuest.ts GUEST_REFUSAL).
     "vm_not_found",
     "vm_forbidden",
@@ -243,11 +250,28 @@ const KNOWN_CODES: [&str; 19] = [
     "validation.invalid",
     "team.not_member",
     "auth.sso_required",
+    // The keyed acpmux start's refusals (cmux-platform AcpmuxRoute.ts ACPMUX_REFUSAL): fixed codes the
+    // app reads (CloudApprovalsFailure.swift), and the one a start keys the machine as before on.
+    "cloud.acpmux.not_single_owner",
+    "cloud.acpmux.team_vm",
+    "cloud.acpmux.busy",
+    "cloud.acpmux.unsupported",
+    "cloud.acpmux.timeout",
+    "cloud.acpmux.start_failed",
+    "cloud.acpmux.holds_failed",
+    "cloud.acpmux.needs_restart",
 ];
 
 /// The table's copy of `code` when the code is one this command knows, else nothing.
 pub fn known_code(code: Option<&str>) -> &'static str {
-    code.and_then(|c| KNOWN_CODES.iter().copied().find(|known| *known == c)).unwrap_or("")
+    code.and_then(|c| {
+        KNOWN_CODES
+            .iter()
+            .copied()
+            .find(|known| *known == c)
+            .or_else(|| cmux_cloud_machine::refusals::platform_code(c))
+    })
+    .unwrap_or("")
 }
 
 /// `text` with every occurrence of the token and the credential replaced.

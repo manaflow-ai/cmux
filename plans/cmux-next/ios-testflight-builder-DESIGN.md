@@ -63,7 +63,7 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
    archive job, which has no secrets. A push to `feat-cmux-next` cannot change
    what runs with the signing key. Changing the builder means an admin
    fast-forwards `rc/cnx-ios-builder` (see "Operations").
-5. **Trigger: every `feat-cmux-next` push, plus a periodic fallback.**
+5. **Trigger: every `feat-cmux-next` push that changes the app.**
    `ios-internal-nightly-trigger.yml` runs on each `feat-cmux-next` push (and
    on a 2-hour schedule once the file reaches the default branch, and on
    dispatch). Its `decide` job (`ios_internal_builder.py plan`, Ubuntu, no
@@ -71,25 +71,35 @@ Sibling: `plans/cmux-next/nightly-builder-DESIGN.md` (the Mac nightly on cmux22)
    - `cmux-next-ios/` exists at the head (until a191's merge lands, it skips);
    - the head is not the last uploaded SHA, and no build of the head is queued
      or running, and the head did not already fail (a failed head is retried
-     only after the fallback interval);
-   - the change since the last upload touches an iOS path: `cmux-next-ios/`, every
-     local package `cmux-next-ios/CmuxMobileKit/Package.swift` names (today
-     `Packages/Shared/*`, `Packages/iOS/CmuxTabsKit`, `CmuxConversation`,
-     `vendor/stack-auth-swift-sdk-prerelease`), `cmux-tui/crates/cmux-wg`,
-     `cmux-tui/crates/cmux-transport`, `AppIcon.icon`, and the builder files; or
-   - **fallback:** the last upload is older than 12 hours and the head moved
-     (any change), so non-iOS shared changes still ship twice a day.
+     only after 12 hours);
+   - a file that ships in the app changed since the last upload
+     (`shipped_prefixes` and `ships`): `cmux-next-ios/` without its tests,
+     UI tests, `verify/`, `FlowSuite/`, `AppStoreReview/`, `backend/`, `design/`,
+     `contract/` and scripts other than `testflight-build.sh`; `AppIcon.icon`;
+     the Xcode pins; every local Swift package `project.yml` and
+     `CmuxMobileKit/Package.swift` reach, transitively, and the repo files their
+     build plugins read; and every input of the Rust FFI build
+     (`ios_link_ffi_key.py`: the crates `cmux-mobile-link-ffi` compiles, the
+     workspace manifests, lock and toolchain). Tests, benchmarks and documents
+     never count, and neither do the builder's own workflow and scripts.
+   There is no time-based fallback (removed 2026-11-30; Leo: "why did i get a
+   testflight build with "no new app changes since last update" why would it
+   say that if it's true why would it even build"): build 20261130213252
+   (`9ed01ae57b09`) uploaded for one Rust test file and told testers "No app
+   changes since the last build". A person who wants a build of an unchanged
+   app dispatches `ios-internal-nightly.yml` with the SHA. The "What to Test"
+   note lists commits from the same shipped set.
    An unknown diff (compare failed, history missing) builds (fail open).
    **A failing builder holds** (cmuxterm-hq#5424: 58 failures in a row, every
-   new head rebuilt, 23.2 Mac hours a day). Before any of the rules above the
-   plan runs `check-tabskit-sync.sh`'s comparison on Linux (trees only); a head
-   whose shared packages drift from upstream is never dispatched, because the
-   archive refuses it. While the newest completed build failed: no dispatch
+   new head rebuilt, 23.2 Mac hours a day). (Until 2026-11-11 the plan and the
+   archive also refused a head whose Packages/iOS differed from their old upstream
+   branches; the packages now live in feat-cmux-next only, so neither compares.)
+   While the newest completed build failed: no dispatch
    while a build still runs; a head whose change since the failed SHA touches
    no iOS path waits 6 hours (one retry for an infra failure); otherwise the
    second failure in a row starts a backoff of 30 minutes after the newest
    failure, doubling per failure to 6 hours. A success resets it. A manual
-   dispatch of the trigger skips the backoff, never the drift check. A held
+   dispatch of the trigger skips the backoff. A held
    plan writes `BLOCKED: <why>` as an error annotation on the decide run, and
    the red builder shows in ci-dash's alerts (`ios_internal_red`, from the
    builder's newest completed run), so a hold is never silent.
@@ -191,6 +201,12 @@ ssh cmux23 'python3 ~/ios-internal-builder/ios_internal_builder.py status'
   the pre-push web lint covers other agents' files in that range, so set
   `CMUX_WEB_LINT_SKIP_REASON`). The push also registers the dispatch-only
   workflow with GitHub, which refuses to dispatch a workflow it never ran.
+  What the builder judges an archive with stays the built commit's:
+  `testflight-build.sh` runs `check-production-binary.sh` and
+  `check-app-store-rules.py` from `$sha`, not from the builder checkout, so a
+  rule changed on feat-cmux-next applies at once (the builder's stale copy
+  failed every nightly's signing from 2026-11-24 until it moved;
+  `tests/test_testflight_build_checkers.py`).
 - After `scripts/ci/ios_internal_builder.py` changes, copy it to the mini:
   `scp scripts/ci/ios_internal_builder.py cmux23:ios-internal-builder/` (the
   admission hook and watch loop run that copy; a stale copy refuses jobs).

@@ -27,6 +27,9 @@ public struct ChiefViewsHost {
     var revealTab: @MainActor (String) -> Bool
     /// Opens a pull request on Home's right side.
     var openURL: @MainActor (URL) -> Void
+    /// The reader of `appearance.agentGlow` on these machines (``followingAgentGlow(_:theme:)``),
+    /// alive as long as the app keeps this host.
+    var agentGlow: AgentGlowReader?
 
     public init(workspaces: @escaping @MainActor () -> [(WorkspaceModel, DaemonService)],
                 machineName: @escaping @MainActor (DaemonService) -> String?,
@@ -80,6 +83,7 @@ extension ChiefViewsPageProvider.Host {
             agents: {
                 ChiefViewsAgent.current(lanes: .shared, workspaces: app.workspaces(), machineName: app.machineName)
             },
+            agentsFeed: { ChiefViewsAgentsFeed(lanes: .shared, workspaces: app.workspaces, machineName: app.machineName) },
             fetch: ChiefViewsPageProvider.liveFetch,
             defaults: .standard,
             environment: ProcessInfo.processInfo.environment,
@@ -121,6 +125,6 @@ nonisolated enum ChiefViewsStrings {
     static var untitledTerminal: String { t("chiefViews.terminal.untitled", "Terminal") }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "ChiefViews", bundle: .module)
+        String(localized: key, defaultValue: value, table: "ChiefViews", bundle: .localizedModule)
     }
 }

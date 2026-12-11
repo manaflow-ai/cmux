@@ -40,7 +40,7 @@ Inside tmux, these hooks report to the cmux workspace attached to the tmux sessi
 | Amp | `amp` | `~/.config/amp/plugins/cmux-session.ts` | `amp threads continue <id>` | none |
 | Cursor CLI | `cursor-agent` | `~/.cursor/hooks.json` | `cursor-agent --resume <id>` | beforeShellExecution |
 | Gemini | `gemini` | `~/.gemini/settings.json` | `gemini --resume <id>` | PreToolUse |
-| Kiro CLI | `kiro-cli` | `~/.kiro/agents/cmux.json` or `$KIRO_HOME/agents/cmux.json` | `kiro-cli chat --resume-id <id>` | preToolUse, postToolUse |
+| Kiro CLI | `kiro-cli` | `~/.kiro/hooks/cmux.json` or `$KIRO_HOME/hooks/cmux.json` | `kiro-cli chat --resume-id <id>` | SessionStart, UserPromptSubmit, Stop, SessionEnd (Kiro CLI V3 global hooks) |
 | Rovo Dev | `acli` | `~/.rovodev/config.yml` | `acli rovodev run --restore <id>` | none |
 | Copilot | `copilot` | `~/.copilot/hooks/cmux.json` or `$COPILOT_HOME/hooks/cmux.json` | `copilot --resume <id>` | preToolUse |
 | CodeBuddy | `codebuddy` | `~/.codebuddy/settings.json` | `codebuddy --resume <id>` | PreToolUse |
@@ -234,4 +234,4 @@ Run `cmux agent hook install <agent>` to reinstall one integration and `cmux age
 
 If Feed shows nothing, confirm the terminal has `CMUX_TUI_TERMINAL_ID` and the hook file contains a `cmux agent hook emit --source <agent>` command, generated extension bridge, or OpenCode feed plugin. Pi reports non-blocking tool execution telemetry through its generated extension. OMP, Campfire, and Rovo Dev currently provide lifecycle and restore hooks only, so they do not create Feed approval cards. Amp's bundled plugin reports live tab-status updates (idle / thinking / running / reading / done / error / interrupted) and lifecycle restore but does not create Feed approval cards.
 
-If relaunch does not resume an agent, run `cmux agent list --state ended --json` to see the agents whose sessions ended (`status` and `state` show the same word; the daemon's `done` shows as `ended`). If needed, check `~/.cmuxterm/<agent>-hook-sessions.json` and verify the agent's resume command still works outside cmux.
+If relaunch does not resume an agent, run `cmux agent list --state ended --json` to see the agents whose sessions ended in terminals that are still open (`status` and `state` show the same word; the daemon's `done` shows as `ended`). A closed terminal has no agent in that list; its ended chat is in `cmux history list --kind agent`. If needed, check `~/.cmuxterm/<agent>-hook-sessions.json` and verify the agent's resume command still works outside cmux.

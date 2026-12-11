@@ -70,7 +70,7 @@ struct WorkspaceIconPicker: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
         } else {
-            CmuxSpinner()
+            CmuxSpinner(role: .page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.colors.bg.color.ignoresSafeArea())
         }
@@ -106,7 +106,7 @@ struct WorkspaceIconPicker: View {
                     }
                 }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel(name)
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("iconPicker.symbol.\(name)")

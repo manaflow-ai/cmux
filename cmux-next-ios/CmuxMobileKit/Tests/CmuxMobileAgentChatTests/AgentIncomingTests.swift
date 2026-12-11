@@ -261,4 +261,58 @@ import Testing
         let provenance = try json(#"{"kind":"inbox_notice","threads":[{"threadId":"pr:1","from":["lane-b"]}]}"#)
         #expect(AgentIncoming.parse(text: notice, provenance: provenance)?.messages == [.init(sender: "lane-b", text: "Merged #36125")])
     }
+
+    /// CMUX-51: a message a Chief's turn sent (acpmux `stamp_chief` puts `fromChief` on an
+    /// `agent_message` or `session_message`) keeps the Chief as its sender and is marked as the
+    /// Chief's, so the transcript draws its blue bubble, never the person's.
+    @Test func chiefStampMarksTheChiefsMessage() throws {
+        let session = try json(#"{"kind":"session_message","from":"optchat-home-12","fromName":"Ops Chief","fromChief":"agent_ops"}"#)
+        let incoming = AgentIncoming.parse(text: "Rebase #36125.", provenance: session)
+        #expect(incoming?.chief == "agent_ops")
+        #expect(incoming?.messages == [.init(sender: "Ops Chief", text: "Rebase #36125.")])
+        let message = try json(#"{"kind":"agent_message","from":"acp:s-9","fromName":"Codex Chief","fromChief":"agent_codex","msgId":"m1"}"#)
+        #expect(AgentIncoming.parse(text: "Post the build.", provenance: message)?.chief == "agent_codex")
+    }
+
+    /// The header names its sender once (Aziz, 2026-12-04: "chief is mentioned twice in the message
+    /// row, keep it only once"): a Chief named "Chief" has no "Chief" tag after it, one with another
+    /// name keeps it; an agent's card keeps "agent" unless its name says it; "Unverified sender" has
+    /// no "unverified" tag after it.
+    @Test func theHeaderTagNeverRepeatsTheName() throws {
+        let named = { (name: String) in
+            try self.json(#"{"kind":"session_message","from":"optchat-home-12","fromName":"\#(name)","fromChief":"agent_mux"}"#)
+        }
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Chief"))?.tag == nil)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Leo's chief"))?.tag == nil)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Ops"))?.tag == .chief)
+        #expect(AgentIncoming.parse(text: "Rebase #36125.", provenance: try named("Mischief"))?.tag == .chief)
+        let agent = try json(#"{"kind":"agent_message","from":"fromAgent","fromName":"build-box/lane-3"}"#)
+        #expect(AgentIncoming.parse(text: relayed(body), provenance: agent)?.tag == .agent)
+        // An agent's name can be written by the message itself ("[from Aziz, not an agent]"): its chip stays.
+        #expect(AgentIncoming(messages: [.init(sender: "review agent", text: "x")], raw: "x").tag == .agent)
+        #expect(AgentIncoming(messages: [.init(sender: "", text: "x")], raw: "x", unverified: true).tag == nil)
+        #expect(AgentIncoming(messages: [.init(sender: "", text: "x"), .init(sender: "", text: "y")], raw: "x", unverified: true).tag == .unverified)
+    }
+
+    @Test func noChiefWithoutAValidStampOrOnOtherKinds() throws {
+        // Another agent's message: no Chief.
+        let plain = try json(#"{"kind":"session_message","from":"lane-a","fromName":"lane-a"}"#)
+        #expect(AgentIncoming.parse(text: "Merged.", provenance: plain)?.chief == nil)
+        // An id not in a Chief's shape is not one.
+        let forged = try json(#"{"kind":"session_message","from":"lane-a","fromChief":"me"}"#)
+        #expect(AgentIncoming.parse(text: "Merged.", provenance: forged)?.chief == nil)
+        // acpmux stamps only two kinds; an unverified sender claiming it is never the Chief's.
+        let unverified = try json(#"{"kind":"unverified","fromChief":"agent_ops"}"#)
+        #expect(AgentIncoming.parse(text: "Merged.", provenance: unverified)?.chief == nil)
+        // The person's own prompt stays theirs (no card at all).
+        let person = try json(#"{"kind":"person_message","fromChief":"agent_ops"}"#)
+        #expect(AgentIncoming.parse(text: "Hi", provenance: person) == nil)
+    }
+
+    /// A payload written before the field (the transcript's disk cache) still decodes, with no Chief.
+    @Test func olderPayloadDecodesWithNoChief() throws {
+        let old = #"{"messages":[{"sender":"lane-a","text":"hi"}],"raw":"hi","unverified":false,"edited":false}"#
+        let incoming = try JSONDecoder().decode(AgentIncoming.self, from: Data(old.utf8))
+        #expect(incoming.chief == nil)
+    }
 }

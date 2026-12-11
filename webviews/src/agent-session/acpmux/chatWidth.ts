@@ -23,19 +23,14 @@ const listeners = new Set<() => void>();
 export type ChatSizing = { scale: number };
 type Snapshot = ChatSizing;
 
+/// `--cmux-ui-scale` from `<html>`'s inline style, never computed: only inline writes of it exist (the
+/// host's zoom scripts, PageChromiumDocumentScripts.swift and DesignSettings.swift, the gallery and the
+/// tests), and no rule declares it, so with none inline the computed value was empty too. A computed
+/// read restyles whatever is dirty first, and at a chat page's start that is every element of its
+/// drawn copy (chatSnapshot/paint.ts) too.
 const readUIScale = (): number => {
   if (typeof document === "undefined") return 1;
-  const root = document.documentElement;
-  const inline = root?.style?.getPropertyValue?.("--cmux-ui-scale") ?? "";
-  let computed = "";
-  if (!inline && typeof window !== "undefined" && typeof window.getComputedStyle === "function" && root) {
-    try {
-      computed = window.getComputedStyle(root).getPropertyValue("--cmux-ui-scale");
-    } catch {
-      // Test DOM shims may expose a document without a usable computed-style implementation.
-    }
-  }
-  const value = Number.parseFloat(inline || computed);
+  const value = Number.parseFloat(document.documentElement?.style?.getPropertyValue?.("--cmux-ui-scale") ?? "");
   return Number.isFinite(value) && value > 0 ? value : 1;
 };
 
@@ -53,7 +48,18 @@ const refreshUIScale = (): void => {
   for (const listener of listeners) listener();
 };
 
-if (typeof window !== "undefined") window.addEventListener("cmux-ui-scale-change", refreshUIScale);
+let watched: Window | undefined;
+/// Listens for the page's scale changes on its window. A page keeps one window for its life; a test
+/// that installs its DOM after this module loaded has a new one, so the next subscriber moves the
+/// listener there and reads that window's scale.
+const watchUIScale = (): void => {
+  if (typeof window === "undefined" || watched === window) return;
+  watched?.removeEventListener("cmux-ui-scale-change", refreshUIScale);
+  watched = window;
+  window.addEventListener("cmux-ui-scale-change", refreshUIScale);
+  refreshUIScale();
+};
+watchUIScale();
 
 /// The column the user's Text Width or Full Width sets (`agentPane.display.*`, chatDisplay.ts),
 /// mirroring its `--cv-column`: the pane's whole width up to the cap, at least 720px or the cap.
@@ -68,6 +74,7 @@ export const chatColumnOf = (display: ChatDisplay = chatDisplay(), scale: number
 export const chatColumn = (): ChatColumn => chatColumnOf();
 
 const subscribe = (listener: () => void) => {
+  watchUIScale();
   listeners.add(listener);
   return () => void listeners.delete(listener);
 };

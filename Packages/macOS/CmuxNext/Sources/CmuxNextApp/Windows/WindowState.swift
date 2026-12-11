@@ -1,4 +1,5 @@
 import CmuxNextBridge
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextFocus
 import CmuxNextLayout
@@ -18,15 +19,19 @@ import Observation
 /// owns the focused pane, the last focused pane per workspace and browser
 /// focus mode. It reads the selected workspace and tab selection from here.
 @Observable
-final class WindowState {
+final class WindowState: CloseSelectionWindow {
     /// Stable id that survives relaunch (the projection record id). Changes
     /// once, when the window opened at launch adopts a restored record.
     private(set) var id: String
-    /// `WorkspaceModel.id` of the workspace shown; nil shows the empty
-    /// state (the only window, with no workspaces).
+    /// `WorkspaceModel.id` of the workspace shown; nil shows the empty state (the only window, with no workspaces).
     var workspaceID: String? {
-        didSet { if workspaceID != oldValue { noteShown(workspaceID, after: oldValue) } }
+        didSet { if workspaceID != oldValue { output?.write("notification reveal: window \(id) workspace \(oldValue ?? "nil") -> \(workspaceID ?? "nil") via \(shownVia)"); noteShown(workspaceID, after: oldValue); onShownChange?(workspaceID, oldValue) }; latchLeftRestore(); shownVia = "set" } // one stderr line per real change, naming who set it (notify-banner-click-concurrent-chats)
     }
+    let output: OutputLines? // where each change's line goes: the app's writer for standard error, so a switch never waits for the file or pipe behind it; nil (tests) writes none
+    @ObservationIgnored var shownVia = "set" // who sets `workspaceID` next: reveal, claim, repair, reconcile-repair, showWorkspace-fallback, ...
+    private(set) var restoreWatch: (shown: String?, left: Bool)? // a relaunch's pending Home landing (`launch::pending_home`): the restored workspace, and whether the window showed another one or a top page but Home since; latched, so coming back does not clear it (F1 of #46087)
+    @ObservationIgnored var onShownChange: ((String?, String?) -> Void)? // each change of `workspaceID` (new, old): the close-selection rule's feed
+    @ObservationIgnored var onProfileChange: (() -> Void)? // the window entered another space: its shared workspaces follow (`WindowManager.spaceDidChange`)
     /// The workspaces shown side by side, `workspaceID` focused among them (Debug Settings `sidebar.multiView`,
     /// `WindowController.arrangeOnScreen`); nil shows `workspaceID` alone. Persisted in the record.
     var viewSet: WorkspaceViewSet?
@@ -38,10 +43,12 @@ final class WindowState {
     /// The Chief panel (`WindowController+ChiefPanel`): the Chief chat floating or docked over the workspaces this
     /// window shows, never over Home. Persisted in the record.
     var chiefPanel = ChiefPanel()
-    /// The top page this window shows in place of its workspace
-    /// (TOP-SECTION-ITEMS-ARE-PAGES); nil shows the workspace. Selecting a
-    /// workspace clears it (`showWorkspace(_:)`). Persisted in the record.
-    var page: TopPageRoute?
+    /// The top page this window shows in place of its workspace (TOP-SECTION-ITEMS-ARE-PAGES); nil shows the
+    /// workspace. Selecting a workspace clears it (`showWorkspace(_:)`). Persisted in the record.
+    /// Non-destructive display-only sidebar filter active only during the immersive onboarding Tour
+    /// so user workspaces stay untouched yet hidden from the demo sidebar. Always nil outside the Tour.
+    var onboardingVisibleWorkspaceIDs: Set<String>?
+    var page: TopPageRoute? { didSet { latchLeftRestore() } }
     /// A New Cloud Workspace this window shows until its terminal opens
     /// (`CloudMachineCreation.id`, cx-lu8f): its progress fills the content
     /// area and its sidebar row is selected. A top page still shows over
@@ -70,6 +77,10 @@ final class WindowState {
     }
     /// The workspace last shown in each profile, restored on switching back.
     var profileWorkspaces: [ProfileID: String] = [:]
+    /// The person changed this window's space with a space action (New Space, Switch to Space) while the sidebar hid
+    /// its switcher: the window's workspaces of other spaces show by switching to their space, as with the switcher
+    /// shown, never by a pin into this one (`WindowManager.keepsView`). Not persisted.
+    var switchesSpaces = false
     /// Profiles this window showed, most recent first (the fallback when the
     /// current profile loses its last workspace here).
     var profileRecency: [ProfileID] = []
@@ -102,8 +113,8 @@ final class WindowState {
     /// keep `full_screen` while it is set.
     var restoresFullScreen = false
 
-    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput) {
-        (self.id, focus) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)))
+    init(id: String = UUID().uuidString.lowercased(), workspaceID: String? = nil, machineID: String? = nil, focusInput: FocusInput, output: OutputLines? = nil) {
+        (self.id, focus, self.output) = (id, FocusCoordinator(machine: FocusMachine(input: focusInput)), output)
         self.workspaceID = workspaceID
         self.machineID = machineID ?? MachineRegistry.localID
     }
@@ -118,15 +129,14 @@ extension WindowState {
     }
 
     /// The state saved for one window.
-    convenience init(record: WindowRecord, focusInput: FocusInput) {
-        self.init(id: record.id, focusInput: focusInput)
+    convenience init(record: WindowRecord, focusInput: FocusInput, output: OutputLines? = nil) {
+        self.init(id: record.id, focusInput: focusInput, output: output)
         adopt(record)
     }
 
-    /// Takes over a saved window's identity and state (the window opened at
-    /// launch, before the saved state could load, becomes that window).
+    /// Takes over a saved window's identity and state (the window opened at launch, before the saved state could load, becomes that window).
     func adopt(_ record: WindowRecord) {
-        id = record.id
+        id = record.id; shownVia = "adopt"
         workspaceID = record.workspaceKey?.rawValue
         page = record.page.flatMap(TopPageRoute.init(rawValue:))
         viewSet = record.multiView.flatMap(WorkspaceViewSet.init(record:)).flatMap { Set($0.ids).count == $0.ids.count ? $0 : nil }
@@ -149,29 +159,33 @@ extension WindowState {
         profileRecency = [profileID]
     }
 
-    /// Makes `profile` current, remembering the shown workspace of the
-    /// profile it leaves.
+    /// Makes `profile` current, remembering the shown workspace of the profile it leaves.
     func enterProfile(_ profile: ProfileID) {
         if let workspaceID { profileWorkspaces[profileID] = workspaceID }
+        let changed = profileID != profile
         profileID = profile
         profileRecency.removeAll { $0 == profile }
         profileRecency.insert(profile, at: 0)
+        if changed { onProfileChange?() }
     }
 }
 
 extension WindowState {
-    /// Shows `id` (nil: the empty state): the window leaves its top page.
-    /// Unless `keepsCreation` (a repair, or the creation's own workspace,
-    /// kept until it is mirrored), another workspace also ends the window's
-    /// Cloud creation view; the creation goes on in its sidebar row.
-    func showWorkspace(_ id: String?, keepsCreation: Bool = true) {
+    /// Shows `id` (nil: the empty state): the window leaves its top page unless `keepsPage` (one in place of a workspace that left).
+    /// Unless `keepsCreation` (a repair, or the creation's own workspace, kept until it is mirrored), another workspace also ends
+    /// the window's Cloud creation view; the creation goes on in its sidebar row.
+    func showWorkspace(_ id: String?, keepsCreation: Bool = true, keepsPage: Bool = false) {
         workspaceID = id
-        if id != nil { page = nil }
+        if id != nil, !keepsPage { page = nil }
         if !keepsCreation, id != nil { cloudCreation = nil }
     }
 
     /// The workspace shown before the current one, if any.
     var lastUsedWorkspace: String? { workspaceRecency.first { $0 != workspaceID } }
+    /// Starts `restoreWatch` at the shown workspace; `awayFromRestore`: another workspace or a top page but Home shows now.
+    func watchRestore() { restoreWatch = (workspaceID, false) }
+    var awayFromRestore: Bool { workspaceID != restoreWatch?.shown || page.map { $0 != .home } == true }
+    fileprivate func latchLeftRestore() { if restoreWatch?.left == false, awayFromRestore { restoreWatch?.left = true } }
 
     /// Forgets workspaces this window no longer lists.
     func pruneRecency(keeping members: Set<String>) {

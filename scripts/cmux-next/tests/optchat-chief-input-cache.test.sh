@@ -12,6 +12,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fail() { printf '%s\n' "$@" >&2; exit 1; }
 # git_q, and no background git maintenance in the scratch repositories.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 python_dir=$(dirname "$(command -v python3)")
 python3 -c 'import tomllib' 2>/dev/null || { echo "optchat-chief-input-cache: skipped (python3 has no tomllib)"; exit 0; }
@@ -21,7 +22,7 @@ chief="$src/Native/OptChat/optchat-chief"
 mkdir -p "$src/scripts/cmux-next" "$chief/inspector" "$src/Native/OptChat/optchat-core" \
   "$src/cmux-tui/crates/cmux-chief" "$src/cmux-tui/crates/unrelated" "$src/docs" "$TMP/bin"
 cp "$ROOT/scripts/cmux-next/build-optchat-chief.sh" "$ROOT/scripts/cmux-next/optchat-chief-input-key.py" "$src/scripts/cmux-next/"
-mkdir -p "$src/scripts/lib"; cp "$ROOT/scripts/lib/rust-targets.sh" "$src/scripts/lib/"
+mkdir -p "$src/scripts/lib"; cp "$ROOT/scripts/lib/rust-targets.sh" "$ROOT/scripts/lib/cargo-heal.sh" "$src/scripts/lib/"
 cat > "$chief/Cargo.toml" <<'EOF'
 [package]
 name = "optchat-chief"

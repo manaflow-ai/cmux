@@ -2,6 +2,7 @@ import AppKit
 public import CmuxNextAgentPane
 import CmuxNextBrowser
 public import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextTerminal
 
 /// Content a pane keeps in place, hidden, while another tab shows (browser
@@ -14,16 +15,16 @@ import CmuxNextTerminal
 @MainActor
 protocol PaneParkableContent: NSView {}
 
-extension BrowserChromeView: PaneParkableContent {}
+extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture {} // a page's picture: its pane rides a move, its host holds it
 extension TerminalHostView: PaneParkableContent {}
 /// An agent page (a chat or New Tab page) too: putting a WKWebView back into a window waits
 /// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page, #20516).
-extension AgentPaneView: PaneParkableContent, PaneTabRowSharing {}
+extension AgentPaneView: PaneParkableContent, PaneTabRowSharing, PaneCommitMotionPicture {} // a page's picture too
 /// An internal page (Markdown, a file viewer, Settings) is a WKWebView too: taking it out of the window
 /// and back on every switch re-attached its web process the same way (tab-switch-fast). Its view
 /// lives as long as its tab (`InternalPageTabStore.close` removes it), so parking costs no memory. Its
-/// page's tools share the tab row (the docked Home's Chief tools, `HomeDockSwitchView+TabRow`).
-extension InternalPageView: PaneParkableContent, PaneTabRowForwarding { var tabRowSharer: PaneTabRowSharing? { content as? PaneTabRowSharing } }
+/// page's tools share the tab row (the docked Home's Chief tools, `HomeDockSwitchView+TabRow`). Each internal page is a page's picture too, Home with them: its pane rides a move, and its host holds it.
+extension InternalPageView: PaneParkableContent, PaneTabRowForwarding, PaneCommitMotionPicture { var tabRowSharer: PaneTabRowSharing? { content as? PaneTabRowSharing } }
 /// Its page's rows in the pane's more menu (the docked Home's Chief Actions, `ChiefPaneTools`).
 extension InternalPageView: PaneMoreMenuContributing {
     func paneMoreMenuItems() -> [NSMenuItem] { (content as? PaneMoreMenuContributing)?.paneMoreMenuItems() ?? [] }
@@ -42,37 +43,30 @@ struct ParkedContent {
 /// evicted each view 8 switches before its turn came back (pane-tab-switch-fast).
 extension PaneContentView {
 
-    /// Puts `view` on screen as the pane's content: unhides it when it is parked here, else adds it (also from another
-    /// pane, a moved tab). `leaving`, retired right after, does not count as content above it.
+    /// Puts `view` on screen as the pane's content: unhides if parked here, else adds it.
     func install(_ view: NSView, replacing leaving: NSView? = nil) {
-        // In a key hold a row-sharing chat keeps its parked frame top-held (its row above the area); otherwise (bottom-held, or
-        // from another pane) it joins the held rect rowless, unsized until the landing sizes it once (S1B, Codex #34247).
-        let local = view.superview === contentHost, held = contentHost.isHolding, topHeld = local && contentHost.hold?.bottom == false
-        if held, !topHeld, let row = view as? PaneTabRowSharing { row.setTabRow(height: 0, trailingInset: 0) }
-        guard local else {
-            view.frame = contentHost.contentBounds(for: view)
-            view.autoresizingMask = held && parkedFrame(of: view) != nil ? [] : [.width, .height]
-            contentHost.addSubview(view)
-            refreshNativeToolOwner()
-            // Parked in the pane it came from.
+        if AgentPageDrawnParking.install(content: view, in: contentHost, at: parkedFrame(of: view) ?? contentHost.contentBounds(for: view), fills: parkedFrame(of: view) == nil, cover: self) { needsLayout = true; return refreshNativeToolOwner() }
+        guard view.superview === contentHost else {
+            let target = paneTargetHostBounds(for: view, in: self)
+            (view as? any RevealPreparable)?.prepareForReveal(targetRect: target, scale: targetBackingScale)
+            if view.frame != target { view.frame = target }
+            if target != contentHost.bounds { view.autoresizingMask = []; needsLayout = true } else { view.autoresizingMask = [.width, .height] }
+            contentHost.addSubview(view); refreshNativeToolOwner()
             if view is PaneParkableContent { view.isHidden = false }
             return
         }
         parked.removeAll { $0.view == nil || $0.view === view }
-        if let frame = parkedFrame(of: view), held ? topHeld : view.frame == frame && frame != contentHost.bounds {
-            // A chat parked at the size it shows at (`layoutParked`) keeps it: the pane's next layout moves the host under the
-            // tab row and puts the chat at its origin, same size (sized to the host first, its page jumped as it showed).
-            view.autoresizingMask = []
-            needsLayout = true
+        let target: NSRect
+        if let frame = parkedFrame(of: view), frame != contentHost.bounds || contentHost.keepsOutOfTabRowInHold(view), view.frame == frame || contentHost.isHolding {
+            target = frame; view.autoresizingMask = []; needsLayout = true
         } else {
-            if view.frame != contentHost.contentBounds(for: view) { view.frame = contentHost.contentBounds(for: view) }
-            view.autoresizingMask = held && parkedFrame(of: view) != nil ? [] : [.width, .height]
+            target = paneTargetHostBounds(for: view, in: self)
+            if target != contentHost.bounds { view.autoresizingMask = []; needsLayout = true } else { view.autoresizingMask = [.width, .height] }
         }
-        // Above what still shows (a backdrop or a held page); hidden parked
-        // views stay where they are, so a switch moves no view.
+        (view as? any RevealPreparable)?.prepareForReveal(targetRect: target, scale: targetBackingScale)
+        if view.frame != target { view.frame = target }
         let subviews = contentHost.subviews
-        if let mine = subviews.firstIndex(of: view),
-           let above = subviews.lastIndex(where: { !$0.isHidden && $0 !== view && $0 !== leaving }), above > mine {
+        if let mine = subviews.firstIndex(of: view), let above = subviews.lastIndex(where: { !$0.isHidden && $0 !== view && $0 !== leaving }), above > mine {
             contentHost.addSubview(view, positioned: .above, relativeTo: subviews[above])
         }
         if view is PaneParkableContent { view.isHidden = false }
@@ -84,6 +78,7 @@ extension PaneContentView {
         guard view.superview === contentHost else { return }
         (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
         (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
+        (view as? BrowserChromeView)?.onSiteChromeARGBChange = nil
         guard view is PaneParkableContent else {
             view.removeFromSuperview()
             refreshNativeToolOwner()
@@ -92,9 +87,9 @@ extension PaneContentView {
         // The keyboard never stays in a view that does not show: the window
         // takes it, and the focus model re-applies its target (the content
         // shown now), as when a view leaves the window.
-        view.handKeyboardToWindow()
+        NewTabPage.dismissOmnibarEditing(in: view); view.handKeyboardToWindow()
         (view as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
-        view.isHidden = true
+        if !AgentPageDrawnParking.park(content: view) { view.isHidden = true } // a Chromium chat or internal page waits drawn
         // A hidden agent or internal page stays sized with the pane, so showing it again needs no redraw at a new
         // size (`AgentPageRedraw.awaits`). Terminals and browsers do no work while hidden: `install`
         // sets their frame. A page that shares the tab row is sized by `layoutParked` instead.
@@ -106,7 +101,7 @@ extension PaneContentView {
 
     /// Drops parked views that are gone, moved to another pane, or not
     /// `live` (a closed tab, a replaced view).
-    func prunePark(live: ((NSView) -> Bool)? = nil) {
+    func prunePark(live: ((NSView) -> Bool)? = nil, keeps: ((NSView) -> Bool)? = nil) {
         parked.removeAll { entry in
             guard let view = entry.view else { return true }
             guard view.superview === contentHost else {
@@ -120,7 +115,7 @@ extension PaneContentView {
             guard live?(view) ?? true else {
                 (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
                 (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
-                view.removeFromSuperview()
+                if keeps?(view) != true { view.removeFromSuperview() } // kept: its owner has it inside the window (moved, or still here and hidden until its turn at rest)
                 refreshNativeToolOwner()
                 return true
             }
@@ -128,19 +123,14 @@ extension PaneContentView {
         }
     }
 
-    /// The frame, in the content host, a parked page that shares the tab row (a chat) shows at:
-    /// the whole pane when its tools fit the row, as `layout()` places it, else the area under the
-    /// strip. Nil for any other view. The host itself is the area under the strip while a terminal
-    /// or browser shows, so a chat sized with it shrank by the strip's height on every switch away
-    /// and grew back on the switch to it: its page laid out twice and the transcript jumped.
+    /// The frame, in the content host, a parked tab-row-sharing page (a chat) shows at; nil otherwise.
     func parkedFrame(of view: NSView) -> NSRect? {
         guard view is PaneParkableContent, let row = view as? PaneTabRowSharing else { return nil }
         let strip = stripHeight
         let room = bounds.width - (strip > 0 ? toolbar?.view.paneWidthBesideChat(in: bounds.width) ?? 0 : 0)
         let shares = barPosition == .top && !hidesStrip && strip > 0 && row.drawsInTabRow(room: room)
-        let shown = shares ? bounds : NSRect(x: 0, y: barPosition == .top ? strip : 0, width: bounds.width,
-                                             height: max(0, bounds.height - strip))
-        return contentHost.convert(shown, from: self)
+        let chrome = PaneTargetGeometry.PaneChrome(hidesStrip: hidesStrip, barOnBottom: barPosition == .bottom, verticalTabWidth: reservedVerticalTabWidth, fillsPane: shares, stripHeightOverride: strip)
+        return contentHost.convert(PaneTargetGeometry.contentHostRect(in: bounds, chrome: chrome, chromeMetrics: .current, scale: targetBackingScale), from: self)
     }
 
     /// Sizes the hidden pages that share the tab row to the frame they show at (`parkedFrame`), from
@@ -159,11 +149,41 @@ extension PaneContentView {
     func dropClosedParked(liveContent: () -> [TabContent]) {
         guard !parked.isEmpty else { return }
         let live = Set(liveContent().map { if case .browser = $0, let chrome = browserChrome.chrome { ObjectIdentifier(chrome) } else { ObjectIdentifier($0.view) } })
-        prunePark { live.contains(ObjectIdentifier($0)) }
+        prunePark(live: { live.contains(ObjectIdentifier($0)) }, keeps: keepsClosedPage.map { keep in { keep($0, false) } }) // only a closed tab's page is kept: where it is, hidden, until the pool's turn at rest
     }
 
-    /// Takes every parked view out of the pane (the pane goes away).
-    func dropParked() {
-        prunePark { _ in false }
+    /// Takes every parked view out of the pane (the pane goes away). When `keepsClosed` is true,
+    /// untouched New Tab pages stay in the window's spare parking so the pool can recycle them.
+    func dropParked(keepsClosed: Bool = false) {
+        prunePark(live: { _ in false }, keeps: keepsClosed ? keepsClosedPage.map { keep in { keep($0, true) } } : nil)
+        if keepsClosed { for page in contentHost.subviews where page.isHidden && page is AgentPaneView { _ = keepsClosedPage?(page, true) } } // a closed page that waited here for the pool's turn moves with the others
     }
+}
+
+extension PaneContentView: RevealPendingHosting, RevealPreparable {
+    var pendingRevealView: NSView? { windowEntry.pendingView }
+    var expectedContentSizeForReveal: CGSize? { paneExpectedRevealContentSize(self) }
+    func prepareForReveal(targetRect: CGRect, scale: CGFloat) { preparePaneViewForReveal(self, targetRect: targetRect, scale: scale) }
+}
+
+func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect {
+    guard view is TerminalHostView, pane.bounds.width >= 1, pane.bounds.height >= 1 else { return pane.contentHost.contentBounds(for: view) }
+    return NSRect(origin: .zero, size: PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale).size)
+}
+private func paneFillsPaneForReveal(_ pane: PaneContentView) -> Bool {
+    if pane.isBandActive { return true }
+    let room = pane.bounds.width - pane.toolbarWidth(shown: pane.shownStripHeight, sharing: true), row = pane.content.map { pane.contentHost.keepsOutOfTabRowInHold($0) } ?? false ? nil : pane.tabRowSharer
+    return (row?.fitsTabRow(room: room) == true ? row?.tabRowWidth(room: room) ?? 0 : 0) > 0
+}
+private func paneExpectedRevealContentSize(_ pane: PaneContentView) -> CGSize? {
+    guard pane.bounds.width >= 1, pane.bounds.height >= 1 else { return nil }
+    return PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .init(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, fillsPane: paneFillsPaneForReveal(pane), stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale).size
+}
+private func preparePaneViewForReveal(_ pane: PaneContentView, targetRect: CGRect, scale: CGFloat) {
+    if scale > 0 { pane.explicitBackingScale = scale }
+    guard targetRect.width >= 1, targetRect.height >= 1 else { return }
+    if pane.frame != targetRect { pane.frame = targetRect }
+    let hostRect = PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .init(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, fillsPane: paneFillsPaneForReveal(pane), stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale)
+    if pane.contentHost.frame != hostRect { pane.contentHost.frame = hostRect }
+    if let active = pane.content, active.superview === pane.contentHost { let target = paneTargetHostBounds(for: active, in: pane); (active as? any RevealPreparable)?.prepareForReveal(targetRect: target, scale: pane.targetBackingScale); if active.frame != target { active.frame = target } }
 }

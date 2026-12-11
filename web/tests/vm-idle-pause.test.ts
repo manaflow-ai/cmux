@@ -709,7 +709,7 @@ describe("idle pause cron", () => {
       const unset = machineRow({ id: "row-unset", providerVmId: "fs-unset", providerMetadata: { networkIpv4: "10.192.0.7", cmuxIdlePauseMinutes: undefined } });
       const { recorded, layer } = cronFakes([idle, unset], () => ({ exitCode: 0, stdout: probeLine() }));
       const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
-      expect(summary).toMatchObject({ checked: 2, paused: 0, off: 2, errors: 0 });
+      expect(summary).toMatchObject({ checked: 2, paused: 0, off: 2, errors: 0, reasons: { "off:kill_switch": 2 } });
       expect(recorded.execs).toEqual([]);
       expect(recorded.paused).toEqual([]);
     } finally {
@@ -747,7 +747,7 @@ describe("idle pause cron", () => {
     });
     const { recorded, layer } = cronFakes([busy], () => ({ exitCode: 0, stdout: probeLine({ acpmux: { busy_sessions: 1, last_updated_at_ms: null } }) }));
     const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
-    expect(summary).toMatchObject({ checked: 1, paused: 0, active: 1 });
+    expect(summary).toMatchObject({ checked: 1, paused: 0, active: 1, reasons: { "active:agent_turns": 1 } });
     expect(recorded.paused).toEqual([]);
     expect(recorded.observations).toEqual([{ id: "row-1", observation: null }]);
   });
@@ -757,7 +757,7 @@ describe("idle pause cron", () => {
     for (const out of ["fails", { exitCode: 1, stdout: probeLine() }, { exitCode: 0, stdout: "python3: not found" }] as const) {
       const { recorded, layer } = cronFakes([machineRow({ providerMetadata: { networkIpv4: "10.192.0.5", cmuxIdleObservation: previous } })], () => out);
       const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
-      expect(summary).toMatchObject({ checked: 1, paused: 0, unknown: 1, errors: 0 });
+      expect(summary).toMatchObject({ checked: 1, paused: 0, unknown: 1, errors: 0, reasons: { "unknown:probe": 1 } });
       expect(recorded.paused).toEqual([]);
     }
   });
@@ -768,6 +768,7 @@ describe("idle pause cron", () => {
     const { recorded, layer } = cronFakes([off, fresh], () => ({ exitCode: 0, stdout: probeLine() }));
     const summary = await Effect.runPromise(enforceVmIdlePause({ now: () => T0 }).pipe(Effect.provide(layer)));
     expect(summary).toMatchObject({ checked: 2, paused: 0, off: 1, idle: 1 });
+    expect(summary.reasons).toEqual({ off: 1, idle: 1 });
     expect(recorded.execs.map((e) => e.vmId)).toEqual(["fs-new"]);
     expect(byId(recorded.observations)).toEqual([
       { id: "row-new", observation: { providerVmId: "fs-new", idleSince: T0, observedAt: T0 } },

@@ -90,7 +90,7 @@ class NightlyArtifactAliasTests(unittest.TestCase):
                 env=env,
                 capture_output=True,
                 text=True,
-                check=False,
+                check=False, stdin=subprocess.DEVNULL
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             for variant, payload in payloads.items():

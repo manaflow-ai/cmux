@@ -200,7 +200,10 @@
     "signupPendingBody": "Jeśli masz już konto, zaloguj się metodą używaną wcześniej. Jeśli właśnie utworzyłeś konto, potwierdź adres e-mail przed zalogowaniem.",
     "genericTitle": "Nie udało się zalogować",
     "genericBody": "Spróbuj ponownie. Jeśli problem będzie się powtarzał, skontaktuj się z pomocą.",
-    "backToSignIn": "Wróć do logowania"
+    "backToSignIn": "Wróć do logowania",
+    "chatgptLinkTitle": "Zaloguj się raz, aby połączyć ChatGPT",
+    "chatgptLinkBody": "Ten adres e-mail ma już konto cmux. Zaloguj się metodą, której używałeś wcześniej, a ChatGPT zostanie połączony z tym kontem.",
+    "chatgptEmailUnverifiedBody": "Adres e-mail konta ChatGPT nie jest zweryfikowany. Zweryfikuj go w OpenAI albo zaloguj się w inny sposób."
   },
   "cloudPublicationAccess": {
     "title": "Nie masz dostępu",
@@ -524,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "Metoda płatności została zaktualizowana, a zaległa płatność została zrealizowana.",
+        "payment_failed": "Nowa metoda płatności została zapisana, ale zaległa płatność została odrzucona. Spróbuj innej karty.",
         "team_admin_required": "Rozliczeniami tego zespołu mogą zarządzać tylko jego administratorzy.",
         "team_not_found": "Ten zespół jest niedostępny. Być może go opuszczono lub został usunięty.",
         "authorization_unavailable": "Nie udało się sprawdzić uprawnień w zespole. Spróbuj ponownie za chwilę.",
@@ -2505,7 +2510,7 @@
       "socketModeDesc": "Nadpisz tryb dostępu (cmuxOnly, allowAll, off). Akceptuje też cmux-only/cmux_only i allow-all/allow_all",
       "workspaceIdDesc": "Ustawiane automatycznie: ID bieżącego workspace'a",
       "surfaceIdDesc": "Ustawiane automatycznie: ID bieżącego surface'a",
-      "termProgramDesc": "Ustawione na ghostty",
+      "termProgramDesc": "Ustawione na cmux",
       "termDesc": "Ustawione na xterm-ghostty",
       "envCallout": "Starsze wartości CMUX_SOCKET_MODE full i notifications są nadal akceptowane dla kompatybilności.",
       "detectingCmux": "Wykrywanie cmux",
@@ -3363,7 +3368,8 @@
       "darkArt": "Mroczna sztuka",
       "museumIcons": "Arcydzieła muzealne",
       "calm": "Spokój",
-      "dore": "Doré"
+      "dore": "Doré",
+      "eastAsian": "Malarstwo wschodnioazjatyckie"
     }
   },
   "testimonials": {
@@ -3474,6 +3480,7 @@
     "brandPage": "Zasoby marki"
   },
   "afterSignIn": {
+    "confirmBody": "Kontynuuj tylko wtedy, gdy właśnie rozpocząłeś logowanie z tej aplikacji.",
     "title": "Zalogowano do cmux",
     "body": "Jeśli cmux nie otworzył się automatycznie, użyj przycisku poniżej.",
     "button": "Wróć do cmux",
@@ -5494,7 +5501,9 @@
     "errorInvalidTotp": "Ten kod uwierzytelniania dwuskładnikowego jest nieprawidłowy.",
     "errorSignUpNotAllowed": "Obecnie nie można tworzyć nowych kont.",
     "errorPasskey": "Logowanie kluczem dostępu nie zostało ukończone. Spróbuj ponownie lub użyj innej metody.",
-    "errorGeneric": "Coś poszło nie tak. Spróbuj ponownie."
+    "errorGeneric": "Coś poszło nie tak. Spróbuj ponownie.",
+    "errorRedirectNotAllowed": "Adres logowania tej kompilacji nie jest dozwolony w {backend}.",
+    "backendDevelopment": "backendzie deweloperskim"
   },
   "MobileRelease106": {
     "title": "Co nowego w 1.0.6",
@@ -5530,5 +5539,15 @@
     "unavailableTitle": "Nie udało się potwierdzić logowania",
     "unavailableBody": "Nasz dostawca logowania jest przeciążony. Odczekaj kilka sekund i ponownie otwórz zaproszenie. Nie musisz logować się ponownie.",
     "retry": "Spróbuj ponownie"
+  },
+  "connected": {
+    "title": "Zalogowano do {app}",
+    "titleGeneric": "Zalogowano",
+    "errorTitle": "Nie udało się zalogować do {app}",
+    "errorTitleGeneric": "Logowanie nie zostało ukończone",
+    "body": "Wróć do cmux, aby kontynuować.",
+    "errorBody": "Wróć do cmux i spróbuj ponownie.",
+    "button": "Wróć do cmux",
+    "closeHint": "Możesz zamknąć tę kartę."
   }
 }

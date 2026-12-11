@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use super::start_apps_when_ready;
 use super::{
-    ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX, RenderService, claim_watched_connection,
-    claim_watched_terminal_connection, cleanup, handle_connection_with_permit,
+    ACCEPT_RETRY_INITIAL, ACCEPT_RETRY_MAX, RenderService, cleanup, handle_connection_with_permit,
     try_default_socket_path,
 };
 use crate::mux::Mux;
@@ -36,6 +35,7 @@ impl PendingServer {
         self.mux.mark_server_lifecycle_ready();
         #[cfg(unix)]
         start_apps_when_ready(&self.mux);
+        super::start_scheduled_sender(&self.mux);
         self.path.take().ok_or_else(|| anyhow::anyhow!("pending server path was already taken"))
     }
 
@@ -49,6 +49,12 @@ impl Drop for PendingServer {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
             self.shutdown.store(true, Ordering::Release);
+            // A handed listener serves the new owner: connecting would hand
+            // it a stray connection, and the file is the new owner's.
+            #[cfg(unix)]
+            if super::takeover::handed(&path) {
+                return;
+            }
             let _ = transport::connect(&path);
             cleanup(&path);
         }
@@ -228,9 +234,17 @@ fn verify_private_socket_directory(dir: &Path) -> std::io::Result<()> {
 /// the path (it was unlinked or replaced after the starter opened it) opens
 /// the path again, so an unlink never lets two starters in at once. The OS
 /// releases the lock when the holder exits, so a crashed starter never wedges
-/// the session.
+/// the session. The drop unlocks before the file closes: a child another
+/// daemon thread forked meanwhile shares the open file until it execs, and a
+/// close alone would leave the lock held in that copy.
 pub struct SocketStartLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for SocketStartLock {
+    fn drop(&mut self) {
+        let _ = fs4::FileExt::unlock(&self.file);
+    }
 }
 
 const SOCKET_START_LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(25);
@@ -270,10 +284,11 @@ impl SocketStartLock {
                 before_lock();
                 Self::lock(&file, deadline)?;
                 if at_path(&file, path) {
-                    return Ok(Self { _file: file });
+                    return Ok(Self { file });
                 }
-                // Unlinked or replaced while this start waited: drop that file (and its
-                // lock), then lock the file at the path.
+                // Unlinked or replaced while this start waited: let go of that file's
+                // lock, then lock the file at the path.
+                let _ = fs4::FileExt::unlock(&file);
             }
             reopens += 1;
             reopen_pause(reopens, deadline)?;
@@ -440,6 +455,12 @@ pub struct BoundSocket {
     // Declared first: the listener closes before the file is removed.
     listener: transport::Listener,
     file: SocketFile,
+    /// The session it serves, named by `identify` while the owner restores.
+    session: String,
+    /// The former owner and the side stream it uses to forward connections
+    /// and signal its release (`takeover.rs`).
+    #[cfg(unix)]
+    taken_over: Option<TakenOver>,
 }
 
 /// Removes the socket file on drop unless ownership moved on (`release`).
@@ -468,10 +489,16 @@ impl BoundSocket {
         &self.file.path
     }
 
-    /// The listener and the socket path, whose cleanup the caller takes.
-    pub(super) fn into_parts(self) -> (PathBuf, transport::Listener) {
-        let Self { listener, file } = self;
-        (file.release(), listener)
+    /// The listener, the socket path (whose cleanup the caller takes), the
+    /// session, and the former owner's takeover state, if any.
+    pub(super) fn into_parts_taken_over(
+        self,
+    ) -> (PathBuf, transport::Listener, String, Option<TakenOver>) {
+        #[cfg(unix)]
+        let Self { listener, file, session, taken_over } = self;
+        #[cfg(not(unix))]
+        let (Self { listener, file, session }, taken_over) = (self, None);
+        (file.release(), listener, session, taken_over)
     }
 }
 
@@ -505,9 +532,57 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
     }
     let listener = transport::listen(&path)?;
     drop(start_lock);
-    let bound = BoundSocket { listener, file: SocketFile { path, owned: true } };
+    let bound = BoundSocket {
+        listener,
+        file: SocketFile { path, owned: true },
+        session: session.to_owned(),
+        #[cfg(unix)]
+        taken_over: None,
+    };
     platform::restrict_file(bound.path())?;
     Ok(bound)
+}
+
+#[cfg(unix)]
+pub(super) struct TakenOver {
+    pub(super) side: std::os::unix::net::UnixStream,
+    pub(super) pid: u32,
+}
+#[cfg(not(unix))]
+pub(super) type TakenOver = std::convert::Infallible;
+
+/// Take the session socket over from the running owner `from` (RFD 0082
+/// path 4, `takeover.rs`): it hands this process its listening socket, so
+/// the socket never goes missing and clients wait for this owner's restore
+/// instead of reconnecting. When `from` is an older owner that does not hand
+/// it over, wait for it to exit and bind the socket as [`bind_session_socket`].
+#[cfg(unix)]
+pub fn take_over_session_socket(
+    session: &str,
+    path: Option<PathBuf>,
+    from: &super::takeover::TakeOver,
+) -> anyhow::Result<BoundSocket> {
+    let socket = match path.clone() {
+        Some(path) => path,
+        None => try_default_socket_path(session)?,
+    };
+    match super::takeover::receive_listener(&socket, path.is_none(), from) {
+        Ok(Some((listener, side))) => {
+            super::takeover::trace::mark("listener-received");
+            return Ok(BoundSocket {
+                listener,
+                file: SocketFile { path: socket, owned: true },
+                session: session.to_owned(),
+                taken_over: Some(TakenOver { side, pid: from.pid }),
+            });
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("cmux-tui: takeover failed, binding the socket instead: {error:#}");
+        }
+    }
+    super::takeover::wait_gone(from.pid, super::takeover::RELEASE_WITHIN);
+    bind_session_socket(session, path)
 }
 
 /// The session a bound socket's accept loop hands connections to, once the
@@ -516,7 +591,6 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
 pub(super) struct ServedSession {
     pub(super) mux: Arc<Mux>,
     pub(super) render_service: Arc<RenderService>,
-    pub(super) terminal_sessions: Arc<super::terminal_sessions::TerminalSessions>,
 }
 
 impl ServedSession {
@@ -526,20 +600,18 @@ impl ServedSession {
         // A process in one of the session's terminals (an agent, its hooks,
         // `cmux` run in a pane) may hold only its share of the connections, so
         // a burst of agents cannot lock the app out of its own daemon (#27698).
-        // Decided here, before the connection's thread, without waiting on the
-        // state lock (`TerminalSessions`).
-        let key = stream.peer_process_key();
+        // Decided here, before the connection's thread, from the terminals'
+        // seats alone: the session state is never read (`terminal_admission`).
         let connections = self.mux.connection_stats();
-        let permit = if let Some(terminal) =
-            self.terminal_sessions.terminal_of_peer(&self.mux, key.as_deref())
-        {
-            claim_watched_terminal_connection(connections, &*stream, Some(terminal))
-        } else {
-            claim_watched_connection(connections, &*stream)
-        };
-        let Some(permit) = permit else {
-            refuse_busy(stream);
-            return;
+        let permit = match super::terminal_admission::admit(connections, &*stream) {
+            Ok(permit) => permit,
+            Err(lane) => {
+                // Refused at the connection limit, before any line: counted by the
+                // lane it asked for (`server-stats` section `commands`).
+                connections.commands().connection_refused(lane);
+                refuse_busy(stream);
+                return;
+            }
         };
         let mux = self.mux.clone();
         let render_service = self.render_service.clone();
@@ -554,7 +626,7 @@ impl ServedSession {
 /// pipe or a closed transport. The CLI reads `type: "refused"`.
 pub(super) const REFUSED_BUSY_LINE: &str = concat!(
     r#"{"protocol":"cmux.protocol/2","type":"refused","code":"server.busy","#,
-    r#""message":"the session is at its connection limit; retry"}"#,
+    r#""message":"the session is at its connection limit"}"#,
     "\n"
 );
 
@@ -573,6 +645,7 @@ pub(super) fn spawn_accept_loop(
     listener: transport::Listener,
     slot: Arc<super::restoring::SessionSlot>,
     shutdown: Arc<AtomicBool>,
+    #[cfg(unix)] handover: Option<Arc<super::takeover::ListenerHandover>>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new().name("mux-server".into()).spawn(move || {
         // Resource exhaustion (EMFILE, ENFILE, ENOBUFS) persists across
@@ -595,6 +668,12 @@ pub(super) fn spawn_accept_loop(
                     }
                     continue;
                 }
+            };
+            // Handed to a new owner: its connections go there, even after
+            // this owner began its shutdown (`takeover.rs`).
+            #[cfg(unix)]
+            let Some(stream) = super::takeover::forward(handover.as_deref(), stream) else {
+                continue;
             };
             if shutdown.load(Ordering::Acquire) {
                 break;
@@ -643,5 +722,27 @@ mod refuse_busy_tests {
         assert_eq!(reply["code"], "server.busy");
         line.clear();
         assert_eq!(reader.read_line(&mut line).unwrap(), 0, "the refused stream closes");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod start_lock_tests {
+    use super::*;
+
+    /// A server start lets go of the start lock, also while a child another daemon thread forked
+    /// meanwhile has the descriptor: else the next start or CLI `ensure_owner` waits for that
+    /// child, and past `START_LOCK_DEADLINE` fails with a timeout.
+    #[test]
+    fn a_dropped_start_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
+        let dir = crate::fork_tests::Scratch::new("socket_start_lock");
+        let path = dir.path().join("server.sock.start.lock");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let lock =
+            SocketStartLock::acquire_with(&path, deadline, &mut || {}, &|_, _| true).unwrap();
+        let keeper = crate::fork_tests::Keeper::fork();
+        drop(lock);
+        let free = crate::fork_tests::free(&path);
+        drop(keeper);
+        assert!(free, "a dropped start lock stayed held through a forked child's copy");
     }
 }

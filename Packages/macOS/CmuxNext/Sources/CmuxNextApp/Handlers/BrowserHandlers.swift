@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextDaemon
 import CmuxNextFocus
+import CmuxNextTabs
 
 /// Browser-category actions that act on the focused page or create browser
 /// panes. Back, forward, reload, zoom, and the address bar are bound in
@@ -15,6 +16,7 @@ enum BrowserHandlers {
         BrowserDeviceHandlers.bind(into: registry, context: context)
         bindSplits(into: registry, context: context)
         bindLinkHints(into: registry, context: context)
+        bindScroll(into: registry, context: context)
         BrowserEnabledToggle.bind(into: registry, context: context)
         BrowsingDataClear.bindClearHistory(registry, context: context)
         registry.bind("palette.browserToggleOmnibar", run: { invocation in try context.shownPage(invocation).chrome.toggleOmnibar() })
@@ -35,11 +37,11 @@ enum BrowserHandlers {
                 throw ActionFailure(message: MiscHandlerStrings.noBrowser)
             }
             if window.focus.state.pane != pane.paneKey { window.focus.send(.focusPane(pane.paneKey, source: .intent)) }
-            let tab = entry.tab.id.rawValue
+            let tab = window.focus.state.focusModeTab(for: entry.key)
             window.focus.send(.toggleBrowserFocusMode(tab: tab))
             // Entering puts the keyboard in the page (classic cmux parity): from the
             // address bar or find bar, focus mode would wait for a click otherwise.
-            if window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
+            if let tab = tab ?? window.focus.state.resolved.tab, window.focus.state.browserFocusMode.contains(tab) { window.focus.send(.focusTarget(.content, source: .intent)) }
         })
         // Any focused web view (WebInspectorTarget): disabled with the reason while none is.
         registry.bind("toggleBrowserDeveloperTools", unavailable: { DevToolsHandlers.noTargetReason(context) }, run: { invocation in
@@ -56,31 +58,10 @@ enum BrowserHandlers {
         })
         // Classic's Design Mode (plans/cmux-next/design-mode-DESIGN.md): highlights become cards in
         // an agent chat. The toolbar shows the mode (BrowserPageModes); a new document starts with it off.
-        registry.bind("toggleBrowserDesignMode", unavailable: {
-            let alreadyOn = context.services.cache.browsers.values.contains { $0.state.modes.designMode }
-            return BrowserPageTunables.uiPointer.value || alreadyOn ? nil :
-                "UI pointer picker is off. Turn it on in Debug Settings > Browser Page Loading."
-        }, run: { invocation in
+        registry.bindEffect("toggleBrowserDesignMode", requires: nil, effect: { invocation in
             let entry = try context.page(invocation)
-            guard BrowserPageTunables.uiPointer.value || entry.state.modes.designMode else {
-                throw ActionFailure(message: "UI pointer picker is off. Turn it on in Debug Settings > Browser Page Loading.")
-            }
-            guard let key = context.services.cache.key(of: entry.tab) else { return }
-            context.services.designMode.toggle(entry, key: key)
-        })
-        // React Grab (classic parity): the first toggle on a document loads the pinned library into
-        // the page world, later toggles flip it. A load failure says so on the page.
-        registry.bind("toggleReactGrab", run: { invocation in
-            let entry = try context.page(invocation)
-            let tab = entry.tab, grab = context.services.reactGrab, logger = context.daemon.logger
-            Task { [state = entry.state] in
-                do {
-                    try await grab.toggle(tab)
-                } catch {
-                    logger.error("react-grab toggle failed: \(String(describing: error), privacy: .public)")
-                    state.showNotice(MiscHandlerStrings.reactGrabFailed)
-                }
-            }
+            if let key = context.services.cache.key(of: entry.tab) { context.services.designMode.toggle(entry, key: key) }
+            return .done
         })
         registry.bind("palette.browserOpenDefault", run: { invocation in
             guard let url = try context.page(invocation).tab.state.url, url.scheme != "about" else {
@@ -96,11 +77,11 @@ enum BrowserHandlers {
             entry.state.modes.colorScheme = scheme
             (entry.tab as? any BrowserColorSchemeApplying)?.applyColorScheme(scheme)
         })
-        registry.bind("browserPrint", run: { invocation in
-            guard BrowserPagePrint(try context.page(invocation).tab).run() else {
-                throw ActionFailure(message: MiscHandlerStrings.printUnavailable)
-            }
-        })
+        // Print, and Save Page As, Cast, QR code and Translate: the engine's own page panels (cmux_shim_page_command).
+        registry.bindEffect("browserPrint", requires: nil, effect: { BrowserPagePrint(try context.page($0).tab).run() ? .done : .refused(MiscHandlerStrings.printUnavailable) })
+        for (id, command) in BrowserPageCommand.Command.actions {
+            registry.bindEffect(ActionID(rawValue: id), requires: nil, effect: { try BrowserPageCommand(context.page($0).tab).run(command) ? .done : .refused(BrowserPageCommand.unavailable) })
+        }
         registry.bind("browserScreenshotPage", run: { invocation in
             let tab = try context.page(invocation).tab
             copyScreenshot(context) { try await tab.snapshot() }
@@ -138,7 +119,9 @@ enum BrowserHandlers {
     private static func bindSplits(into registry: ActionRegistry, context: AppActionContext) {
         for (id, direction) in [("splitBrowserRight", SplitDirection.right), ("splitBrowserDown", .down)] {
             registry.bindEffect(ActionID(rawValue: id), requires: DaemonCapability.frontendBrowserTabs.rawValue, daemon: context.daemon, effect: { invocation in
-                try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
+                // A person's browser split from a Cloud tab: a cmux browser bound to that VM's localhost (cmux#57249).
+                if let pane = context.daemonPane(invocation), CloudChatFocus.openOnCloud(.browser, pane: pane, invocation: invocation, split: direction, services: context.services) { return .done }
+                return try splitBrowser(from: try context.pane(invocation), direction: direction, byPerson: invocation.origin == .user,
                                  context: context)
             })
         }
@@ -185,7 +168,8 @@ enum BrowserHandlers {
         return .waiting(.daemonEcho) {
             do {
                 let surface = try await browserTabs.open(choice, in: model, url: address, profile: profile)
-                try await connection.split(handle, direction: direction, movingTab: surface)
+                let target = try await daemon.store.daemonTarget(handle)
+                try await connection.split(target, direction: direction, movingTab: surface)
                 // The new pane takes focus (its address bar the keyboard
                 // for a new-tab page). The daemon may report the tab in the
                 // source pane before the move: land only in the new pane.
@@ -219,14 +203,18 @@ enum BrowserHandlers {
         }
     }
 
-    /// `f` and `F` in a Chromium page (`LinkHintController`).
+    /// `j`, `k`, `gg`, Shift-G in either engine (``BrowserPageScroll``): from a page's unhandled letters or the palette.
+    private static func bindScroll(into registry: ActionRegistry, context: AppActionContext) {
+        for scroll in BrowserPageScroll.allCases { _ = registry.bindEffect(ActionID(rawValue: scroll.actionID), requires: nil, effect: { context.services.linkHints.scrollKeys.run(scroll, on: try context.page($0).tab); return .done }) }
+    }
+
+    /// `f` and `F` in a page of either engine (`LinkHintController`).
     private static func bindLinkHints(into registry: ActionRegistry, context: AppActionContext) {
         for (id, mode) in [("browserLinkHints", LinkHintSession.Mode.follow), ("browserLinkHintsNewSplit", .newSplit)] {
             registry.bind(ActionID(rawValue: id), run: { invocation in
                 let pane = try context.pane(invocation)
                 let entry = try context.page(invocation)
-                guard let tab = entry.tab as? CEFTab else { throw ActionFailure(message: LinkHintStrings.engine) }
-                let services = context.services
+                let tab = entry.tab, services = context.services
                 let controller = services.windowController(showing: pane)
                 let tabKey = services.cache.key(of: tab)
                 // Links stay in the page's browser profile.
@@ -242,7 +230,7 @@ enum BrowserHandlers {
                     } catch let failure as ActionFailure {
                         state.showNotice(failure.message)
                     } catch {}
-                }, noLinks: { [weak state = entry.state] in state?.showNotice(LinkHintStrings.noLinks) })
+                }, noLinks: { [weak state = entry.state] in state?.showNotice(LinkHintController.noLinksNotice) })
             })
         }
     }

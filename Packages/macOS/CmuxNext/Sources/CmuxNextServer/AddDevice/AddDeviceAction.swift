@@ -19,13 +19,19 @@ public nonisolated enum AddDeviceAction: Equatable, Sendable {
     case newJoinLine
     /// The app's Sign In (a join line refused because nobody is signed in).
     case signIn
-    /// The joined machine's row in the Machines sidebar.
-    case showMachines
     /// Hand off to the Pair Another Machine card (way ``AddDeviceWay/joinLine`` while signed in): the
     /// new machine runs `cmux pair CODE` and the person confirms its words, with no ssh.
     case pairAnotherMachine
     /// Open or close Advanced, where the ssh way (``AddDeviceWay/network``) sits.
     case toggleAdvanced
+    /// Push into the pairing-code input subview inside Add a Device.
+    case openCode
+    /// Push into the install-on-a-new-device subview inside Add a Device.
+    case openInstall
+    /// Return to the root screen of Add a Device.
+    case back
+    /// Copy the primary signed-out terminal install/pair command from the root screen.
+    case copyPrimaryCommand
     case done
     case cancel
 }

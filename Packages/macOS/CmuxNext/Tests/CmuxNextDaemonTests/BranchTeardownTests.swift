@@ -11,7 +11,7 @@ struct BranchTeardownTests {
     /// A closed tab's terminal has no tab to enumerate, so a teardown that
     /// closes only the terminals it sees leaks its host and PTY.
     @Test func teardownEndsDetachedTerminals() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         let hosts: Set<Int32>
         do {
             let (_, pane, _) = try await h.workspaceWithTerminal("teardown")
@@ -42,7 +42,7 @@ struct BranchTeardownTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: "cnd-bt-\(id)", stateDirectory: root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
         let ensured = try await launcher.ensure()
         // A fixed endpoint: after the daemon exits, reconnecting fails
         // instead of `server ensure` starting a new daemon.
@@ -55,8 +55,11 @@ struct BranchTeardownTests {
         for _ in 0..<3 {
             _ = try await connection.createTerminal(in: workspace.key, cwd: root.path, size: CellSize(cols: 80, rows: 24))
         }
-        let hosts = TerminalHosts.of(daemon: identity.pid)
-        #expect(hosts.count == 3)
+        // All host children, the spare (R81) included: none may outlive the shutdown.
+        let census = TerminalHosts.census(daemon: identity.pid, state: root.appendingPathComponent("state"))
+        let hosts = census.all
+        #expect(census.terminals.count == 3, "one host for each terminal: \(census)")
+        #expect(hosts.subtracting(census.terminals).count <= 1, "at most one spare host (R81): \(census)")
 
         let shutdown = Task {
             try await connection.request(ShutdownDaemonRequest(pid: identity.pid, generation: identity.generation, endTerminals: true),
