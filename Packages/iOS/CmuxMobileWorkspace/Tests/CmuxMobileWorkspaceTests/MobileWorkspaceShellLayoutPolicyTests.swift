@@ -132,4 +132,38 @@ import Testing
         #expect(!MobileWorkspaceShellLayoutPolicy.splitSidebarIsHidden(.all))
         #expect(!MobileWorkspaceShellLayoutPolicy.splitSidebarIsHidden(.doubleColumn))
     }
+
+    /// Folding a Duo before any pick must not open the workspace the store
+    /// picked on its own (the first cached row), which the user never saw.
+    @Test func foldCarriesOnlyTheWorkspaceTheSplitDetailShowed() {
+        typealias Policy = MobileWorkspaceShellLayoutPolicy
+        #expect(
+            Policy.workspaceCarriedIntoCompactStack(
+                hasPresentedSplitDetail: true,
+                splitDetailAwaitsWorkspacePick: true,
+                selectedWorkspaceID: "ws-cached"
+            ) == nil
+        )
+        #expect(
+            Policy.workspaceCarriedIntoCompactStack(
+                hasPresentedSplitDetail: true,
+                splitDetailAwaitsWorkspacePick: false,
+                selectedWorkspaceID: "ws-1"
+            ) == "ws-1"
+        )
+        #expect(
+            Policy.workspaceCarriedIntoCompactStack(
+                hasPresentedSplitDetail: false,
+                splitDetailAwaitsWorkspacePick: false,
+                selectedWorkspaceID: "ws-1"
+            ) == nil
+        )
+        #expect(
+            Policy.workspaceCarriedIntoCompactStack(
+                hasPresentedSplitDetail: true,
+                splitDetailAwaitsWorkspacePick: false,
+                selectedWorkspaceID: String?.none
+            ) == nil
+        )
+    }
 }

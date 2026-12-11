@@ -804,10 +804,15 @@ struct WorkspaceShellView: View {
                 hostsDestinationsInSidebar: hostsSplitDestinationsInSidebar
             )
             #endif
-            guard isCompact, hasPresentedSplitDetail, let selectedWorkspaceID = store.selectedWorkspaceID else {
+            guard isCompact,
+                  let carriedWorkspaceID = MobileWorkspaceShellLayoutPolicy.workspaceCarriedIntoCompactStack(
+                      hasPresentedSplitDetail: hasPresentedSplitDetail,
+                      splitDetailAwaitsWorkspacePick: splitDetailAwaitsWorkspacePick,
+                      selectedWorkspaceID: store.selectedWorkspaceID
+                  ) else {
                 return
             }
-            compactNavigationPath = [selectedWorkspaceID]
+            compactNavigationPath = [carriedWorkspaceID]
         }
         #if os(iOS)
         .taskComposerPresentation(

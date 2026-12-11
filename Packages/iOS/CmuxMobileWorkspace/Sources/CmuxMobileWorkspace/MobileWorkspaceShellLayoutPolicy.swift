@@ -93,6 +93,24 @@ public struct MobileWorkspaceShellLayoutPolicy {
         isPhoneIdiom && !hasPendingDeeplink
     }
 
+    /// The workspace a phone carries into the stack when the split layout
+    /// gives way to it (folding an iPhone Duo).
+    ///
+    /// Only a split detail the user has seen carries over.
+    /// - Parameters:
+    ///   - hasPresentedSplitDetail: Whether the split layout was shown this launch.
+    ///   - splitDetailAwaitsWorkspacePick: Whether the split detail still waits for the launch's first pick.
+    ///   - selectedWorkspaceID: The store's selected workspace.
+    /// - Returns: The workspace to push onto the stack, or `nil` to stay on the list.
+    public static func workspaceCarriedIntoCompactStack<ID>(
+        hasPresentedSplitDetail: Bool,
+        splitDetailAwaitsWorkspacePick: Bool,
+        selectedWorkspaceID: ID?
+    ) -> ID? {
+        guard hasPresentedSplitDetail else { return nil }
+        return selectedWorkspaceID
+    }
+
     /// The scene-storage key holding the workspace open when the scene was
     /// last saved.
     public static let openWorkspaceSceneStorageKey = "cmux.workspaces.openWorkspaceID"
