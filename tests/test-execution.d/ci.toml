@@ -560,6 +560,10 @@ path = "tests/test_ci_infra_overlay_fetch_environment.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_infra_overlay_one_artifact.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_infra_overlay_steps.py"
 lane = "linux-guard"
 
@@ -740,6 +744,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
@@ -1216,8 +1225,17 @@ path = "tests/test_ci_pull_request_caches_are_read_only.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_push_runs_coalesce.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_push_trigger_branches.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_push_workflows_have_pr_path.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_push_workflows_have_pr_path.py"
 
 [[test]]
 path = "tests/test_ci_quota_hold_gate.py"
@@ -1548,8 +1566,17 @@ path = "tests/test_ci_source_lint_guard_structure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_source_mtime_index_flags.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
@@ -1705,6 +1732,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_lib_changed_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_linux_pool_warm.py"
 lane = "linux-guard"
 
 [[test]]

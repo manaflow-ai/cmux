@@ -4,6 +4,7 @@ import CmuxNextActions
 @testable import CmuxNextDesign
 import CmuxNextSettings
 @testable import CmuxNextTabs
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-10-31: "i dont like the new roundness of tabs, we need to match helium roundess,
@@ -17,7 +18,7 @@ import Testing
 ///
 /// The tabs were 8 pt *continuous* corners (a squircle whose curve runs about 12 pt along each
 /// edge, so on a 24 pt pill it reads rounder than Helium's 8 pt arc) in a 10 pt card.
-@MainActor @Suite(.serialized, .closesItsWindows) struct HeliumTabCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct HeliumTabCornerTests {
     private func load(_ style: ChromeStyle?, density: Density) {
         let appearance: JSONValue = style.map { .object(["chromeStyle": .string($0.rawValue)]) } ?? .object([:])
         let snapshot = CmuxConfigSnapshot.parse(.object(["appearance": appearance]), validDensities: SettingsApplier.validDensities,
