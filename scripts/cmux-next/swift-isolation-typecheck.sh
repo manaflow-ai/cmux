@@ -14,7 +14,11 @@ set -uo pipefail
 root="${CMUX_MAC_ROOT:-$PWD}"
 cd "$root" || exit 2
 base="${1:-}"
-[ -n "$base" ] || base="$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null || true)"
+if [ -z "$base" ]; then
+  # the pull request's own change: its merge base with the base branch when the checkout has it, else the head's parent
+  base="$(git merge-base HEAD origin/feat-cmux-next 2>/dev/null || true)"
+  [ -n "$base" ] || base="$(git rev-parse -q --verify 'HEAD^1' 2>/dev/null || true)"
+fi
 
 pairs=()
 if [ -n "${TYPECHECK_TARGETS:-}" ]; then

@@ -1,0 +1,71 @@
+name: cmux next swift typecheck
+
+# The pre-land Swift typecheck (Leo, 2026-12-11, about a base red: "these need to be guarded and caught super fast").
+# cmux#79975 landed main-actor stat helpers called from detached tasks and a missing `await` (WorkingURL.swift) with
+# its 25-35 min compile queued; the base was red 37 min until #80006. This builds only the SwiftPM targets a pull
+# request touches (scripts/cmux-next/swift-isolation-typecheck.sh: `swift build --target`, Swift 6 language mode, a warm
+# incremental .build) on a fleet Mac and posts the verdict as the check run "swift isolation typecheck" on the head.
+# land-judge (tools/land_judge, swift_typecheck) refuses a Swift-touching feat-cmux-next PR whose head has no passing
+# one: missing or pending waits a short bound, dispatches this workflow once more, then refuses.
+#
+# Cost: one gateway job that submits one fleet step and ends (cmux-ci run --report-check --detach), so no runner waits
+# on a fleet Mac. Every wait is bounded by the step's --queue-timeout and --timeout. Off switch: repository variable
+# CI_SWIFT_TYPECHECK=0.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit to typecheck (40 hex)
+        required: true
+        type: string
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [feat-cmux-next]
+    paths:
+      - "Packages/**/*.swift"
+      - "Packages/**/Package.swift"
+      - scripts/cmux-next/swift-isolation-typecheck.sh
+      - .github/workflows/cmux-next-swift-typecheck.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmux-next-swift-typecheck-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
+  swift-typecheck-fleet:
+    name: swift typecheck submit
+    if: >-
+      ${{ github.repository_owner == 'manaflow-ai' && (vars.CI_SWIFT_TYPECHECK || '1') != '0' &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft)) }}
+    # The fork branch is never taken (the job's if needs manaflow-ai); it gives a fork run a hosted path (tests/test_ci_fork_runner_routing.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    timeout-minutes: 30
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
+      PR: ${{ github.event.pull_request.number || '' }}
+      REPORT_CHECK: swift isolation typecheck
+    steps:
+      - name: Typecheck the changed targets on a fleet Mac
+        run: |
+          set -uo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=swift typecheck::ref must be 40 hex"; exit 2; }
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+          "$client" run --help 2>/dev/null | grep -q -- --detach || { echo "::error title=swift typecheck::this runner's cmux-ci cannot detach; no typecheck verdict can come"; exit 1; }
+          log="$RUNNER_TEMP/swift-typecheck.log"
+          status=0
+          "$client" run --step swift-isolation-typecheck \
+            --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 900 --queue-timeout 600 \
+            --reason "swift typecheck ${PR:+#$PR }${SHA:0:12}" \
+            --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+          if [[ "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
+            echo "::notice title=swift typecheck::the fleet posts the verdict as check run \"$REPORT_CHECK\" on ${SHA:0:12}"
+            exit 0
+          fi
+          echo "::error title=swift typecheck::the submit failed (cmux-ci exit $status); land-judge dispatches this workflow again and then refuses"
+          exit "${status:-1}"
