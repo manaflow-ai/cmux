@@ -94,6 +94,34 @@ import Testing
         #expect(feed.observedItems == places.list.map(\.title))
     }
 
+    /// A Cmd-N in the same batch as another workspace's change: the insert and the other model's change both land,
+    /// whichever the feed hears first (the other model's change comes through its own observation, not the list's).
+    @Test(arguments: [0, 1, 1_499])
+    func anInsertAndAnotherModelsChangeInOneBatchBothLand(changing other: Int) async {
+        let places = Places(1_500)
+        let seen = Seen()
+        let work = ObservationWork()
+        let feed = start(places, seen, work)
+        defer { feed.stop() }
+        await settle { seen.all.count == 1 }
+
+        let changed = places.list[other]
+        places.list.insert(Place("new"), at: 0)
+        changed.title = "renamed in the same batch"
+        let expected = places.list.map(\.title)
+        await settle { feed.observedItems == expected }
+        #expect(feed.observedItems == expected, "the insert or the other model's change was lost")
+        #expect(seen.changes >= 1)
+
+        // And the other way round: the other model's change first, then the insert.
+        let second = places.list[other + 1]
+        second.title = "renamed first"
+        places.list.insert(Place("newer"), at: 1)
+        let expectedToo = places.list.map(\.title)
+        await settle { feed.observedItems == expectedToo }
+        #expect(feed.observedItems == expectedToo, "the other model's change or the insert was lost")
+    }
+
     @Test func aReorderOrALargeChangeStillGivesTheListsItems() async {
         let places = Places(40)
         let seen = Seen()
