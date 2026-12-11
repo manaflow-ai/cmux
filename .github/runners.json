@@ -547,9 +547,6 @@
     "nightly.yml#await-release-surface-ack": {
       "class": "portable-checks"
     },
-    "nightly.yml#retry-nightly-next": {
-      "class": "portable-checks"
-    },
     "nightly.yml#close-nightly-failure-issue": {
       "class": "portable-checks"
     },

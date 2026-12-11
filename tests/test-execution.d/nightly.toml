@@ -447,6 +447,10 @@ path = "tests/test_nightly_rc_dry_publishes_nothing.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_release_downloads.py"
 lane = "linux-guard"
 

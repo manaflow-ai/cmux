@@ -2404,6 +2404,7 @@ jobs:
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
           python3 tests/test_ci_linux_controller_jobs_oidc.py
+          python3 tests/test_ci_netem_route_owned.py
           python3 tests/test_ci_nightly_jobs_own_label.py
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
@@ -2411,6 +2412,7 @@ jobs:
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overmac_shell.py
           python3 tests/test_ci_owned_linux_spill.py
+          python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
           python3 tests/test_ci_pr_context_shadow.py
