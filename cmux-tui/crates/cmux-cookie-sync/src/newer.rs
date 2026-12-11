@@ -50,7 +50,7 @@ pub fn held_newer(target: &Path, candidates: &[Candidate]) -> Result<Vec<bool>, 
         .iter()
         .map(|candidate| {
             held.get(&(candidate.host.as_str(), candidate.name.as_str(), candidate.path.as_str()))
-                .is_some_and(|&_created| false)
+                .is_some_and(|&created| created > candidate.created)
         })
         .collect())
 }
@@ -65,8 +65,7 @@ fn read_creations(conn: &rusqlite::Connection) -> Result<Creations, ScanError> {
             return Err(ScanError::Unreadable("not a Chromium cookies table".to_owned()));
         }
     }
-    let partition =
-        if columns.contains("top_frame_site_key") { "top_frame_site_key" } else { "''" };
+    let partition = if columns.contains("top_frame_site_key") { "top_frame_site_key" } else { "''" };
     let sql = format!("SELECT host_key, name, path, creation_utc, {partition} FROM cookies");
     let sqlite = crate::fingerprint::sqlite;
     let mut statement = conn.prepare(&sql).map_err(|e| sqlite("query", &e))?;

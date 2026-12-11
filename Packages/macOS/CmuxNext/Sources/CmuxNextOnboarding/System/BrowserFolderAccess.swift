@@ -60,9 +60,11 @@ public final class BrowserFolderAccess {
     /// are kept in sync into `cookies` (``ImportCookieSync``, its state beside the store's); `stopped`
     /// says once that a browser's cookies stopped syncing.
     public func historySync(store: ImportedDataStore, reader: BrowserDataReader, cookies: any CookieDestination,
+                            cmuxCookies: @escaping @Sendable (String) -> URL? = { _ in nil },
                             stopped: @escaping ImportCookieSync.Stopped, deliver: @escaping ImportHistorySync.Deliver) -> ImportHistorySync {
         let cookieSync = ImportCookieSync(store: store, grants: grants, destination: cookies, keys: SafeStorageKeys().live(),
-                                          stateDirectory: store.directory.appending(path: "cookie-sync", directoryHint: .isDirectory), stopped: stopped)
+                                          stateDirectory: store.directory.appending(path: "cookie-sync", directoryHint: .isDirectory),
+                                          cmuxCookies: cmuxCookies, stopped: stopped)
         return ImportHistorySync(store: store, grants: grants, reader: reader, cookies: cookieSync, deliver: deliver)
     }
 
