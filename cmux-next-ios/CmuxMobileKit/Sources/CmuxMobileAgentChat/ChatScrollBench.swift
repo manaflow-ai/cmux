@@ -193,6 +193,8 @@ final class ChatScrollBench: NSObject {
         /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
         var bytesStart = 0
         var wallStart = 0.0
+        /// The system's uptime when the step began (the stall-stack log's clock).
+        var upStart = 0.0
         var seedMissKinds: [String: Int] = [:]
         var worstFrames: [[String: Any]] = []
         /// Frames by the main thread's own CPU time in them (what a loaded host cannot add to): a
@@ -1004,6 +1006,7 @@ final class ChatScrollBench: NSObject {
         stepStart = now
         if let store = port.list?.store { stats.bytesStart = Self.answerBytes(store) }
         stats.wallStart = CACurrentMediaTime()
+        stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         edgeFrames = 0
         edgeWaitRun = 0
@@ -1257,6 +1260,7 @@ final class ChatScrollBench: NSObject {
             if !stats.followBig.isEmpty { moves["big"] = stats.followBig }
             line["followMoves"] = moves
         }
+        line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
         if case .part = step.drive {
             let bytes = Self.answerBytes(store)
             line["stream"] = ["bytes": bytes - stats.bytesStart, "bytesEnd": bytes, "running": store.isRunning] as [String: Any]
