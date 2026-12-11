@@ -1381,7 +1381,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
         }
         // The stack's own spring landed: its bottom is where it rests now (if nothing else moves it).
-        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
+        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { measureRest() }
     }
 
     /// The external stack is at its resting place: the keyboard is down and not moving, the composer
@@ -1552,8 +1552,37 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         keyboardSettlesAt = max(keyboardSettlesAt, CACurrentMediaTime() + duration + 0.05)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration + 0.06))
-            self?.externalMetricsChanged()
+            self?.measureRest()
         }
+    }
+
+    /// `devswitch.chat.restMeasure` = `afterFrames`, read once a launch.
+    private static let restWaitsForFrames = DevSwitch.chatRestMeasure.current() == "afterFrames"
+    private var restCheck: FrameClock.Token?
+    private var restCheckFrames = 0
+
+    /// The external stack's resting place read again, after the keyboard landed or the stack's own
+    /// spring did. The stack's bottom is SwiftUI's last report (`surface.stackMaxY`). After a long
+    /// frame the keyboard's clock is up while that report is still from the middle of the keyboard's
+    /// travel: read at once it was taken as the resting place and moved the dock, and every row, for a
+    /// frame (`rest 832.0->787.1`, then `787.1->831.7`). `afterFrames` reads it two drawn frames later.
+    private func measureRest() {
+        guard Self.restWaitsForFrames else { return externalMetricsChanged() }
+        restCheckFrames = 0
+        guard restCheck == nil else { return }
+        var token: FrameClock.Token?
+        token = FrameClock.shared.subscribe { [weak self] _ in
+            guard let self else {
+                if let token { FrameClock.shared.unsubscribe(token) }
+                return
+            }
+            self.restCheckFrames += 1
+            guard self.restCheckFrames >= 2, let held = self.restCheck else { return }
+            FrameClock.shared.unsubscribe(held)
+            self.restCheck = nil
+            self.externalMetricsChanged()
+        }
+        restCheck = token
     }
 
     /// The keyboard's top in this view from a frame notification (the

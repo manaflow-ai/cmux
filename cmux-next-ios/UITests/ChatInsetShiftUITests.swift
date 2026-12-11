@@ -75,9 +75,9 @@ final class ChatInsetShiftUITests: XCTestCase {
     @MainActor func testSmoke() {
         round = 0
         away(Arm(name: "on", switches: Self.trial), name: "tabback") { app in self.tabAway(app) }
-        let fix = Arm(name: "fix", switches: Self.trial.merging(Self.fix["send"] ?? [:]) { _, new in new })
-        send(fix)
-        compose(fix)
+        let both = Arm(name: "both", switches: Self.trial.merging(Self.ride.merging(Self.rest) { _, new in new }) { _, new in new })
+        send(both)
+        compose(both)
     }
 
     struct Arm {
@@ -97,20 +97,23 @@ final class ChatInsetShiftUITests: XCTestCase {
         "chat.openArrival": "rise", "chat.openEmpty": "known", "chat.discloseRows": "spring", "chat.relayoutHold": "reader",
         "chat.readerClamp": "live", "tabs.pageInsets": "placed", "shell.tabBarApply": "frame",
     ]
-    /// A scenario's own fix, run on the trial's fixes; one without an entry runs the trial's two arms only.
-    static let fix: [String: [String: String]] = [
-        "bgback": ["chat.foregroundLand": "atOnce"],
-        "send": ["chat.composerRide": "together"],
-        "compose": ["chat.composerRide": "together"],
+    /// A scenario's own fixes, each an arm run on the trial's fixes; one without an entry runs the trial's two arms only.
+    static let ride = ["chat.composerRide": "together"]
+    static let rest = ["chat.restMeasure": "afterFrames"]
+    static let fix: [String: [(name: String, switches: [String: String])]] = [
+        "bgback": [("atOnce", ["chat.foregroundLand": "atOnce"])],
+        "kbd": [("rest", rest)],
+        "send": [("ride", ride), ("both", ride.merging(rest) { _, new in new })],
+        "compose": [("ride", ride)],
     ]
 
     private var round = 1
 
-    /// `off`: today's code. `on`: every trial fix (the control of `fix`). `fix`: the scenario's own fix on those.
+    /// `off`: today's code. `on`: every trial fix (the control of the scenario's own fixes). Then each own fix, on those.
     @MainActor
     private func each(_ name: String, _ run: (Arm) -> Void) {
         var arms = [Arm(name: "off", switches: [:]), Arm(name: "on", switches: Self.trial)]
-        if let fix = Self.fix[name] { arms.append(Arm(name: "fix", switches: Self.trial.merging(fix) { _, new in new })) }
+        for fix in Self.fix[name] ?? [] { arms.append(Arm(name: fix.name, switches: Self.trial.merging(fix.switches) { _, new in new })) }
         for round in 1...Self.rounds {
             self.round = round
             for arm in arms { run(arm) }
