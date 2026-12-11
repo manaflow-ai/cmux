@@ -97,7 +97,7 @@ jobs:
           set -euo pipefail
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/stepgraph.py check "${base[@]}"
+          python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
         timeout-minutes: 2
