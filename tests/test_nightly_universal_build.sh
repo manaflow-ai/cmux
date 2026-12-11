@@ -528,10 +528,16 @@ if ! awk '
   in_legacy && arm64_variant && index(t, "[ -f \"${CHANNEL_DMG_PREFIX}-${variant}.dmg\" ]") == 1 { saw_arm64_dmg=1 }
   in_legacy && arm64_variant && t == "feed=appcast-arm64.xml" { arm64_feed=1 }
   in_legacy && arm64_feed && index(t, "[ -f \"$feed\" ]") == 1 { saw_arm64_feed=1 }
+  # The ci-stable copy CI lays over scripts/ci (RFD 0284) checks every variant of NIGHTLY_PUBLISH_VARIANTS (arm64
+  # unless set) and every feed of NIGHTLY_FEEDS (decide.cjs: appcast-arm64.xml unless a full RC, checked below).
+  in_legacy && index(t, "read -ra variants < <(printf ") == 1 && index(t, "\"${NIGHTLY_PUBLISH_VARIANTS:-arm64}\")") { arm64_variant=1 }
+  in_legacy && arm64_variant && t == "for feed in $NIGHTLY_FEEDS; do" { arm64_feed=1 }
   # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
   # A full RC builds a universal DMG again and copies that one to the legacy name (cmux-infra#3159): only that exact
-  # line, inside the rc branch of the step, is allowed; any other copy onto the legacy name, or one outside rc, still fails.
+  # line, inside the rc branch of the step (or, in the ci-stable copy, its universal-variant branch), is allowed; any
+  # other copy onto the legacy name, or one outside that branch, still fails.
   in_legacy && t == "if [ \"${NIGHTLY_TRACK:-}\" = rc ]; then" { in_rc=1 }
+  in_legacy && t == "if [[ \" ${variants[*]} \" == *\" universal \"* ]]; then" { in_rc=1 }
   in_legacy && in_rc && t == "fi" { in_rc=0 }
   in_legacy && index($0, "${CHANNEL_DMG_PREFIX}.dmg\"") && /cp / && !(in_rc && t == "cp -f \"${CHANNEL_DMG_PREFIX}-universal.dmg\" \"${CHANNEL_DMG_PREFIX}.dmg\"") { saw_legacy_copy=1 }
   END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
