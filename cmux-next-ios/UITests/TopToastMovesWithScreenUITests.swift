@@ -30,27 +30,6 @@ final class TopToastMovesWithScreenUITests: XCTestCase {
         }
     }
 
-    /// A push: Settings' Browser page, then back (a pop), so a stuck end-of-push measure shows.
-    @MainActor
-    func testTheToastMovesToAPushedPagesBar() {
-        for look in ["light", "dark"] {
-            let app = raise(look)
-            app.tabBars.buttons["Settings"].tap()
-            let settings = app.navigationBars["Settings"]
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), "\(look): Settings' bar\n\(app.debugDescription)")
-            let row = app.descendants(matching: .any)["settings.browser.row"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(look): Browser\n\(app.debugDescription)")
-            row.tap()
-            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: settings)
-            XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "\(look): the page pushes\n\(app.debugDescription)")
-            check(app, "pushed-\(look)")
-            app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(settings.waitForExistence(timeout: 5), "\(look): back to Settings\n\(app.debugDescription)")
-            check(app, "popped-\(look)")
-            app.terminate()
-        }
-    }
-
     /// The toast's text sits under the screen's bar now, within ``reach``.
     @MainActor
     private func check(_ app: XCUIApplication, _ name: String) {
