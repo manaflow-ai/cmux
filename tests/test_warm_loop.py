@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
 spec = importlib.util.spec_from_file_location("loop", os.path.join(ROOT, "scripts", "cmux-next", "loop.py"))
@@ -50,6 +51,39 @@ class Choose(unittest.TestCase):
         self.assertEqual(loop.choose(slots, "x")["host"], "c")
         self.assertEqual(loop.choose(slots, "z")["host"], "b")
         self.assertIsNone(loop.choose([], "x"))
+
+    def test_capacity_ratio_is_the_load_metric_when_present(self):
+        slots = [
+            {"host": "raw-low", "slot": "a", "ready": True, "busy": False, "branch": "x", "load": [0.2],
+             "capacity": {"cpu": {"load_ratio": 0.4}}},
+            {"host": "ratio-low", "slot": "a", "ready": True, "busy": False, "branch": "x", "load": [2.0],
+             "capacity": {"cpu": {"load_ratio": 0.1}}},
+        ]
+        self.assertEqual(loop.choose(slots, "x")["host"], "ratio-low")
+
+
+class Capacity(unittest.TestCase):
+    def test_capacity_reports_cpu_ratio_and_ram(self):
+        pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 4 * 1024 ** 2,
+                 "SC_AVPHYS_PAGES": 1024 ** 2}
+        with mock.patch.object(loop.os, "getloadavg", return_value=(4.0, 3.0, 2.0)), \
+             mock.patch.object(loop.os, "cpu_count", return_value=8), \
+             mock.patch.object(loop.os, "sysconf", side_effect=pages.__getitem__):
+            capacity = loop.host_capacity()
+        self.assertEqual(capacity["cpu"]["load"], [4.0, 3.0, 2.0])
+        self.assertEqual(capacity["cpu"]["cores"], 8)
+        self.assertEqual(capacity["cpu"]["load_ratio"], 0.5)
+        self.assertFalse(capacity["cpu"]["startable"])
+        self.assertEqual(capacity["ram"], {"total_gb": 16.0, "available_gb": 4.0})
+
+    def test_capacity_tolerates_missing_ram_sysconf(self):
+        with mock.patch.object(loop.os, "getloadavg", return_value=(1.0, 1.0, 1.0)), \
+             mock.patch.object(loop.os, "cpu_count", return_value=4), \
+             mock.patch.object(loop.os, "sysconf", side_effect=ValueError):
+            capacity = loop.host_capacity()
+        self.assertEqual(capacity["cpu"]["load_ratio"], 0.25)
+        self.assertTrue(capacity["cpu"]["startable"])
+        self.assertEqual(capacity["ram"], {"total_gb": None, "available_gb": None})
 
 
 class SlotPhase(unittest.TestCase):
@@ -265,6 +299,7 @@ class ProfileBudget(unittest.TestCase):
         mid = self.put("incremental/cmux_tui-bbb/s-1", 4, 2)
         new = self.put("deps/libnew-ccc.rlib", 4, 0.1)
         binary = self.put("cmux-tui", 4, 5)
+        (self.prof / loop.LIVE_STAMP).write_text(f"{loop.time.time() - 3 * 60}\n")  # a build marked its units
         report = []
         freed = loop.budget_profile(self.p, report, cap_gb=12 / 1024)  # 12 MiB budget, 16 MiB present
         self.assertFalse(old.exists())
@@ -273,6 +308,18 @@ class ProfileBudget(unittest.TestCase):
         self.assertTrue(binary.exists())
         self.assertGreaterEqual(freed, 8 << 20)
         self.assertEqual(len(report), 1)
+        self.assertEqual([e.name for e in self.target.iterdir()], ["try"])
+
+    def test_unmarked_profile_is_kept(self):
+        # No build has marked its live units (the profile predates the mark, or every push since skipped cargo):
+        # oldest-first would drop the dependency units the next build reuses.
+        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        own = self.put("deps/cmux_tui-bbbbbbbbbbbbbbbb", 4, 0.1)
+        report = []
+        self.assertEqual(loop.budget_profile(self.p, report, cap_gb=4 / 1024), 0)
+        self.assertTrue(dep.exists())
+        self.assertTrue(own.exists())
+        self.assertEqual(report, [])
         self.assertEqual([e.name for e in self.target.iterdir()], ["try"])
 
     def test_under_budget_touches_nothing(self):
@@ -284,7 +331,7 @@ class ProfileBudget(unittest.TestCase):
         calls = []
         orig = (loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs)
         loop.budget_profile = lambda p, report: calls.append("budget")
-        loop.run = lambda *a, **k: calls.append("cargo")
+        loop.run = lambda *a, **k: calls.append("cargo") or mock.Mock(returncode=0, stdout="", stderr="")
         loop.git = lambda *a, **k: "sha"
         loop.build_env = lambda p, s: {}
         loop.jobs = lambda s: 1
@@ -293,6 +340,62 @@ class ProfileBudget(unittest.TestCase):
         finally:
             loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs = orig
         self.assertEqual(calls, ["budget", "cargo"])
+
+    def test_last_builds_units_are_never_dropped(self):
+        # One build's live set over the budget: oldest-first reached the live dependency units and the next
+        # push recompiled the whole tree.
+        stale = self.put("deps/libstale-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        dep = self.put("deps/libserde-bbbbbbbbbbbbbbbb.rlib", 4, 20)
+        own = self.put("deps/cmux_tui-cccccccccccccccc", 4, 0.1)
+        stdout = '{"reason":"compiler-artifact","filenames":["%s","%s"]}' % (dep, own)
+        self.assertEqual(loop.touch_live_units(self.prof, stdout), 2)
+        report = []
+        loop.budget_profile(self.p, report, cap_gb=4 / 1024)  # 4 MiB budget, 8 MiB live
+        self.assertFalse(stale.exists())
+        self.assertTrue(dep.exists())
+        self.assertTrue(own.exists())
+
+
+class CasCounts(unittest.TestCase):
+    def test_xcode_27_2_remarks_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = loop.Path(d) / "warm-b.log"
+            log.write_text("note: Replay cache hit (in target 'CmuxNextDevices' from project 'CmuxNext')\n"
+                           "note: replay cache hit\nCache hit\nnote: local cache miss for key: llvmcas://x\n"
+                           "CompileSwift normal arm64 A.swift\n")
+            self.assertEqual(loop.cas_counts(log), {"hits": 3, "misses": 1})
+
+    def test_reload_start_names_the_log(self):
+        m = loop.RELOAD_LOG.match("==> reload starting (tag: warm-b, log: /var/folders/T/cmux-reload-logs-501/warm-b.log)")
+        self.assertEqual(m.group(1), "/var/folders/T/cmux-reload-logs-501/warm-b.log")
+
+
+class RunMarked(unittest.TestCase):
+    """A build's output lands in build.out with the second each line arrived, and its step lines are kept."""
+
+    def test_stamps_lines_and_keeps_streams_apart(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = loop.Path(d) / "build.out"
+            script = "echo '==> cmux-next: web bundles'; sleep 1.2; echo 'noise'; echo 'warning: low' >&2; echo /app"
+            res, marks = loop.run_marked(["bash", "-c", script], out, timeout=30)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip().splitlines()[-1], "/app")
+            self.assertEqual(res.stderr.strip(), "warning: low")
+            self.assertEqual([m[1] for m in marks], ["==> cmux-next: web bundles", "warning: low"])
+            self.assertLess(marks[0][0], 1.0)
+            self.assertGreaterEqual(marks[1][0], 1.0)
+            lines = out.read_text().splitlines()
+            self.assertEqual(len(lines), 4)
+            self.assertTrue(all(l.startswith("+") for l in lines))
+
+    def test_timeout_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                loop.run_marked(["sleep", "5"], loop.Path(d) / "build.out", timeout=0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 if __name__ == "__main__":

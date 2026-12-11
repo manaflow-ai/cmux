@@ -69,6 +69,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 from cmux_next_fast_gates import RUST_COMPILE_PATHS, SWIFT_COMPILE_PATHS  # noqa: E402
 
 SWIFT = re.compile(SWIFT_COMPILE_PATHS)
@@ -206,8 +207,10 @@ class Merger:
         if not self.repo_dir:
             raise NoCheckout("no cmux checkout to make the merge commit in (--repo-dir)")
         # Objects only: no ref or FETCH_HEAD is written, so landers in other worktrees of the same clone never race.
-        fetched = self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q", self.remote,
-                           f"refs/heads/{base}", f"refs/pull/{number}/head")
+        fetched = pr_head_ref.fetch_pull_heads(
+            lambda specs: self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q",
+                                   self.remote, *specs),
+            [f"refs/heads/{base}", pr_head_ref.spec(number)], {int(number): head})
         if fetched.returncode:
             raise RuntimeError(f"git fetch {base} and #{number}: {fetched.stderr.strip()[:300]}")
         for sha in (tip, head):

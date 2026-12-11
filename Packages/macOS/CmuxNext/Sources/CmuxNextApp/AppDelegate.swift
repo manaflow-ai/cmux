@@ -205,7 +205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if environment.immersiveOnboarding {
             let curtain = immersiveLaunchCurtain; immersiveLaunchCurtain = nil
             await ImmersiveLaunchCurtain.handoff(curtain) { savedOptions in
-                services.onboarding.showImmersiveOnboarding(showDevBar: environment.immersiveOnboardingDevBar, savedPresentationOptions: savedOptions)
+                services.onboarding.showImmersiveOnboarding(savedPresentationOptions: savedOptions)
             }
         }
         launchSettle.install(daemon: services.daemon); launchHold.install(settled: launchSettle.whenSettled, firstFrame: firstFrame)
@@ -583,7 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidResignActive() }
-    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }
+    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }; func applicationDidUnhide(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidUnhide() }
     func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -631,7 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services?.input.endRelaunchBehind("dock click", activating: true) // in an update relaunch's startup: the user chose cmux
         // Under CMUX_NEXT_NO_ACTIVATE=1 too the user chose cmux, so its activation is not handed back (https://github.com/manaflow-ai/cmux/issues/34575).
         services?.input.noteReopenRequested()
-        services?.windows.reopenOrCreateWindow()
+        if let onb = services?.onboarding.immersiveController, onb.isPresented { onb.handleAppReopen() } else { services?.windows.reopenOrCreateWindow() }
         return false
     }
 }

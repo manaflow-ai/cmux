@@ -42,6 +42,10 @@ class Contended(AdmissionError):
     pass
 
 
+class Duplicate(Contended):
+    """Another live run holds this source's reservation: it builds and publishes this source."""
+
+
 @dataclass(frozen=True)
 class Owner:
     run_id: int
@@ -56,9 +60,17 @@ def positive_int(value):
 def github_json(path, *, paginate=False):
     if not os.environ.get("GH_TOKEN"):
         raise AdmissionError("Checking the reservation owner requires GH_TOKEN")
-    args = ["gh", "api", path]
     if paginate:
-        args += ["--paginate", "--slurp"]
+        # One bounded call per page, never `gh api --paginate` (one unbounded call the gh quota wrapper
+        # refuses: tests/test_gh_pages.py). A page shorter than per_page=100 is the last one.
+        pages = []
+        for page in range(1, PUBLIC_MAX_JOB_PAGES + 1):
+            payload = github_json(f"{path}&page={page}")
+            pages.append(payload)
+            if not isinstance(payload, dict) or len(payload.get("jobs") or []) < 100:
+                return pages
+        raise AdmissionError("GitHub owner jobs exceeded the page limit")
+    args = ["gh", "api", path]
     try:
         result = subprocess.run(
             args, check=True, capture_output=True, timeout=15,
@@ -211,7 +223,7 @@ class Reservation:
 
     def acquire(
         self, owner, *, wait, terminal, status_interval=120,
-        clock=time.monotonic, sleep=time.sleep,
+        clock=time.monotonic, sleep=time.sleep, exit_if_building=False,
     ):
         deadline = clock() + wait
         delay = 5
@@ -237,6 +249,12 @@ class Reservation:
                         owner_status[current] = (owner_terminal, clock() + status_interval)
                 if owner_terminal is True and self.write(etag, owner):
                     return
+                if owner_terminal is False and exit_if_building:
+                    # Another run builds this same source; waiting for it only holds a runner and the
+                    # feed alarm, then finds the source published (2026-12-09: 33 minutes).
+                    raise Duplicate(f"Run {current.run_id} attempt {current.attempt} is building this source")
+            except Duplicate:
+                raise
             except Exception as error:
                 if not r2_cas.transient(error):
                     raise
@@ -298,6 +316,10 @@ def main():
     acquire = commands.add_parser("acquire")
     acquire.add_argument("--wait-seconds", type=int, required=True)
     acquire.add_argument("--public-owner-status", action="store_true")
+    acquire.add_argument(
+        "--exit-if-building", action="store_true",
+        help="exit 4 at once when another live run holds this source, instead of waiting for it",
+    )
     commands.add_parser("adopt").add_argument("--job-id", type=int, required=True)
     commands.add_parser("release").add_argument("--job-id", type=int)
     args = parser.parse_args()
@@ -325,7 +347,7 @@ def main():
                     raise AdmissionError("Public owner status is restricted to manaflow-ai/cmux")
                 reservation.acquire(
                     Owner(run_id, attempt), wait=args.wait_seconds, terminal=public_terminal,
-                    status_interval=PUBLIC_STATUS_INTERVAL,
+                    status_interval=PUBLIC_STATUS_INTERVAL, exit_if_building=args.exit_if_building,
                 )
             else:
                 if args.wait_seconds != 0:
@@ -333,11 +355,15 @@ def main():
                 reservation.acquire(
                     Owner(run_id, attempt), wait=0,
                     terminal=lambda owner: exact_status(f"repos/{repo}", api_url, owner),
+                    exit_if_building=args.exit_if_building,
                 )
         else:
             if args.job_id is not None and not positive_int(args.job_id):
                 raise AdmissionError("--job-id must be positive")
             reservation.update(Owner(run_id, attempt, args.job_id), adopt=args.command == "adopt")
+    except Duplicate as error:
+        print(f"Signer reservation: {error}", file=sys.stderr)
+        return 4
     except Contended as error:
         print(f"Signer reservation: {error}", file=sys.stderr)
         return 3
