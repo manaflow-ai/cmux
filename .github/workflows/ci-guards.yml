@@ -1298,6 +1298,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_apt_ensure.py
 
+      - name: Validate cmux-tui x64 Darwin-on-Linux routing
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_x64_darwin_on_linux.py
+
       - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_rfd0135_gates_workflow.py
