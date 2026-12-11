@@ -876,7 +876,7 @@ final class ChatScrollBench: NSObject {
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 continue
             }
-            if name == "kinds" {
+            if name == "kinds" || name == "kindstream" {
                 // Each kind of disclosure tapped open and shut `kindTaps` times, a `tap` line each: reading
                 // up the chat (a lone tool row, a group and an edit card are the steps under a finished
                 // turn's "Worked for" line), then following a turn that streams.
@@ -886,6 +886,8 @@ final class ChatScrollBench: NSObject {
                 steps += toNewest
                 steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: Self.kindSeconds))
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                // `kindstream`: only the taps beside the stream (turns ending under them), for the pool probe.
+                if name == "kindstream" { continue }
                 steps += [quiet("rest", .rest, 4)] + toNewest
                 steps += [quiet("dragUp", .drag(velocity: -0.5 * screen / 0.5), 0.5), quiet("rest", .rest, 0.6)]
                 steps.append(Step(pass: name, name: "tapKindsAbove", drive: .tapKinds(stream: false), seconds: 130))
