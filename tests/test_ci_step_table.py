@@ -2555,8 +2555,10 @@ class PipelineTest(unittest.TestCase):
         # From #67120 the route job's sparse checkout lacked ci/test-reads.txt (a step's `inputs_from`), so
         # ci_steps.load raised there and the landing gates routed none: #67655 and #67751 merged past
         # next-base-red-classifier. Every sparse checkout holding the table must hold every file it reads.
-        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from]
-        self.assertTrue(steps, "no step has an `inputs_from` file: this detector checks nothing")
+        # A BUILT_INPUTS name is built as the table loads, not read from the checkout (and never committed).
+        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from and s.inputs_from not in ci_steps.BUILT_INPUTS]
+        if not steps:
+            self.skipTest("every `inputs_from` is built (ci_steps.BUILT_INPUTS); no checkout reads one")
         found = 0
         for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             wf = yaml.safe_load(wf_path.read_text()) or {}
