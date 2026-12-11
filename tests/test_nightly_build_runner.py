@@ -381,6 +381,31 @@ class NightlyOnlyBuilderRoute(unittest.TestCase):
         self.assertEqual(picker.nightly_only_builder_route(builder, plain, None)[0], plain)
 
 
+class RcXlBuilderRoute(unittest.TestCase):
+    """An Intel RC's first app build (cmux#80376) asks for the xl builder only while one of its runners is idle."""
+
+    def test_the_xl_builder_only_while_one_is_idle(self) -> None:
+        xl = picker.NIGHTLY_ONLY_XL_BUILDER_LABEL
+
+        def runner(status: str = "online", busy: bool = False, label: str = xl) -> dict:
+            return {"status": status, "busy": busy, "labels": [{"name": label}]}
+        self.assertEqual(picker.rc_xl_builder_route([runner(busy=True), runner()])[0], xl)
+        for runners in ([runner(busy=True)], [runner("offline")], [runner(label=picker.NIGHTLY_ONLY_LABEL)], [], None):
+            with self.subTest(runners=runners):
+                self.assertEqual(picker.rc_xl_builder_route(runners)[0], "")
+
+    def test_the_mode_writes_only_its_answer_and_never_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            env = {"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "manaflow-ai/cmux", "ROUTE_TOKEN": "t"}
+
+            def fail(_token: str, _repo: str) -> list:
+                raise RuntimeError("down")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(picker.main(env, read_runners=fail, argv=["rc-xl"]), 0)
+            self.assertEqual(out.read_text(), "xl_builder=\n")
+
+
 class BlacksmithRoute(unittest.TestCase):
     def test_the_moving_label_is_picked(self) -> None:
         self.assertEqual(picker.blacksmith_route(LARGE, snapshot({LARGE: 90}), NOW)[0], SMALL)

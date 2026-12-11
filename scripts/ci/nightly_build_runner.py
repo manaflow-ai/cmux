@@ -437,6 +437,19 @@ def nightly_only_builder_route(builder: str, fallback: str,
 
 
 
+def rc_xl_builder_route(runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
+    """(the xl builder label while one of its runners is online and idle now, else "", why) for an Intel-bearing
+    release candidate's first app build (cmux#80376). Its two runners sit on one Mac Studio, so a queue there could
+    hold the RC for a whole build: an empty answer leaves build-nightly-app on its plain nightly label."""
+    if runners is None:
+        return "", f"runners could not be read, so not `{NIGHTLY_ONLY_XL_BUILDER_LABEL}`"
+    xl = [runner for runner in runners
+          if runner.get("status") == "online" and NIGHTLY_ONLY_XL_BUILDER_LABEL in pool.runner_labels(runner)]
+    if any(not runner.get("busy") for runner in xl):
+        return NIGHTLY_ONLY_XL_BUILDER_LABEL, f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` has an idle runner now"
+    return "", f"`{NIGHTLY_ONLY_XL_BUILDER_LABEL}` is {'busy' if xl else 'offline'}"
+
+
 def write_output(env: Mapping[str, str], values: Mapping[str, str], lines: Sequence[str]) -> None:
     for line in lines:
         print(f"nightly build runner: {line}")
@@ -459,6 +472,17 @@ def main(env: Mapping[str, str] = os.environ,
     attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip()
     labels = (env.get("OWNED_LABELS") or "").split()
     xcode_probe = env.get("VERIFY_XCODE_27_2") == "true"
+    if list(argv[:1]) == ["rc-xl"]:
+        runners = None
+        if env.get("ROUTE_TOKEN"):
+            try:
+                runners = within(BUILDER_READ_SECONDS, lambda: (
+                    read_runners or (lambda token, name: pool.GitHub(token, name).runners()))(env["ROUTE_TOKEN"], repo))
+            except Exception as error:  # noqa: BLE001 - never fail the job; the plain label takes the build
+                print(f"::warning title=nightly build runner::could not list the xl builder ({str(error)[:200]})")
+        xl, why = rc_xl_builder_route(runners)
+        write_output(env, {"xl_builder": xl}, [f"Intel RC app: {xl or 'the plain nightly label'} ({why})"])
+        return 0
     # A separately enrolled all-nightly mini is an explicit reservation, not an
     # idle-capacity guess. Its first-attempt route survives routing-App quota
     # failures and a busy preceding nightly job. Retries keep the existing picker.
