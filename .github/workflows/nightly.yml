@@ -646,6 +646,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
             scripts/ci/signing-runner-claim.sh
             .github/release-surface.txt
             scripts/ci/nightly_next_fix_forward.py
