@@ -539,6 +539,41 @@ def test_npm_builder_ships_the_screen_detector_beside_cmux_tui(tmp_path: Path) -
     assert "cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl" in missing.stderr, missing.stderr
 
 
+def test_npm_builder_packages_publish_readable_modes_under_a_strict_umask(tmp_path: Path) -> None:
+    # A CI runner with umask 027 wrote package.json as 0640 and npm pack kept
+    # that mode, so the contract refused the package (packed mode 640 != 644).
+    # The builder must give every packed path the published mode itself.
+    binaries = tmp_path / "binaries"
+    for target in RUST_TARGETS.values():
+        write_executable(binaries / f"cmux-tui-{target}", f"cmux-tui {target}")
+        write_executable(binaries / f"cmux-tui-hook-{target}", "hook")
+        write_executable(binaries / f"cmux-tui-agent-screen-detection-{target}", "detector")
+        write_executable(binaries / f"cmux-tui-host-{target}", f"cmux-tui-host {target}")
+        write_relay_binary_fixture(binaries / f"chatmux-relay-{target}")
+    packages = tmp_path / "npm-packages"
+    command = [
+        sys.executable, str(NPM_BUILDER), "--binaries-dir", str(binaries), "--version", VERSION,
+        "--build-commit", BUILD_COMMIT, "--out", str(packages),
+        "--notices-dir", str(write_notices(tmp_path / "notices")),
+    ]
+    built = subprocess.run(
+        command, cwd=ROOT, check=False, capture_output=True, text=True,
+        preexec_fn=lambda: os.umask(0o027),
+    )
+    assert built.returncode == 0, built.stderr
+    for path in sorted(packages.rglob("*")):
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        if path.is_dir():
+            assert mode == 0o755, f"{path}: {mode:o}"
+        else:
+            assert mode in (0o644, 0o755), f"{path}: {mode:o}"
+    for name in ("cmux/package.json", "cmux-tui-linux-x64/package.json", "cmux-relay/package.json"):
+        assert stat.S_IMODE((packages / name).stat().st_mode) == 0o644, name
+    assert stat.S_IMODE((packages / "cmux/bin/cmux.js").stat().st_mode) == 0o755
+    result = run_validator("--npm-packages", str(packages), "--version", VERSION)
+    assert result.returncode == 0, result.stderr
+
+
 def test_npm_contract_rejects_a_linux_package_without_the_terminal_host(tmp_path: Path) -> None:
     # A Linux daemon runs every terminal host from bin/cmux-tui-host beside its own
     # executable (host_exe/linux.rs, CMUX-571); without it each host maps all of cmux-tui.
@@ -923,6 +958,7 @@ def main() -> None:
         test_npm_contract_rejects_a_linux_package_without_the_terminal_host,
         test_npm_contract_rejects_a_macos_package_with_the_terminal_host,
         test_npm_builder_ships_the_terminal_host_beside_cmux_tui_on_linux,
+        test_npm_builder_packages_publish_readable_modes_under_a_strict_umask,
         test_pypi_linux_wheels_ship_the_terminal_host,
     )
     for test in tests:
