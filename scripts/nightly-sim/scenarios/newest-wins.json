@@ -1,0 +1,61 @@
+{
+ "description": "Three pushes 3 minutes apart while the first holds the signer (nightly-next-one-push group). GitHub keeps one pending job per group, so the middle push's nightly-next-one is cancelled when the newest queues: the first and the newest publish, in order, never at once.",
+ "refs_timeline": [
+  {
+   "at": 3,
+   "ref": "heads/nightly-next",
+   "sha": "3333333333333333333333333333333333333333"
+  },
+  {
+   "at": 6,
+   "ref": "heads/nightly-next",
+   "sha": "4444444444444444444444444444444444444444"
+  },
+  {
+   "at": 3,
+   "ref": "heads/feat-cmux-next",
+   "sha": "3333333333333333333333333333333333333333"
+  },
+  {
+   "at": 6,
+   "ref": "heads/feat-cmux-next",
+   "sha": "4444444444444444444444444444444444444444"
+  }
+ ],
+ "runs": [
+  {
+   "id": "first",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0
+  },
+  {
+   "id": "middle",
+   "event": "push",
+   "sha": "3333333333333333333333333333333333333333",
+   "at": 3
+  },
+  {
+   "id": "newest",
+   "event": "push",
+   "sha": "4444444444444444444444444444444444444444",
+   "at": 6
+  }
+ ],
+ "expect": {
+  "runs": {
+   "first": {
+    "published": true
+   },
+   "middle": {
+    "published": false,
+    "jobs": {
+     "nightly-next-one": "cancelled"
+    }
+   },
+   "newest": {
+    "published": true
+   }
+  }
+ }
+}
