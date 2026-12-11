@@ -576,7 +576,8 @@ impl LocalStore {
         if let Some(last) = last.as_ref() {
             chunk.next = last.saturating_add(1);
         }
-        let scan_next = read_last.or(last).unwrap_or(from).max(from);
+        let scan_next =
+            read_last.or(last).map(|seq| seq.saturating_add(1)).unwrap_or(from).max(from);
         let mark = |seq: u64, index: u32, offset: u64, file: u64| LogMark {
             log: id.to_owned(),
             seq,
@@ -714,6 +715,9 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
             // A line whose first bytes name a seq at or past `from`: it is the one, whole
             // or not yet whole, as a read from its start decides. Noncanonical lines are
             // parsed only after their complete bytes are available.
+            if record_seq(&head).is_some_and(|seq| seq >= from) {
+                break offset;
+            }
             let seq = if newline.is_some() {
                 slow.as_deref().and_then(line_seq).or_else(|| line_seq(&head))
             } else {

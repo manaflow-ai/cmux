@@ -551,7 +551,7 @@ impl Hub {
             let mut check = pack::SegmentCheck::new(&candidates);
             let checked = {
                 let mut out = std::io::BufWriter::with_capacity(1 << 20, &mut check);
-                self.emit_lines(session, 0, last.1, &mut out).and_then(|_| {
+                self.emit_lines_at_stamp(session, 0, last.1, &mut out, stamp).and_then(|_| {
                     use std::io::Write as _;
                     Ok(out.flush()?)
                 })
@@ -568,7 +568,7 @@ impl Hub {
         };
         let after = after.1;
         let lines = work.join("history.ndjson");
-        let written = self.write_lines(session, after, through, &lines);
+        let written = self.write_lines_at_stamp(session, after, through, &lines, stamp);
         let packed = written.and_then(|(last, digest)| {
             anyhow::ensure!(last == through, "the log here holds no record at seq {through}");
             let digest = match digest.is_empty() {
@@ -581,6 +581,11 @@ impl Hub {
                     })?,
                 false => digest,
             };
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while packing",
+                session.id
+            );
             let files = std::slice::from_ref(&lines);
             let packed = pack::pack_kept(store, &session.id, keep, files, &params);
             Ok(packed.map_err(pack_error)?.map(|(manifest, stats)| (manifest, stats, digest)))
@@ -609,9 +614,21 @@ impl Hub {
         through: u64,
         lines: &Path,
     ) -> anyhow::Result<(u64, String)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.write_lines_at_stamp(session, after, through, lines, stamp)
+    }
+
+    fn write_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        lines: &Path,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
         use std::io::Write as _;
         let mut out = std::io::BufWriter::new(crate::home_fs::create_file(lines)?);
-        let written = self.emit_lines(session, after, through, &mut out)?;
+        let written = self.emit_lines_at_stamp(session, after, through, &mut out, stamp)?;
         out.flush()?;
         Ok(written)
     }
@@ -624,8 +641,19 @@ impl Hub {
         through: u64,
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<(u64, String)> {
-        let mut out = Counted(out, 0);
         let stamp = self.store.log_stamp(&session.id)?;
+        self.emit_lines_at_stamp(session, after, through, out, stamp)
+    }
+
+    fn emit_lines_at_stamp(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        out: &mut dyn std::io::Write,
+        stamp: u64,
+    ) -> anyhow::Result<(u64, String)> {
+        let mut out = Counted(out, 0);
         let (last, digest, _) =
             self.emit_lines_capped_at_stamp(session, after, through, &mut out, u64::MAX, stamp)?;
         Ok((last, digest))
