@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileModel
 import Testing
 @testable import CmuxMobileLive
@@ -30,3 +31,4 @@ import Testing
         #expect(!LiveCoordinator.asksPerson(about: "studio", showing: nil, team: nil))
     }
 }
+#endif

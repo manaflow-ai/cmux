@@ -36,7 +36,7 @@ use super::{
 use crate::Mux;
 use crate::git_ops::checkpoint::ledger;
 use crate::git_ops::checkpoint::store::{hex, private_directory, read_json, write_json};
-use crate::mux::agent_message_pump::Handover;
+use crate::mux::agent_message_pump::{Handover, PHONE_REMOVED, PhoneWait};
 use crate::resource::ResourceError;
 use crate::resource_router::ParsedResourceRequest;
 
@@ -58,22 +58,24 @@ pub(super) fn send(
     request: &ParsedResourceRequest,
     root: &str,
 ) -> Result<Value, ResourceError> {
-    send_with(mux, store, request, root, |session, prompt_id, text, meta| {
+    send_with(mux, store, request, root, |phone, session, prompt_id, text, meta| {
         (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
-            mux, session, prompt_id, text, meta,
+            mux, phone, session, prompt_id, text, meta,
         )
     })
 }
 
 /// Hands `text` to the acpmux session `acp_session` through `hand_over` as
 /// one queued prompt, then removes the sent comments, as a delete with the
-/// same `ids` and `versions` does. Returns `{sent, cleared}`.
+/// same `ids` and `versions` does. Returns `{sent, cleared}`. `hand_over`'s
+/// first argument is the paired phone whose daemon lane sent the review
+/// (`ParsedResourceRequest::phone_lane`): the prompt goes as that phone (T45).
 pub(super) fn send_with(
     mux: &Arc<Mux>,
     store: &Store,
     request: &ParsedResourceRequest,
     root: &str,
-    hand_over: impl FnOnce(&str, &str, String, Value) -> Handover,
+    hand_over: impl FnOnce(Option<&str>, &str, &str, String, Value) -> Handover,
 ) -> Result<Value, ResourceError> {
     let acp_session = acp_session(&request.fields)?;
     let threads = threaded(&request.fields)?;
@@ -115,7 +117,7 @@ pub(super) fn send_with(
         // resend so acpmux answers a prompt id it already took, even from
         // its log, without running it again.
         let meta = json!({"steer": false, "promptId": prompt_id, "resend": true});
-        match hand_over(acp_session, &prompt_id, text, meta) {
+        match hand_over(request.phone_lane.as_deref(), acp_session, &prompt_id, text, meta) {
             Handover::Delivered => {}
             Handover::Unreachable => {
                 release(&reservation);
@@ -125,9 +127,17 @@ pub(super) fn send_with(
                 );
                 return Err(failed("no_session", message));
             }
+            Handover::PhoneWaits(wait) => {
+                release(&reservation);
+                return Err(failed("no_session", format!("nothing was sent: {}", waits_for(wait))));
+            }
             Handover::Failed(error) => {
                 release(&reservation);
                 return Err(failed("send_failed", format!("acpmux refused the prompt: {error}")));
+            }
+            Handover::PhoneRemoved => {
+                release(&reservation);
+                return Err(failed("send_failed", format!("nothing was sent: {PHONE_REMOVED}")));
             }
             // The key stays bound to this request: only the same send may retry it.
             Handover::Unsettled(why) => {
@@ -144,7 +154,8 @@ pub(super) fn send_with(
                 let marked = thread::mark_sent(file, &carried, &prompt_id);
                 // What it carried now awaits this session's answer (`chase.rs`).
                 let ids: Vec<String> = carried.iter().map(|thread| thread.id.clone()).collect();
-                chase::mark_awaiting(file, &ids, acp_session, super::now_ms());
+                let lane = request.phone_lane.as_deref();
+                chase::mark_awaiting(file, &ids, acp_session, lane, super::now_ms());
                 Ok((json!({"sent": sent, "cleared": [], "threads": marked}), true))
             })?;
             chase::arm(mux, store.directory.clone(), root.to_owned());
@@ -260,6 +271,17 @@ fn note(fields: &serde_json::Map<String, Value>) -> Result<Option<&str>, Resourc
             Some("text"),
             format!("text must be a note of at most {MAX_PROMPT_BYTES} bytes"),
         )),
+    }
+}
+
+/// Why a paired phone's review waits, told to the phone (pending: the words its lane says,
+/// `PHONE_LANE_PENDING`).
+fn waits_for(wait: PhoneWait) -> &'static str {
+    match wait {
+        PhoneWait::Pending => "this Mac is still setting up this phone's access",
+        PhoneWait::AccessChanged => {
+            "this phone's access to this Mac changed while the review was on its way; send it again"
+        }
     }
 }
 

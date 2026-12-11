@@ -28,10 +28,24 @@ never because it exists. The person's own instructions win.
    - Math: `$e^{i\pi} + 1 = 0$` inline, `$$ ... $$` on its own lines (KaTeX).
    - ```` ```html ```` or ```` ```svg ````: a static picture in the chat; scripts wait for the
      person's Run.
-3. A live page in the chat: the `render` tool (cmux MCP server) with one self-contained HTML page,
-   for a chart the person can hover, a small calculator, a three.js scene.
+3. A live page in the chat: the `render` tool (cmux MCP server, called via `cmux.render({ html, title })` inside `cmux_exec`) with one self-contained HTML page, for interactive tools, action buttons (`data-cmux-open`, `data-cmux-run`), charts or demos.
 4. A file beside the chat: a Markdown file, a deck (`slides`), a page or a document the person
    keeps, reopens or sends on.
+
+## Live HTML cards (`render`)
+
+- Design every rendered card like a quiet native macOS surface (Linear / Vercel restraint):
+  - **No box inside a box:** the chat card already frames the page with a concentric inner well. Never wrap the page in an outer rounded card or paint an opaque background on `html`/`body`.
+  - **No duplicate title:** the card header already shows `title`. Do not repeat it in a large `<h1>`.
+  - **Zero custom CSS by default:** cmux injects a complete warm light/dark base stylesheet with `.muted`, `.actions`, `button.primary`, secondary `button`, `code`, and `table`. Plain semantic HTML already looks native:
+    ```html
+    <p class="muted">Confirm each action natively before it runs.</p>
+    <div class="actions">
+      <button class="primary" data-cmux-open="https://cmux.com">Open cmux</button>
+      <button data-cmux-run="echo hello && pwd">Run Bash</button>
+    </div>
+    ```
+  - **No AI decoration:** no gradients, glows, neon colors, hardcoded dark-navy (`#0f172a`) or white (`#fff`) backgrounds, emoji icons, or `#fff` text on `--cmux-accent`. Use `--cmux-primary` + `--cmux-primary-text` for a primary button, and `--cmux-control` + `--cmux-border` for secondary controls.
 
 ## Open a page or file beside the chat
 

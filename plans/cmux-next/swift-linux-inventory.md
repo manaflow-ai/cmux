@@ -16,7 +16,7 @@ imports. Imports inside `#if canImport/os()/targetEnvironment/arch` blocks do no
 
 | | linux | shims | mac | all |
 | --- | ---: | ---: | ---: | ---: |
-| targets | 116 | 14 | 247 | 377 |
+| targets | 116 | 14 | 246 | 376 |
 | of them test suites | 48 | 1 | 74 | 123 |
 
 ## Packages and projects
@@ -66,7 +66,7 @@ imports. Imports inside `#if canImport/os()/targetEnvironment/arch` blocks do no
 | `Packages/iOS/CmuxMobileSupport` | 2 | 0 | 0 | CI swift-linux-packages (2 of 2 targets) |
 | `Packages/iOS/CmuxMobileTunnel` | 2 | 0 | 0 | CI swift-linux-packages (2 of 2 targets) |
 | `Packages/iOS/CmuxTabsKit` | 2 | 0 | 0 | CI swift-linux-packages (2 of 2 targets) |
-| `Packages/macOS/CmuxNext` | 13 | 5 | 168 | CI swift-linux-packages (8 of 186 targets) |
+| `Packages/macOS/CmuxNext` | 13 | 5 | 167 | CI swift-linux-packages (8 of 185 targets) |
 | `Packages/macOS/CmuxPhonePush` | 2 | 0 | 0 | CI swift-linux-packages (2 of 2 targets) |
 | `Packages/macOS/CmuxRemote` | 1 | 1 | 6 | - |
 | `Packages/macOS/CmuxUpdater` | 3 | 0 | 2 | CI swift-linux-packages (3 of 5 targets) |
@@ -437,7 +437,6 @@ imports. Imports inside `#if canImport/os()/targetEnvironment/arch` blocks do no
 | CmuxNextCLIInstall | target | linux | scan | - | - |
 | CmuxNextChecklist | target | linux | scan | - | - |
 | CmuxNextChiefMemory | target | mac | scan | imports SwiftUI | - |
-| CmuxNextChiefPetWiring | target | mac | scan | imports AppKit; shim CoreGraphics, UniformTypeIdentifiers | - |
 | CmuxNextChiefViews | target | mac | scan | via CmuxNextActions | - |
 | CmuxNextChromiumRuntime | target | linux | CI swift-linux-packages | its Apple code sits behind #if, so a Linux build compiles only the rest | Network, Security |
 | CmuxNextChromiumWarmup | target | mac | scan | imports AppKit | - |

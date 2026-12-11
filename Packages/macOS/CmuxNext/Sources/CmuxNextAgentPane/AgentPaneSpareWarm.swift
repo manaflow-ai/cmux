@@ -64,4 +64,11 @@ public final class AgentPaneSpareWarm {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
     }
+
+    /// Cancels any pending warm deadline and stops watching input (memory pressure, window close).
+    public func cancel() {
+        generation &+= 1
+        timer.cancel()
+        stopWatchingInput()
+    }
 }

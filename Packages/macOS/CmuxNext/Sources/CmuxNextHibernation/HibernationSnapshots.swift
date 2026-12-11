@@ -97,6 +97,13 @@ package final class HibernationSnapshots {
         return url
     }
 
+    /// `key`'s picture while it is still held in memory (its file not written yet); nil once it is a file, and when
+    /// there is none. It never opens a file: a caller on the main thread reads the file elsewhere (`fileURL(for:)`).
+    package func memoryImage(for key: String) -> CGImage? {
+        guard case .memory(let picture)? = entries[key]?.stored else { return nil }
+        return picture.image
+    }
+
     package func image(for key: String) -> CGImage? {
         guard let entry = entries[key] else { return nil }
         let image: CGImage

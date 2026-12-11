@@ -997,9 +997,6 @@ export function sampleFeatures(): FeatureRow[] {
     feature("backgrounds.glass", "Backgrounds", "appearance.backgroundBlur", "Material: Glass", true, {
       kind: "choice",
     }),
-    feature("chief.pet", "Chief", "home.chiefPetEnabled", "Show Chief Pet", true, {
-      summary: { text: "A small companion on Chief's home" },
-    }),
     feature("chief.channels", "Chief", "home.channelsEnabled", "Channels"),
     feature("chief.suggestedTasks", "Chief", "sessions.promptSuggestions", "Suggested Tasks", true, {
       default_on: true,

@@ -158,6 +158,7 @@ impl TokenAnswer {
         let scopes = self.scopes();
         record.access_token = self.access_token;
         record.expires_at = now + self.expires_in.unwrap_or(3600).max(0);
+        record.issued_at = now;
         if let Some(refresh) = self.refresh_token.filter(|r| !r.is_empty()) {
             record.refresh_token = refresh;
         }
@@ -406,7 +407,7 @@ impl Client {
             .exchange(code, &pending.verifier, &pending.redirect_uri, Some(&pending.nonce))
             .await?;
         let guard = self.save_slot().await;
-        self.save_sign_in(places.clone(), pending.reauth.clone(), sign_in, false, guard).await
+        self.save_sign_in(places.clone(), pending.reauth.clone(), sign_in, true, guard).await
     }
 
     pub(super) async fn exchange(
@@ -686,6 +687,9 @@ impl Page {
     pub(crate) fn failed(code: &str) -> Self {
         let detail = match code {
             "access_denied" => "The sign-in was cancelled. Return to cmux to try again.",
+            "already_signed_in" => {
+                "This ChatGPT account is already connected. Return to cmux to pick it."
+            }
             "no_chatgpt_account" => {
                 "This OpenAI account has no ChatGPT plan. Return to cmux and sign in with a ChatGPT account."
             }
