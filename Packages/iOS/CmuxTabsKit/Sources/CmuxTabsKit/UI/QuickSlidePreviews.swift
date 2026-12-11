@@ -1,4 +1,5 @@
 #if os(iOS)
+import Darwin
 import SwiftUI
 
 /// The dock's frozen previews: one still per tab of the active pane, drawn ahead of time from the
@@ -91,6 +92,23 @@ import SwiftUI
     @ObservationIgnored private(set) var blankDraws = 0
     static let blankTries = 4
 
+    /// `devswitch.tabs.stillsOnOpen` is `settled`: the tab on screen whose page the dock copies
+    /// gets no still while it is on screen (not even its first), and two stills are never drawn in
+    /// frames next to each other (`spacing`).
+    @ObservationIgnored var paced = false {
+        didSet { if paced != oldValue { wake() } }
+    }
+    /// With `paced`: from the page appearing or changing size, or a card changing what it shows,
+    /// until the next still. The push, then the pages beside it (`StripNeighbourWake`), are done by
+    /// then, and so is a keyboard's rise or fall (the cards follow the page's insets). The cards
+    /// change too when the page closes (the root tab bar comes back): that page is gone before the
+    /// hold ends, and draws nothing under its own pop.
+    nonisolated static let openHold: CFTimeInterval = 0.9
+    /// With `paced`: the least time between two stills, so the page answers a touch between them.
+    nonisolated static let spacing: CFTimeInterval = 0.15
+    @ObservationIgnored private var lastDraw: CFTimeInterval = 0
+    @ObservationIgnored private var notBefore: CFTimeInterval = 0
+
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
         didSet { if held { stopLink() } else { wake() } }
@@ -110,6 +128,7 @@ import SwiftUI
             watches.removeAll()
             blanks.removeAll()
             stale = Set(list.map(\.id))
+            if paced { notBefore = CACurrentMediaTime() + Self.openHold }
         }
         let ids = Set(list.map(\.id))
         for id in Array(tabs.keys) where !ids.contains(id) { drop(id) }
@@ -138,7 +157,7 @@ import SwiftUI
 
     /// Whether `id`'s still waits for the dock or for the tab to be left, not for its card's changes.
     private func followsScreen(_ id: TabsKitTab.ID) -> Bool {
-        id == active && stills[id] != nil && capturable?(id) == true
+        id == active && (stills[id] != nil || paced) && capturable?(id) == true
     }
 
     /// The dock opens over the tab on screen: where its page can be copied, its still becomes a
@@ -229,6 +248,8 @@ import SwiftUI
             if !held, stale.contains(where: { !followsScreen($0) }) { wakeLater() }
             return false
         }
+        // Paced: this frame is left to the page; the still is drawn on a later one.
+        if paced, now < notBefore || now - lastDraw < Self.spacing { return true }
         draw(next)
         return true
     }
@@ -251,6 +272,17 @@ import SwiftUI
         stale.remove(id)
         guard let tab = tabs[id], let make, let layout else { return }
         let start = CACurrentMediaTime()
+        #if DEBUG
+        // For the developer performance dashboard and the chat open bench (the `cmux.perf.count`
+        // notifications the chat's counters use): stills drawn, and the main thread's own time in them.
+        let cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        defer {
+            let cpu = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart) / 1e6
+            let name = Notification.Name("cmux.perf.count")
+            NotificationCenter.default.post(name: name, object: nil, userInfo: ["name": "tabs.stills", "by": 1.0])
+            NotificationCenter.default.post(name: name, object: nil, userInfo: ["name": "tabs.stillCpuMs", "by": cpu])
+        }
+        #endif
         let card = make(tab)
         let watch: TabsKitStillWatch
         if let kept = watches[id] {
@@ -273,6 +305,9 @@ import SwiftUI
                 // Not the tab on screen whose page the dock copies: its card changes with every token
                 // of a streaming answer, and each drawing would stall the page the reader scrolls.
                 guard !self.followsScreen(id) else { return }
+                // Paced: whatever changed the card (the page's insets with a keyboard or the root
+                // tab bar, a turn landing) is likely still moving the page.
+                if self.paced { self.notBefore = max(self.notBefore, CACurrentMediaTime() + Self.openHold) }
                 let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
                 self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
                 self.stale.insert(id)
@@ -286,6 +321,7 @@ import SwiftUI
         let end = CACurrentMediaTime()
         renders += 1
         drawnAt[id] = end
+        lastDraw = end
         slowestDraw = max(slowestDraw, end - start)
         guard let image else { return }
         if Self.isFlat(image) {

@@ -84,6 +84,7 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
 
     var body: some View {
+        let _ = ChatOpenTrace.count("body.composer")
         // The list over the card, sized from the height the composer is offered (the bottom
         // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
         // height alone (`ComposerSuggestionsLayout`). "@" is plain text: no list.

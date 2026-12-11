@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import OSLog
 import SwiftUI
@@ -126,6 +127,9 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             guard !applying else { return }
             applying = true
             defer { applying = false }
+            // The chat open bench: hiding the bar lays the tab out at once, and the push starts inside that.
+            let openMark = ChatOpenTrace.mark()
+            defer { ChatOpenTrace.end("shell.tabBar", openMark) }
             guard let tabs = tabBarController else { return }
             let bar = tabs.tabBar
             let watch = TabBarTouchWatch.on(bar)

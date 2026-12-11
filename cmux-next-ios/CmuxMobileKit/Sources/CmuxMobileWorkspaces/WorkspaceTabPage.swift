@@ -24,6 +24,7 @@ struct WorkspaceTabPage: View {
 
     var body: some View {
         let _ = chatToggleOn
+        let _ = ChatOpenTrace.count("body.tabPage")
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {

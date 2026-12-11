@@ -213,6 +213,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     init(placement: ChatDockPlacement, surface: AgentChatSurface, store: AgentChatStore,
          empty: AnyView, dock: AnyView?, jump: AnyView?) {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("ctl.init", openMark) }
         self.placement = placement
         self.surface = surface
         list = ChatTranscriptList(store: store, surface: surface)
@@ -305,6 +307,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     override func viewDidLoad() {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("ctl.viewDidLoad", openMark) }
         super.viewDidLoad()
         view.backgroundColor = .clear
         #if DEBUG
@@ -505,16 +509,22 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     override func viewDidAppear(_ animated: Bool) {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("ctl.appear", openMark) }
         super.viewDidAppear(animated)
         // The push has landed: warm the rows' first draws now, not under the push animation.
         list.allowWarmUp()
         #if DEBUG
+        // The open bench's composer steps drive this chat's composer.
+        ChatOpenTrace.surface = surface
         // `CMUX_MOBILE_CHAT_BENCH=1`: the scroll bench drives this transcript once it has loaded.
         if ChatScrollBench.isRequested { ChatScrollBench.start(benchPort()) }
         #endif
     }
 
     override func viewDidLayoutSubviews() {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("ctl.layout", openMark) }
         super.viewDidLayoutSubviews()
         #if DEBUG
         if view.bounds.size != lastLaidOutSize {
@@ -1971,6 +1981,8 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let jump: AnyView?
 
     func makeUIViewController(context: Context) -> ChatTranscriptController {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("rep.make", openMark) }
         let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
         controller.topInset = topInset
         controller.sideInsets = sideInsets(context)
@@ -1983,6 +1995,8 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: ChatTranscriptController, context: Context) {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("rep.update", openMark) }
         controller.topInset = topInset
         controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
