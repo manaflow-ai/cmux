@@ -50,7 +50,7 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 
     // The family contains an app-server and an adapter. A shared default reaches both.
     let mut adapter = profile;
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     adapter.argv = vec!["python3".into(), fake.into()];
     hub.config.write().await.harnesses.insert("codex-acp".into(), adapter);
     let requests = [
@@ -92,9 +92,9 @@ async fn chatgpt_plan_default_rpcs_require_codex_app_server() {
 }
 
 fn fixture_for(root: &Path, family: &str, kind: &str, id: &str) -> (Arc<Hub>, HarnessProfile) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let (argv, env) = if kind == "chatgpt-plan" {
-        let app_server = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_codex_app_server.py");
+        let app_server = crate::manifest_path("/tests/fake_codex_app_server.py");
         let codex = root.join("codex");
         crate::test_exec::write_executable(
             &codex,

@@ -647,13 +647,13 @@ public final class LiveCoordinator {
     func networkPathChanged(_ event: NetworkPathEvent) {
         switch event {
         case .lost:
-            log.info("network lost")
+            log.notice("network lost")
             incidents.network(nil)
             ConnectTimeline.shared.mark("network_lost")
             // The offline banner and the Workspaces page's offline wording (CMUX-49).
             if !store.isOffline { store.isOffline = true }
         case .changed(let path):
-            log.info("network changed: \(path, privacy: .public)")
+            log.notice("network changed: \(path, privacy: .public)")
             incidents.network(Self.networkKind(path))
             if store.isOffline { store.isOffline = false }
             presence?.kick()

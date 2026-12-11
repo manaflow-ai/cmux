@@ -54,8 +54,8 @@ fn asks(harness: &str) -> bool {
 
 fn hub() -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
-    let claude = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let claude = crate::manifest_path("/tests/fake_claude.py");
     let agent =
         |family: &str, env: Value| json!({"argv": ["python3", fake], "family": family, "env": env});
     let cfg = json!({"harnesses": {
