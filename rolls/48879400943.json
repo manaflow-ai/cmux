@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48879400943",
+  "recorded_at": "2026-12-11T21:38:06Z",
+  "reason": "cmux-tui e48a6e360d1c changes the image's cmux-tui (pinned 01a8bbeaf634)",
+  "dry_run": false,
+  "cmux_tui": "e48a6e360d1c750626a180e75740e04a79b81df9",
+  "fixes": [
+    {
+      "sha": "e48a6e360d1c750626a180e75740e04a79b81df9",
+      "mergedAt": "2026-12-11T20:43:16Z",
+      "subject": "cmux-tui tests: welcome surface test expects the NEXT docs URL (#80009) (#80785)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T21:38:06Z",
+    "snapshot_id": "sh-5ed0cae160cb4a5ea307f4b31161964f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48879400943): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "04a9808e008e8ad0798ea888c7802d3bbf5f4037",
+    "image": "cloud-native-auto-e48a6e36-48879400943-1",
+    "revision": "ci-48879400943-1",
+    "at": "2026-12-11T21:38:06Z"
+  },
+  "rolled_back": false
+}
