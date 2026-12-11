@@ -1110,9 +1110,49 @@ _INVOKE = re.compile(
 )
 
 
+def _in_comment_or_quotes(line: str, pos: int) -> bool:
+    """Whether index pos on a shell line is inside a # comment or quoted text (outside $(...) substitutions)."""
+    in_single = False
+    in_double = False
+    # Each entry tracks (saved_in_double, nested_paren_depth) for an active $(...) substitution.
+    subst_stack: list[list[int]] = []
+    i = 0
+    while i < pos:
+        ch = line[i]
+        if ch == "\\" and not in_single:
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "$" and not in_single and line[i : i + 2] == "$(":
+            subst_stack.append([1 if in_double else 0, 0])
+            in_double = False
+            i += 2
+            continue
+        elif ch == "(" and not in_single and not in_double and subst_stack:
+            subst_stack[-1][1] += 1
+        elif ch == ")" and not in_single and not in_double and subst_stack:
+            if subst_stack[-1][1] > 0:
+                subst_stack[-1][1] -= 1
+            else:
+                in_double = bool(subst_stack.pop()[0])
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or line[i - 1] in " \t;&|(":
+                return True
+        i += 1
+    return in_single or in_double
+
+
 def scripts_invoked(text: str):
     """(path, exit code when missing, guarded) for each script a run: block starts."""
     for m in _INVOKE.finditer(text):
+        line_start = text.rfind("\n", 0, m.start(2)) + 1
+        line_end = text.find("\n", m.start(2))
+        line = text[line_start:] if line_end == -1 else text[line_start:line_end]
+        if _in_comment_or_quotes(line, m.start(2) - line_start):
+            continue
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
             # `scripts/x.sh` at command position runs it; anything else (an argument) is not a start.
