@@ -69,6 +69,7 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 BUILD_PACKAGE = "./.github/workflows/cmux-tui-build-package.yml"
 MACHINE_PREFIX = "machine-channel-"
 SEED_PREFIX = "machine-channel-seed-"
+BENCH_WORKFLOW = "cmux-tui-linux-bench.yml"
 SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
 PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
@@ -130,7 +131,9 @@ class ChannelOnlyThinTest(unittest.TestCase):
                     self.assertFalse(inputs.get("package_pypi", True))
                 else:
                     # A fat build's artifacts keep the names every shipped download reads.
-                    self.assertEqual(inputs.get("artifact_prefix", ""), "")
+                    # The Linux build bench (#80256) is one fat leg on a named runner that publishes nothing: its
+                    # artifacts are bench-*, which no download reads.
+                    self.assertEqual(inputs.get("artifact_prefix", ""), "bench-" if file == BENCH_WORKFLOW else "")
         # MACHINE_CHANNEL_THIN: the Cloud machine channel's own copy of the Linux targets, alone.
         # LINUX_X86_64_FIRST: one call per target, so the x86_64 point waits for no aarch64 leg.
         self.assertEqual(thin, [(SEED_WORKFLOW, "seed-x86_64"),
@@ -264,7 +267,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
 
     def test_main_and_rc_build_the_nightly_profile_too(self):
         # Leo, 2026-12-08, before a release cut with dozens of builds: "if going to 16 lets us do that
-        # We should". main, rc/** and the rc-dry/** dry run build the giants at 16 units like every other ref.
+        # We should". main, rc/**, the rc-dry/** dry run and the rc_dry=intel dispatch (#80173) build the giants at 16 units like every other ref.
         shipped = profiles()["shipped"]
         self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
@@ -274,7 +277,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/'))) && "), value)
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 

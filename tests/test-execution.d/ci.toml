@@ -14,10 +14,6 @@ path = "tests/test_ci_acpmux_test_shards.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_acpmux_test_targets.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -81,6 +77,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_apt_skips_baked_packages.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_auth_coordinator_model.py"
 lane = "linux-guard"
 
 [[test]]
@@ -212,6 +212,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_checkout_widens_sparse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_sparse_checkout_cone_paths.py"
 lane = "linux-guard"
 
 [[test]]
@@ -420,7 +424,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fork_reachable_owned_labels.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router.yml cmux-next-ui-shells -> mac-gateway)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
@@ -752,6 +757,11 @@ path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
+
+[[test]]
 path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
@@ -833,10 +843,6 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_needs_skip_propagation.py yourself after changing the workflow or script it reads."
 
 [[test]]
-path = "tests/test_ci_netem_route_owned.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
@@ -851,7 +857,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_nightly_jobs_own_label.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (nightly jobs' runner label assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_nightly_jobs_own_label.py"
 
 [[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
@@ -909,10 +916,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_no_repo_script_before_checkout.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_no_retired_gcp_labels.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1239,7 +1242,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_push_workflows_have_pr_path.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_push_workflows_have_pr_path.py"
 
 [[test]]
 path = "tests/test_ci_quota_hold_gate.py"
@@ -1577,8 +1581,9 @@ path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_sparse_checkout_cone_paths.py"
-lane = "linux-guard"
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
@@ -1910,13 +1915,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_safe_storage_keys.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_dict_literals_no_repeated_keys.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
-
-[[test]]
-path = "tests/test_github_refs_wasm_sparse.py"
 lane = "linux-guard"

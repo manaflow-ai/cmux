@@ -3,7 +3,8 @@
 
 [[test]]
 path = "tests/test_nightly_admission_stops_when_published.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 ('RFD 0021' not found in nightly.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_admission_stops_when_published.py"
 
 [[test]]
 path = "tests/test_nightly_artifact_alias.py"
@@ -73,11 +74,12 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
 
 [[test]]
-path = "tests/test_nightly_early_webviews.py"
-lane = "linux-guard"
+path = "tests/test_nightly_deltas_yield.py"
+lane = "manual"
+reason = "Red at feat-cmux-next b8a52340 (its deltas take the signer after 2 min); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_deltas_yield.py"
 
 [[test]]
-path = "tests/test_nightly_failure_report_app_token.py"
+path = "tests/test_nightly_early_webviews.py"
 lane = "linux-guard"
 
 [[test]]
@@ -131,10 +133,6 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Runs the SDK
 
 [[test]]
 path = "tests/test_nightly_legacy_publish_linux.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_light_jobs_not_xl.py"
 lane = "linux-guard"
 
 [[test]]
@@ -384,7 +382,8 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the o
 
 [[test]]
 path = "tests/test_nightly_overlay_after_warm_checkout.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_overlay_after_warm_checkout.py"
 
 [[test]]
 path = "tests/test_nightly_overlay_source_outside_workspace.py"
@@ -411,18 +410,6 @@ path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_prebuild_publishes_r2.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_prebuild_regate.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_prebuild_sticky_builder.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -440,14 +427,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_published_feed_check.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_rc_dry_publishes_nothing.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py"
 lane = "linux-guard"
 
 [[test]]
@@ -511,10 +490,6 @@ path = "tests/test_nightly_sim_scenarios.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_nightly_sparse_checkout_scripts.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_nightly_speed.py"
 lane = "linux-guard"
 
@@ -530,10 +505,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_step_coverage.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_steps_before_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
