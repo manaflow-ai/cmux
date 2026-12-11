@@ -442,13 +442,16 @@ public final class ConversationComposeViewController: UIViewController {
 
     /// The message bar rides the keyboard whenever the list under To: shows, matches for typed
     /// text included: the rows rest above it and scroll under it. It hides only while a
-    /// conversation under To: shows with its own message box, no list over it and nothing typed in
-    /// the bar (a draft there is never hidden with the bar, nor left behind). Unlike Messages,
+    /// conversation under To: shows with its own message box, no list over it, nothing typed or
+    /// attached in the bar (a draft there is never hidden with the bar, nor left behind) and its
+    /// field without the keyboard (keys typed into a hidden field would go nowhere visible: it
+    /// hides once the focus moves on, ``composerDidChangeFocus(_:)``). Unlike Messages,
     /// whose matches run to the keyboard: with the bar gone the keyboard sat where it had been, and
     /// the list, opaque, covered a conversation's own box, as if the keyboard took the composer
     /// (Aziz, 2026-12-10).
     private func updateComposerVisibility() {
-        let hidden = existingController != nil && session.rows.isEmpty && composer.text.isEmpty && composer.attachments.isEmpty
+        let hidden = existingController != nil && session.rows.isEmpty && composer.text.isEmpty
+            && composer.attachments.isEmpty && !composer.textView.isFirstResponder
         guard composerContainer.isHidden != hidden else { return }
         // A recording under a bar that goes away could never be stopped: it ends with the bar.
         if hidden, audioComposer.isActive { audioComposer.cancel() }
@@ -661,6 +664,14 @@ extension ConversationComposeViewController: ComposeRecipientFieldDelegate {
 extension ConversationComposeViewController: ConversationComposerViewDelegate {
     func composerDidChangeText(_ composer: ConversationComposerView) {
         // A draft keeps the bar up over a conversation under To: (``updateComposerVisibility()``).
+        updateComposerVisibility()
+    }
+
+    func composerDidChangeAttachments(_ composer: ConversationComposerView) {
+        updateComposerVisibility()
+    }
+
+    func composerDidChangeFocus(_ composer: ConversationComposerView) {
         updateComposerVisibility()
     }
 
