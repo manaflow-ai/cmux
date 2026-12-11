@@ -16,6 +16,8 @@ import { signInURL, autoSignIn } from "../../../agent-session/acpmux/cloudAgentL
  * folder of its own), so no Sign In opens a terminal (Leo, 2026-12-08: "there's no thing that pops
  * up and it takes me to a terminal even though i dont think it needs to do that"). */
 export type AccountFamily = "codex" | "claude" | "github" | "antigravity" | "gemini" | "grok" | "cursor";
+/** A family a sign-in can start for: every [`AccountFamily`]. */
+export type SignInFamily = AccountFamily;
 /** The families the account switcher lists, in its order: those that keep several accounts here. */
 export type SwitcherFamily = "github" | "codex" | "claude";
 export const ACCOUNT_FAMILIES: readonly SwitcherFamily[] = ["github", "codex", "claude"];
@@ -81,15 +83,16 @@ export type AccountRunParams = {
   account?: string;
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
   /** A new account's typed name (a start without `account`; the daemon keeps its first 128 characters). */
   name?: string;
-  /** `browser`: Codex's own Sign in with ChatGPT (`codex login`, its localhost callback); none: the
-   * family's default (Codex's device code, the fallback). acpmux `agent_login::Flow`. */
+  /** `browser`: Codex's own Sign in with ChatGPT (`codex login`, its localhost callback); `device`:
+   * its device code. None: the daemon picks (the browser on the person's Mac, the device code on a
+   * Cloud machine; acpmux `account_sign_in::sign_in_flow`). */
   flow?: SignInFlow;
 };
 
-export type SignInFlow = "browser";
+export type SignInFlow = "browser" | "device";
 
 /** The host's answer to a sign-in gesture: `signIn` for a start, `finished` for a finish, `reason`
  * for a refusal (SignInFailure). `terminal`: the host's daemon has no in-place sign-in, and the host
@@ -119,7 +122,7 @@ export type AccountRowWire = {
 };
 
 /** Why a step failed (the daemon's `reason`; anything else is `other`). */
-export type SignInFailure = "not_installed" | "expired" | "cancelled" | "shared_machine" | "other";
+export type SignInFailure = "not_installed" | "expired" | "cancelled" | "shared_machine" | "already_added" | "other";
 
 /** A started sign-in, checked: only a provider's own https page, and Claude's automatic page only
  * when its redirect names the port the daemon gave. */
@@ -159,11 +162,14 @@ export function parseSignInStart(reply: unknown): SignInStarted | undefined {
   if (!url) return undefined;
   const auto = autoSignIn(value.autoUrl);
   const code = typeof value.userCode === "string" && value.userCode.trim() ? value.userCode.trim() : undefined;
+  // The daemon always sends `needsCode: true` for Claude (the manual fallback url needs a pasted code),
+  // even when it also sends `autoUrl` + `callbackPort` (which the host opens and completes automatically
+  // via http://localhost:<port>/callback without showing a code). Prefer approve whenever autoUrl matches.
   const way: SignInStarted["way"] = code
     ? { kind: "code", code }
-    : value.needsCode === true || !(auto && value.callbackPort === auto.port)
-      ? { kind: "paste" }
-      : { kind: "approve" };
+    : auto && value.callbackPort === auto.port
+      ? { kind: "approve" }
+      : { kind: "paste" };
   return {
     account: value.account,
     loginId: value.loginId,
@@ -213,9 +219,13 @@ export function signInFailure(error: unknown): SignInFailure {
       return "expired";
     case "cancelled":
     case "access_denied":
+    case "denied":
       return "cancelled";
     case "shared_machine":
       return "shared_machine";
+    // acpmux account_sign_in.rs: the page signed in an account already listed (same email).
+    case "already_signed_in":
+      return "already_added";
     default:
       return "other";
   }
@@ -238,22 +248,22 @@ export function failedView(failure: SignInFailure): SignInView {
 }
 
 /** The provider's name, as the person knows it. Product names: never translated. */
-export const FAMILY_BRAND: Record<AccountFamily, string> = {
+export const FAMILY_BRAND: Record<SignInFamily, string> = {
   github: "GitHub",
   codex: "ChatGPT",
   claude: "Claude",
-  antigravity: "Antigravity",
-  gemini: "Gemini",
+  gemini: "Google",
+  antigravity: "Google",
   grok: "Grok",
   cursor: "Cursor",
 };
 /** The CLI that signs in, for "isn't installed". Product names. */
-export const FAMILY_CLI: Record<AccountFamily, string> = {
+export const FAMILY_CLI: Record<SignInFamily, string> = {
   github: "GitHub CLI",
   codex: "Codex",
   claude: "Claude Code",
-  antigravity: "Antigravity CLI",
   gemini: "Gemini CLI",
+  antigravity: "Antigravity",
   grok: "Grok CLI",
   cursor: "Cursor CLI",
 };

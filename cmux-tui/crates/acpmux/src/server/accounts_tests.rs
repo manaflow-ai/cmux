@@ -128,3 +128,23 @@ fn an_antigravity_folder_shows_its_google_account_and_never_its_token() {
     assert_eq!(login.email.as_deref(), Some("leo@example.com"));
     assert_eq!(login.plan, None);
 }
+
+#[test]
+fn disabled_codex_login_is_not_reported_as_default() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("routes");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    let mut codex = routes::find(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    codex.disabled = true;
+    routes::add(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID, &codex, true).unwrap();
+
+    let accounts = list(Some(&dir), &state, &routes::Bindings::default());
+    let row =
+        accounts.iter().find(|a| a["id"] == routes::CODEX_LOGIN_ROUTE_ID).expect("codex-login row");
+    assert_eq!(row["enabled"], false);
+    assert_eq!(row["default"], false);
+    assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
+}

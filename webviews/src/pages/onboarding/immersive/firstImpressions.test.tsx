@@ -4,7 +4,11 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../../settings/testDom";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
 import { ImmersiveOnboardingRoot, takesArrowKeys, type ImmersivePayload } from "./ImmersiveOnboarding";
+
+const STRINGS = createStrings(table, ["en"]);
 
 const restore = installDom();
 const mounted: Array<{ root: Root; el: HTMLElement }> = [];
@@ -33,7 +37,6 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
@@ -68,7 +71,7 @@ async function mount(payload: ImmersivePayload) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} initial={payload} />));
+  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} strings={STRINGS} initial={payload} />));
   const actions = () => calls.map((c) => c.params.action);
   return { root: el, calls, actions };
 }
@@ -76,22 +79,20 @@ async function mount(payload: ImmersivePayload) {
 const buttonNamed = (root: HTMLElement, text: string) =>
   Array.from(root.querySelectorAll("button")).find((b) => b.textContent?.trim() === text);
 
-test("the Dev button shows only where dev tools are allowed (a debug build or the dev flag)", async () => {
+test("no Dev button in the walk", async () => {
   const user = await mount(makePayload({}));
   expect(buttonNamed(user.root, "Dev")).toBeUndefined();
-  const dev = await mount(makePayload({ devToolsAllowed: true }));
-  expect(buttonNamed(dev.root, "Dev")).toBeDefined();
 });
 
 test("step dots go back to stages already seen, never ahead to one not yet shown", async () => {
   const { root, actions } = await mount(makePayload({ stageIndex: 3, seenStageIndices: [0, 1, 2, 3] }));
   const dots = Array.from(root.querySelectorAll<HTMLButtonElement>(".imm-dot-btn"));
-  // Splash, Tour, Agents, Permissions, Import, Make cmux yours, Card.
-  expect(dots.map((d) => d.disabled)).toEqual([false, false, false, false, true, true, true]);
-  expect(dots[5]!.getAttribute("aria-label")).toBe("Step 6: Make cmux yours");
-  await act(async () => dots[6]!.click());
+  // Permissions, Import, Make cmux yours, Card (Splash and the Tour show no dots).
+  expect(dots.map((d) => d.disabled)).toEqual([false, true, true, true]);
+  expect(dots[2]!.getAttribute("aria-label")).toBe("Step 3: Make cmux yours");
+  await act(async () => dots[3]!.click());
   expect(actions()).not.toContain("goTo");
-  await act(async () => dots[2]!.click());
+  await act(async () => dots[0]!.click());
   expect(actions()).toContain("goTo");
 });
 

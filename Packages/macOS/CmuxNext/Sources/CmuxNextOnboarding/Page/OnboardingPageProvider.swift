@@ -67,7 +67,7 @@ final class OnboardingPageProvider: PageProvider {
             }
             spentGesture = event
         }
-        guard let reply = try await signIn.run(action, params) else { throw PageError.invalidParams("unknown action") }
+        let reply = try await signIn.forward(params)
         if action == "signInFinish" { model.agents.refresh(recheck: true) } // a row signed in by the card drops its Sign In
         return reply
     }

@@ -5,7 +5,11 @@
 import type { CSSProperties } from "react";
 import { agentBrandSpec } from "../../../agent-session/shared/agentBrand";
 import type { PageClient } from "../../shared/pageClient";
+import { createStrings } from "../../shared/i18n";
+import table from "../generated/strings.json";
 import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./ImmersiveOnboarding";
+
+const STRINGS = createStrings(table, ["en"]);
 
 export interface ImmersiveGalleryProps {
   /** Which card: the stage index the host sends (2 Agents, 3 Permissions, 6 the last card, 7 iPhone, 8 Plans, 9 Cloud). */
@@ -73,16 +77,12 @@ function payload(props: ImmersiveGalleryProps): ImmersivePayload {
       ][beat - 1] ?? "",
     // The base build's payload still carries the Tour subtitle; a fixture made for both builds sends it.
     ...({
-      tourSubtitle:
-        "Background workspaces ping you when a task completes. Click checkout-api or press ⇧⌘U to view its finished reply.",
     } as object),
     tourInteractiveComplete: true,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: false,
-    devToolsAllowed: false,
     seenStageIndices: [0, 1, 2, 3, 7, props.stageIndex],
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
@@ -188,7 +188,7 @@ function AppStandIn() {
 }
 
 export function ImmersiveGallery(props: ImmersiveGalleryProps) {
-  const root = <ImmersiveOnboardingRoot client={client} initial={payload(props)} />;
+  const root = <ImmersiveOnboardingRoot client={client} strings={STRINGS} initial={payload(props)} />;
   if (props.surface === "tourTop" || props.surface === "tourBottom") {
     const strip = <div style={{ height: props.surface === "tourTop" ? 130 : 150, flexShrink: 0 }}>{root}</div>;
     return (

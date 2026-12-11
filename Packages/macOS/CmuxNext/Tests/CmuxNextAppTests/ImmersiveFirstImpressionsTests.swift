@@ -5,12 +5,12 @@ import Testing
 
 /// A new person's walk (Leo: "by reading the code, i feel like you guys ought to be able to catch lots more
 /// oddities and whatever with the first impressions type stuff"): the step dots never skip ahead, ←/→ leave a
-/// focused field its keys and never end the walk, Launch at Login shows what macOS has, no Dev tools outside a
-/// debug build or the dev flag, and the walk's sound starts quiet.
+/// focused field its keys and never end the walk, Launch at Login shows what macOS has, and the walk's sound
+/// starts quiet. (Dev tools left the walk on feat-cmux-next, #79314.)
 @MainActor @Suite(.serialized)
 struct ImmersiveFirstImpressionsTests {
-    private func walk(devFlag: Bool = false) -> ImmersiveOnboardingState {
-        ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: nil, showDevBar: devFlag)
+    private func walk() -> ImmersiveOnboardingState {
+        ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: nil)
     }
 
     @Test func stepDotsReachOnlyStagesAlreadySeen() {
@@ -23,8 +23,7 @@ struct ImmersiveFirstImpressionsTests {
         #expect(!state.allowsDotJump(to: .permissions))
         state.goTo(stage: .splash)
         #expect(state.allowsDotJump(to: .agents), "back on Splash, Agents stays reachable")
-        state.showDevBar = true
-        #expect(state.allowsDotJump(to: .welcomeCard), "the Dev bar's buttons go anywhere")
+        #expect(!state.allowsDotJump(to: .welcomeCard))
     }
 
     @Test func arrowsNeverEndTheWalkOrStartTheImport() {
@@ -54,23 +53,6 @@ struct ImmersiveFirstImpressionsTests {
         #expect(!ImmersiveOnboardingState.launchesAtLogin(.notRegistered), "a refused registration shows Off")
         #expect(!ImmersiveOnboardingState.launchesAtLogin(.requiresApproval))
         #expect(!ImmersiveOnboardingState.launchesAtLogin(.notFound))
-    }
-
-    @Test func devToolsOnlyInADebugBuildOrWithTheDevFlag() {
-        #expect(walk(devFlag: true).devToolsAllowed)
-        #if DEBUG
-        #expect(walk().devToolsAllowed)
-        #else
-        let state = walk()
-        #expect(!state.devToolsAllowed)
-        #expect(!state.toggleDevBar(key: "d", modifiers: [.command, .shift]), "⇧⌘D opens no Dev bar for a new person")
-        #expect(!state.showDevBar)
-        #endif
-        let dev = walk(devFlag: true) // opened with the flag: the bar starts open
-        #expect(dev.toggleDevBar(key: "d", modifiers: [.command, .option]))
-        #expect(!dev.showDevBar)
-        dev.goTo(stage: .tour)
-        #expect(!dev.toggleDevBar(key: "d", modifiers: [.command, .shift]), "in the Tour ⇧⌘D is Split Down")
     }
 
     @Test func theWalksSoundStartsQuiet() {

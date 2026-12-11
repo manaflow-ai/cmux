@@ -166,6 +166,16 @@ test("the adapter reads each way of finishing and checks the page", () => {
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 54545 })?.way).toEqual({
     kind: "approve",
   });
+  // Real Claude daemon replies set needsCode: true (for the manual fallback url) alongside autoUrl + callbackPort.
+  expect(
+    adapter.parseSignInStart({
+      ...base,
+      url: "https://claude.ai/oauth/authorize",
+      autoUrl: auto,
+      callbackPort: 54545,
+      needsCode: true,
+    })?.way,
+  ).toEqual({ kind: "approve" });
   // The port must match the daemon's, or the person pastes the code.
   expect(adapter.parseSignInStart({ ...base, url: auto, autoUrl: auto, callbackPort: 1 })?.way).toEqual({
     kind: "paste",
@@ -185,6 +195,8 @@ test("the adapter maps the daemon's reasons", () => {
   expect(adapter.signInFailure({ data: { reason: "expired" } })).toBe("expired");
   expect(adapter.signInFailure({ details: { reason: "cancelled" } })).toBe("cancelled");
   expect(adapter.signInFailure({ reason: "shared_machine" })).toBe("shared_machine");
+  // A sign-in page that signed in an account already listed (same email) says so, not "didn't finish".
+  expect(adapter.signInFailure({ data: { reason: "already_signed_in" } })).toBe("already_added");
   expect(adapter.signInFailure({ reason: "boom" })).toBe("other");
   expect(adapter.signInFailure(undefined)).toBe("other");
   expect(adapter.failedView("not_installed")).toEqual({ state: "notInstalled" });
@@ -242,7 +254,7 @@ test("a ChatGPT sign-in follows OpenAI's guidance in every arm: its plan, Manage
 
 // Leo, 2026-12-08: "there's no thing that pops up and it takes me to a terminal even though i dont
 // think it needs to do that": Antigravity, Gemini, Grok and Cursor sign in in the same card.
-test("Antigravity and the other own-login CLIs sign in in the card, titled by their brand", async () => {
+test("Antigravity and the other own-login CLIs sign in in the card, titled by their brand (Google's for Antigravity)", async () => {
   for (const family of ["antigravity", "gemini", "grok", "cursor"] as const) {
     expect(adapter.isAccountFamily(family)).toBe(true);
     expect(
@@ -263,6 +275,14 @@ test("Antigravity and the other own-login CLIs sign in in the card, titled by th
       }
     />,
   );
-  expect(root.textContent).toContain("Antigravity");
+  // feat-cmux-next titles Antigravity's card by its Google sign-in; a family with no title of its own names its brand.
+  expect(root.textContent).toContain("Google");
   expect(root.querySelector("input")).not.toBeNull();
+  const grok = await draw(
+    <DeviceSignInCard
+      family="grok"
+      view={{ state: "waiting", way: { kind: "paste" }, copied: false, url: "https://accounts.x.ai" } as SignInView}
+    />,
+  );
+  expect(grok.textContent).toContain("Grok");
 });

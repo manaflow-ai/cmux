@@ -48,7 +48,7 @@ class Bundles(unittest.TestCase):
             env.pop("CMUX_IOS_SIM_LINUX", None)
         else:
             env["CMUX_IOS_SIM_LINUX"] = mode
-        r = subprocess.run([sys.executable, "-I", str(SCRIPT), part], env=env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(SCRIPT), part], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return r.returncode, r.stdout.split()
 
     def test_shadow_is_the_old_skips_on_every_side(self):
@@ -96,7 +96,7 @@ class Bundles(unittest.TestCase):
 
     def test_the_real_list_names_only_real_bundles(self):
         env = dict(os.environ, CMUX_IOS_SIM_LINUX="on")
-        r = subprocess.run([sys.executable, "-I", str(SCRIPT), "mac"], env=env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-I", str(SCRIPT), "mac"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
 
 

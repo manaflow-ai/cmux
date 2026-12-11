@@ -171,11 +171,27 @@ pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
 # chat: no acpmux daemon at /tmp/acpmux-501/<hash>.sock"). cmux#66509 fixed that one script; every copy needs it.
 FOREIGN_CLI_KEYS=(ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_CI_SIGNIN_FILE)
 socket_of() { sed -n 's/^socket=//p' "$marker"; }
+# The app's acpmux home when this shell's HOME is not the account's and the copy is not --fresh (a fleet step: its HOME
+# is its work folder, which `open` hands the app). Swift keeps the app's acpmux under the account's home, while the
+# copy's session daemon and its CLI derive theirs from HOME, so their agent-message pump and `cmux agent inbox` looked
+# for an acpmux socket nobody listens on and every `chat send` stayed queued (cloud-move-matrix run 48451245315: "no
+# acpmux daemon at /tmp/acpmux-502/...sock", the reply to a send never came). Empty otherwise.
+step_acpmux_home() {
+  local bundle="$1" account home
+  [[ -n "$bundle" ]] || return 0
+  if grep -qx 'fresh=1' "$marker" 2>/dev/null; then return 0; fi
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  if [[ -z "$account" || "$home" == "$(cd "$account" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+  printf '%s\n' "$account/.acpmux/builds/$bundle"
+}
 cli_env() {
-  local copy sock bundle
+  local copy sock bundle step_home
   copy="$(app_of)"; sock="$(socket_of)"
   bundle="$("$buddy" -c "Print :CFBundleIdentifier" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
+  step_home="$(step_acpmux_home "$bundle")"
+  if [[ -n "$step_home" ]]; then printf 'export ACPMUX_HOME=%q\n' "$step_home"; fi
   [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
   [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
   # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
@@ -289,7 +305,7 @@ fresh_path() {
   account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
   shell="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_shell)')"
   [[ -x "$shell" ]] || shell=/bin/zsh
-  login="$(HOME="$account" perl -e 'alarm 10; exec @ARGV' "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
+  login="$(HOME="$account" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
     | sed -n 's/^__CMUX_PATH__//p' | tail -1)" || login=""
   printf '%s' "${login:+$login:}$account/.local/bin:$account/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 }
@@ -781,6 +797,9 @@ PY
       # (measured: the copy ran with the account's HOME and this shell's PATH); --env wins over both.
       open_args+=(--env HOME="$dir/home" --env PATH="$(fresh_path)")
     fi
+    # The app's acpmux home for its session daemon, which derives it from HOME (step_acpmux_home).
+    launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
+    if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
     [[ "$placement" == front ]] || open_args+=(-g)
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
@@ -830,7 +849,7 @@ PY
         # Exit 3 is the CLI's "no app answered" (cmux#66509's app_health); 142 is the alarm. Any other exit is an
         # answer, a build without `app health` included.
         rc=0
-        health="$( (eval "$(cli_env)"; exec perl -e 'alarm shift; exec @ARGV' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
+        health="$( (eval "$(cli_env)"; exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
         [[ "$rc" != 3 && "$rc" != 142 ]] && break
         kill -0 "$launched" 2>/dev/null || break
         /bin/sleep 1
