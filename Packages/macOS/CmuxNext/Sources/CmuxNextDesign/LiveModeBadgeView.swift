@@ -34,7 +34,8 @@ public final class LiveModeBadgeView: NSView, TitlebarPressDeciding {
         case let (false, line?):
             return { LiveModeBadgeView(title: line, help: details ?? line, identifier: "window.devBuild.badge") }
         case let (true, line):
-            let text = line.map { "\(title) \u{00B7} \($0)" } ?? title
+            // The build first: a narrow sidebar cuts the tail, and which build runs matters most.
+            let text = line.map { "\($0) \u{00B7} \(title)" } ?? title
             return { LiveModeBadgeView(title: text, help: help, identifier: "window.liveMode.badge") }
         }
     }
