@@ -409,7 +409,7 @@ jobs:
     timeout-minutes: 50
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-decide-no-build-when-no-app-input-changed.md
-      should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' && steps.decide.outputs.should_build || 'false' }}
+      should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
@@ -511,7 +511,6 @@ jobs:
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
-            /scripts/nightly/rc-redundant-run.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -535,7 +534,6 @@ jobs:
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
-            /scripts/nightly/rc-redundant-run.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -633,17 +631,6 @@ jobs:
         with:
           script: return await require('./scripts/ci/nightly-steps/decide.cjs')({require, __original_require__, github, octokit, getOctokit, context, core, exec, glob, io})
 
-      - name: Skip purely redundant RC build for an exact SHA already active or green
-        id: rc-redundant
-        # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
-        if: ${{ !cancelled() && startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/rc/dry/') && steps.decide.outputs.should_build == 'true' && steps.decide.outputs.should_publish == 'true' && steps.decide.outputs.force != 'true' && steps.decide.outputs.build_only != 'true' && steps.decide.outputs.fast_build != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ steps.decide-spare-token.outputs.token || github.token }}
-          HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
-        run: bash -e scripts/nightly/rc-redundant-run.sh
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-shadow-the-app-input-digest.md
       - name: Shadow the app-input digest
         id: app-input-digest
@@ -653,6 +640,9 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
+          SKIP_UNCHANGED_APP: ${{ vars.NIGHTLY_SKIP_UNCHANGED_APP }}
+          FORCE: ${{ steps.decide.outputs.force }}
+          EVENT_NAME: ${{ github.event_name }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
@@ -3920,6 +3910,11 @@ jobs:
           fi
 
 
+      - name: Check RC DMG aliases before deduplicating upload
+        id: rc-dmg-alias
+        if: needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SINGLE_DMG_HANDOFF == '1' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
+        run: bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
+
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
@@ -3930,6 +3925,7 @@ jobs:
           compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
+            ${{ steps.rc-dmg-alias.outputs.exclude }}
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
             appcast*.xml
           if-no-files-found: error
@@ -4203,6 +4199,12 @@ jobs:
         with:
           name: *variant-artifact
           path: final-dmg
+
+      - name: Restore RC DMG alias for verification
+        if: needs.decide.outputs.track == 'rc' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
+        env:
+          NIGHTLY_BUILD: *same-nightly-build-42
+        run: bash .publish-tooling/scripts/nightly/rc-dmg-alias.sh restore final-dmg "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
 
       - name: Verify final DMG artifact
         if: *shared-if-12
@@ -5352,7 +5354,7 @@ jobs:
       - name: Download nightly variant artifacts (parallel)
         id: variants-parallel
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 40 || 10 }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: &pool-spares-5 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
@@ -5393,6 +5395,15 @@ jobs:
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
           SOURCE: ${{ steps.source.outputs.source }}
         run: bash .publish-tooling/scripts/nightly/publish-choose-variants.sh
+
+      - name: Restore RC DMG aliases for publication
+        if: ${{ !env.LEFT_SLOT && needs.decide.outputs.track == 'rc' && steps.source.outputs.source == 'own' }}
+        env:
+          RC_BUILD: ${{ steps.source.outputs.build }}
+        run: |
+          for variant in $NIGHTLY_PUBLISH_VARIANTS; do
+            bash .publish-tooling/scripts/nightly/rc-dmg-alias.sh restore nightly-out "$CHANNEL_DMG_PREFIX" "$variant" "$RC_BUILD" || exit
+          done
 
       - &x80
         name: Require every DMG to match a tested digest
@@ -9047,49 +9058,12 @@ jobs:
     if: always() && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail == 'true' && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.push_clean == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_refused != 'true' && needs.published-build.outputs.publish_tag_status == 'updated' && (needs.generate-nightly-deltas.result == 'success' || needs.generate-nightly-deltas.result == 'skipped') && (needs.republish-nightly-deltas.result == 'success' || needs.republish-nightly-deltas.result == 'skipped') && (needs.published-build.outputs.track != 'nightly-next' || needs.published-build.outputs.publish_source == 'recovered' || (needs.sign-release-notes.result == 'success' && needs.publish-release-notes.result == 'success'))
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-close-nightly-failure-issue-2.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-30-close-nightly-failure-issue-ratelimit.md
-    runs-on: *shared-runs-on-1
-    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
-    steps:
-      - name: Record the job's deadline for rate-limit waits
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 15 * 60 ))" >> "$GITHUB_ENV"'
-      - name: Close the nightly failure issue
-        uses: *a-github-script
-        env:
-          HEAD_SHA: ${{ needs.published-build.outputs.resolve_build_sha || needs.published-build.outputs.head_sha }}
-          CHANNEL_RELEASE_TAG: *published-release-tag
-          CHANNEL_APP_NAME: ${{ needs.published-build.outputs.app_name }}
-        with:
-          script: |
-            const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
-            const deadline = Math.min(Date.now() + 10 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
-            github.hook.wrap('request', async (request, options) => {
-              for (let attempt = 1; ; attempt += 1) {
-                try { return await request(options); } catch (error) {
-                  const h = (error.response && error.response.headers) || {};
-                  if (!((error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)))) || Date.now() >= deadline) throw error;
-                  const want = Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt;
-                  if (want > deadline - Date.now()) {
-                    error.rateLimitedUntil = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
-                    throw error;
-                  }
-                  const ms = Math.max(5000, Math.min(want, deadline - Date.now()));
-                  core.warning(`GitHub API rate limited (${error.status}) on ${options.method} ${options.url}; retrying in ${Math.round(ms / 1000)} s`);
-                  await new Promise((resolve) => setTimeout(resolve, ms));
-                }
-              }
-            });
-            const { owner, repo } = context.repo;
-            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
-            try {
-              const open = await github.rest.issues.listForRepo({ owner, repo, labels: `${process.env.CHANNEL_RELEASE_TAG}-failure`, state: 'open', per_page: 10 });
-              for (const issue of open.data) {
-                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `${process.env.CHANNEL_APP_NAME} publish succeeded again on ${process.env.HEAD_SHA}: ${runUrl}` });
-                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
-              }
-            } catch (error) {
-              if (!error.rateLimitedUntil) throw error;
-              core.warning(`Failure issue left open: rate-limited (${error.status}) until ${error.rateLimitedUntil}. The build is published; the next published run closes it.`, {title: 'GitHub rate limit'});
-            }
+    uses: ./.github/workflows/nightly-close-failure-issue.yml
+    with:
+      runner_label: *shared-runs-on-1
+      head_sha: ${{ needs.published-build.outputs.resolve_build_sha || needs.published-build.outputs.head_sha }}
+      release_tag: *published-release-tag
+      app_name: ${{ needs.published-build.outputs.app_name }}
