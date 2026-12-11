@@ -1094,6 +1094,15 @@ final class ChatScrollBench: NSObject {
                         step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
                         step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
                     ] + toNewest + [step("restEnd", .rest, 10)]
+                case "seek":
+                    // The indicator's seek alone (run with `CMUX_MOBILE_CHAT_INDICATOR=length`: the default
+                    // indicator has no place outside the turns the list holds).
+                    steps += [
+                        step("restAfterOpen", .rest, 2),
+                        step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
+                        step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
+                        step("jumpToBottom", .jump(toTop: false), 8), step("restEnd", .rest, 10),
+                    ]
                 case "fast":
                     steps += toNewest
                     steps += [

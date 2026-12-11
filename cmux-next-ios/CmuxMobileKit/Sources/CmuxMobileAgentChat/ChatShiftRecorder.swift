@@ -90,6 +90,9 @@ final class ChatShiftRecorder {
 
     /// Something the list or its controller did that can move rows: kept for a moment and sent with
     /// a shift that follows. `readerAsked`: a jump, a seek, a find, which is not a shift.
+    /// `CMUX_MOBILE_CHAT_BENCH_NOTES=1`: every note is printed as it is made (a bench run's log).
+    private static let printsNotes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NOTES"] == "1"
+
     static func cause(_ text: @autoclosure () -> String, readerAsked: Bool = false) {
         guard let current else { return }
         current.note(text(), readerAsked: readerAsked)
@@ -231,6 +234,7 @@ final class ChatShiftRecorder {
         let now = CACurrentMediaTime()
         if readerAsked { askedUntil = now + 0.6 }
         causes.append((now, String(text.prefix(48))))
+        if Self.printsNotes, !text.hasPrefix("reload +0") { print(String(format: "CHATBENCH note %.0f ", (now * 1000).truncatingRemainder(dividingBy: 1_000_000)) + text) }
         if causes.count > 16 { causes.removeFirst(causes.count - 16) }
     }
 
