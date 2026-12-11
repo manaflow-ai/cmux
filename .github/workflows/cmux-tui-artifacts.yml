@@ -743,21 +743,7 @@ jobs:
           fi
           if [[ "$elect" == true && "$claimed" != true && "$tree_ready" != true && "$EVENT_NAME" == push &&
                 "$REF" == refs/heads/feat-cmux-next ]]; then
-            # The election ends at a deadline: the run list, each fetch and
-            # each key read get what is left of it, and timeout's --kill-after
-            # ends a call that ignores SIGTERM. 2026-10-28: the authority
-            # answered HTTP 000 and this loop fetched one run's commit after
-            # another until the job timeout killed it (run 40650195591, commit
-            # a09b77c1). GitHub calls that cancelled and nothing re-runs it, so
-            # the commit never built its tree and nightly-next could not
-            # promote it. At the deadline the election keeps the lowest owner
-            # it found, and with none this run owns the key and builds: a
-            # duplicate build is acceptable, a lost one is not. SECONDS counts
-            # whole seconds, so a call may end up to 3 s past the deadline.
-            # It ends 200 s into this step (bash SECONDS), whatever the tree
-            # checks and the claim before it took; the rest of the 6 minute job
-            # timeout covers the steps before this one and the same-SHA lookup
-            # after it. ELECTION_DEADLINE_SECONDS overrides it in tests.
+            # Why: docs/ci/cmux-tui-artifacts-workflow-notes/owner-election-deadline.md
             election_deadline="${ELECTION_DEADLINE_SECONDS:-200}"
             examined=0
             election_left() {
@@ -814,8 +800,7 @@ jobs:
           # (tree-owner-wait). Active means not
           # completed: a run whose jobs already run can still read queued or
           # pending (two runs pushed together each saw the other that way).
-          # RC_NO_SAME_SHA_OWNER: an RC ref (rc/**, rc-dry/**) never defers to another branch's run of its commit: that
-          # run builds arm64-only and its write-once commit manifest would leave the RC without x86_64.
+          # RC_NO_SAME_SHA_OWNER. Why: docs/ci/cmux-tui-artifacts-workflow-notes/rc-no-same-sha-owner.md
           if [[ "$elect" == true && "$claimed" != true && "$tree_ready" != true && "$EVENT_NAME" == push &&
                 "$REF" != refs/heads/main && "$REF" != refs/heads/rc/* && "$REF" != refs/heads/rc-dry/* ]]; then
             same_sha_json="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
