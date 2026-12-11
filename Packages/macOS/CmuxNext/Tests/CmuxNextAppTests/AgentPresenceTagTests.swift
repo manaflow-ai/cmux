@@ -17,4 +17,11 @@ struct AgentPresenceTagTests {
         // The label's frame holds the text's whole width (a narrower frame truncates it).
         #expect(tag.label.bounds.width >= tag.label.naturalSize.width, "the label truncates")
     }
+
+    /// An agent driving an iPhone (iPhone Use) marks its tab with the iPhone glyph, as screen and browser drives do.
+    @Test func everyDriveHasItsGlyph() {
+        #expect(TabPresence.Drive.screen.symbol == "display")
+        #expect(TabPresence.Drive.browser.symbol == "globe")
+        #expect(TabPresence.Drive.phone.symbol == "iphone")
+    }
 }
