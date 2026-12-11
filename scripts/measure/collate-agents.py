@@ -253,10 +253,10 @@ def main():
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "collate-agents.json"), "w") as f:
             f.write(text)
-    # The bench moves the remote before every round, faster than a 30 s window, so that pass ends
-    # behind by design (its lag is the window); the default, in-flight sharing alone, must not.
-    ok = (res["after"]["stale_worktrees"] == 0
-          and all(res[p]["error_count"] == 0 for p in ("before", "after", "after_ttl30")))
+    # The remote moves before every round. Each fetch must see that round's tip, even with a
+    # 30-second window configured.
+    ok = all(result["stale_worktrees"] == 0 and result["error_count"] == 0
+             for result in res.values())
     sys.exit(0 if ok else 1)
 
 
