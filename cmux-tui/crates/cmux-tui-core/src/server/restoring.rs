@@ -220,6 +220,8 @@ impl SessionSlot {
     /// Attach the session and serve every parked connection (an answering
     /// thread hands its connection over within `ANSWER_READ_SLICE`).
     fn attach(&self, session: ServedSession) {
+        #[cfg(unix)]
+        super::takeover::trace::mark("attached");
         let parked = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match std::mem::replace(&mut *state, SlotState::Served(session.clone())) {
@@ -272,7 +274,9 @@ impl BoundSocket {
         }
         #[cfg(unix)]
         let previous_owner = match taken_over {
-            Some(side) => Some(super::takeover::spawn_side_loop(side, slot.clone())?),
+            Some(previous) => {
+                Some(super::takeover::spawn_side_loop(previous.side, previous.pid, slot.clone())?)
+            }
             None => None,
         };
         #[cfg(not(unix))]
@@ -452,6 +456,17 @@ mod tests {
 
     use super::{MAX_ANSWERED_LINE, MAX_PARKED_CONNECTIONS, SessionSlot, SlotState};
     use crate::server::listen::REFUSED_BUSY_LINE;
+
+    #[test]
+    fn handoff_gap_path4_side_eof_does_not_release_a_live_owner() {
+        let slot = Arc::new(SessionSlot::restoring("side-eof".into()));
+        let (incoming, outgoing) = UnixStream::pair().unwrap();
+        let previous =
+            crate::server::takeover::spawn_side_loop(incoming, std::process::id(), slot).unwrap();
+        drop(outgoing);
+
+        assert!(!previous.wait_released(Duration::from_millis(250)));
+    }
 
     /// A connection closed because the park is full gets the busy line, so a
     /// client that already wrote its request knows the daemon refused it and
