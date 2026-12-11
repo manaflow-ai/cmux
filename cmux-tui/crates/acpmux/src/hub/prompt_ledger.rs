@@ -639,7 +639,7 @@ impl Hub {
                     digest = field("promptId").map(str::to_owned);
                 }
                 // The digest it went into was withdrawn before its turn: so was it.
-                ("queue_removed", Some(_))
+                ("queue_removed", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     ended = Some(json!({"stopReason": "cancelled", "status": "withdrawn"}));
@@ -648,14 +648,14 @@ impl Hub {
                 // The digest's turn started, as the queue's restore reads it (`queue_waiting.rs`
                 // `Digests`): its `turn_started`, or its steer's `user_message` (a steer goes into
                 // the turn that ran then). That turn is this prompt's.
-                ("turn_started", Some(_))
+                ("turn_started", _)
                     if digest.is_some() && field("promptId") == digest.as_deref() =>
                 {
                     turn_id = field("turnId").map(str::to_owned);
                     started = true;
                     ended = None;
                 }
-                ("user_message", Some(_))
+                ("user_message", _)
                     if digest.is_some()
                         && field("promptId") == digest.as_deref()
                         && rec.msg.get("steer") == Some(&Value::Bool(true)) =>
