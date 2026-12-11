@@ -740,7 +740,8 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
             #[cfg(unix)]
             let alive = pid.is_some_and(|p| {
                 u32::try_from(p).is_ok_and(|p| {
-                    crate::daemon::live_holder_pid(&home.join("daemon.lock")) == Some(p)
+                    crate::daemon_parts::lock_probe::live_holder_pid(&home.join("daemon.lock"))
+                        == Some(p)
                 })
             });
             #[cfg(not(unix))]

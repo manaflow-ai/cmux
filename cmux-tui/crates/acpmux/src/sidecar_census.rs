@@ -87,7 +87,7 @@ pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_
 /// idle harnesses held up for good (Leo: "if they're idle they shouldn't be taking resources").
 pub(crate) fn under_load(budget: std::time::Duration) -> std::time::Duration {
     #[cfg(unix)]
-    let budget = budget.mul_f64(crate::daemon::hung_holder::current_stretch());
+    let budget = budget.mul_f64(crate::daemon_parts::load_stretch::current_stretch());
     budget
 }
 

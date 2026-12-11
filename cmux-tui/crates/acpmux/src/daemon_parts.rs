@@ -4,6 +4,13 @@
 
 pub use acpmux_sandbox::daemon_parts::{daemon_prefix, set_daemon_prefix};
 
+#[path = "daemon_parts/account_home.rs"]
+pub(crate) mod account_home;
+#[path = "daemon_parts/load_stretch.rs"]
+pub(crate) mod load_stretch;
+#[path = "daemon_parts/lock_probe.rs"]
+pub(crate) mod lock_probe;
+
 /// The fixed dashboard port belongs to the shared daemon (`~/.acpmux`). Any other home (a
 /// tagged dev build's, `ACPMUX_HOME`) listens on a free port and never saves the fixed one,
 /// so it can never take the release daemon's port; a home that saved it before is moved off.
@@ -47,4 +54,26 @@ pub(crate) fn not_dumpable() -> std::io::Result<()> {
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn not_dumpable() -> std::io::Result<()> {
     Ok(())
+}
+
+/// Debug builds and unit tests: the one panic the test triggers raise (below, and the agent host's
+/// translator seam, `agent_host/host.rs` `test_translator_panic`).
+#[cfg(any(test, debug_assertions))]
+#[allow(
+    clippy::panic,
+    reason = "debug-build and test-build trigger for the acpmux panic log; release builds have no seam"
+)]
+pub(crate) fn test_panic(message: &str) -> ! {
+    // crash-allow: debug-only test trigger for the acpmux panic log
+    panic!("{message}");
+}
+
+/// Use the same home classification for initial launch and CLI restart.
+pub(crate) fn uses_shared_home() -> bool {
+    is_shared_home(&crate::config::home())
+}
+
+/// Whether `home` is the shared daemon's home (`~/.acpmux`).
+pub(crate) fn is_shared_home(home: &std::path::Path) -> bool {
+    dirs::home_dir().map(|h| h.join(".acpmux")).as_deref() == Some(home)
 }

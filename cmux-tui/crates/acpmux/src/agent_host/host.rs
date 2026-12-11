@@ -555,7 +555,7 @@ fn test_translator_panic(harness_env: &[(String, String)], raw: &Value) {
     if raw.get("type").and_then(Value::as_str) == Some("acpmux_test_panic")
         && harness_env.iter().any(|(k, _)| k == "ACPMUX_TEST_TRANSLATOR_PANIC")
     {
-        crate::daemon::test_panic("test: the translator panics on an acpmux_test_panic line");
+        crate::daemon_parts::test_panic("test: the translator panics on an acpmux_test_panic line");
     }
 }
 

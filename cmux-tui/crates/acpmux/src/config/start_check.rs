@@ -34,8 +34,8 @@ impl Config {
     fn listen_refusal(&self) -> Result<()> {
         let Some(websocket) = &self.websocket else { return Ok(()) };
         let shared = match self.path.as_deref().and_then(Path::parent) {
-            Some(home) => crate::daemon::is_shared_home(home),
-            None => crate::daemon::uses_shared_home(),
+            Some(home) => crate::daemon_parts::is_shared_home(home),
+            None => crate::daemon_parts::uses_shared_home(),
         };
         let listen = crate::daemon_parts::first_run_listen(shared, Some(&websocket.listen));
         crate::ws_auth::check_listen_address_blocking(listen, websocket.allow_insecure_network)
