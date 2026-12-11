@@ -138,6 +138,19 @@ class Mint(unittest.TestCase):
         self.assertIn("pool token 3: hour spent", done.stdout)
         self.assertNotIn("ghs_dead", written + done.stdout)
 
+    def test_dead_pool_tokens_and_a_github_token_fallback_are_annotations(self) -> None:
+        # RC cmux-tui run 48672197751 (2026-12-11): all 5 pool tokens answered 401 and the job ran on a spent
+        # github.token with nothing on the run's summary. Both now show as workflow warnings.
+        done, written = self.run_script(CI_POOL_TOKENS="ghs_goblin1 ghs_dead")
+        self.assertIn("::warning title=CI pool tokens expired::pool token 2: HTTP 401", done.stdout)
+        self.assertNotIn("title=CI on github.token", done.stdout)
+        done, written = self.run_script(CI_POOL_TOKENS="ghs_dead ghs_dead")
+        self.assertEqual((done.returncode, written), (0, ""))
+        self.assertIn("::warning title=CI on github.token::no CI pool token is live", done.stdout)
+        self.assertNotIn("ghs_dead", done.stdout)
+        done, _ = self.run_script(CI_POOL_TOKENS="ghs_goblin1")
+        self.assertNotIn("::warning", done.stdout)
+
     def test_given_pool_tokens_join_the_minted_pools(self) -> None:
         done, written = self.run_script(CI_POOL_APPS=self.apps(2), CI_POOL_KEYS="\n".join(self.keys),
                                         CI_POOL_TOKENS="ghs_goblin1", GITHUB_RUN_ID="0")
