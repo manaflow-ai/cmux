@@ -321,6 +321,7 @@ def composer(seen: list) -> dict | None:
 
 def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     """A terminal on FOLDER, then the person's Cmd-N there: the New Tab page, which inherits the terminal's folder."""
+    started = time.monotonic()
     made = lkr.rpc(sock, "action.run", {"action": "newTab", "cwd": folder, "focus": True}, timeout=30)
     time.sleep(3)
     windows = [window_brief(w) for w in lkr.windows_of(pid)]
@@ -329,7 +330,8 @@ def new_tab_page(sock: str, pid: int, folder: str) -> dict:
     page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) and has_text(seen, "Runs On") else None)(nodes(pid)), 40, step=1)
     if not page:
         page = lkr.wait_for(lambda: (lambda seen: seen if composer(seen) else None)(nodes(pid)), 10, step=1)
-    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows, "seen": page or nodes(pid)}
+    return {"terminal": made, "cmd_n": key, "cmd_n_window": wid, "windows": windows,
+            "new_tab_s": round(time.monotonic() - started, 1), "seen": page or nodes(pid)}
 
 
 def window_brief(window: dict) -> dict:
@@ -614,6 +616,7 @@ def trust_text(trust: dict) -> str:
 
 
 def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: str, starts: dict | None) -> dict:
+    setup_started = time.monotonic()
     page = new_tab_page(sock, pid, folder)
     seen = page.pop("seen")
     step: dict = {"step": name, "runs_on": runs_on, **{k: v for k, v in page.items()}, **dump(pid, out / name, "01-new-tab", seen)}
@@ -644,7 +647,10 @@ def step_chat(sock: str, pid: int, folder: str, out: Path, name: str, runs_on: s
         raise ProductFailure(f"{name}: no Runs On control on the New Tab page with its composer read (cloudToggle and "
                              f"autoCloud on); the server reads the account's Cloud plan as {plan_text(plan)}; "
                              f"{gate['cause']}; {read_note()}")
+    pick_started = time.monotonic()
     step["pick"] = pick_runs_on(pid, seen, runs_on)
+    step["runs_on_s"] = round(time.monotonic() - pick_started, 1)
+    step["setup_s"] = round(time.monotonic() - setup_started, 1)
     seen = nodes(pid)
     step.update(dump(pid, out / name, "02-picked", seen))
     blocked = blocked_label(seen)
@@ -1032,7 +1038,9 @@ def run(args) -> int:
         auto.pop("_t0", None)
         receipt["steps"].append(auto)
         ok = auto.get("reply_s") is not None
-        verdict("auto chat", ok, f"submit-to-first-reply {auto.get('reply_s')} s; control after reply: {auto.get('face_after_reply')}"
+        verdict("auto chat", ok,
+                f"setup {auto.get('setup_s')} s (new tab {auto.get('new_tab_s')} s, Runs On {auto.get('runs_on_s')} s); "
+                f"submit-to-first-reply {auto.get('reply_s')} s; control after reply: {auto.get('face_after_reply')}"
                 f"; folder shown: {bool(auto.get('folder_shown'))}; agent: {auto.get('agent_shown')}")
         if not ok:
             raise ProductFailure("auto chat: no reply in 300 s")
@@ -1067,7 +1075,9 @@ def run(args) -> int:
         cloud["states"] = starts
         cloud["after_states"] = dump(pid, out / "cloud", "04-states")
         receipt["steps"].append(cloud)
-        verdict("cloud chat", cloud.get("reply_s") is not None, f"submit-to-first-reply {cloud.get('reply_s')} s")
+        verdict("cloud chat", cloud.get("reply_s") is not None,
+                f"setup {cloud.get('setup_s')} s (new tab {cloud.get('new_tab_s')} s, Runs On {cloud.get('runs_on_s')} s); "
+                f"submit-to-first-reply {cloud.get('reply_s')} s")
         order = [s for s in STARTS if s in starts]
         verdict("cloud states", order == STARTS, (" -> ".join(f"{s} @{starts[s]} s" for s in order) or "none seen")
                 + f"; faces {starts.get('_faces')}")
