@@ -19,10 +19,10 @@ Changes:
    - Top-level `concurrency.group` keys `rc/**`, `rc-dry/**`, and `rc_dry=intel` runs by `format('rc-run-{0}', github.run_id)`
      (right after the `nightly-next` clause) so a newer RC push never displaces or cancels a pending RC run.
 3. **Publication evidence for `rc/**`**:
-   - Keep the existing `decide.cjs` exact-source publication-marker check and later publish recheck. An
-     active same-SHA workflow can fail; a green workflow can have skipped publication. Neither alone
-     may suppress an otherwise eligible RC build. This removes the redundant status-only API lookup
-     introduced by #80391 while retaining its independent run concurrency and sweeper protections.
+   - Keep the existing `decide.cjs` exact-source publication-marker check, app-input digest decision, and
+     later publish recheck. A same-SHA workflow can fail after admission or finish green without publishing.
+     Remove the status-only API lookup introduced by #80391, retaining its independent run concurrency
+     and sweeper protections.
 4. **Superseded-run sweepers**:
    - `ci-pr-superseded-cancel.yml` skips `rc/**` and `rc-dry/**` head refs at the job `if:` gate.
    - `scripts/ci/shed_superseded_runs.py` (owned by `manaflow-ai/cmux-infra`) adds `rc/.*|rc-dry/.*` to
