@@ -752,7 +752,7 @@ public final class ConversationStore {
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    var page = try await self.backend.history(beforeSeq: nil, limit: self.pageSize)
+                    var page = try await self.backend.newestPage(limit: self.pageSize)
                     try Task.checkCancellation()
                     var pages = [page]
                     // More than one page may have arrived while disconnected.
