@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48698176496",
+  "recorded_at": "2026-12-11T02:56:38Z",
+  "reason": "cmux-tui a95d94bcdc82 changes the image's cmux-tui (pinned 4b9fd28b43af)",
+  "dry_run": false,
+  "cmux_tui": "a95d94bcdc82a9b57dddb918f4ffe929f9bb29de",
+  "fixes": [
+    {
+      "sha": "a95d94bcdc82a9b57dddb918f4ffe929f9bb29de",
+      "mergedAt": "2026-12-11T01:08:34Z",
+      "subject": "Fix cloud model switching and fork parity (#79878)"
+    },
+    {
+      "sha": "84e22553a718a9ea18eb9fde0b7ddf50e3759310",
+      "mergedAt": "2026-12-10T16:55:27-08:00",
+      "subject": "fix(acpmux): no chat title from a tool call or a title label (#79964)"
+    },
+    {
+      "sha": "0be803b70582a969d86042f8ec845de853b92afd",
+      "mergedAt": "2026-12-11T00:51:31Z",
+      "subject": "base linux: promote workflow test reads ci-infra-overlay; loopback egress helpers unqualified; cmux-github-refs panic-free (#79493)"
+    },
+    {
+      "sha": "5e42e00ab0b959d5dab719b1544e94bcf30b93e6",
+      "mergedAt": "2026-12-11T00:48:28Z",
+      "subject": "app try: detach the side-try watchdog so the idle TTL actually ends tries (#79939)"
+    },
+    {
+      "sha": "68d59a27d5ed7c40f63196d23c84cefd86e30be2",
+      "mergedAt": "2026-12-11T00:39:01Z",
+      "subject": "acpmux: a Codex package install's helper is the harness's (cask, healed binary) (#79829)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T02:56:38Z",
+    "snapshot_id": "sh-9c1b733586de489aaad499f44345656d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48698176496): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f51b9012ec000a5dfcac5abd3a7ced5d5e4e15fe",
+    "image": "cloud-native-auto-a95d94bc-48698176496-1",
+    "revision": "ci-48698176496-1",
+    "at": "2026-12-11T02:56:38Z"
+  },
+  "rolled_back": false
+}
