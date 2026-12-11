@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A turn the agent runs on its own (`background_turn.rs`) always gets its `ended` record: when
 //! its agent process exits (a direct agent's exit, not only a hosted one's), and when its chat
 //! closes. Without it the pane's background line spun on in an idle or closed chat.
@@ -8,7 +9,7 @@ use std::path::Path;
 
 /// A hub with one open chat whose stand-in agent is running.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -23,9 +24,9 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 }
 
 async fn send(session: &Session, item: Inbound) {
-    session.inbound_tx.send(item).await.unwrap();
+    session.inbound_tx().send(item).await.unwrap();
     let (done, applied) = tokio::sync::oneshot::channel();
-    session.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
+    session.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
     applied.await.unwrap();
 }
 

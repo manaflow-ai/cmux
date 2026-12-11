@@ -168,15 +168,13 @@ fn equal_plugin_refreshes_write_nothing(workspaces: usize) {
     assert_eq!(listed[0].source, AgentSource::Plugin);
     assert_eq!(public_agents(&mux), public_before);
     let entries_before = settled(&mux).agent_roster.lock().unwrap().roster.entries.clone();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     // A fold after a restart gives the same roster.
     let reopened = open_persistent_test_mux(session, &root);
     let entries_after = settled(&reopened).agent_roster.lock().unwrap().roster.entries.clone();
     assert_eq!(entries_after, entries_before, "the roster after the restart is the one before");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 

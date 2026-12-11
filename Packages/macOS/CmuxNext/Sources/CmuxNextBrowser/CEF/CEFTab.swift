@@ -15,7 +15,11 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public let id: BrowserTabID
     public let engineKind: BrowserEngineKind = .cef
     public let profileID: BrowserProfileID
-    public let presentation: BrowserPresentation = .childWindow
+    /// `.inTree` while in-tree pages are on (decided at launch for the process), else `.childWindow`; a page the fork
+    /// refused twice went back to its own window (``CEFInTreeHosting/fellBack``) and is `.childWindow` too.
+    public var presentation: BrowserPresentation {
+        InTreePages.shared.isActive && host.hostView.inTree.isAllowed && !host.hostView.inTree.fellBack ? .inTree : .childWindow
+    }
 
     public var state: BrowserTabState { machine.state }
     public internal(set) var favicon: NSImage?
@@ -30,11 +34,30 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored public let pageInfoActivity = PageInfoActivity()
     /// Chrome's automatic-downloads rule for this page (CEFTab+Prompts).
     @ObservationIgnored public internal(set) lazy var automaticDownloads = makeAutomaticDownloadGate()
+    /// A restored tab's own first load (no gesture: the tab was shown after a relaunch) may not start a download
+    /// (`CEFDownloads`): its address turned into a download in the run before, and every relaunch downloaded it
+    /// again. A person's gesture, load, reload or history step, or a committed document, ends it.
+    @ObservationIgnored public var refusesDownloadsUntilGesture = false
 
     /// Chromium browser identifier once created.
     @ObservationIgnored public private(set) var browserID: Int32?
     /// Set once by `markAgentDriven`; saved passwords do not fill in this tab.
     @ObservationIgnored public internal(set) var isAgentDriven = false
+    /// The agent session that last drove this page (``BrowserTab/noteAgentSession(_:)``).
+    @ObservationIgnored public private(set) var agentSessionID: String?
+    public func noteAgentSession(_ session: String) { agentSessionID = session }
+    /// The fork refuses this page's WebAuthn now (CMUX_WEBAUTHN_MODE_REFUSE, set by ``applyWebAuthnRefusal()`` or
+    /// copied by the fork from an opener that had it), until the person takes the page (``allowWebAuthnForPerson()``).
+    @ObservationIgnored var webAuthnRefused = false
+    /// Passkey hand-offs whose trigger runs now (``handOverWebAuthn(during:)``): their click is the person's.
+    @ObservationIgnored var webAuthnHandOvers = 0
+    /// The fork records this page's visits as an agent's now (``applyHistoryActor()``, or copied from a popup's opener).
+    @ObservationIgnored var historyActorMarked = false
+    /// An agent acted in the page (``markAgentDriven()``) since the person last took it (their input or a hand-off):
+    /// its WebAuthn is refused then. An agent's reads (``markAgentReading()``) leave it as it is.
+    @ObservationIgnored var webAuthnAgentActs = false
+    /// An extension's popup window shown over a pane (`CEFPaneHost+PopupWindows`): its host holds the window.
+    public var isExtensionWindow: Bool { host.popupWindow != nil }
     @ObservationIgnored var passwordFill = PasswordFillState()
     /// The current omnibox edit's texts and matches, sent to the predictor (CEFTab+OmniboxPreload).
     @ObservationIgnored var omniboxRegistrations: [OmniboxPendingLearns.Registration] = []
@@ -86,6 +109,14 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     var machine = BrowserTabStateMachine()
     /// The one automatic reload a memory end of the renderer owes (``BrowserExitRecovery``).
     @ObservationIgnored var exitRecovery = BrowserExitRecovery()
+    /// Ends the renderer of a page that stays hung while hidden, where no one sees its "Page unresponsive"
+    /// card (``BrowserHiddenHangBound``, hq#13463). A test gives it a manual clock.
+    @ObservationIgnored lazy var hiddenHangBound = BrowserHiddenHangBound(
+        owner: "CEFTab.hiddenHang",
+        mayEnd: { [weak self] in self?.mayEndHiddenHungRenderer ?? false },
+        end: { [weak self] in self?.endHiddenHungRenderer() })
+    /// The renderer's next end is the hidden-hang bound's, not a crash or the person's Exit page.
+    @ObservationIgnored var rendererEndedForHang = false
     /// The system's memory pressure, read when the renderer ends; a test gives a fixed level.
     @ObservationIgnored var memoryPressure: () -> MemoryPressureLevel = { KernelMemoryPressureLevel().read() }
     /// Title changes reach `machine` at most 4 a second (`TitleCoalescer`, idle power).
@@ -94,7 +125,13 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The bounded wait of a document's background read before it settles (`documentDidPaint`). A test gives it a
     /// manual clock.
     @ObservationIgnored var settleTimer = DemandTimer(owner: "CEFTab.settle")
-    @ObservationIgnored var isCreationPending = false
+    @ObservationIgnored var isCreationPending = false {
+        // The browser is on its way: a load `load` kept for it starts now (``startLoadAwaitingBrowser()``).
+        didSet { if isCreationPending { startLoadAwaitingBrowser() } }
+    }
+    /// `load` gave the page an address while it had no browser and none was on its way: the load starts when one is
+    /// (``startLoadAwaitingBrowser()``), not before, since Chromium loads nothing until then.
+    @ObservationIgnored var loadAwaitsBrowser = false
     @ObservationIgnored var navigation: BrowserNavigationID?
     @ObservationIgnored var nextNavigation: UInt64 = 0
     @ObservationIgnored var pendingURL: URL?
@@ -109,6 +146,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var pendingFocus = false {
         didSet {
             guard pendingFocus != oldValue else { return }
+            // The ask is granted or taken back: nothing waits for its window to come on screen any more.
+            if !pendingFocus { runtime.asksAwaitingWindow[ObjectIdentifier(self)] = nil }
             if pendingFocus { pendingFocusSince = .now } else if let since = pendingFocusSince {
                 // How long the ask waited (a key typed meanwhile is held, ``BrowserTab/pageReady``): read from the input journal.
                 let waited = ContinuousClock.now - since
@@ -124,6 +163,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var isGrantingFocus = false
     /// The app's key window (``CEFKeyWindows``): a grant reads it and may move it.
     @ObservationIgnored var keyWindows = CEFKeyWindows.appKit
+    /// The page window a grant of this page left with the keys (``grantFocus(_:)``); nil once the page lost the focus.
+    @ObservationIgnored weak var keyedPageWindow: NSWindow?
     /// Navigation state to restore once the browser exists (created with
     /// an empty URL so its history starts empty).
     @ObservationIgnored var pendingRestore: String?
@@ -135,6 +176,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The document's own background, 0xAARRGGBB, once read (nil: Chromium's
     /// white); counts for resize gaps (`CEFTab+ResizeBackdrop`).
     @ObservationIgnored var pageBackdropARGB: UInt32?
+    /// The website's top chrome/theme color, 0xAARRGGBB, observable by `BrowserChromeView` so the omnibar matches the page.
+    public internal(set) var pageChromeARGB: UInt32?
+    /// Per-tab origin and visibility state for live website header sampling (`PageChromeSamplingState`).
+    @ObservationIgnored var pageChromeSampling = PageChromeSamplingState()
     /// The last read found no background of the document's own and a dark color scheme: Blink paints its dark canvas
     /// (over a white page base), which the resize gap and a closing pane show.
     @ObservationIgnored var pageCanvasDark = false
@@ -184,9 +229,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// on the page (AppKit's `performDragOperation`, its event in dispatch), false when it left the
     /// page or was cancelled. Page script cannot make either; nil ignores it.
     @ObservationIgnored public var pageDragEnded: (@MainActor (Bool) -> Void)?
-    /// A real mouse down or key down reached the page, at this `systemUptime` (a cmux page backs its
-    /// calls with it as the person's gesture); nil ignores it.
-    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval) -> Void)?
+    /// A real mouse or key event reached the page at this `systemUptime` (a cmux page's gesture), `press`
+    /// if a mouse down or key down the page receives (``CEFLinkClickTracker/onGesture``); nil ignores it.
+    @ObservationIgnored public var pageUserInput: (@MainActor (TimeInterval, _ press: Bool) -> Void)?
     /// The person pressed Cmd-V in the page, before Chromium pastes (``CEFRuntime/routeKey(_:browser:)``,
     /// the key event in dispatch); nil ignores it.
     @ObservationIgnored public var pagePasted: (@MainActor () -> Void)?
@@ -225,6 +270,16 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// URL of the last main-frame load that committed (Chromium's current
     /// entry). Renderer debug URLs (chrome://crash) never commit.
     @ObservationIgnored var committedURL: URL?
+    @ObservationIgnored var firstCommittedURL: URL?
+    /// When Chromium hears this tab's zoom (``CEFZoomSync``): only for the document the level is for.
+    @ObservationIgnored var zoomSync = CEFZoomSync()
+    /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
+    /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
+    @ObservationIgnored var adoptedAddress: URL?
+    /// The first address the tab was asked to load, before any redirect: the page the app opened it for
+    /// (``BrowserExternalApps/noteFlowPage(_:)``), which a redirect may never commit.
+    @ObservationIgnored var firstRequestedURL: URL?
     /// Chromium's own Back/Forward state; the tab also offers the entries
     /// saved before a relaunch (`restored`).
     @ObservationIgnored var nativeHistory = (back: false, forward: false)
@@ -260,6 +315,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The read of a document's icon list when Chromium reported none for it (#42435).
     @ObservationIgnored var documentFaviconRead: Task<Void, Never>?
     @ObservationIgnored private(set) var isClosed = false
+    /// The flow this tab was opened for (a sign-in, GitHub's install) handed back to the app and asked for the tab's
+    /// close (``closeAfterHandoff()``): nobody's close for the page to decide (`CEFTab+UserClose`).
+    @ObservationIgnored var handedOff = false
+    /// The browser went with the engine's stop for quit (``browserDidClose(closesTab:)`` false), not by
+    /// itself: a cmux page on it is not reopened elsewhere and reports no crash (`PageChromiumEvent.engineStopped`).
+    @ObservationIgnored public private(set) var browserEndedForQuit = false
     @ObservationIgnored private var isOccluded = false { didSet { if !isOccluded { runtime.extensionActionReads.tabShown(self) } } }
     /// The pane window this tab belongs to. A popup starts in its opener's
     /// Chromium window but belongs to its own popup host from adoption on;
@@ -272,6 +333,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The pane host of a background tab an agent drives from a window of its own (`CEFPaneHost+AgentHosts`):
     /// the tab goes back there when its pane shows it.
     @ObservationIgnored weak var homeHost: CEFPaneHost?
+    /// The App pane that shows this tab next (`willShow(inPane:)`): its view joins that pane's Chromium window when it appears.
+    @ObservationIgnored var shownPane: BrowserPaneID?
+    /// The host this tab left for a pane host whose window it waits for (`CEFPaneHost.move`): it goes back there if the fork cannot move it in.
+    @ObservationIgnored weak var regroupedFrom: CEFPaneHost?
     /// The fork could not move this tab into an agent window: it stays in its pane's window from then on.
     @ObservationIgnored var agentWindowRefused = false
     @ObservationIgnored unowned let runtime: CEFRuntime
@@ -281,9 +346,9 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         return view
     }()
 
-    /// The remote-localhost derived store, nil for the profile's own store.
     @ObservationIgnored public internal(set) var machineStore: BrowserMachineStore?
     @ObservationIgnored var navigationGuard: BrowserNavigationGuard = .none
+    @ObservationIgnored var pendingRerouteURL: URL?
 
     init(id: BrowserTabID, profile: BrowserProfileID, host: CEFPaneHost, runtime: CEFRuntime) {
         self.id = id
@@ -321,6 +386,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// had not run, or a document the next navigation of the same load replaced. Once per browser, and again each time
     /// a focus ask that waited for the page to show is granted (``grantPendingFocusIfShown()``).
     @ObservationIgnored public var onReadyForKeys: (@MainActor () -> Void)?
+    /// A real page's document loaded and painted (not a blank target or an error page), each time one does: its own
+    /// timeline (navigation start, DOMContentLoaded, first contentful paint) is all in. ``onReadyForKeys`` is not that
+    /// moment for a page made with no URL: it fires on the empty document at attach, before the page loads its own.
+    @ObservationIgnored public var onRealDocumentLoaded: (@MainActor () -> Void)?
+    /// Takes this tab's launch marks (``CEFLaunchMarks``); the App points it at its launch-mark log.
+    @ObservationIgnored public var onLaunchMark: (@MainActor (String) -> Void)?
     /// ``onReadyForKeys`` was reported for this browser.
     @ObservationIgnored var hasDocument = false
     /// The current document is a real page that finished loading, or an error page (not an aborted load).
@@ -328,7 +399,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// The current document presented its first frame, with or without content (Chromium's `firstPaint` or
     /// `firstContentfulPaint`, `CEFFirstPaintBridge`, or the page's own answer). Chromium drops input to a new document
     /// before its first paint (lead on STATUS 8055: 11 keys sent 4 ms after loading stopped were lost).
-    @ObservationIgnored var documentPainted = false
+    /// The first such frame of a page a person sees is the launch mark `browser_pane.first_paint` (``CEFLaunchMarks``).
+    @ObservationIgnored var documentPainted = false {
+        didSet { if documentPainted, !oldValue { reportLaunchMark(CEFLaunchMarks.firstPaint) } }
+    }
     /// Chromium stopped loading (its last `.loadingState`).
     @ObservationIgnored var loadingStopped = false
     /// The current document is Chromium's error page for a failed load.
@@ -385,6 +459,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     func attach(browser: Int32) {
         browserID = browser
+        zoomSync.browserCreated() // its blank first document never hears a zoom: the first commit does
+        runtime.ownChatRenderer.attached(ObjectIdentifier(self), browser: browser)
         // A page asked to show something (an address, a saved navigation, an agent's load) waits for that document; a
         // page with nothing to load takes keys now (lead on STATUS 7916: a reopen by address is no saved navigation).
         let navigates = pendingURL != nil || pendingRestore != nil || loadAfterAttach != nil || loadSinceCreation != nil
@@ -398,10 +474,13 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // The page the person waits for: the next spare is made once it arrived (`CEFArrivingPages`).
         if navigates, host.visibleTab === self, !isAgentDriven { runtime.arriving.began(id) }
         CEFAgentURLGuard.applyShimGuard(self)
-        // Before any load: an agent tab's page never reaches a passkey ceremony.
+        // Before any load: an agent tab's page never reaches a passkey ceremony. A new browser starts allowed.
+        webAuthnRefused = false
         applyWebAuthnRefusal()
-        // An address committed during creation replaces the page creation was started with (and an
-        // agent tab's deferred load of that page): it is the tab's one navigation.
+        historyActorMarked = false
+        applyHistoryActor()
+        // Apply background color & see-through flag before any navigation starts.
+        applyPageBackground()
         let committed = loadSinceCreation
         loadSinceCreation = nil
         if committed != nil { (loadAfterAttach, pendingRestore) = (nil, nil) }
@@ -410,7 +489,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             runtime.shim?.loadURL(browser, url.absoluteString)
         }
         if let committed { runtime.shim?.loadURL(browser, committed.absoluteString) }
-        applyPageBackground()
         // A page following the app needs the theme's appearance before it
         // paints: Chromium's own window never inherits the view's. This
         // browser has heard nothing yet, whatever an earlier one was told.
@@ -422,8 +500,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         applyDeviceEmulation()
         agentRelay.browserAttached()
         if host.freezesPlaceholder, host.placeholder === self { freezeNeverShownPage(browser) }
-        let zoom = machine.state.zoom
-        if zoom != 1 { runtime.shim?.setZoomLevel(browser, CEFZoom.level(forFactor: zoom)) }
         if machine.state.isAudioMuted { applyAudioMute() }
         // Focus asked for while the page was being created applies only if
         // the page is still shown: CEF's SetFocus activates (orders front)
@@ -459,6 +535,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // seconds after the page shows and takes clicks, review 6594624994). A blank target or an error page paints
         // nothing of its own.
         guard documentLoaded, documentPainted || blankIsDocument || committedIsErrorPage else { return }
+        if documentPainted, !committedIsErrorPage, PageBackground.isRealPage(committedURL) { onRealDocumentLoaded?() }
         documentArrived()
     }
 
@@ -468,14 +545,63 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         hasDocument = true
         runtime.arriving.ended(id)
         host.lifecycleTrace.record(id, "ready-for-keys")
+        reportLaunchMark(CEFLaunchMarks.inputReady)
+        // In tree, an ask whose grant left the keyboard on no view of this page is kept (`grantFocus`): the document
+        // drew, so its view is in the container now. A grant that lands reports the page ready itself.
+        if pendingFocus, presentation == .inTree {
+            grantPendingFocusIfShown()
+            if !pendingFocus { return }
+        }
         onReadyForKeys?()
     }
 
     // What the page area shows, and when the document takes it over, are in
     // `CEFTab+LoadingBackground`.
 
+    /// The browser of a page `load` gave an address before it had one is on its way (a pane shows the tab, or its
+    /// creation began): the load starts now, so the throbber and Stop show in the frame that shows the page.
+    /// Chromium's own load events carry it from there (`CEFTab+Events`).
+    func startLoadAwaitingBrowser() {
+        guard loadAwaitsBrowser else { return }
+        loadAwaitsBrowser = false
+        guard !isClosed, browserID == nil, let url = pendingURL, !state.isLoading else { return }
+        let id = makeNavigationID()
+        navigation = id
+        machine.apply(.started(id, url: url))
+    }
+
+    /// A background tab Chromium made for a page's link or window.open (`CEFPaneHost.adoptChromiumTab`) shows where
+    /// it goes and loads from its adoption, before Chromium's first load event names it: Chromium is on its way
+    /// there. Only a web address (an about:, data: or javascript: target may report no load). Chromium's own load
+    /// events carry it from there; a tab that already reported a load keeps it. Until a document commits, the address
+    /// follows Chromium's visible entry (``withdrawsAdoptedAddress(loading:visible:)``).
+    func startsAdoptedLoad(to url: URL) {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !isClosed, state.url == nil, !state.isLoading else { return }
+        let id = makeNavigationID()
+        navigation = id
+        adoptedAddress = url
+        machine.apply(.started(id, url: url))
+    }
+
+    /// Chromium's rule for a page-opened tab's address before its first commit (`GetVisibleEntry`): it shows the
+    /// pending address only while the opener has not touched the new window's empty document. A load state that no
+    /// longer shows it, or a load that ends with no document, takes the adopted address back, so an opener that
+    /// writes into the window and stops its load never shows its content under the address it asked for.
+    func withdrawsAdoptedAddress(loading: Bool, visible: String) {
+        guard adoptedAddress != nil, !loading || visible.isEmpty else { return }
+        adoptedAddress = nil
+        machine.apply(.pendingAddressWithdrawn)
+    }
+
+    /// The placeholder hands its browser to the page that takes it (`CEFPaneHost.adoptPlaceholder`): this tab
+    /// forgets it, so its close never closes that browser.
+    func handBrowserOver() {
+        browserID = nil
+    }
+
     func creationFailed() {
         isCreationPending = false
+        loadAwaitsBrowser = false
         agentRelay.resumeWaiters(false)
         let error = BrowserLoadError(domain: "CEF", code: -1, message: Strings.cefUnavailable, failingURL: pendingURL)
         let id = makeNavigationID()
@@ -488,9 +614,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// the daemon and reopens at relaunch.
     func browserDidClose(closesTab: Bool = true) {
         browserID = nil
+        hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
         paintAsk?.cancel()
         paintAsk = nil
+        // Set before the relay ends: a cmux page reads it in its end (`CEFPageChromiumPage`).
+        if !closesTab { browserEndedForQuit = true }
         agentRelay.browserEnded()
         findRequests.cancel()
         dismissPrompts()
@@ -512,6 +641,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             // Stays when the fork cannot move it home or its pane's window is gone: shown from its own window.
             host.returnHome(self)
         }
+        // A pane's web tabs share its Chromium window: the ones it does not show are Chromium background tabs.
+        if !parked, let shownPane { host.regroup(self, into: shownPane) }
         // A tab that could not move out went home: presenting it there would take the pane's page window.
         if parked, host.visibleTab != nil, host.visibleTab !== self, !host.holdsOwnTab { return }
         host.present(self, in: view)
@@ -519,6 +650,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         // A tab whose renderer ended while hidden shows the crash notice with its Reload button
         // when shown; only a renderer the system ended for memory reloads, once (`exitRecovery`).
         reloadOwedAfterExit()
+        hiddenHangChanged()
     }
 
     /// Takes the one automatic reload a memory end owes, if the sad tab still shows.
@@ -551,13 +683,26 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         documentDidSettle()
         findRequests.cancel()
         let pressure = memoryPressure()
-        let owed = exitRecovery.processEnded(exit, pressure: pressure, now: .now)
+        hiddenHangBound.cancel()
+        let owed: Bool
+        if rendererEndedForHang {
+            // cmux ended it for staying hung while hidden: the page reloads once when shown.
+            rendererEndedForHang = false
+            owed = exitRecovery.endedForHang(now: .now)
+        } else {
+            owed = exitRecovery.processEnded(exit, pressure: pressure, now: .now)
+        }
         runtime.recordRendererExit(exit, tab: self, pressure: pressure, reloads: owed)
         if owed, host.visibleTab === self, !isOccluded { reloadOwedAfterExit() }
     }
 
+    /// The App shows this tab in its pane `pane` next (before it binds the tab's page there): the tab joins that
+    /// pane's Chromium window when its view appears (`CEFPaneHost.regroup`), so the pane's other tabs are background tabs.
+    public func willShow(inPane pane: BrowserPaneID) { shownPane = pane }
+
     func contentDidDisappear() {
         host.conceal(self)
+        hiddenHangChanged()
     }
 
     func emit(_ intent: BrowserTabIntent) {
@@ -580,12 +725,34 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func load(_ url: URL) {
         guard !isClosed else { return }
+        if firstRequestedURL == nil { firstRequestedURL = url }
         automaticDownloads.userGesture()
+        refusesDownloadsUntilGesture = false
+        guard browserID != nil || isCreationPending else {
+            // No browser, and none on its way: a page made before any pane shows its tab (a rest on the tab, a
+            // hibernated page restored in the background, an agent's read). Chromium makes its browser when a pane
+            // shows it or an agent needs one, and loads nothing before, so a navigation started here never ended:
+            // the tab read as loading and its strip spun forever (Lawrence 2026-11-23). It keeps the address, as
+            // Chrome's unloaded tab does, and loads when its browser is on its way.
+            pendingURL = url
+            loadAwaitsBrowser = true
+            machine.apply(.addressPending(url))
+            // If this tab is already the pane's visible tab and not waiting on deferred creation (e.g. an
+            // earlier creation failed or was skipped), create its browser now so Reload or typing a URL
+            // recovers instead of leaving the tab permanently unloaded. Joining the live window shows it
+            // (`CEFPaneHost.ensureCreated`).
+            if host.visibleTab === self, !awaitsWindowMove,
+               !host.deferredCreations.contains(where: { $0.tab === self }) {
+                host.ensureCreated(self)
+            }
+            return
+        }
+        loadAwaitsBrowser = false
         let id = makeNavigationID()
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            runtime.shim?.loadURL(browserID, url.absoluteString)
+            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -594,6 +761,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func goBack() {
+        refusesDownloadsUntilGesture = false
         if !nativeHistory.back, restored.step(by: -1) { return }
         browserID.map { runtime.shim?.goBack($0) }
     }
@@ -601,6 +769,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// Saved forward entries sit right after Chromium's first entry
     /// (`BrowserRestoredHistory`), so they come first from there.
     public func goForward() {
+        refusesDownloadsUntilGesture = false
         if !nativeHistory.back, restored.step(by: 1) { return }
         browserID.map { runtime.shim?.goForward($0) }
     }
@@ -611,6 +780,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func reloadBypassingCache() { reload(bypassingCache: true) }
 
     private func reload(bypassingCache: Bool) {
+        refusesDownloadsUntilGesture = false
         guard let browserID else {
             if let url = pendingURL ?? state.url { load(url) }
             return
@@ -648,23 +818,29 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     public func answerUnresponsivePage(terminate: Bool) {
         guard state.isUnresponsive else { return }
         if let browserID { _ = runtime.shim?.unresponsiveReply(browserID, terminate ? 1 : 0) }
-        if !terminate { machine.apply(.unresponsiveChanged(false)) }
+        if !terminate { machine.apply(.unresponsiveChanged(false)); hiddenHangChanged() }
     }
 
     public func stop() {
-        clearTitleBeforeCommit()
+        clearTitleBeforeCommit(); placeholderThaw.url = nil
         browserID.map { runtime.shim?.stop($0) }
         machine.apply(.stopped)
     }
 
     public func setFocused(_ focused: Bool) {
+        dropPageWindowWait() // a grant waiting for its page window is asked anew, or taken back
         let shown = isShown
         host.lifecycleTrace.record(id, "focus(\(focused)) created=\(browserID != nil) shown=\(shown)")
+        if focused { runtime.ownChatRenderer.focused(ObjectIdentifier(self), url: state.url ?? pendingURL, browser: browserID) }
         // Never activate a hidden page's window (see `attach`): a hidden page keeps the ask until it shows.
         let canTake = shown && pageWindowHostHasArea && !appearedThisTurn
         pendingFocus = focused && (!canTake || browserID == nil)
+        if !focused { keyedPageWindow = nil }
         guard !focused || canTake, let browserID else { return }
-        if focused { grantFocus(browserID) } else { runtime.shim?.setFocus(browserID, 0) }
+        if focused { grantFocus(browserID) } else {
+            runtime.shim?.setFocus(browserID, 0)
+            if presentation == .inTree { host.hostView.inTree.resignKeyboard(browser: browserID) }
+        }
     }
 
     /// Whether the page is on screen and may take focus: the pane shows it, the content lifecycle
@@ -681,7 +857,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     var isShown: Bool {
         guard host.visibleTab === self, !isOccluded, let window = container.window,
               window.identifier != .agentRenderWindow else { return false }
-        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden }
+        return !sequence(first: container as NSView, next: \.superview).contains { $0.isHidden || ($0 as? any ParkingContainer)?.isParkedOffScreen == true }
     }
 
     /// Grants focus asked for while this page could not take it, once it shows: its view entered a
@@ -690,9 +866,16 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// focus: only a browser's creation used to replay the ask.
     func grantPendingFocusIfShown() {
         guard pendingFocus, isShown, pageWindowHostHasArea, !appearedThisTurn, !awaitsWindowMove, let browserID else { return }
-        // Not while the person types in another window (Cmd-N, then Cmd-` before the page painted):
-        // the ask waits until this page's window has the keys again.
-        if let key = NSApp.keyWindow, let owner = container.window, key !== owner, key.parent !== owner { return }
+        // Not while the person types in another window (Cmd-N, then Cmd-` before the page painted), or in a panel of
+        // this one (a popover, the tab-group editor, the palette): the ask waits until this page's window, or a page
+        // window of it, has the keys again (`CEFRuntime.windowBecameKey`). AppKit chrome (the full-screen titlebar
+        // window) counts as another window on purpose: the ask waits for the next key change of the window or a page.
+        if let key = keyWindows.keyWindow(), let owner = container.window, key !== owner,
+           key.parent !== owner || !WindowOverlayHost.isPageWindow(key) {
+            host.lifecycleTrace.record(id, "grant kept: another window is key")
+            runtime.asksAwaitingWindow[ObjectIdentifier(self)] = CEFAskAwaitingWindow(tab: self, window: owner)
+            return
+        }
         pendingFocus = false
         host.lifecycleTrace.record(id, "focus(pending) granted")
         grantFocus(browserID)
@@ -707,21 +890,33 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// could land on a page shown again meanwhile).
     public func setContentVisible(_ visible: Bool) {
         host.lifecycleTrace.record(id, "visible(\(visible)) was=\(!isOccluded) shown=\(host.visibleTab === self)")
-        guard visible == isOccluded else { return }
+        // A page view syncs its visibility when it is parked or taken back (`PageWebView.setChromiumVisibility`): its
+        // page window leaves the window while the view lies outside it (`CEFLayerHosting.isParkedAway`).
+        if host.visibleTab === self { host.hostView.layerHosting.placementChanged() }
+        if visible, !isOccluded, pastFirstRealPage, documentSettled, !pageChromeSampling.sampledWhileVisible, !pageChromeSampling.samplingInFlight {
+            samplePageBackdrop()
+        }
+        guard visible == isOccluded else { if visible { ensurePresentedIfContainerVisible() }; return }
         isOccluded = !visible
-        // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim).
-        if !visible, CEFPageRendererGC.isCmuxPage(state.url) { runtime.hiddenPageTrim.pageHidden() }
+        // A hidden cmux page gets cheaper 10 s later: Chromium's memory purge, nothing reloaded (CEFHiddenPageTrim),
+        // and its renderer's garbage is collected once hides and closes stop (CEFPageRendererGC).
+        if !visible, CEFPageRendererGC.isCmuxPage(state.url) {
+            runtime.hiddenPageTrim.pageHidden()
+            runtime.pageRendererGC.pageHidden()
+        }
         // A hidden page has no pointer over it (Chrome hides the bubble of a background tab).
         if !visible, linkStatus != nil { linkStatus = nil }
         // Show at once; a hide waits for the end of the turn (CEFPaneHost.setNeedsHostVisibility). A page whose view
         // appeared earlier in this turn (a tab switch binds it, then reveals it) takes its first-frame hold here.
         if host.visibleTab === self {
-            if visible { host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self) } else { host.setNeedsHostVisibility() }
-        }
+            if visible { let wasHidden = host.hostView.isHidden; host.hostView.isHidden = false; host.holdFirstFrameIfAppeared(self); if wasHidden, !awaitsWindowMove { host.showBrowser(of: self, activate: false); if committedURL == nil, !placeholderThaw.waiting, let browserID, runtime.devToolsFreezes[browserID, default: 0] == 0 { runtime.readPageVisibility(browserID, freezesAtThaw: 0) } } } else { host.setNeedsHostVisibility() }
+        } else if visible { ensurePresentedIfContainerVisible() }
         // A DevTools that cmux closed stays hidden until Chromium reports it closed (`closeInThisTurn`).
         devToolsController.views?.host.isHidden = !visible || devToolsController.closing
         if visible { grantPendingFocusIfShown() }
         if visible, host.visibleTab === self { reloadOwedAfterExit() }
+        if visible, pastFirstRealPage, documentSettled, !pageChromeSampling.sampledWhileVisible, !pageChromeSampling.samplingInFlight { samplePageBackdrop() }
+        hiddenHangChanged()
     }
 
     /// Whether the content lifecycle hid this page (read by the pane host
@@ -730,7 +925,23 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
 
     public func setZoom(_ zoom: Double) {
         machine.apply(.zoomChanged(zoom))
-        browserID.map { runtime.shim?.setZoomLevel($0, CEFZoom.level(forFactor: zoom)) }
+        guard let browserID, let level = zoomSync.zoomChanged(state.zoom, navigating: state.phase == .provisional) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
+    }
+
+    /// A main-frame document committed at `url`: Chromium applied the level it stores for the host by
+    /// itself, and hears the tab's own now (``CEFZoomSync``).
+    func zoomDocumentCommitted(_ url: URL?) {
+        guard let browserID, let level = zoomSync.documentCommitted(url, zoom: state.zoom) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
+    }
+
+    /// Chromium's load ended: a zoom that waited for a commit that never came applies if the tab is back on the
+    /// committed document's site.
+    func zoomLoadEnded() {
+        let back = CEFZoomSync.siteKey(state.url) == CEFZoomSync.siteKey(committedURL)
+        guard let browserID, let level = zoomSync.loadEnded(zoom: state.zoom, onCommittedSite: back) else { return }
+        runtime.shim?.setZoomLevel(browserID, level)
     }
 
     public func exitContentFullscreen() {
@@ -748,6 +959,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         agentFiles.withdraw()
         titleTimer.cancel()
         settleTimer.cancel()
+        hiddenHangBound.cancel()
         devToolsController.openTimer.cancel()
         faviconTask?.cancel()
         documentFaviconRead?.cancel()

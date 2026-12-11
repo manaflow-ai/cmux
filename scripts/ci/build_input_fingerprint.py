@@ -19,7 +19,10 @@ import json
 import subprocess
 import sys
 
-import product_input_identity as product_inputs
+import os  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import product_input_identity as product_inputs  # noqa: E402
 
 
 def fingerprint(

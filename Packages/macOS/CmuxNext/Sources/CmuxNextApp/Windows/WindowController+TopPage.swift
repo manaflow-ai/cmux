@@ -23,10 +23,9 @@ extension WindowController {
         return true
     }
 
-    /// Shows the Home page in place of the store's home workspace while the
-    /// Home item stands for it (its row is hidden then). False: show `workspace`.
+    /// Shows the Home page in place of the store's home workspace (never a row: the Chief item stands for it). False: show `workspace`.
     func showsHomePage(instead workspace: WorkspaceModel) -> Bool {
-        guard services.home.dock.isClassic, workspace.kind == "home", services.sidebarLayout.document.hidesHome else { return false }
+        guard services.home.dock.isClassic, workspace.kind == "home" else { return false }
         if state.workspaceID != workspace.id { state.workspaceID = workspace.id }
         if state.page != .home { state.page = .home }
         return showTopPage(.home)
@@ -46,13 +45,13 @@ extension WindowController {
     /// shows nothing (cx-cmge7), so such a show uses a top page instead.
     var holdsVisiblePageTab: Bool {
         guard let workspace = workspaceContent, !workspace.modelPanes.isEmpty else { return false }
-        return !(services.home.dock.isClassic && workspace.workspace.kind == "home" && services.sidebarLayout.document.hidesHome)
+        return !(services.home.dock.isClassic && workspace.workspace.kind == "home")
     }
 
     /// Leaving the top page shows a workspace, not classic Home's page again (`showWorkspace`, `showsHomePage`).
     var leavingShowsWorkspace: Bool {
         guard let id = state.workspaceID ?? services.windows.registry.members(of: state.id).first, let (workspace, _) = services.machines.workspace(id: id) else { return false }
-        return !(services.home.dock.isClassic && workspace.kind == "home" && services.sidebarLayout.document.hidesHome)
+        return !(services.home.dock.isClassic && workspace.kind == "home")
     }
 
     /// Leaves the top page for the window's workspace at once
@@ -72,6 +71,8 @@ extension WindowController {
     /// (Lawrence 2026-10-09); Go Back leaves a page for its workspace.
     func followContentChanges() {
         root.onContentChange = { [weak self] in self?.services.locationTrail.pageHistoryDidChange() }
+        root.willHideWorkspace = { [weak self] in self?.services.previews.chats.willHide($0, chats: self?.services.madeAgentTabs?.views.entries.map { ($0.key.key, $0.value) } ?? []) }
+        root.keepsVisible = { [weak self] view in self?.keepsWorkspaceViewVisible(view) ?? false }
     }
 
     /// The top page this window shows, if any.
