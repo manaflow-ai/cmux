@@ -472,6 +472,7 @@ pub(super) async fn place_chat(params: &Value) -> Value {
 }
 
 /// Compatibility helper for callers that still pass the removed Labs gate.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn auto_targets_gated(params: &Value, _labs: bool) -> Value {
     params.clone()
 }
