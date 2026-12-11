@@ -123,8 +123,8 @@ pub fn read(
     for y in 0..height {
         for x in 0..width {
             let i = y * bytes_per_row + x * 4;
-            let Some(&alpha) = pixels.get(i + 3) else { return None };
-            let Some(rgb) = pixels.get(i..i + 3) else { return None };
+            let &alpha = pixels.get(i + 3)?;
+            let rgb = pixels.get(i..i + 3)?;
             let a = f64::from(alpha);
             let color = if a > 0.0 {
                 let mut components =
@@ -166,9 +166,9 @@ pub fn read(
     }
     let mut by_luminance: Vec<(f64, Rgb)> = blurred.iter().map(|&c| (luminance(c), c)).collect();
     by_luminance.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, darkest)) = by_luminance.first().copied() else { return None };
+    let (_, darkest) = by_luminance.first().copied()?;
     let reference_index = ((by_luminance.len() - 1) as f64 * 0.02) as usize;
-    let Some((_, reference)) = by_luminance.get(reference_index).copied() else { return None };
+    let (_, reference) = by_luminance.get(reference_index).copied()?;
     // Busyness: the mean step in perceptual lightness between a pixel and its right and lower neighbours.
     let lightness: Vec<Option<f64>> = colors
         .iter()
