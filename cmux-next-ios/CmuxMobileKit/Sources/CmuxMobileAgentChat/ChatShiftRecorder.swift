@@ -227,7 +227,9 @@ final class ChatShiftRecorder {
 
     /// A layout pass ended: what it leaves is the next frame, unless another pass follows first.
     private func laidOut() {
-        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0 else { return offScreen() }
+        // Rows held undrawn (the opening rows, `chat.openLand`) are not seen either.
+        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0,
+              scroll.alpha > 0.01 else { return offScreen() }
         // The transcript on screen is the one the list's and the controller's notes are about.
         Self.current = self
         var frame = snapshot(scroll, list)

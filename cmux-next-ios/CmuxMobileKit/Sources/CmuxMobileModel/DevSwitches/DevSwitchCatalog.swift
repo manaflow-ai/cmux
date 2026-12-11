@@ -64,5 +64,6 @@ extension DevSwitches {
         .workspacesSlim,
         .chatRoomEdge,
         .chatCellFit,
+        .chatOpenLand,
     ]
 }

@@ -184,6 +184,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     #if DEBUG
     /// What moved the transcript under the reader (`ChatShiftRecorder`), while the performance tools listen.
     private var shiftRecorder: ChatShiftRecorder?
+    /// How many times the stack said its drawn height (`stackHeightFrame`): a shift's cause says
+    /// whether the height it left was ever drawn.
+    private var stackReports = 0
+    /// Holds the opening rows undrawn (`holdOpeningRows`); nil when none are held.
+    private var openHold: FrameClock.Token?
+    private var openHoldTicks = 0
+    /// The frames the opening rows wait for the composer at most.
+    private static let openHoldFrames = 6
     #endif
     private var chaseLink: CADisplayLink?
     private var chaseTime: CFTimeInterval?
@@ -522,6 +530,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     #if DEBUG
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        showOpeningRows("gone")
         shiftRecorder?.stop()
         shiftRecorder = nil
     }
@@ -941,7 +950,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // place over the next passes, drawn where they rest rather than risen to (I57: the cold open's
         // second measure, 394 pt 0.3 s after the rows came, rose on the follow in 138 pt frames
         // because the window had started when the empty chat was placed, 0.45 s before).
-        if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
+        if contentHeight < 1, height >= 1 {
+            landAtOnceForAWhile()
+            #if DEBUG
+            holdOpeningRows()
+            #endif
+        }
         contentHeight = height
         followTopIntent()
         // While a disclosure is held, the offset may glide into range on the disclosure's
@@ -950,6 +964,41 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // Rows that drew shorter leave their room until the content is still (each change waits again).
         if holdsRoom { holdRoomUntilStill() }
     }
+
+    #if DEBUG
+    // MARK: Opening rows
+
+    /// `chat.openLand` at `together`: the rows a chat opens on wait, undrawn, for the composer.
+    ///
+    /// A chat opens on its empty state with the empty chat's composer (96 pt). Its history comes
+    /// as a replayed batch: the rows are placed on that composer, and the composer takes its
+    /// collapsed place (49 pt) without motion (`ChatComposer`, `placeBottomStackInstantly`), which
+    /// reaches the transcript a frame or more after the rows were drawn. A following chat rides
+    /// the stack, so every row then moves down by the difference in one frame (46 to 47 pt in
+    /// every bench run). Held, the rows are first drawn in the frame the stack's height lands, or
+    /// after ``openHoldFrames`` frames when no height comes (a draft kept the composer open).
+    private func holdOpeningRows() {
+        guard ChatListEngine.landsOpenTogether, openHold == nil, list.store.lastChangeWasReplay,
+              !surface.composerFocused, view.window != nil else { return }
+        scrollView.alpha = 0
+        openHoldTicks = 0
+        ChatShiftRecorder.cause("openhold")
+        openHold = FrameClock.shared.subscribe { [weak self] _ in
+            guard let self else { return }
+            self.openHoldTicks += 1
+            if self.openHoldTicks >= Self.openHoldFrames { self.showOpeningRows("frames") }
+        }
+    }
+
+    private func showOpeningRows(_ why: String) {
+        guard let token = openHold else { return }
+        FrameClock.shared.unsubscribe(token)
+        openHold = nil
+        scrollView.alpha = 1
+        ChatShiftRecorder.cause("openshow " + why)
+        ChatPerfSignal.event("chat.openHold", "\(why) \(openHoldTicks)")
+    }
+    #endif
 
     // MARK: Disclosures
 
@@ -1053,7 +1102,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// stack at that height, so the two land in the same frame; UIKit
     /// timing never has to match SwiftUI's.
     private func stackHeightFrame(_ height: CGFloat) {
+        #if DEBUG
+        stackReports += 1
+        #endif
         guard abs(stackHeight - height) > 0.01 else { return }
+        #if DEBUG
+        ChatShiftRecorder.cause(String(format: "stack#%d %.0f->%.0f said%.0f", stackReports, stackHeight, height, surface.stackHeight ?? -1))
+        defer { showOpeningRows("stack") }
+        #endif
         stackHeight = height
         dockContainer?.interactiveHeight = height
         dockHeightConstraint?.constant = height

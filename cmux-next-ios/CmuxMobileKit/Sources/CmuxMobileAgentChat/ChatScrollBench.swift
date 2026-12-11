@@ -392,6 +392,10 @@ final class ChatScrollBench: NSObject {
             stats.seedMissKinds["r " + detail, default: 0] += 1
             runMissKinds["r " + detail, default: 0] += 1
         }
+        // How the opening rows' hold ended (`chat.openLand`): by the stack's height, or by the frames.
+        if name == "chat.openHold", runMissKinds.count < 60 {
+            runMissKinds["open " + detail, default: 0] += 1
+        }
         if name == "chat.fitMiss", runMissKinds.count < 60 {
             stats.seedMissKinds["fit " + detail, default: 0] += 1
             runMissKinds["fit " + detail, default: 0] += 1
@@ -1035,7 +1039,7 @@ final class ChatScrollBench: NSObject {
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
-            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content",
+            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content", "openLand": ChatListEngine.landsOpenTogether ? "together" : "apart",
             "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
             "truth": ChatShiftRecorder.isWanted,
         ]
