@@ -41,7 +41,7 @@ jobs:
   simulate:
     name: nightly-sim (simulate nightly.yml scenarios and lint it)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - name: Checkout
         timeout-minutes: 5
@@ -78,7 +78,8 @@ jobs:
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
       # (one-job.sh `paths` reads decide's variants) keep every scenario.
       - name: Driven step scripts keep every scenario
-        timeout-minutes: 5
+        # Why: since #79998 the three scenarios take over 5 min (320 s measured); 5 min cancelled every nightly.yml PR.
+        timeout-minutes: 10
         run: python3 tests/test_nightly_sim_scenarios.py
 
       # The staple each CMUX_STAPLE_APP_IN_DMG mode demands of the app in the final DMG (the one-Mac runner's fast
