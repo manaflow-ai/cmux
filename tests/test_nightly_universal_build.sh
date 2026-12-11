@@ -546,11 +546,31 @@ if ! awk '
   exit 1
 fi
 
-# NIGHTLY and nightly-next ship arm64 only (Leo, 2026-11-25; tests/test_nightly_next_arm64_only.py);
-# a full RC builds universal, arm64 and x86_64 again and publishes their feeds.
-if ! grep -Fq "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" "$WORKFLOW_FILE" \
-  || ! grep -Fq "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: NIGHTLY and nightly-next build and publish arm64 only; only a full RC builds Intel and universal"
+# Main NIGHTLY ships arm64 only (Leo, 2026-11-25: "i thought we were already skipping intel"); a full RC builds
+# universal, arm64 and x86_64 and publishes their feeds. nightly-next adds an Intel leg (Leo, 2026-12-10: "we want
+# cmux next to build an intel nightly"; cmux-infra's ci-stable decide.cjs, which CI lays over scripts/ci per RFD 0284,
+# already has it): x86_64 there is optional, so it never holds the arm64 publication, and the one-Mac path stays
+# arm64. Accept exactly this tree's decide or exactly that one; any other variant set, a main NIGHTLY Intel leg,
+# or a required nightly-next Intel leg fails.
+if ! python3 - "$WORKFLOW_FILE" <<'NIGHTLY_VARIANTS'
+import sys
+lines = "\n".join(line.strip() for line in open(sys.argv[1]).read().splitlines())
+in_tree = [
+    "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];",
+    "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];",
+]
+ci_stable = [
+    "const variants = fastBuild\n? ['arm64']\n: track === 'nightly-next'\n? ['arm64', 'x86_64']\n: track === 'rc'\n? ['universal', 'arm64', 'x86_64']\n: ['arm64'];",
+    "const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];",
+    "const feeds = track === 'nightly-next'\n? ['appcast-arm64.xml', 'appcast-x86_64.xml']\n: track === 'rc' && !fastBuild\n? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']\n: ['appcast-arm64.xml'];",
+    "const oneJobArm64 = oneJob && variants.includes('x86_64');",
+    "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
+    "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
+]
+sys.exit(0 if all(b in lines for b in in_tree) or all(b in lines for b in ci_stable) else 1)
+NIGHTLY_VARIANTS
+then
+  echo "FAIL: main NIGHTLY builds and publishes arm64 only, nightly-next adds only an optional Intel leg (arm64 on the one-Mac path), and only a full RC builds universal"
   exit 1
 fi
 
