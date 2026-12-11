@@ -24,11 +24,11 @@ toml = "0.8"
 # SDK checkout at this path or remove `path` after the SDK release.
 [workspace]
 
-# The cmux-next app and the npm packages ship this binary, so it is built for
-# size the way cmux-tui's release profile is: fat LTO, one codegen unit.
+# The cmux-next app and npm packages ship this binary with the same parallel
+# codegen and thin LTO as cmux-tui.
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # panic=abort drops the landing pads and unwind cleanup code (CMUX-570, cut 3 of
 # cmuxterm-hq docs/perf/bundle-size.md). Nothing here catches a panic (no
 # catch_unwind, panic hook or joined-thread result). A panic on a wake-stream thread

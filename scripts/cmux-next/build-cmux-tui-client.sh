@@ -124,6 +124,7 @@ say "==> building cmux-tui for tree $key ($commit)"
 # cmux-tui/Cargo.toml holds at one unit by package, plus cmux-tui-lib (the large library): cargo reads no
 # environment variable for a [profile.release.package.NAME] entry. `--config` arguments do
 # (cmuxterm-hq docs/handbook/release-build-is-one-thread.md).
+# Preserve the caller's explicit dev override even if Cargo has a package-level setting.
 giant_units_config=()
 if [[ -n "${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-}" ]]; then
   for giant in acpmux cmux-tui-core cmux-tui-lib cmux-tui; do

@@ -93,11 +93,11 @@ tempfile = "3"
 # The Chief fast evals (examples/chief_eval.rs): check regexes.
 regex = "1"
 
-# The Chief ships in the app bundle (Resources/bin): fat LTO with one codegen
-# unit, like the cmux-tui client, keeps it small.
+# The Chief ships in the app bundle (Resources/bin) and uses the same parallel
+# codegen and thin LTO as the cmux-tui client.
 [profile.release]
-lto = "fat"
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 # Size over the last bit of speed (CMUX-570, bundle size): -23% of the stripped binary against
 # opt-level 3; the store bench (optchat-host tests/bench.rs, 100k messages) appends at 0.430 ms p50
 # against 0.398 ms. "z" was -31% for +31% append time. Nothing in Chief runs per frame.
