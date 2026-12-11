@@ -98,7 +98,7 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     /// (https://github.com/manaflow-ai/cmux/issues/79960). A kept file or a path loads by reference
     /// (NSSound reads the file when it plays); a name is the system's cached lookup, copied so this
     /// instance's volume never changes another player's.
-    public static func nsSound(_ name: String, _ file: URL?, on lane: SoundLane) -> (any NotificationSoundOutput)? {
+    static func nsSound(_ name: String, _ file: URL?, on lane: SoundLane) -> (any NotificationSoundOutput)? {
         let path = (name as NSString).expandingTildeInPath
         return LaneSound(lane: lane) {
             if let file { return NSSound(contentsOf: file, byReference: true) }
