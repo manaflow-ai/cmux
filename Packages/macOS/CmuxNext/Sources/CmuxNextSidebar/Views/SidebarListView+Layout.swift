@@ -338,7 +338,7 @@ extension SidebarListViewComponents {
                         // An inserted row grows from its run's top; an expanded one comes out from under its header.
                         let opening = SidebarRowTransition.insertFrame(row, target: target, runTop: insertRuns[row.key], from: old, to: layout)
                         view.frame = insertMotion?.openFrame(opening, target: target, nudge: nudge) ?? opening
-                        view.alphaValue = 0
+                        view.alphaValue = startsOpaque(row.key) ? 1 : 0 // the person's own Cmd-N row (`startsOpaque`)
                         view.clipsToBounds = true
                         view.opens += 1
                     } else {
