@@ -39,9 +39,11 @@ test("a run or SHA in a sentence about the nightly is cmux's, not the repository
     "https://github.com/o/r/actions/runs/47442234064",
   ]);
   // A named repository before it still wins.
-  expect(ids("hq#5 nightly docs, run 47442234064", "o/r").map((id) => id.href).at(-1)).toBe(
-    "https://github.com/manaflow-ai/cmuxterm-hq/actions/runs/47442234064",
-  );
+  expect(
+    ids("hq#5 nightly docs, run 47442234064", "o/r")
+      .map((id) => id.href)
+      .at(-1),
+  ).toBe("https://github.com/manaflow-ai/cmuxterm-hq/actions/runs/47442234064");
 });
 
 test("a run takes the repository of a reference after it in the same text before the chat's", () => {
