@@ -304,13 +304,24 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     def panel(pid: str, kind: str) -> dict[str, Any]:
         return {"id": pid, "type": kind, "isPinned": False, "isManuallyUnread": False, "listeningPorts": []}
 
-    def term_panel(pid: str, folder: Path, title: str, scrollback: str | None = None) -> dict[str, Any]:
+    def term_panel(
+        pid: str,
+        folder: Path,
+        title: str,
+        scrollback: str | None = None,
+        agent: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         term: dict[str, Any] = {
             "workingDirectory": str(folder),
             "isRemoteTerminal": False,
         }
         if scrollback:
             term["scrollback"] = scrollback
+        if agent:
+            # Classic stores agent resume identity inside the terminal record.
+            # Keep this in the lab fixture so an import cannot silently turn an
+            # agent terminal into a generic GUI/chat surface.
+            term["agent"] = agent
         return {
             **panel(pid, "terminal"),
             "directory": str(folder),
@@ -332,6 +343,7 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
     p_web = fixture_id("panel-term-web")
     p_b3 = fixture_id("panel-browser-docs")
     p_dock = fixture_id("dock-browser")
+    agent_session = fixture_id("codex-session")
 
     ws_terminals = {
         "stableId": fixture_id("classic-lab-ws-terminals"),
@@ -362,8 +374,19 @@ def build_seed_session(fixture_root: Path, *, now: float | None = None) -> dict[
             },
         },
         "panels": [
-            term_panel(p_api, api_dir, "api-server", "\x1b[32m$\x1b[0m echo classic-scrollback-api\r\nclassic-scrollback-api"),
-            term_panel(p_worker, worker_dir, "worker"),
+            term_panel(
+                p_api, api_dir, "api-server",
+                "\x1b[32m$\x1b[0m echo classic-scrollback-api\r\nclassic-scrollback-api",
+            ),
+            term_panel(
+                p_worker, worker_dir, "worker",
+                "\x1b[36m$\x1b[0m codex resume\r\nclassic-agent-scrollback",
+                {
+                    "kind": "codex",
+                    "sessionId": agent_session,
+                    "workingDirectory": str(worker_dir),
+                },
+            ),
             term_panel(p_scripts, scripts_dir, "scripts"),
         ],
     }
@@ -472,6 +495,18 @@ def _normalize_dir(path: str) -> str:
         return os.path.normpath(p)
 
 
+def _layout_pane_count(layout: Any) -> int:
+    """Count Classic panes in a split tree, retaining topology as a lab oracle."""
+    if not isinstance(layout, dict):
+        return 0
+    if isinstance(layout.get("pane"), dict):
+        return 1
+    split = layout.get("split")
+    if not isinstance(split, dict):
+        return 0
+    return _layout_pane_count(split.get("first")) + _layout_pane_count(split.get("second"))
+
+
 def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Extract expected migratable workspaces, terminals, and browser URLs from a classic v1 session."""
     expected: list[dict[str, Any]] = []
@@ -494,6 +529,7 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
             ws_dir = ws.get("currentDirectory") or ""
             terminals: list[str] = []
             browsers: list[str] = []
+            agents: list[dict[str, str]] = []
             for panel in panels:
                 ptype = panel.get("type")
                 if ptype == "browser" or (ptype is None and isinstance(panel.get("browser"), dict)):
@@ -507,6 +543,13 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
                         or ws_dir
                     )
                     terminals.append(tdir)
+                    agent = (panel.get("terminal") or {}).get("agent")
+                    if isinstance(agent, dict) and agent.get("sessionId"):
+                        agents.append({
+                            "kind": str(agent.get("kind") or ""),
+                            "session_id": str(agent["sessionId"]),
+                            "working_directory": str(agent.get("workingDirectory") or tdir),
+                        })
                 # Viewers (markdown/file preview) stay in classic by design.
 
             if not terminals and not browsers:
@@ -524,6 +567,8 @@ def extract_expected_from_classic_session(session_data: dict[str, Any]) -> list[
                     "name": name,
                     "terminals": terminals,
                     "browsers": browsers,
+                    "agents": agents,
+                    "pane_count": _layout_pane_count(ws.get("layout")),
                 }
             )
     return expected
@@ -548,12 +593,12 @@ def collect_daemon_tabs(node: Any, out: list[dict[str, Any]]) -> None:
             collect_daemon_tabs(item, out)
 
 
-def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+def query_daemon_command(sock_path: Path, command: str, timeout: float = 10.0) -> dict[str, Any]:
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(timeout)
     try:
         conn.connect(str(sock_path))
-        conn.sendall((json.dumps({"id": 1, "cmd": "list-workspaces"}) + "\n").encode("utf-8"))
+        conn.sendall((json.dumps({"id": 1, "cmd": command}) + "\n").encode("utf-8"))
         buf = b""
         while not buf.endswith(b"\n"):
             chunk = conn.recv(1 << 20)
@@ -563,6 +608,14 @@ def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str,
         return json.loads(buf.decode("utf-8")) if buf else {}
     finally:
         conn.close()
+
+
+def query_daemon_workspaces(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+    return query_daemon_command(sock_path, "list-workspaces", timeout)
+
+
+def query_daemon_agents(sock_path: Path, timeout: float = 10.0) -> dict[str, Any]:
+    return query_daemon_command(sock_path, "list-agents", timeout)
 
 
 def find_live_daemon_socket(explicit: str | None = None) -> Path | None:
@@ -592,6 +645,7 @@ def evaluate_migration(
     classic_sha_before: str | None = None,
     classic_sha_after: str | None = None,
     next_config: dict[str, Any] | None = None,
+    daemon_agents: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare expected classic workspaces/terminals/browsers against NEXT ledger & live daemon."""
     checks: list[dict[str, Any]] = []
@@ -698,10 +752,24 @@ def evaluate_migration(
         else:
             add(f"no_duplicates:{name}", True, f"unique workspace {name!r}")
 
+        expected_panes = int(exp.get("pane_count") or 0)
+        actual_panes = sum(
+            len(screen.get("panes") or [])
+            for screen in (matched.get("screens") or [])
+            if isinstance(screen, dict)
+        )
+        if expected_panes:
+            add(
+                f"layout_panes:{name}",
+                actual_panes == expected_panes,
+                f"expected={expected_panes} actual={actual_panes}",
+            )
+
         tabs: list[dict[str, Any]] = []
         collect_daemon_tabs(matched, tabs)
         actual_urls: list[str] = []
         actual_term_cwds: list[str] = []
+        actual_terminal_tabs: list[dict[str, Any]] = []
         for tab in tabs:
             url = tab.get("url") or tab.get("pinned_url") or ""
             if isinstance(url, str) and url.strip():
@@ -709,8 +777,37 @@ def evaluate_migration(
             else:
                 cwd = tab.get("cwd") or ""
                 actual_term_cwds.append(cwd if isinstance(cwd, str) else "")
+                actual_terminal_tabs.append(tab)
 
         exp_terms = exp["terminals"]
+        expected_agents = exp.get("agents") or []
+        if expected_agents:
+            pty_tabs = [
+                tab for tab in actual_terminal_tabs
+                if tab.get("terminal_resource_id")
+                or tab.get("terminal_id")
+                or tab.get("kind") in ("terminal", "pty", "remote-terminal")
+            ]
+            add(
+                f"agent_terminals:{name}",
+                len(pty_tabs) >= len(expected_agents),
+                f"expected={len(expected_agents)} pty_tabs={len(pty_tabs)}",
+            )
+            if daemon_agents is not None:
+                raw_agents = (daemon_agents.get("data") or {}).get("agents") if isinstance(daemon_agents.get("data"), dict) else daemon_agents.get("agents")
+                raw_agents = raw_agents if isinstance(raw_agents, list) else []
+                sessions = {
+                    str(item.get("session") or item.get("session_id") or item.get("agent_session_id"))
+                    for item in raw_agents if isinstance(item, dict)
+                }
+                for agent in expected_agents:
+                    sid = str(agent.get("session_id") or "")
+                    add(
+                        f"agent_resume:{name}:{sid[:8]}",
+                        sid in sessions,
+                        "agent session metadata present" if sid in sessions else "agent list has no comparable session id",
+                    )
+
         exp_browsers = exp["browsers"]
 
         term_count_ok = len(actual_term_cwds) >= len(exp_terms)
@@ -779,6 +876,8 @@ def evaluate_migration(
                     and not missing_cwds
                     and browser_count_ok
                     and not missing_urls
+                    and (not expected_panes or actual_panes == expected_panes)
+                    and (not expected_agents or len(actual_terminal_tabs) >= len(expected_agents))
                 ),
             }
         )
@@ -1037,20 +1136,28 @@ def prepare_lab(args: argparse.Namespace) -> dict[str, Any]:
     strip_profile_entitlements_and_adhoc_sign(staging_classic)
     extract_app_from_source(staging_classic, lab_app)
 
-    next_build = args.next_build if args.next_build is not None else max(classic_build + 1, 117)
-    next_version = args.next_version
-
-    print(f"[3/4] Packaging local cmux NEXT {next_version} (build {next_build}) from {next_src} ...", flush=True)
+    print(f"[3/4] Packaging local cmux NEXT from {next_src} ...", flush=True)
     extract_app_from_source(next_src, staging_next)
-    next_info = sanitize_next_info_plist(
-        read_info_plist(staging_next),
-        next_version=next_version,
-        next_build=next_build,
-        feed_url=feed_url,
-        public_key=public_key,
-    )
-    write_info_plist(staging_next, next_info)
-    strip_profile_entitlements_and_adhoc_sign(staging_next)
+    source_next_info = read_info_plist(staging_next)
+    if args.preserve_next_signature:
+        # A release-candidate app must stay byte-for-byte team signed. Its own
+        # Sparkle feed is irrelevant after this local appcast installs it.
+        next_info = source_next_info
+        next_version = str(next_info.get("CFBundleShortVersionString") or args.next_version)
+        next_build = int(str(next_info.get("CFBundleVersion") or args.next_build or max(classic_build + 1, 117)))
+        print("  preserving NEXT code signature (production/RC app)", flush=True)
+    else:
+        next_build = args.next_build if args.next_build is not None else max(classic_build + 1, 117)
+        next_version = args.next_version
+        next_info = sanitize_next_info_plist(
+            source_next_info,
+            next_version=next_version,
+            next_build=next_build,
+            feed_url=feed_url,
+            public_key=public_key,
+        )
+        write_info_plist(staging_next, next_info)
+        strip_profile_entitlements_and_adhoc_sign(staging_next)
 
     if feed_dir.exists():
         shutil.rmtree(feed_dir)
@@ -1332,6 +1439,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
     sock = find_live_daemon_socket(args.daemon_socket)
     daemon_tree = query_daemon_workspaces(sock) if sock else None
+    daemon_agents = query_daemon_agents(sock) if sock else None
 
     report = evaluate_migration(
         expected_workspaces=expected,
@@ -1343,6 +1451,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         classic_sha_before=sha_before,
         classic_sha_after=sha_after,
         next_config=next_cfg,
+        daemon_agents=daemon_agents,
     )
     print_report(report, as_json=args.json)
     return 0 if report["ok"] else 1
@@ -1884,6 +1993,7 @@ def cmd_local_build(args: argparse.Namespace) -> int:
         next_build=args.next_build,
         port=args.port,
         universal=args.universal,
+        preserve_next_signature=False,
     )
     prepare_lab(prepare_args)
     if args.fresh:
@@ -1906,6 +2016,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--next-build", type=int, help="Numeric CFBundleVersion stamped into local NEXT zip (default: max(classic+1, 117))")
         sp.add_argument("--port", type=int, default=0, help="Loopback HTTP port (default: ephemeral free port)")
         sp.add_argument("--universal", action="store_true", help="Omit arm64 hardwareRequirements in local appcast")
+        sp.add_argument("--preserve-next-signature", action="store_true", help="Keep a team-signed RC/NEXT app unchanged; only the local archive feed is throwaway")
 
     sp_prep = sub.add_parser("prepare", help="Prepare isolated classic app + local signed NEXT zip & appcast")
     add_build_flags(sp_prep)
