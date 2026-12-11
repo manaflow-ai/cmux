@@ -23,7 +23,8 @@
 //!   while the network is good, so the redial and the relink after it cost no login; a round
 //!   whose handshakes the host answers (it refuses a session it no longer has) keeps its master.
 
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -51,22 +52,40 @@ pub(super) const OPENED_FRESH: Duration = Duration::from_secs(10);
 #[derive(Clone, Default, Debug)]
 pub struct MasterProof(Arc<ProofInner>);
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 struct ProofInner {
-    heard: StdMutex<Option<(Instant, u64)>>,
+    /// The proof's own clock: `heard_ns` counts from it.
+    base: Instant,
+    /// Nanoseconds after `base` the host was last heard plus one (0: never). Atomics, not a
+    /// lock: every frame a link receives writes it.
+    heard_ns: AtomicU64,
+    /// The network change count then.
+    heard_network: AtomicU64,
     network: Option<watch::Receiver<u64>>,
+}
+
+impl Default for ProofInner {
+    fn default() -> Self {
+        Self {
+            base: Instant::now(),
+            heard_ns: AtomicU64::new(0),
+            heard_network: AtomicU64::new(0),
+            network: None,
+        }
+    }
 }
 
 impl MasterProof {
     fn following(network: Option<watch::Receiver<u64>>) -> Self {
-        Self(Arc::new(ProofInner { heard: StdMutex::new(None), network }))
+        Self(Arc::new(ProofInner { network, ..ProofInner::default() }))
     }
 
     /// A frame from the host came through the master.
     pub fn heard(&self) {
         let network = self.0.network.as_ref().map_or(0, |changes| *changes.borrow());
-        *self.0.heard.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((Instant::now(), network));
+        let since = u64::try_from(self.0.base.elapsed().as_nanos()).unwrap_or(u64::MAX - 1);
+        self.0.heard_network.store(network, Ordering::Relaxed);
+        self.0.heard_ns.store(since + 1, Ordering::Release);
     }
 
     /// A run through the master exited with `code`. Only a status from the host proves the
@@ -79,11 +98,10 @@ impl MasterProof {
 
     /// The host was heard at `at` or later, with the network change count `network`.
     fn proven_since(&self, at: Instant, network: u64) -> bool {
-        self.0
-            .heard
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some_and(|(heard, changes)| heard >= at && changes == network)
+        let heard = self.0.heard_ns.load(Ordering::Acquire);
+        let Some(heard) = heard.checked_sub(1) else { return false };
+        let heard_at = self.0.base + Duration::from_nanos(heard);
+        heard_at >= at && self.0.heard_network.load(Ordering::Relaxed) == network
     }
 }
 
@@ -112,7 +130,7 @@ impl ControlMaster {
 impl SshConnectionShare {
     /// Network changes, so that a redial round's later dials stop riding a master the round
     /// opened on a network that went away (a wake from sleep counts as a change). Without it a
-    /// round's master serves the round for [`ROUND_FRESH`].
+    /// master that just authenticated serves redials for [`OPENED_FRESH`] whatever the network.
     pub fn follow_network(&self, changes: watch::Receiver<u64>) {
         if let Some(inner) = &self.inner {
             *inner.network.lock().unwrap_or_else(PoisonError::into_inner) = Some(changes);
@@ -152,7 +170,7 @@ impl SshConnectionShare {
             Arc::clone(masters.entry(target.clone()).or_default())
         };
         let mut shared = entry.lock().await;
-        let generation = inner.reconnect_generation.load(std::sync::atomic::Ordering::Acquire);
+        let generation = inner.reconnect_generation.load(Ordering::Acquire);
         let network = self.network_changes();
         let serving = match shared.as_mut() {
             Some(super::Shared::Master(master)) => (master.is_alive()
@@ -177,8 +195,11 @@ impl SshConnectionShare {
         .await?
         {
             Some(mut master) => {
-                // Counted when it authenticated: a master that authenticated after a change
-                // (the network came back while it dialed) reaches the host on the new network.
+                // Counted once it authenticated: a master that authenticated after a change (the
+                // network came back while it dialed, a common case) reaches the host on the new
+                // network. A change in the moment between its login and this line would let a
+                // master of the old network serve redials for OPENED_FRESH; that window is far
+                // shorter than the second login a count taken before the open would cost.
                 master.opened_network = self.network_changes();
                 master.proof = MasterProof::following(self.network());
                 let run = master.run();

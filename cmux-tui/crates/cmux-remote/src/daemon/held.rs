@@ -32,14 +32,30 @@ impl ServerConnection {
 }
 
 impl RemoteDaemon {
-    /// Ends the oldest held sessions until at most `keep` are held. A session ends only if it
-    /// is still held at the generation it lost, and only while no link of its client registers
-    /// (its registration lock is free): a client that is resuming it keeps it. Returns how many
-    /// ended.
+    /// Whether a link of `connection`'s client is registering: its registration lock is taken,
+    /// or a group of its links waits for its last lane (the first lanes of a resume over several
+    /// links have registered and let the lock go).
+    async fn registering(&self, connection: &ServerConnection) -> bool {
+        let state = self.state.lock().await;
+        state.pending.keys().any(|(key, _, _)| *key == connection.key)
+            || state
+                .registration_locks
+                .get(&connection.key)
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|lock| lock.try_lock().is_err())
+    }
+
+    /// Ends the oldest held sessions until at most `keep` are held. A session that a client is
+    /// resuming (registering, [`Self::registering`]) is skipped and not counted: it is about to
+    /// be held no more. A session ends only if it is still held at the generation it lost, and
+    /// its registration lock is taken for the close, so a resume that starts meanwhile waits and
+    /// then finds it closed. Returns how many ended.
     pub(super) async fn release_held_beyond(&self, keep: usize) -> usize {
         let mut held = Vec::new();
         for connection in self.connections().await {
-            if let Some((deadline, generation)) = connection.held() {
+            if let Some((deadline, generation)) = connection.held()
+                && !self.registering(&connection).await
+            {
                 held.push((deadline, generation, connection));
             }
         }
@@ -55,13 +71,21 @@ impl RemoteDaemon {
                 break;
             }
             let registration = self.registration_lock(&connection.key).await;
-            if let Ok(_registering) = registration.try_lock()
-                && matches!(
-                    connection.close_if_disconnected_generation(Some(generation)).await,
-                    Ok(true)
-                )
-            {
-                ended += 1;
+            if let Ok(_registering) = registration.try_lock() {
+                // The state lock is let go before the close: the close removes the session
+                // from the registry under it.
+                let pending = {
+                    let state = self.state.lock().await;
+                    state.pending.keys().any(|(key, _, _)| *key == connection.key)
+                };
+                if !pending
+                    && matches!(
+                        connection.close_if_disconnected_generation(Some(generation)).await,
+                        Ok(true)
+                    )
+                {
+                    ended += 1;
+                }
             }
             self.release_registration_lock(&connection.key, &registration).await;
         }

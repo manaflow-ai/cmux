@@ -380,7 +380,7 @@ impl SshConnectionShare {
 }
 
 /// How long a hedged master open waits before it starts another ssh beside the pending ones:
-/// [`MASTER_HEDGE_STAGGER`], or one and a half times the last login on this target's share when
+/// [`MASTER_HEDGE_STAGGER`], or one and a half times the last login on this share (any target) when
 /// that is longer (at most [`MASTER_HEDGE_STAGGER_MAX`]). Each ssh that authenticates is one
 /// login: on a path where a login takes longer than the stagger, a fixed stagger would start a
 /// second login beside a first that is still on its way.
@@ -511,8 +511,8 @@ struct ControlMaster {
     /// `None` only inside `Drop`, which hands it to the thread that ends it.
     process: Option<MasterProcess>,
     socket: PathBuf,
-    /// When it became ready, which open made it, and when a run through it last proved its
-    /// connection ([`redial`]).
+    /// When it became ready, the network change count then, and when the host was last heard
+    /// through it ([`redial`]).
     opened_at: Instant,
     /// The network change count when it authenticated.
     opened_network: u64,

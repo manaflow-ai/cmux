@@ -68,6 +68,8 @@ struct Held {
     route: RouteId,
     /// The remote directory the route is scoped to, to open it again after a relink.
     root: String,
+    /// The session it was opened on: a relink moves only the forwards of an older one.
+    session: Weak<ServiceMultiplexer>,
 }
 
 impl Held {
@@ -92,7 +94,8 @@ impl Held {
 }
 
 /// A forward between two sessions: its listener ended with the lost session, and the newest
-/// relink opens it again on the same local port.
+/// relink opens it again on the same local port. It stays listed (and closable) until it is open
+/// again: a close while the relink opens it ends the reopened forward.
 struct Moving {
     root: String,
     local: SocketAddr,
@@ -154,36 +157,59 @@ impl LinkPorts {
         if !self.serves(multiplexer) {
             return Vec::new();
         }
-        let stale = std::mem::take(&mut *self.forwards.lock().await);
-        for ((host, port), held) in stale {
-            let moving = Moving { root: held.root.clone(), local: held.forward.local_addr() };
-            // The old route was the lost session's: only its listener needs to end, and it must
-            // end first, so the new one can take its port.
-            held.forward.shutdown().await;
-            self.moving.lock().await.insert((host, port), moving);
+        // Every forward of an older session moves at once, so it stays listed throughout. A
+        // forward opened on this session already (after `attach`) stays as it is.
+        let ending = {
+            let mut forwards = self.forwards.lock().await;
+            let mut moving = self.moving.lock().await;
+            let older = forwards
+                .iter()
+                .filter(|(_, held)| !std::ptr::eq(held.session.as_ptr(), Arc::as_ptr(multiplexer)))
+                .map(|(key, _)| key.clone())
+                .collect::<Vec<_>>();
+            let mut ending = Vec::new();
+            for key in older {
+                if let Some(held) = forwards.remove(&key) {
+                    moving
+                        .insert(key, Moving { root: held.root, local: held.forward.local_addr() });
+                    ending.push(held.forward);
+                }
+            }
+            ending
+        };
+        // The old routes were the lost session's: only their listeners need to end, and they
+        // must end first, so the new ones can take their ports.
+        for listener in ending {
+            listener.shutdown().await;
         }
         let mut lost = Vec::new();
+        let mut tried = std::collections::BTreeSet::new();
         while self.serves(multiplexer) {
-            let Some(((host, port), moving)) = self.moving.lock().await.pop_first() else {
-                break;
-            };
-            match open_forward(multiplexer.clone(), moving.root.clone(), &host, port, moving.local)
-                .await
-            {
+            let next = self.moving.lock().await.iter().find_map(|(key, moving)| {
+                (!tried.contains(key)).then(|| (key.clone(), moving.root.clone(), moving.local))
+            });
+            let Some(((host, port), root, local)) = next else { break };
+            tried.insert((host.clone(), port));
+            let opened = open_forward(multiplexer.clone(), root, &host, port, local).await;
+            let mut forwards = self.forwards.lock().await;
+            let mut moving = self.moving.lock().await;
+            // Closed while it opened: it ends again. A session that ended meanwhile leaves it
+            // for the next relink.
+            let still_moving = moving.contains_key(&(host.clone(), port));
+            match opened {
+                Ok(again) if still_moving => {
+                    moving.remove(&(host.clone(), port));
+                    forwards.insert((host, port), again);
+                }
                 Ok(again) => {
-                    let mut forwards = self.forwards.lock().await;
-                    if forwards.contains_key(&(host.clone(), port)) {
-                        drop(forwards);
-                        again.close().await;
-                    } else {
-                        forwards.insert((host, port), again);
-                    }
+                    drop((forwards, moving));
+                    again.close().await;
                 }
-                // The session ended meanwhile: the next relink opens it.
-                Err(_) if !self.serves(multiplexer) => {
-                    self.moving.lock().await.insert((host, port), moving);
+                Err(_) if still_moving && self.serves(multiplexer) => {
+                    moving.remove(&(host.clone(), port));
+                    lost.push((host, port));
                 }
-                Err(_) => lost.push((host, port)),
+                Err(_) => {}
             }
         }
         lost
@@ -279,8 +305,9 @@ async fn open_forward(
             ROUTE_TIMEOUT.as_secs()
         )
     })??;
+    let session = Arc::downgrade(&multiplexer);
     match LocalPortForward::bind(multiplexer, route, listen).await {
-        Ok(forward) => Ok(Held { forward, client, route, root }),
+        Ok(forward) => Ok(Held { forward, client, route, root, session }),
         Err(error) => {
             let _ = tokio::time::timeout(
                 CLOSE_ROUTE_TIMEOUT,

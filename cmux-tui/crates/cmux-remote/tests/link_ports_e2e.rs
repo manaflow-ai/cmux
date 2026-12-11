@@ -249,11 +249,11 @@ async fn a_forward_keeps_its_local_port_across_a_new_session() {
         .await;
 }
 
-/// The link relinked twice in a row: the second session ended before its forwards opened on it
-/// (it was lost at once). No forward is dropped: it waits, listed on its local port, and the
-/// third session opens it on that same port.
+/// The link relinked twice in a row: the second session ended before its relink ran (it was
+/// lost at once). No forward is dropped: it waits, listed on its local port, and the third
+/// session's relink opens it on that same port.
 #[tokio::test(flavor = "current_thread")]
-async fn a_forward_survives_a_session_that_ended_before_it_moved() {
+async fn a_forward_waits_through_a_session_that_ended_before_its_relink() {
     tokio::task::LocalSet::new()
         .run_until(async {
             tokio::time::timeout(TEST_TIMEOUT, async {
