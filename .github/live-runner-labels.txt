@@ -40,3 +40,18 @@ ubuntu-24.04
 ubuntu-24.04-arm
 ubuntu-latest
 windows-2025
+# Namespace one-job VMs: the re-run spill of owned_linux_spill.rung() (#77009). Namespace is a sponsor we run on;
+# attempt 1 always asks for our own label (tests/test_ci_owned_linux_spill.py, tests/test_ci_namespace_overflow_read.py).
+nscloud-ubuntu-24.04-amd64-2x4
+nscloud-ubuntu-24.04-amd64-4x16
+# Traits the CI controller grants a one-job runner (scripts/ci/mac_grants.py, CI v2 step 9; owned_elastic_runners.py
+# sizes a job by its cmux-size-Nc / cmux-mem-Ng labels): it puts the job's labels on the runner it makes. xcode-27.2
+# is also on the online glaeda Macs that carry that Xcode.
+cmux-sim-1
+cmux-size-6c
+cmux-mem-16g
+xcode-27.2
+# .github/runner-vocabulary.json trait of the one-job VM profile (Docker beside netem, #76638), as cmux-has-netem.
+cmux-has-docker
+# The elastic pool's name for the old GCP highmem one-job VM (owned_elastic_runners.py's label map), 32 GiB floor.
+cmux-need-build-highmem
