@@ -20,7 +20,7 @@ private let theme = CmuxMobileTheme.standard
 struct WorkspaceComposeButton: View, Equatable {
     let creator: WorkspaceCreator
     /// The Mac a tap creates on: the filtered Mac, else the preferred one. Nil: no Mac can take a
-    /// workspace now, so the button shows dimmed and does nothing.
+    /// workspace now, so the button shows dimmed and a tap on it says why (`unavailable`).
     let target: MacDevice?
     /// The Mac row is offered only under All Macs; with one Mac filtered, the filter menu is where
     /// the Mac changes.
@@ -43,6 +43,8 @@ struct WorkspaceComposeButton: View, Equatable {
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
     /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
     var browsesFolders = false
+    /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
+    var unavailable: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -172,10 +174,17 @@ struct WorkspaceComposeButton: View, Equatable {
                 .accessibilityHidden(!open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
+                // Its own accessibility container, so the pill keeps its own frame: without it, the
+                // glass the panel is drawn in gives the pill the whole panel's frame on iOS 27, and
+                // VoiceOver's focus and activation land mid-panel, on another option.
+                .accessibilityElement(children: .contain)
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .glassEffect(.regular.interactive(!open), in: shape)
+        // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
+        // lost its own, and the tap fell to the workspace row under it.
+        .contentShape(shape)
         .shadow(color: .black.opacity(open ? 0.18 : 0), radius: 24, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(open ? .isModal : [])
@@ -191,7 +200,7 @@ struct WorkspaceComposeButton: View, Equatable {
                 let current = creator.tapStart(on: mac.id)
                 run { create(current.start, current.directory) }
             } else {
-                guard target != nil else { return }
+                guard target != nil else { return unavailable() }
                 theme.haptics.impactLight()
                 setOpen(true)
             }
@@ -211,7 +220,10 @@ struct WorkspaceComposeButton: View, Equatable {
                 .contentShape(.capsule)
         }
         .buttonStyle(ComposePressStyle())
-        .disabled(target == nil)
+        // Dimmed with no Mac to take a workspace, never disabled: a disabled button takes no touch,
+        // so a tap on it went through to the row under it (Aziz, 2026-12-09: "clicks go to the
+        // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
+        // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
         .accessibilityLabel("New Workspace")
         .accessibilityHint(pillHint)
