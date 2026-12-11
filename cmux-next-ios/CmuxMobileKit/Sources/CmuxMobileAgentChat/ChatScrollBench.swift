@@ -806,6 +806,18 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "firstblock" {
+                // A turn begins under a reader who follows: the 4,000-word answer's first block comes in
+                // (159 pt in one reload) and the follow rises to it. Last in a run: the answer streams on.
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1.5, quiet: true),
+                    Step(pass: name, name: "fourKOn", drive: .streamFourK(burst: false), seconds: 20, quiet: true),
+                    Step(pass: name, name: "follow-p1", drive: .part(0), seconds: 40),
+                    Step(pass: name, name: "follow-p2", drive: .part(1), seconds: 40),
+                ]
+                continue
+            }
             if name == "stream4k" || name == "stream4kburst" || name == "stream4kabove" {
                 // One answer of about 4,000 words whose first and last tenths are the same blocks
                 // (`StressCodexMac.fourKAnswer`), a phase per tenth: what showing more of it costs the
@@ -1241,7 +1253,7 @@ final class ChatScrollBench: NSObject {
             lastPinOff = 0
         }
         if Self.tracesFollow {
-            if step.name == "followFine", stats.pinTrace.count < 2400 {
+            if step.name == "followFine" || step.name == "follow-p1", stats.pinTrace.count < 2400 {
                 var bottom = 0.0
                 if let last = list.layout.items.last, let top = list.layout.top(of: last.id), let tall = list.layout.height(of: last.id) {
                     bottom = Double(top + tall - offset - bandBottom)
@@ -2037,7 +2049,7 @@ final class ChatScrollBench: NSObject {
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         watch = nil
-        Self.tracesFollow = stepIndex >= 0 && stepIndex < steps.count && steps[stepIndex].pass == "followfine"
+        Self.tracesFollow = stepIndex >= 0 && stepIndex < steps.count && ["followfine", "firstblock"].contains(steps[stepIndex].pass)
         Self.backWrites = []
         Self.chaseStep = 0
         Self.chaseTicks = 0
@@ -2145,16 +2157,19 @@ final class ChatScrollBench: NSObject {
             if let lowest, let row = byID[lowest.id] {
                 let moved = Double(row.frame.minY - offset - lowest.y)
                 frameMoved = moved
-                // Up by more than the follow chase drew this frame: a landing, a move of UIKit's own, a second step.
+                // The page and its rows went up by more than the follow chase drew this frame: a landing
+                // at once, a move of UIKit's own. (Rows a fold's spring moves are laid out at its end in
+                // its first frame while the page stands: not this. Nor a page held under rows put in above.)
                 let chase = Double(Self.chaseStep)
                 stats.chaseStepWorst = max(stats.chaseStepWorst, abs(chase))
                 if Self.chaseDtMs > 25 { stats.chaseLate += 1 }
-                let over = -moved - max(0, chase)
+                let over = min(-moved, Double(offset - lastOffset)) - max(0, chase)
                 if Self.tracesFollow, over > 1 {
                     stats.followOver += 1
                     stats.followOverWorst = max(stats.followOverWorst, over)
                     if stats.followOvers.count < 8 {
-                        stats.followOvers.append(["pt": num(moved, 1), "chasePt": num(chase, 1), "ticks": Self.chaseTicks, "grewPt": num(Double(contentDelta), 1),
+                        stats.followOvers.append(["pt": num(moved, 1), "dOff": num(Double(offset - lastOffset), 1), "chasePt": num(chase, 1), "ticks": Self.chaseTicks,
+                                                  "grewPt": num(Double(contentDelta), 1),
                                                   "atMs": num((now - stepStart) * 1000, 0), "why": String(ChatShiftRecorder.recentCauses().prefix(160))])
                     }
                 }
@@ -2183,6 +2198,7 @@ final class ChatScrollBench: NSObject {
                 }
                 if abs(moved) >= 12, stats.followBig.count < 5 || abs(moved) > abs((stats.followBig.last?["pt"] as? NSNumber)?.doubleValue ?? 0) {
                     stats.followBig.append(["pt": num(moved, 1), "grewPt": num(Double(contentDelta), 1), "atMs": num((now - stepStart) * 1000, 0),
+                                            "chasePt": num(Double(Self.chaseStep), 1), "chaseMs": num(Self.chaseDtMs, 1), "chaseTicks": Self.chaseTicks,
                                             "tail": rows.max { $0.frame.minY < $1.frame.minY }.flatMap { port.list?.row($0.id)?.costKind } ?? "?"])
                     stats.followBig.sort { abs(($0["pt"] as? NSNumber)?.doubleValue ?? 0) > abs(($1["pt"] as? NSNumber)?.doubleValue ?? 0) }
                     if stats.followBig.count > 5 { stats.followBig.removeLast() }
