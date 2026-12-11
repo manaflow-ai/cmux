@@ -557,7 +557,15 @@ export function ModelConnectionDialog({
           {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
               browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
           {!unifiedMultiMethodStack && browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={null}
+              target={target}
+              servesCloud={cloud}
+              run={run}
+              onClose={onClose}
+            />
           )}
         </div>
       )}

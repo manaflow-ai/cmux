@@ -34,6 +34,9 @@ export function ChatGPTBrowserForm({
   onClose(): void;
 }) {
   const { attempt, error } = models.chatgpt;
+  const account = models.personal.connections.find(
+    (connection) => connection.kind === "chatgpt-plan" && connection.id === target,
+  );
   const [started, setStarted] = useState(!!attempt);
   const [existing] = useState(
     () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
@@ -65,6 +68,7 @@ export function ChatGPTBrowserForm({
   }
   return (
     <div className="models-form" data-chatgpt={error ? "error" : "browser"}>
+      {account?.email && <output className="row-help">{t("settingsWindow.models.chatgpt.deviceSignedIn", account.email)}</output>}
       {(error || failure) && <ConnectionError>{error ? chatgptErrorText(error) : failure}</ConnectionError>}
       <Button
         type="button"
