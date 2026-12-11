@@ -1146,6 +1146,7 @@ pub mod method {
     pub const MUX_BG_START: &str = "_acpmux/bg/start";
     pub const MUX_BG_LIST: &str = "_acpmux/bg/list";
     pub const MUX_BG_OUTPUT: &str = "_acpmux/bg/output";
+    pub const MUX_BG_WAIT: &str = "_acpmux/bg/wait";
     pub const MUX_BG_STOP: &str = "_acpmux/bg/stop";
     /// Parked waits (`parked_wait.rs`): a chat's own tool call hands its wait to the platform,
     /// `{sessionId, toolCallId, wakeAt}`, and takes it back, `{sessionId, toolCallId}`.

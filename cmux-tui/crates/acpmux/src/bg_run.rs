@@ -87,6 +87,9 @@ pub(crate) fn leader_state(pid: u32) -> Result<bool, ()> {
     }
 }
 
+/// The default upper bound on a background wait. Other tasks may run indefinitely.
+pub(crate) const MAX_TIMEOUT_SECONDS: u64 = 1800;
+
 /// What the daemon hands the runner.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +106,9 @@ pub struct Spec {
     /// Stable workflow tasks need their complete final result, rather than a bounded tail.
     #[serde(default)]
     pub retain_all: bool,
+    /// A wait's deadline, enforced by the supervisor even if the daemon restarts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_seconds: Option<u64>,
     /// The chat folder's generation (`hub/bg_tasks.rs`): its records carry it, so a runner that
     /// outlived a purge never shows in a later folder of the same name.
     #[serde(default)]
