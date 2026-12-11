@@ -246,6 +246,27 @@ class FakeWorker(w.Worker):
 
 
 class HeavyHostTests(unittest.TestCase):
+    def test_shoot_product_requests_and_keeps_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            worker.shell_binary = lambda product: Path("/bin/cmux-ui-layer")
+            out = Path(tmp) / "out"
+            receipt = {"shots": [
+                {"scene": "tabs", "appearance": "light", "files": ["tabs-light.png"]},
+                {"scene": "tabs", "appearance": "dark", "files": ["tabs-dark.png"]},
+            ]}
+            completed = mock.Mock(returncode=0, stderr="", stdout="")
+            def run_shell(*args, **kwargs):
+                for name in ("tabs-light.png", "tabs-dark.png"):
+                    (out / name).write_bytes(b"png")
+                (out / "receipt.json").write_text(json.dumps(receipt))
+                return completed
+
+            with mock.patch.object(w.subprocess, "run", side_effect=run_shell) as run:
+                got = worker.shoot_product("cmux-ui-layer", ["tabs"], out)
+            self.assertEqual(got, {"tabs": {"light": "tabs-light.png", "dark": "tabs-dark.png"}})
+            self.assertEqual(run.call_args.args[0][-2:], ["--appearance", "light,dark"])
+
     def test_scenes_shoot_by_their_host_and_only_heavy_hosts_build_here(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
@@ -532,6 +553,53 @@ class SwiftLateTests(unittest.TestCase):
             self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
             self.assertEqual([s["kind"] for s in receipt["scenes"]], ["swift"])
             self.assertEqual(worker.follow_ups, [])
+
+    def test_a_new_swift_scene_shoots_after_only_when_the_base_host_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            calls = []
+
+            def swift_side(sha, scenes, branch=None):
+                calls.append((sha, tuple(scenes), branch))
+                if sha == BASE:
+                    raise w.LookError("cmux-ui-agentpane is not at this commit")
+                out = Path(tmp) / sha
+                out.mkdir(parents=True, exist_ok=True)
+                shots = {}
+                for scene in scenes:
+                    path = out / f"{scene}.png"
+                    path.write_bytes(b"png")
+                    shots[scene] = path
+                return shots
+
+            worker.swift_side = swift_side
+            stages = w.Stages()
+            run = w.SwiftRun(worker, request(), ["agentpane-native"], stages)
+            self.assertTrue(run.done.wait(2))
+            self.assertIsNone(run.error)
+            self.assertEqual(run.pairs[0][2], None)
+            self.assertTrue(run.pairs[0][3].is_file())
+            rows = worker.scene_rows("new-scene", run.pairs)
+            self.assertTrue(rows[0]["before_absent"])
+            self.assertEqual(calls, [(BASE, ("agentpane-native",), None),
+                                     (BASE, ("agentpane-native",), None),
+                                     (HEAD, ("agentpane-native",), "lane/x")])
+
+    def test_both_swift_appearances_are_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.SWIFT_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("both", [("swift", "tabs", appearance, before[appearance], after[appearance])
+                                               for appearance in w.SWIFT_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual({Path(row["after_path"]).name for row in rows},
+                             {"swift-tabs-light.png", "swift-tabs-dark.png"})
 
 
 class SwiftPeerTests(unittest.TestCase):
