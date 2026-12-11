@@ -42,21 +42,23 @@
             "tests/test_cargo_test_verdict.py", ".github/actions/cache-restore/", ".github/actions/cache-save/",
             "scripts/ci/cargo-lib-tests-at-once.sh", "scripts/ci/tests/cargo-lib-tests-at-once.test.sh",
             "scripts/ci/acpmux-tests-pr-deferred.txt",
-            "scripts/ci/cargo_target_strip.py", ".github/actions/mirror-checkout/"
+            "scripts/ci/cargo_target_strip.py", ".github/actions/mirror-checkout/",
+            "scripts/ci/"
           ]
         },
         "acpmux-sim": {
           "name": "acpmux simulation (seeds)",
           "crates": ["cmux-tui/crates/acpmux"],
           "features": ["sim"],
-          "inputs": [".github/actions/cache-restore/"]
+          "inputs": [".github/actions/cache-restore/", "scripts/ci/"]
         },
         "carrier-sim": {
           "name": "carrier simulation (seeds)",
           "crates": ["cmux-tui/crates/cmux-remote", "cmux-tui/crates/cmux-link", "cmux-tui/crates/cmux-relay"],
           "inputs": [
             "cmux-tui/crates/cmux-tui/src/carrier/", "ghostty-next", "scripts/install-zig-ci.sh",
-            "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh"
+            "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh",
+            "scripts/ci/"
           ]
         },
         "remote-web-interop": {
@@ -64,20 +66,21 @@
           "crates": ["cmux-tui/crates/cmux-remote-web", "cmux-tui/crates/cmux-remote"],
           "inputs": [
             "ghostty-next", "scripts/install-zig-ci.sh", "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh",
-            "webviews/package.json", "webviews/bun.lock"
+            "webviews/package.json", "webviews/bun.lock",
+            "scripts/ci/"
           ]
         },
         "acpmux-protocol-ir": {
           "name": "acpmux protocol IR is current",
           "crates": ["cmux-tui/crates/acpmux"],
-          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/", ".github/actions/mirror-checkout/"]
+          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/", ".github/actions/mirror-checkout/", "scripts/ci/"]
         },
         "remote-web-wasm": {
           "name": "cmux remote web wasm",
           "compile_only": true,
           "binaries_only": true,
           "crates": ["cmux-tui/crates/cmux-remote-web"],
-          "inputs": ["scripts/ci/apt-ensure.sh"]
+          "inputs": ["scripts/ci/apt-ensure.sh", "scripts/ci/"]
         }
       }
     },
@@ -95,7 +98,8 @@
           "inputs": [
             "ghostty-next", "scripts/install-zig-ci.sh", ".github/actions/ghostty-zig-packages/",
             "scripts/cmux-next/cargo-locks.py", "scripts/ci/cargo-test-wine.sh", "scripts/ci/cargo-test-selected.sh",
-            "scripts/ci/apt-retry.sh"
+            "scripts/ci/apt-retry.sh",
+            "scripts/ci/"
           ]
         }
       }
@@ -110,7 +114,8 @@
             "cmux-tui/bindings/", "cmux-tui/spec/", "ghostty", "ghostty-next", "scripts/install-zig-ci.sh",
             ".github/actions/ghostty-zig-packages/", ".github/actions/zig-global-cache/",
             "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh",
-            ".github/actions/cargo-build-r2/"
+            ".github/actions/cargo-build-r2/",
+            "scripts/ci/"
           ]
         }
       }
@@ -163,7 +168,8 @@
             "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClassicUpgradeHugeSimulationTests.swift",
             "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClassicUpgradeSimulator.swift",
             "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices+ClassicSessions.swift",
-            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices+ClassicMigration.swift"
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices+ClassicMigration.swift",
+            "scripts/ci/"
           ],
           "routed_elsewhere": [
             "scripts/ci/reset-stale-submodules.sh", "scripts/ci/owned_spm_scratch.py",

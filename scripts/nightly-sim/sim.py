@@ -1072,13 +1072,22 @@ def main(argv=None) -> int:
                                                          if not p.name.startswith("_"))
     failures = 0
     all_results = []
-    for path in paths:
+
+    def run_one(path):
         sc = load_scenario(path)
         sim = Sim(wf, sc, args.root.resolve())
         sim.simulate()
         result = sim.report()
         errs = [] if args.no_expect else check_expect(result, sc.get("expect", {}))
         result["expect_errors"] = errs
+        return result, errs
+
+    # Scenarios are independent and nearly all subprocess time (node decide harness, bash step scripts): run them
+    # side by side, print in file order. Serial, ten scenarios took 5+ minutes and hit the CI step bound.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(paths), os.cpu_count() or 2, 8) or 1) as pool:
+        outcomes = list(pool.map(run_one, paths))
+    for result, errs in outcomes:
         all_results.append(result)
         if not args.json:
             print(render_text(result, args.verbose))
