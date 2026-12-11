@@ -17,7 +17,7 @@ final class NewMessageKeyboardUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
-                                    "-cmux-mobile-demo", "new-message-many"]
+                                    "-cmux-mobile-demo", "new-message-many", "-cmux-mobile-kbd-pin-trace"]
             app.launch()
             app.passFirstRunSetup(appearTimeout: 6)
 
@@ -96,7 +96,15 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: bar)
                     // The picker's dismissal runs longer on iOS 26.5: a swipe while it still runs pulls
                     // New Message itself down.
-                    if XCTWaiter.wait(for: [back], timeout: 10) != .completed {
+                    let closed = XCTWaiter.wait(for: [back], timeout: 10) == .completed
+                    // The app's keyboard and dock trace across the picker's round trip.
+                    attachTrace(app, "\(look)-picker-trace")
+                    if !closed {
+                        attach("\(look)-5b-picker-closed-bar-hidden")
+                        XCTAssertFalse(keyboard.exists && keyboard.frame.height > 0 && bar.exists,
+                                       "\(look): back from the picker, the bar is under the keyboard: bar \(bar.frame), keyboard \(keyboard.frame)")
+                    }
+                    if !closed {
                         // Still up: pull the picker's sheet down by its top edge, as a person closes it.
                         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
                         top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
@@ -227,6 +235,19 @@ final class NewMessageKeyboardUITests: XCTestCase {
 
     @MainActor private func visibleCells(_ list: XCUIElement) -> [CGRect] {
         list.cells.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }.map(\.frame)
+    }
+
+    /// The app's `-cmux-mobile-kbd-pin-trace` file (its path in the probe's `file=`), attached whole.
+    @MainActor private func attachTrace(_ app: XCUIApplication, _ name: String) {
+        let probe = app.staticTexts["debug.kbd-pin"]
+        guard probe.exists, let value = probe.value as? String,
+              let token = value.split(separator: " ").first(where: { $0.hasPrefix("file=") }) else { return }
+        let path = token.dropFirst("file=".count).replacingOccurrences(of: "%20", with: " ")
+        guard let trace = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        let attachment = XCTAttachment(string: trace)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     private func pause(_ seconds: Double) {
