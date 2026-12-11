@@ -11,6 +11,8 @@ it is not chosen yet), so a Mac that was offline for a day still finds a delta.
 The chosen builds are downloaded by the asset API URL from that same listing,
 then checked against the listed digest. An existing output or a read-only --reuse-dir
 object named <sha256>.dmg can supply the exact same bytes without a download.
+Trusted self-hosted cmux release jobs automatically retain verified DMGs in a
+bounded private local cache; NIGHTLY_DELTA_BASE_CACHE=off disables this cache.
 --dates-out FILE writes {"<build>": "<upload time, ISO 8601>"} for every fetched
 build, and each DMG's modification time is set to that upload time:
 generate_appcast dates an item by its archive's mtime, so without this every
@@ -25,14 +27,18 @@ skips that build with a warning; the publish ships without that delta.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -84,12 +90,17 @@ def main() -> int:
             chosen.append(older)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    cache = default_local_cache(args.repo) if args.reuse_dir is None else None
     fetched = 0
     dates: dict[str, str] = {}
     for build, asset in chosen:
         name = asset["name"]
         destination = out / name
         local = reuse_asset(asset, destination, args.reuse_dir)
+        cache_hit = False
+        if not local and cache is not None:
+            cache_hit = read_local_cache(cache, asset, destination)
+            local = cache_hit
         if local:
             print(f"reused previous {args.variant} build {build}: {name} ({destination.stat().st_size} bytes not downloaded)")
         else:
@@ -98,6 +109,8 @@ def main() -> int:
             print(f"downloading previous {args.variant} build {build}: {name}")
         if local or download_asset(asset, destination):
             fetched += 1
+            if cache is not None and not cache_hit:
+                remember_local_asset(cache, asset, destination)
             uploaded = uploaded_at(asset)
             if uploaded:
                 os.utime(out / name, (uploaded.timestamp(), uploaded.timestamp()))
@@ -147,6 +160,167 @@ def reuse_asset(asset: dict, destination: Path, reuse_dir: Path | None) -> bool:
         return False
     finally:
         partial.unlink(missing_ok=True)
+
+
+# Keep only a small bounded history on each release runner. This is a local
+# disposable cache of the public repository's listed, verified release DMGs,
+# not a shared artifact writer or a source of release selection/authorization.
+CACHE_LIMIT_BYTES = 4 << 30
+CACHE_RESERVE_BYTES = 10 << 30
+CACHE_OBJECT = re.compile(r"[0-9a-f]{64}\.dmg")
+CACHE_STAGE = re.compile(r"\.incoming-[A-Za-z0-9_]+\.tmp")
+
+
+def cache_warning(message: str) -> None:
+    print(f"delta-base cache: {message}; using normal release path", file=sys.stderr)
+
+
+def default_local_cache(repo: str) -> Path | None:
+    if os.environ.get("NIGHTLY_DELTA_BASE_CACHE") == "off":
+        return None
+    if (repo != "manaflow-ai/cmux" or os.environ.get("GITHUB_REPOSITORY") != repo
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted"
+            or os.environ.get("GITHUB_EVENT_NAME") not in {"push", "schedule", "workflow_dispatch"}):
+        return None
+    root = Path.home() / ".cache" / "cmux-nightly-delta-bases-v1"
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            cache_warning("directory is not private and owned by this runner")
+            return None
+        return root
+    except OSError as error:
+        cache_warning(f"unavailable: {error}")
+        return None
+
+
+@contextmanager
+def local_cache_lock(root: Path):
+    # No waiting on another delta job; a busy cache is an ordinary miss.
+    fd = os.open(root / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    locked = False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise OSError("unsafe local cache lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locked = True
+        yield
+    finally:
+        try:
+            if locked:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def cache_key(asset: dict) -> str | None:
+    match = re.fullmatch(r"sha256:([0-9a-f]{64})", asset.get("digest") or "")
+    return match.group(1) + ".dmg" if match else None
+
+
+def owned_regular(path: Path):
+    info = path.lstat()
+    if stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077:
+        return info
+    return None
+
+
+def read_local_cache(root: Path, asset: dict, destination: Path) -> bool:
+    key = cache_key(asset)
+    if key is None:
+        return False
+    try:
+        with local_cache_lock(root):
+            cached = root / key
+            if not owned_regular(cached):
+                cache_warning("cached object is not an owner-only regular file")
+                return False
+            if not reuse_asset(asset, destination, root):
+                cache_warning(f"cached object {key} failed verified restore")
+                return False
+            # The output's publication mtime is applied by the existing caller.
+            # Cache mtime tracks recency independently of the output.
+            try:
+                os.utime(cached, None)
+            except OSError:
+                pass
+            print(f"delta-base cache: local hit {key}")
+            return True
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        cache_warning(f"read unavailable: {error}")
+        return False
+
+
+def remember_local_asset(root: Path, asset: dict, destination: Path) -> None:
+    key = cache_key(asset)
+    if key is None:
+        return
+    try:
+        with local_cache_lock(root):
+            target = root / key
+            if target.exists() or target.is_symlink():
+                info = owned_regular(target)
+                if not info:
+                    return
+                if digest_of(target) == asset["digest"]:
+                    os.utime(target, None)
+                    return
+                target.unlink()
+            size = destination.stat().st_size
+            if size > CACHE_LIMIT_BYTES:
+                cache_warning("archive exceeds local byte cap")
+                return
+            # Only this directory's own canonical objects and interrupted
+            # staging files are managed. No recursive deletion.
+            objects = []
+            for path in root.iterdir():
+                if not (CACHE_OBJECT.fullmatch(path.name) or CACHE_STAGE.fullmatch(path.name)):
+                    continue
+                info = owned_regular(path)
+                if not info:
+                    continue
+                if CACHE_STAGE.fullmatch(path.name):
+                    path.unlink()
+                else:
+                    objects.append((info.st_mtime_ns, info.st_size, path))
+            total = sum(entry[1] for entry in objects)
+            free = shutil.disk_usage(root).free
+            # Evict for the byte cap only when this insertion can actually fit
+            # while retaining the reserve. A low-space runner must keep useful
+            # verified objects available for ordinary recovery.
+            evictions = []
+            for entry in sorted(objects):
+                if total + size <= CACHE_LIMIT_BYTES:
+                    break
+                evictions.append(entry)
+                total -= entry[1]
+                free += entry[1]
+            if free < size + CACHE_RESERVE_BYTES:
+                cache_warning("insufficient disk reserve")
+                return
+            for _, _, path in evictions:
+                path.unlink()
+            if shutil.disk_usage(root).free < size + CACHE_RESERVE_BYTES:
+                cache_warning("insufficient disk reserve after eviction")
+                return
+            with tempfile.NamedTemporaryFile(prefix=".incoming-", suffix=".tmp", dir=root, delete=False) as handle:
+                staging = Path(handle.name)
+            try:
+                shutil.copyfile(destination, staging)
+                if digest_of(staging) != asset["digest"]:
+                    cache_warning("staged digest mismatch")
+                    return
+                staging.replace(target)
+                print(f"delta-base cache: retained {key} ({size} bytes)")
+            finally:
+                staging.unlink(missing_ok=True)
+    except OSError as error:
+        cache_warning(f"write unavailable: {error}")
 
 
 def download_asset(asset: dict, destination: Path) -> bool:

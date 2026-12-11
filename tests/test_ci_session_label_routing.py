@@ -133,9 +133,9 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=sentinel)
         self.assertEqual(done.returncode, 0, done.stderr)
-        # An unreadable census falls back to the variable; the 27.2 pin routes on the slots' Xcode 26.6 (#66530).
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
-        self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
+        # The controller grant owns placement, so a missing census does not change the grant labels.
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
+        self.assertIn("the CI controller grants a GUI session", done.stdout)
 
 
     def test_a_census_ten_minutes_old_still_decides(self):
@@ -322,14 +322,24 @@ class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
         self.assertEqual(done.stdout, "xcode_app=/Applications/Xcode_26.6.app\n")
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=env)
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-26.6"]\n', done.stdout)
+        self.assertIn("the CI controller grants a GUI session", done.stdout)
         self.assertIn("xcode_app=/Applications/Xcode_26.6.app\n", done.stdout)
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60,
                               env={**env, "OWNED_SLOTS": '{"glaeda-std-xcode-27.2": 1}'})
-        self.assertIn("runs_on=\n", done.stdout)
-        self.assertIn("set-owned-slots.sh", done.stdout)
+        self.assertIn('runs_on=["cmux-mac","cmux-gui-ready","xcode-27.2"]\n', done.stdout)
+        # No Xcode with gui runners: the error names the operator command, and the tour still asks the
+        # controller for a GUI session on a Mac with the pin.
         self.assertIn("::error title=media tour Xcode::", done.stderr)
+        self.assertIn("set-owned-slots.sh", done.stderr)
+        # A fork head or owned Macs off: no grant.
+        done = subprocess.run([sys.executable, str(script), "--same-repo", "false", "--force-mac"],
+                              capture_output=True, text=True, timeout=60, env=env)
+        self.assertIn("runs_on=\n", done.stdout)
+        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
+                              capture_output=True, text=True, timeout=60, env={**env, "POOL_OWNED": "0"})
+        self.assertIn("runs_on=\n", done.stdout)
 
     def test_the_workflow_builds_with_the_tour_xcode(self):
         text = (ROOT / ".github/workflows/cmux-next-media.yml").read_text()

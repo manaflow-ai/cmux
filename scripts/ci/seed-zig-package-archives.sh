@@ -3,7 +3,7 @@
 # with curl, into Zig's global cache as p/<hash>.tar.gz, so `zig build
 # --fetch=all` unpacks them with no network.
 #
-# First, from our mirror: every package scripts/ci/zig-packages.lock tags with
+# First, from our CI cache or its release mirror: every package scripts/ci/zig-packages.lock tags with
 # the source's name (ghostty-next, ghostty, or CMUX_ZIG_LOCK_TAG), transitive
 # ones included, each checked against the sha256 the lock pins. No build
 # fetches from a third-party host (scripts/ci/zig_package_mirror.py). With
@@ -272,7 +272,8 @@ run_round() {
 
 deadline=$((SECONDS + seed_timeout))
 
-# Our mirror first: the lock's packages tagged with this source.
+# Our mirror's lock describes the packages tagged with this source. Try our
+# shared cache before GitHub, then ask the release mirror only for leftovers.
 todo="" mirror_wanted=0 mirror_total=0 mirror_seeded=0
 if [[ -f "$lock" ]]; then
   mirror="$(awk '$1 == "mirror" { print $2; exit }' "$lock")"
@@ -286,25 +287,41 @@ if [[ -f "$lock" ]]; then
     mirror_wanted=$((mirror_wanted + 1))
   done < "$lock"
 fi
+mirror_todo="$todo"
+# Bound the speculative cache read to half the remaining fetch budget, so a
+# stalled cache cannot consume the entire mirror fallback's download window.
+r2_budget=$(((deadline - SECONDS) / 2))
+configured_budget="${CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS:-}"
+if [[ "$configured_budget" =~ ^[1-9][0-9]{0,8}$ ]] && ((configured_budget < r2_budget)); then
+  r2_budget=$configured_budget
+fi
+if ((mirror_wanted > 0 && r2_budget > 0)); then
+  requested_hashes="$(awk 'NF {print $1}' < <(printf '%s\n' "$mirror_todo"))"
+  CMUX_ZIG_LOCK="$lock" ZIG_PACKAGES_R2_RESTORE_HASHES="$requested_hashes" CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS="$r2_budget" \
+    bash "$(dirname "${BASH_SOURCE[0]}")/zig-packages-r2.sh" restore "$cache" || true
+fi
+todo="" mirror_fallback=0
+while read -r hash package_url sha; do
+  [[ -n "$hash" ]] || continue
+  [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]] && continue
+  todo="$todo$hash $package_url $sha"$'\n'
+  mirror_fallback=$((mirror_fallback + 1))
+done < <(printf '%s\n' "$mirror_todo")
 # One read of the mirror release's asset list before the parallel downloads, so they share it
 # (github_release_asset.py caches it per job) instead of each asking the API.
-if (( mirror_wanted > 0 )) && [[ "$mirror" == https://github.com/* ]] && command -v python3 >/dev/null 2>&1; then
+if (( mirror_fallback > 0 )) && [[ "$mirror" == https://github.com/* ]] && command -v python3 >/dev/null 2>&1; then
   python3 -I "$(cd "$(dirname "$0")" && pwd)/github_release_asset.py" "$(awk 'NR == 1 { print $2 }' < <(printf '%s\n' "$todo"))" >/dev/null 2>&1 || true
 fi
-(( mirror_wanted > 0 )) && run_round
-# A mirror round GitHub refused (403s or a spent rate limit: nightly run 45776501690, job 139764481921)
-# leaves packages missing; the CI cache bucket holds the same sha256-checked archives (zig-packages-r2.sh).
-mirror_missing=0
+(( mirror_fallback > 0 )) && run_round
 while read -r hash _url _sha; do
-  [[ -n "$hash" && ! -e "$cache/p/$hash.tar.gz" ]] && mirror_missing=$((mirror_missing + 1))
-done < <(printf '%s\n' "$todo")
-if (( mirror_missing > 0 )); then
-  CMUX_ZIG_LOCK="$lock" bash "$(dirname "${BASH_SOURCE[0]}")/zig-packages-r2.sh" restore "$cache" || true
-fi
-while read -r hash _url _sha; do
-  [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] && mirror_seeded=$((mirror_seeded + 1))
-done < <(printf '%s\n' "$todo")
+  [[ -n "$hash" ]] || continue
+  if [[ -e "$source_dir/zig-pkg/$hash" || -e "$cache/p/$hash.tar.gz" || -e "$cache/p/$hash" ]]; then
+    mirror_seeded=$((mirror_seeded + 1))
+  fi
+done < <(printf '%s\n' "$mirror_todo")
+# Preserve the existing mirror-corpus summary for downstream log readers.
 echo "Seeded $mirror_seeded of $mirror_wanted Zig package archives from the mirror ($((mirror_total - mirror_wanted)) of $mirror_total tagged $lock_tag already here)."
+echo "Zig package archive routing: before-release=$((mirror_wanted - mirror_fallback)) release-requested=$mirror_fallback"
 if (( mirror_seeded < mirror_wanted )); then
   echo "seed: $((mirror_wanted - mirror_seeded)) mirrored package(s) could not be downloaded from $mirror" >&2
 fi

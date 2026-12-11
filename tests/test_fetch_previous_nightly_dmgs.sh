@@ -127,4 +127,95 @@ run_tool --release-tag rc --name-prefix cmux-rc-macos- --variant arm64 --exclude
 [ ! -f "$TMP_DIR/rc/cmux-rc-macos-arm64-410.dmg" ] || fail "the current rc build was downloaded as a previous build"
 [ -z "$(ls "$TMP_DIR/rc" | grep nightly || true)" ] || fail "nightly assets leaked into the rc track"
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 1 ] || fail "expected exactly one rc download"
+# A normal trusted self-hosted release job retains verified assets by default,
+# even when the next invocation's output directory has no previous files.
+mkdir -p "$TMP_DIR/home"
+# Use the real entrypoint with deterministic capacity for the routing fixture;
+# separate assertions below exercise real cap logic with a small byte budget.
+cat > "$TMP_DIR/owned-entry.py" <<'PY'
+import runpy
+import shutil
+import sys
+from unittest.mock import patch
+
+script = sys.argv.pop(1)
+sys.argv[0] = script
+with patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(100 << 30, 0, 100 << 30)):
+    runpy.run_path(script, run_name="__main__")
+PY
+run_owned() {
+  HOME="$TMP_DIR/home" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted \
+    GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_EVENT_NAME=workflow_dispatch \
+    PATH="$TMP_DIR/bin:$PATH" python3 "$TMP_DIR/owned-entry.py" "$TOOL" --repo manaflow-ai/cmux "$@"
+}
+: > "$CMUX_TEST_CALL_LOG"
+run_owned --release-tag nightly --variant arm64 --exclude-build 300 --count 2 \
+  --out "$TMP_DIR/first-owned" >/dev/null
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "cold owned job should download two DMGs"
+: > "$CMUX_TEST_CALL_LOG"
+run_owned --release-tag nightly --variant arm64 --exclude-build 300 --count 2 \
+  --out "$TMP_DIR/second-owned" >/dev/null
+! grep -q '^gh api' "$CMUX_TEST_CALL_LOG" || fail "fresh output downloaded verified local bases"
+cmp -s "$TMP_DIR/first-owned/cmux-nightly-macos-arm64-200.dmg" "$TMP_DIR/second-owned/cmux-nightly-macos-arm64-200.dmg" \
+  || fail "default reuse changed the bytes"
+cache="$TMP_DIR/home/.cache/cmux-nightly-delta-bases-v1"
+printf corrupt > "$cache/${good#sha256:}.dmg"
+: > "$CMUX_TEST_CALL_LOG"
+run_owned --release-tag nightly --variant arm64 --exclude-build 300 --count 2 \
+  --out "$TMP_DIR/repaired-owned" >/dev/null
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 1 ] || fail "corrupt cached object should download exactly once"
+[ "$(cat "$cache/${good#sha256:}.dmg")" = fixture-4 ] || fail "corrupt cached object was not repaired"
+: > "$CMUX_TEST_CALL_LOG"
+NIGHTLY_DELTA_BASE_CACHE=off run_owned --release-tag nightly --variant arm64 --exclude-build 300 --count 2 \
+  --out "$TMP_DIR/disabled-owned" >/dev/null
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "emergency disable did not bypass local cache"
+: > "$CMUX_TEST_CALL_LOG"
+HOME="$TMP_DIR/home" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted \
+  GITHUB_REPOSITORY=manaflow-ai/cmux GITHUB_EVENT_NAME=pull_request \
+  PATH="$TMP_DIR/bin:$PATH" python3 "$TOOL" --repo manaflow-ai/cmux \
+    --release-tag nightly --variant arm64 --exclude-build 300 --count 2 --out "$TMP_DIR/pr-owned" >/dev/null
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "PR job used trusted release cache"
+
+# A reduced byte cap exercises eviction without allocating real DMGs; a
+# denied insertion must leave the last useful cached object in place.
+python3 - "$TOOL" <<'PY'
+import importlib.util
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location("fetch_previous", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+with tempfile.TemporaryDirectory() as folder:
+    base = Path(folder)
+    root = base / "cache"
+    root.mkdir(mode=0o700)
+    source = base / "source"
+    source.write_bytes(b"a" * 32)
+    a = {"digest": mod.digest_of(source)}
+    source2 = base / "source2"
+    source2.write_bytes(b"b" * 32)
+    b = {"digest": mod.digest_of(source2)}
+    unrelated = root / "keep.txt"
+    unrelated.write_text("keep")
+    mod.CACHE_LIMIT_BYTES = 40
+    mod.CACHE_RESERVE_BYTES = 10
+    with patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(1000, 0, 1000)):
+        mod.remember_local_asset(root, a, source)
+        assert mod.read_local_cache(root, a, base / "out")
+        with mod.local_cache_lock(root):
+            assert not mod.read_local_cache(root, a, base / "contended")
+        mod.remember_local_asset(root, b, source2)
+        assert not (root / mod.cache_key(a)).exists()
+        assert (root / mod.cache_key(b)).is_file()
+    with patch.object(shutil, "disk_usage", return_value=shutil._ntuple_diskusage(1000, 999, 1)):
+        mod.remember_local_asset(root, a, source)
+    assert (root / mod.cache_key(b)).is_file(), "failed insertion evicted a useful base"
+    assert not (root / mod.cache_key(a)).exists()
+    assert unrelated.read_text() == "keep"
+print("PASS: cache contention, cap, disk reserve and eviction scope")
+PY
 echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, and optional"
