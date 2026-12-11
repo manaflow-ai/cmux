@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # Parse this whole file before anything runs. bash reads a script one command
 # at a time, and macOS /bin/bash 3.2 exits 0 on a parse error once the EXIT
@@ -794,7 +795,7 @@ if [ "$STAPLE_APP_IN_DMG" = false ]; then
   # same check as verify-dmg-artifact.sh --app-ticket-online.
   assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
   printf '%s\n' "$assessment"
-  if ! grep -Fq 'source=Notarized Developer ID' <<<"$assessment"; then
+  if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
     echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
     exit 1
   fi
