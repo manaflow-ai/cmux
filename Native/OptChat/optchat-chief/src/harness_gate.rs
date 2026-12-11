@@ -71,7 +71,11 @@ impl Admitted {
 }
 
 /// The team subrouter's addresses used by the Native route adapter.
-pub use cmux_chief::policy::harness::TEAM_SUBROUTER_URLS;
+pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
+    "http://cmux-lawrences-mac-mini:31415",
+    "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
+    "http://100.89.225.106:31415",
+];
 
 fn routed_to_team_subrouter(profile: &Value) -> bool {
     let argv = profile
