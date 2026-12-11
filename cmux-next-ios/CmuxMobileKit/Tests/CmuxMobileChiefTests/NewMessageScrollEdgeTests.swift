@@ -135,7 +135,7 @@ import UIKit
         _ = compose.labCommand("to Chief 2")
         // The search answers on the main actor after the text changes.
         func matches() -> Int { compose.session.rows.filter(\.isSelectable).count }
-        for _ in 0..<200 where matches() == 24 { await Task.yield() }
+        for _ in 0..<2000 where !(1..<24).contains(matches()) { await Task.yield() }
         compose.view.layoutIfNeeded()
         #expect(matches() > 0 && matches() < 24, "the typed name narrows the list to its matches")
         #expect(!bar.isHidden, "matches keep the message bar")

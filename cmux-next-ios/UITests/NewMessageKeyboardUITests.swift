@@ -81,16 +81,23 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     photos.tap()
                     pause(2.5)
                     attach("\(look)-5-picker-keyboard-down")
-                    let cancel = app.buttons["Cancel"].firstMatch
-                    if cancel.waitForExistence(timeout: 5) { cancel.tap() } else { app.swipeDown(velocity: .fast) }
+                    // The system photo picker runs out of process: its close button (top left, iOS 26
+                    // and 27) is not in the app's tree, so the tap goes to its place.
+                    let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch
+                    if close.exists, close.isHittable { close.tap() } else {
+                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.094, dy: 0.165)).tap()
+                    }
+                    let bar = composerBar(app)
+                    XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(look): back on New Message\n\(app.debugDescription)")
                     pause(1.5)
                     attach("\(look)-6-back-from-picker")
                     if keyboard.exists, keyboard.frame.height > 0 {
                         assertBarAboveKeyboard(app, keyboard, "\(look), back from the picker")
                     } else {
-                        let bar = composerBar(app)
-                        XCTAssertTrue(bar.exists && bar.isHittable, "\(look): the bar shows with the keyboard down")
+                        // The keyboard stayed down: the bar rests at the sheet's bottom, on screen.
+                        XCTAssertTrue(bar.isHittable, "\(look): the bar shows with the keyboard down")
                         XCTAssertLessThanOrEqual(bar.frame.maxY, app.frame.maxY, "\(look): the bar is on screen")
+                        XCTAssertGreaterThan(bar.frame.minY, app.frame.maxY * 0.75, "\(look): the bar rests at the bottom")
                     }
                 }
             }
@@ -135,7 +142,8 @@ final class NewMessageKeyboardUITests: XCTestCase {
             XCTAssertGreaterThan(part.frame.height, 20, "\(state): the bar's \(name) has its height", file: file, line: line)
             XCTAssertLessThanOrEqual(part.frame.maxY, keyboard.frame.minY + 0.5,
                                      "\(state): the bar's \(name) \(part.frame) ends above the keyboard \(keyboard.frame)", file: file, line: line)
-            XCTAssertGreaterThan(part.frame.maxY, keyboard.frame.minY - 40,
+            // The keyboard element starts under its suggestion strip (about 44 pt): the bar sits on the strip.
+            XCTAssertGreaterThan(part.frame.maxY, keyboard.frame.minY - 80,
                                  "\(state): the bar's \(name) \(part.frame) sits on the keyboard \(keyboard.frame)", file: file, line: line)
         }
     }
