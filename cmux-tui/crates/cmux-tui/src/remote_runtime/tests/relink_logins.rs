@@ -164,8 +164,22 @@ os.execv(command[0], command)
 const STAND_IN_REMOTE_BINARY: &str = r#"#!/usr/bin/env python3
 import os, socket, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__))
+def note(word):
+    with open(os.path.join(here, "ssh.log"), "a") as log:
+        log.write(f"{word} {os.getpid()} {time.monotonic():.3f}\n")
+if sys.argv[1:3] == ["remote-probe", "--json"]:
+    # Each probe answers the first line of `probes` and drops it, keeping the last.
+    note("probe")
+    with open(os.path.join(here, "probes")) as answers:
+        lines = answers.read().splitlines()
+    sys.stdout.write(lines[0] + "\n")
+    if len(lines) > 1:
+        with open(os.path.join(here, "probes"), "w") as answers:
+            answers.write("\n".join(lines[1:]) + "\n")
+    sys.exit(0)
 if sys.argv[1:2] != ["remote-link"]:
     sys.exit(2)
+note("link")
 # A slow host: the link's start takes longer than a redial wave and the old 2 s freshness.
 if os.path.exists(os.path.join(here, "slow")):
     time.sleep(3)
@@ -560,4 +574,71 @@ async fn a_daemon_restart_costs_no_ssh_login() {
 
     tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
     second.shutdown().await.unwrap();
+}
+
+/// What `remote-probe --json` of this build prints; `app` names another program.
+fn probe_answer(app: &str) -> String {
+    serde_json::to_string(&cmux_remote::ssh_bootstrap::RemoteProbe {
+        app: app.into(),
+        version: crate::distribution::DISTRIBUTION_VERSION.into(),
+        distribution_version: Some(crate::distribution::DISTRIBUTION_VERSION.into()),
+        npm_bootstrap_version: crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
+        build_identity: Some(crate::build_identity::identity().into()),
+        remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
+        remote_protocol_min: None,
+        os: "test".into(),
+        arch: "test".into(),
+        capabilities: Vec::new(),
+    })
+    .unwrap()
+}
+
+/// A first connect whose host has the build it would install runs the binary's probe in the
+/// link's own remote exec: one run through the one login's master, where the bootstrap's own
+/// probe used to be a run of its own before the link's (on a slow host, a quarter second of the
+/// start after an outage).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_connect_probes_in_its_link_exec() {
+    let host = StandInHost::new();
+    fs::write(host.path("probes"), probe_answer("cmux-tui")).unwrap();
+    let (server, _clients) = host.serve("daemon.sock", Duration::from_secs(60)).await;
+    let mut options = host.options();
+    options.ssh_bootstrap.forced_command = false;
+    options.ssh_bootstrap.auto_install = true;
+    let runtime = start(options).await;
+    await_ready(&host).await;
+
+    let log = host.log();
+    assert_eq!(host.count_since(0, "login"), 1, "{log:?}");
+    assert_eq!(host.count_since(0, "probe"), 1, "{log:?}");
+    assert_eq!(host.count_since(0, "link"), 1, "{log:?}");
+    assert_eq!(host.count_since(0, "mux"), 1, "one remote exec for the probe and link: {log:?}");
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// The fold never decides what the bootstrap would: a probe that does not find the build the
+/// bootstrap takes as installed ends that exec, and the bootstrap runs as it did before the
+/// fold (its own probe, and an install where it would install), then the link. Here the first
+/// probe finds another program and the bootstrap's own finds this build.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_connect_whose_folded_probe_finds_another_build_runs_its_bootstrap() {
+    let host = StandInHost::new();
+    let answers = format!("{}\n{}\n", probe_answer("not-cmux"), probe_answer("cmux-tui"));
+    fs::write(host.path("probes"), answers).unwrap();
+    let (server, _clients) = host.serve("daemon.sock", Duration::from_secs(60)).await;
+    let mut options = host.options();
+    options.ssh_bootstrap.forced_command = false;
+    options.ssh_bootstrap.auto_install = false;
+    let runtime = start(options).await;
+    await_ready(&host).await;
+
+    let log = host.log();
+    assert_eq!(host.count_since(0, "probe"), 2, "the folded probe, then the bootstrap's: {log:?}");
+    assert_eq!(host.count_since(0, "link"), 1, "only a checked binary links: {log:?}");
+    assert_eq!(host.count_since(0, "login"), 1, "{log:?}");
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
 }

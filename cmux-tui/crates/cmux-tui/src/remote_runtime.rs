@@ -38,7 +38,8 @@ use cmux_remote::observability::ClientConnectionSnapshot;
 use cmux_remote::provider::{
     ConnectRequest, Dialer, DirectWebSocketProvider, IrohPathMode, LinkGroup, ProviderError,
     RelayClientConfig, RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration,
-    RelayProvider, SshProvider, SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode,
+    ROUTING_SSH_PROBE_INSTALLED, RelayProvider, SshProvider, SshProviderConfig,
+    SupportedClientAuthModes, TailnetCarrierMode,
     TailnetDialer, TailnetHints, TransportProvider, UnixProvider, sanitized_route,
     sanitized_route_text, spawn_relay_daemon_registration,
 };
@@ -1120,7 +1121,7 @@ async fn dial_first_connection(
     let last_good = last_good.as_ref();
     let dial = cell.dial(options.reconnect, network, || {
         let attempt =
-            RuntimeInitialRouteAttempt { options, shutdown: attempt_shutdown.clone(), last_good };
+            RuntimeInitialRouteAttempt::new(options, attempt_shutdown.clone(), last_good);
         // Read each round: a remembered route that failed last round is forgotten by now.
         let first = last_good
             .and_then(|memory| memory.first(&options.routes, options.ssh_bootstrap.upgrade));
@@ -1327,6 +1328,9 @@ struct RuntimeInitialRouteAttempt<'a> {
     shutdown: watch::Receiver<bool>,
     /// The daemon's last-known-good route: told which route connected, and which failed.
     last_good: Option<&'a LastGoodRoute>,
+    /// SSH routes of this round whose bootstrap folds its probe into the link's first open
+    /// ([`fold_initial_ssh_probe`]), by endpoint: the routing value their connect carries.
+    folded: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 #[async_trait]
@@ -1336,28 +1340,24 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         endpoint: &Url,
         upgrade: bool,
     ) -> Result<(), InitialRouteAttemptError> {
-        bootstrap_initial_ssh_route(
-            endpoint,
-            &self.options.ssh,
-            self.options.ssh_bootstrap,
-            upgrade,
-            Some(self.shutdown.clone()),
-        )
-        .await
-        .map_err(|error| {
-            // A cancel says nothing about the route: keep its memory, as `connect` does.
-            if error.is::<SshBootstrapInterrupted>() {
-                return InitialRouteAttemptError::Fatal(error);
+        let shutdown = Some(self.shutdown.clone());
+        let options = self.options.ssh_bootstrap;
+        let ssh = &self.options.ssh;
+        let bootstrapped = async {
+            // One remote exec instead of two: the probe runs in the link's (the matrix's slow
+            // host spent 0.23 s of a 1.1 s offline start in the separate probe's exec).
+            if let Some(rule) =
+                fold_initial_ssh_probe(endpoint, ssh, options, upgrade, shutdown.clone()).await?
+            {
+                self.folded
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(endpoint.as_str().to_owned(), rule);
+                return Ok(());
             }
-            if let Some(memory) = self.last_good {
-                memory.failed(endpoint);
-                memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
-            }
-            InitialRouteAttemptError::Route {
-                retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
-                error,
-            }
-        })
+            bootstrap_initial_ssh_route(endpoint, ssh, options, upgrade, shutdown).await
+        };
+        bootstrapped.await.map_err(|error| self.bootstrap_failed(endpoint, upgrade, error))
     }
 
     async fn connect(
@@ -1369,7 +1369,7 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         let started = tokio::time::Instant::now();
         // A dial the race drops (another route won first) counts as outrun.
         let mut leg = LegOutcome { memory: self.last_good, endpoint: &endpoint, outcome: None };
-        let result = self.connect_route(index, request).await;
+        let result = self.connect_folded(index, request).await;
         if let Some(memory) = self.last_good {
             match &result {
                 Ok(_) => {
@@ -1404,7 +1404,73 @@ impl Drop for LegOutcome<'_> {
     }
 }
 
-impl RuntimeInitialRouteAttempt<'_> {
+impl<'a> RuntimeInitialRouteAttempt<'a> {
+    fn new(
+        options: &'a ClientRuntimeOptions,
+        shutdown: watch::Receiver<bool>,
+        last_good: Option<&'a LastGoodRoute>,
+    ) -> Self {
+        Self { options, shutdown, last_good, folded: std::sync::Mutex::default() }
+    }
+
+    /// A failed bootstrap of SSH route `endpoint`, as the route's dial reports it.
+    fn bootstrap_failed(
+        &self,
+        endpoint: &Url,
+        upgrade: bool,
+        error: anyhow::Error,
+    ) -> InitialRouteAttemptError {
+        // A cancel says nothing about the route: keep its memory, as `connect` does.
+        if error.is::<SshBootstrapInterrupted>() {
+            return InitialRouteAttemptError::Fatal(error);
+        }
+        if let Some(memory) = self.last_good {
+            memory.failed(endpoint);
+            memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
+        }
+        InitialRouteAttemptError::Route {
+            retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
+            error,
+        }
+    }
+
+    /// [`Self::connect_route`], with the probe folded into the link when this round's
+    /// bootstrap of the route folded it ([`fold_initial_ssh_probe`]). A probe that found
+    /// another build than the installed one ends that open; the bootstrap then runs as it did
+    /// before the fold (it may install) and the route connects again without the fold.
+    async fn connect_folded(
+        &self,
+        index: usize,
+        request: ConnectRequest,
+    ) -> Result<(Arc<ClientConnection>, String), InitialRouteAttemptError> {
+        let rule = self
+            .folded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(request.endpoint.as_str());
+        let Some(rule) = rule else { return self.connect_route(index, request).await };
+        let mut folded = request.clone();
+        folded.routing.insert(ROUTING_SSH_PROBE_INSTALLED.into(), rule);
+        match self.connect_route(index, folded).await {
+            Err(InitialRouteAttemptError::Fatal(error))
+                if error.is::<FoldedProbeWantsBootstrap>() =>
+            {
+                let endpoint = &request.endpoint;
+                bootstrap_initial_ssh_route(
+                    endpoint,
+                    &self.options.ssh,
+                    self.options.ssh_bootstrap,
+                    false,
+                    Some(self.shutdown.clone()),
+                )
+                .await
+                .map_err(|error| self.bootstrap_failed(endpoint, false, error))?;
+                self.connect_route(index, request).await
+            }
+            other => other,
+        }
+    }
+
     async fn connect_route(
         &self,
         index: usize,
@@ -1500,6 +1566,10 @@ impl RuntimeInitialRouteAttempt<'_> {
                 standby_groups.start_standby();
                 Ok((connection, route))
             }
+            Err(_) if group.folded_probe_wants_bootstrap() => {
+                close_failed_initial_group(&group).await;
+                Err(InitialRouteAttemptError::Fatal(FoldedProbeWantsBootstrap.into()))
+            }
             Err(error) if error.refusal().is_some() => {
                 close_failed_initial_group(&group).await;
                 Err(InitialRouteAttemptError::Fatal(error.into()))
@@ -1555,30 +1625,8 @@ async fn bootstrap_initial_ssh_route(
         // asks, so a `remote-probe` here would open a link and fail to parse.
         return Ok(());
     }
-    let (destination, port) = ssh_bootstrap_destination(endpoint)?;
-    let mut config = SshBootstrapConfig::defaults(
-        destination,
-        crate::build_identity::identity(),
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
-    );
-    config.ssh_binary = ssh.ssh_binary.clone();
-    config.port = port;
-    config.remote_binary = ssh.remote_binary.clone();
-    config.extra_args = ssh.extra_args.clone();
-    config.auto_install = options.auto_install;
-    config.timeout = options.attempt_timeout;
-    config.required_capabilities = ssh.required_remote_capabilities();
-    config.connection_share = ssh.connection_share.clone();
-    let bootstrap = SshBootstrapper::new(config)?;
-    // Authenticate once, before the attempt budget starts: a person may be
-    // typing a password, and every later step reuses this connection.
-    tokio::select! {
-        result = bootstrap.connect() => result?,
-        () = wait_for_shutdown_request(shutdown.clone()) => {
-            return Err(SshBootstrapInterrupted.into());
-        }
-    }
+    let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
+    authenticate_initial_ssh_route(&bootstrap, shutdown.clone()).await?;
     tokio::select! {
         result = tokio::time::timeout(options.attempt_timeout, async {
             if upgrade {
@@ -1597,6 +1645,77 @@ async fn bootstrap_initial_ssh_route(
         () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
     }
 }
+
+/// The bootstrap of a first connect's SSH route: the build this client installs and the rule
+/// it takes as installed ([`InstalledRule`]).
+fn initial_ssh_bootstrapper(
+    endpoint: &Url,
+    ssh: &SshProviderConfig,
+    options: SshBootstrapOptions,
+) -> anyhow::Result<SshBootstrapper> {
+    let (destination, port) = ssh_bootstrap_destination(endpoint)?;
+    let mut config = SshBootstrapConfig::defaults(
+        destination,
+        crate::build_identity::identity(),
+        crate::distribution::DISTRIBUTION_VERSION,
+        crate::distribution::NPM_BOOTSTRAP_VERSION,
+    );
+    config.ssh_binary = ssh.ssh_binary.clone();
+    config.port = port;
+    config.remote_binary = ssh.remote_binary.clone();
+    config.extra_args = ssh.extra_args.clone();
+    config.auto_install = options.auto_install;
+    config.timeout = options.attempt_timeout;
+    config.required_capabilities = ssh.required_remote_capabilities();
+    config.connection_share = ssh.connection_share.clone();
+    Ok(SshBootstrapper::new(config)?)
+}
+
+/// Authenticate once, before the attempt budget starts: a person may be typing a password, and
+/// every later step (the probe, an install, the link) reuses this connection.
+async fn authenticate_initial_ssh_route(
+    bootstrap: &SshBootstrapper,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> anyhow::Result<()> {
+    tokio::select! {
+        result = bootstrap.connect() => Ok(result?),
+        () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
+    }
+}
+
+/// A first connect's SSH route that skips its separate probe: it authenticates as the
+/// bootstrap does, and the link's first open runs the probe in the same remote exec, checked
+/// with the bootstrap's install rule ([`ROUTING_SSH_PROBE_INSTALLED`]). Returns that rule as
+/// the routing value; when the probe finds another build, the caller runs the bootstrap after
+/// all ([`FoldedProbeWantsBootstrap`]). `None`: this route bootstraps as before (`--upgrade`
+/// installs first; a key's forced command runs the link whatever the client asks).
+async fn fold_initial_ssh_probe(
+    endpoint: &Url,
+    ssh: &SshProviderConfig,
+    options: SshBootstrapOptions,
+    upgrade: bool,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> anyhow::Result<Option<String>> {
+    if upgrade || options.forced_command {
+        return Ok(None);
+    }
+    let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
+    authenticate_initial_ssh_route(&bootstrap, shutdown).await?;
+    Ok(Some(serde_json::to_string(&bootstrap.installed_rule())?))
+}
+
+/// A first connect's folded probe found a build its bootstrap does not take as installed: the
+/// bootstrap runs (it may install) and the route connects again.
+#[derive(Debug)]
+struct FoldedProbeWantsBootstrap;
+
+impl fmt::Display for FoldedProbeWantsBootstrap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the remote binary is not the installed build this connect expects")
+    }
+}
+
+impl std::error::Error for FoldedProbeWantsBootstrap {}
 
 /// The route's SSH runs may dial on their own beside the shared connection
 /// (`SshConnectionShare::fresh_dials`).

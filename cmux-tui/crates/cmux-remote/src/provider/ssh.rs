@@ -14,11 +14,11 @@ use crate::link::{FrameLink, LinkError};
 use crate::observability::{TransportPathKind, TransportPathSnapshot, TransportSnapshot};
 use crate::provider::{
     CarrierEvidence, ConnectRequest, LengthDelimitedLink, LinkGroup, LinkRequest,
-    ProviderCapabilities, ProviderError, ROUTING_SSH_PROBE_LINK, SupportedClientAuthModes,
-    TransportProvider, sanitized_route,
+    ProviderCapabilities, ProviderError, ROUTING_SSH_PROBE_INSTALLED, ROUTING_SSH_PROBE_LINK,
+    SupportedClientAuthModes, TransportProvider, sanitized_route,
 };
 use crate::ssh_args::{background_ssh_arguments, caller_connect_timeout, jump_flag_as_option};
-use crate::ssh_bootstrap::{BootstrapError, RemoteProbe, posix_shell_command};
+use crate::ssh_bootstrap::{BootstrapError, InstalledRule, RemoteProbe, posix_shell_command};
 use crate::ssh_control::{MasterProof, SshConnectionShare, SshTarget, own_connection_arguments};
 
 const SSH_GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -163,6 +163,16 @@ impl TransportProvider for SshProvider {
             ));
         }
         let (destination, description) = ssh_destination(&request.endpoint)?;
+        let probe = match request.routing.get(ROUTING_SSH_PROBE_INSTALLED) {
+            Some(rule) => Some(FoldedProbeRule::Installed(serde_json::from_str(rule).map_err(
+                |error| ProviderError::Configuration(format!("folded probe rule: {error}")),
+            )?)),
+            None => request
+                .routing
+                .get(ROUTING_SSH_PROBE_LINK)
+                .is_some_and(|value| value == "1")
+                .then_some(FoldedProbeRule::Attachable),
+        };
         Ok(Arc::new(SshLinkGroup {
             description: description.clone(),
             destination,
@@ -173,10 +183,8 @@ impl TransportProvider for SshProvider {
             slow_banner: AtomicBool::new(false),
             last_stderr: StdMutex::new(None),
             answered: Arc::new(AtomicBool::new(false)),
-            probe_in_link: request
-                .routing
-                .get(ROUTING_SSH_PROBE_LINK)
-                .is_some_and(|value| value == "1"),
+            probe,
+            wants_bootstrap: AtomicBool::new(false),
         }))
     }
 }
@@ -224,9 +232,12 @@ struct SshLinkGroup {
     /// The newest run's generation and stderr, read by the next open for a
     /// banner timeout.
     last_stderr: StdMutex<Option<(u64, Arc<StderrTail>)>>,
-    /// The connect asked for the probe folded into the link ([`ROUTING_SSH_PROBE_LINK`]): the
-    /// first open runs `remote-probe --json` and then `remote-link` in one remote exec.
-    probe_in_link: bool,
+    /// The connect asked for the probe folded into the link ([`ROUTING_SSH_PROBE_LINK`],
+    /// [`ROUTING_SSH_PROBE_INSTALLED`]): the first open runs `remote-probe --json` and then
+    /// `remote-link` in one remote exec, and the probe line is checked with this rule.
+    probe: Option<FoldedProbeRule>,
+    /// A first connect's folded probe refused its link ([`FoldedProbeRule::Installed`]).
+    wants_bootstrap: AtomicBool,
     /// The newest link's run exited with the remote command's own status before it carried a
     /// frame ([`LinkGroup::answered_without_link`]).
     answered: Arc<AtomicBool>,
@@ -346,9 +357,9 @@ impl LinkGroup for SshLinkGroup {
         } else {
             extra_args.extend(self.config.extra_args.iter().cloned());
         }
-        let probing = self.probe_in_link && request.generation == 0;
-        let remote_command = if probing {
-            vec![folded_probe_command(&self.config)]
+        let probing = self.probe.as_ref().filter(|_| request.generation == 0);
+        let remote_command = if probing.is_some() {
+            vec![folded_probe_command(&self.config, probing.is_some_and(FoldedProbeRule::gated))]
         } else {
             remote_link_command(&self.config)
         };
@@ -366,7 +377,7 @@ impl LinkGroup for SshLinkGroup {
         let mut child = command
             .spawn()
             .map_err(|error| ProviderError::Transport(format!("could not start ssh: {error}")))?;
-        let stdin = child
+        let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| ProviderError::Transport("ssh stdin was not piped".into()))?;
@@ -380,10 +391,24 @@ impl LinkGroup for SshLinkGroup {
             .map(|stderr| StderrTail::spawn(stderr, !self.config.capture_stderr));
         *self.last_stderr.lock().unwrap_or_else(PoisonError::into_inner) =
             tail.clone().map(|tail| (request.generation, tail));
-        let stdout = if probing {
-            match FoldedProbe::new(stdout).check(&self.config).await {
+        let stdout = if let Some(rule) = probing {
+            match FoldedProbe::new(stdout).check(&self.config, rule).await {
+                Ok(checked) if rule.gated() => {
+                    if let Err(error) = stdin.write_all(FOLDED_PROBE_GO).await {
+                        let _ = child.start_kill();
+                        return Err(ProviderError::Link(LinkError::Transport(format!(
+                            "the remote probe's link did not start: {error}"
+                        ))));
+                    }
+                    checked.into_link_stdout()
+                }
                 Ok(checked) => checked.into_link_stdout(),
                 Err(refusal) => {
+                    // A first connect's probe that did not find the installed build: its
+                    // bootstrap decides now (it may install), as without the fold.
+                    if matches!(rule, FoldedProbeRule::Installed(_)) {
+                        self.wants_bootstrap.store(true, Ordering::Release);
+                    }
                     let said = match &tail {
                         Some(tail) => tail.settled().await,
                         None => None,
@@ -417,6 +442,10 @@ impl LinkGroup for SshLinkGroup {
 
     fn answered_without_link(&self) -> bool {
         self.answered.swap(false, Ordering::AcqRel)
+    }
+
+    fn folded_probe_wants_bootstrap(&self) -> bool {
+        self.wants_bootstrap.load(Ordering::Acquire)
     }
 
     async fn close(&self) -> Result<(), ProviderError> {
@@ -724,12 +753,39 @@ fn remote_link_command(config: &SshProviderConfig) -> Vec<String> {
 /// whose frames follow on the same stdout. A relink after a daemon restart or an update checks
 /// the binary it reaches (a downgrade may lack a capability this link needs) without a separate
 /// ssh run and its round trips. Every word is shell-safe (`validate_remote_word`).
-fn folded_probe_command(config: &SshProviderConfig) -> String {
+///
+/// `gated` (a first connect's fold): the shell then waits for the client's `link` line on stdin
+/// before it becomes the link, so a binary the client refuses never starts `remote-link` (which
+/// may start a daemon of that build). The shell reads stdin one byte at a time, so the frames
+/// the client writes right after that line reach the link.
+fn folded_probe_command(config: &SshProviderConfig, gated: bool) -> String {
+    let go = if gated { " && read -r go && [ \"$go\" = link ]" } else { "" };
     posix_shell_command(&format!(
-        "{} remote-probe --json && exec {}",
+        "{} remote-probe --json{go} && exec {}",
         config.remote_binary,
         remote_link_command(config).join(" ")
     ))
+}
+
+/// The line a gated folded probe waits for ([`folded_probe_command`]).
+const FOLDED_PROBE_GO: &[u8] = b"link\n";
+
+/// How a folded probe's line is checked.
+#[derive(Debug)]
+enum FoldedProbeRule {
+    /// A relink's: the binary serves this link ([`RemoteProbe::attachable`]).
+    Attachable,
+    /// A first connect's: its bootstrap would take the binary as installed
+    /// ([`InstalledRule::serves`]).
+    Installed(InstalledRule),
+}
+
+impl FoldedProbeRule {
+    /// The remote shell waits for the client's go before it runs the link
+    /// ([`folded_probe_command`]).
+    fn gated(&self) -> bool {
+        matches!(self, Self::Installed(_))
+    }
 }
 
 /// A folded probe's run before its link: the probe line is read and checked first
@@ -766,6 +822,7 @@ impl FoldedProbe<Probing> {
     async fn check(
         mut self,
         config: &SshProviderConfig,
+        rule: &FoldedProbeRule,
     ) -> Result<FoldedProbe<Checked>, ProbeRefusal> {
         let Probing = self.state;
         let mut line = Vec::with_capacity(512);
@@ -787,7 +844,11 @@ impl FoldedProbe<Probing> {
             }
         }
         let probe: RemoteProbe = serde_json::from_slice(&line).map_err(ProbeRefusal::Invalid)?;
-        probe.attachable(&config.required_remote_capabilities()).map_err(|reason| {
+        let verdict = match rule {
+            FoldedProbeRule::Attachable => probe.attachable(&config.required_remote_capabilities()),
+            FoldedProbeRule::Installed(rule) => rule.serves(&probe),
+        };
+        verdict.map_err(|reason| {
             ProbeRefusal::Incompatible(BootstrapError::incompatible(&probe, reason))
         })?;
         Ok(FoldedProbe { stdout: self.stdout, state: Checked })

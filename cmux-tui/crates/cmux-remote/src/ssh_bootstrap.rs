@@ -135,6 +135,76 @@ impl SshBootstrapConfig {
     }
 }
 
+/// What a bootstrap takes as already installed: the probe answer for which
+/// [`SshBootstrapper::ensure_installed`] installs nothing and attaches. A
+/// first connect that folds its probe into its link exec checks the probe
+/// line with [`Self::serves`]; any other answer goes the bootstrap's own way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledRule {
+    package_version: String,
+    package_installable: bool,
+    build_identity: String,
+    auto_install: bool,
+    required_capabilities: Vec<String>,
+}
+
+impl InstalledRule {
+    pub fn of(config: &SshBootstrapConfig) -> Self {
+        Self {
+            package_version: config.package_version.clone(),
+            package_installable: config.package_installable,
+            build_identity: config.build_identity.clone(),
+            auto_install: config.auto_install,
+            required_capabilities: config.required_capabilities.clone(),
+        }
+    }
+
+    /// Ok exactly when `ensure_installed` answers `AlreadyInstalled` for
+    /// `probe`: the same build, or, where this client does not install (no
+    /// install rights, a Windows host), any build that serves the link.
+    pub fn serves(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
+        match self.same_build(probe) {
+            Ok(()) => Ok(()),
+            Err(_) if !self.auto_install || probe.os == "windows" => {
+                probe.attachable(&self.required_capabilities)
+            }
+            Err(reason) => Err(reason),
+        }
+    }
+
+    /// The install rule: the remote binary is the exact distribution (and,
+    /// for an unpublished build, the exact build) that this client would
+    /// install, so an installing client replaces anything else.
+    fn same_build(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
+        probe.attachable(&self.required_capabilities)?;
+        let installed_distribution =
+            probe.distribution_version.as_deref().unwrap_or(&probe.version);
+        if installed_distribution != self.package_version {
+            return Err(Incompatibility::Distribution {
+                remote: installed_distribution.to_owned(),
+                local: self.package_version.clone(),
+            });
+        }
+        if self.package_installable
+            && probe.npm_bootstrap_version.as_deref() != Some(self.package_version.as_str())
+        {
+            return Err(Incompatibility::Distribution {
+                remote: format!("npm {}", probe.npm_bootstrap_version.as_deref().unwrap_or("none")),
+                local: format!("npm {}", self.package_version),
+            });
+        }
+        if !self.package_installable
+            && probe.build_identity.as_deref() != Some(self.build_identity.as_str())
+        {
+            return Err(Incompatibility::Build {
+                remote: probe.build_identity.clone(),
+                local: self.build_identity.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// `remote-probe` capability: this daemon negotiates each link's CMXR version from the client's
 /// prelude range and frames at it, so any overlap of ranges links.
 pub const REMOTE_NEGOTIATED_FRAMES_CAPABILITY: &str = "remote-negotiated-frames";
@@ -699,36 +769,14 @@ impl SshBootstrapper {
         probe.attachable(&self.config.required_capabilities)
     }
 
-    /// The install rule: the remote binary is the exact distribution (and,
-    /// for an unpublished build, the exact build) that this client would
-    /// install, so an installing client replaces anything else.
+    /// What this bootstrap takes as already installed.
+    pub fn installed_rule(&self) -> InstalledRule {
+        InstalledRule::of(&self.config)
+    }
+
+    /// The install rule ([`InstalledRule::same_build`]).
     fn same_build(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
-        self.attachable(probe)?;
-        let installed_distribution =
-            probe.distribution_version.as_deref().unwrap_or(&probe.version);
-        if installed_distribution != self.config.package_version {
-            return Err(Incompatibility::Distribution {
-                remote: installed_distribution.to_owned(),
-                local: self.config.package_version.clone(),
-            });
-        }
-        if self.config.package_installable
-            && probe.npm_bootstrap_version.as_deref() != Some(self.config.package_version.as_str())
-        {
-            return Err(Incompatibility::Distribution {
-                remote: format!("npm {}", probe.npm_bootstrap_version.as_deref().unwrap_or("none")),
-                local: format!("npm {}", self.config.package_version),
-            });
-        }
-        if !self.config.package_installable
-            && probe.build_identity.as_deref() != Some(self.config.build_identity.as_str())
-        {
-            return Err(Incompatibility::Build {
-                remote: probe.build_identity.clone(),
-                local: self.config.build_identity.clone(),
-            });
-        }
-        Ok(())
+        InstalledRule::of(&self.config).same_build(probe)
     }
 
     async fn run_remote<const N: usize>(
