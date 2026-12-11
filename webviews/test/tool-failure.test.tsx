@@ -127,7 +127,7 @@ test("a command row says the word in the error tone and the cause on a quiet lin
   const html = renderToStaticMarkup(
     <CommandRow item={item(call("PreToolUse:Bash hook error: Blocked: needs a review.", { description: "Merge" }))} />,
   );
-  expect(html).toMatch(/class="cv-command__failed"[^>]*>blocked by hook</);
+  expect(html).toMatch(/class="cv-command__failed"[^>]*>Blocked by hook</);
   expect(html).not.toContain('class="cv-tool-error"');
   expect(words(html)).not.toContain("PreToolUse");
   expect(words(html)).not.toContain("needs a review.");
@@ -149,7 +149,7 @@ test("a lone call says denied in red, and a declined call with no words adds no 
       )}
     />,
   );
-  expect(html).toMatch(/class="cv-tool__failed"[^>]*> denied</);
+  expect(html).toMatch(/class="cv-tool__failed"[^>]*> Denied</);
   expect(html).not.toContain("cv-tool-error");
 });
 
@@ -225,7 +225,7 @@ test("a failed step of an opened group is one plain line, its error output behin
   );
   // The group's head counts it; the step says "failed", never the shell's words.
   expect(words(html)).toContain("1 failed");
-  expect(html).toMatch(/class="cv-command__failed"[^>]*>failed</);
+  expect(html).toMatch(/class="cv-command__failed"[^>]*>Failed</);
   expect(words(html)).not.toContain("Exit 1");
   expect(words(html)).not.toContain("(eval):1");
   expect(html).not.toContain('class="cv-tool-error"');
@@ -235,7 +235,7 @@ test("a failed step of an opened group is one plain line, its error output behin
       <CommandRow item={failing} />
     </InStep.Provider>,
   );
-  expect(step).toMatch(/class="cv-command__failed"[^>]*>failed</);
+  expect(step).toMatch(/class="cv-command__failed"[^>]*>Failed</);
   expect(words(step)).not.toContain("(eval):1");
   // A lone command, not in a group, still says its exit and why.
   const lone = renderToStaticMarkup(<CommandRow item={failing} />);

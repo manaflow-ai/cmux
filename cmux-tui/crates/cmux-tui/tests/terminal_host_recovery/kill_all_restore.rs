@@ -19,10 +19,10 @@ use super::*;
 
 /// The line a respawn writes below the previous screen (a shell's or a
 /// command's form).
-const RESPAWN_MARKER: &str = "session restored (previous process ended";
+pub(super) const RESPAWN_MARKER: &str = "session restored (previous process ended";
 
 /// A daemon in the default `snapshot` mode with the production intervals.
-fn production_harness(name: &str) -> RecoveryHarness {
+pub(super) fn production_harness(name: &str) -> RecoveryHarness {
     let mut harness = RecoveryHarness::start_unstarted(name);
     harness.extra_env.push(("CMUX_TUI_TERMINAL_PERSISTENCE".into(), "snapshot".into()));
     harness.restart();
@@ -31,7 +31,11 @@ fn production_harness(name: &str) -> RecoveryHarness {
 
 /// A plain interactive `sh` in a new workspace, started in `cwd`:
 /// (public terminal id, incarnation, surface).
-fn start_shell_in(harness: &RecoveryHarness, name: &str, cwd: &Path) -> (String, String, u64) {
+pub(super) fn start_shell_in(
+    harness: &RecoveryHarness,
+    name: &str,
+    cwd: &Path,
+) -> (String, String, u64) {
     let workspace = create_empty_workspace(&harness.socket, &format!("{name}-workspace"), name);
     let run = resource_request(
         &harness.socket,
@@ -65,7 +69,7 @@ fn start_shell_in(harness: &RecoveryHarness, name: &str, cwd: &Path) -> (String,
 }
 
 /// The surface of `terminal_id` once it runs an incarnation other than `old`.
-fn respawned_surface(harness: &RecoveryHarness, terminal_id: &str, old: &str) -> u64 {
+pub(super) fn respawned_surface(harness: &RecoveryHarness, terminal_id: &str, old: &str) -> u64 {
     let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
     loop {
         let resolved = request(
@@ -86,7 +90,7 @@ fn respawned_surface(harness: &RecoveryHarness, terminal_id: &str, old: &str) ->
 
 /// Every line of `surface`'s scrollback and screen, right-trimmed, without
 /// the blank rows below the last text.
-fn transcript(harness: &RecoveryHarness, surface: u64) -> Vec<String> {
+pub(super) fn transcript(harness: &RecoveryHarness, surface: u64) -> Vec<String> {
     let copied = request(
         &harness.socket,
         serde_json::json!({"cmd":"copy","surface":surface,"mode":"scrollback"}),
@@ -314,7 +318,7 @@ fn logical_writes(pid: u32) -> Option<u64> {
     }
 }
 
-/// Measurement, not a check (ignored: `cargo test --test terminal_host_recovery
+/// Measurement, not a check (ignored: `cargo test --test it
 /// kill_all_heavy -- --ignored --nocapture`): the daemon's disk writes
 /// under the HEAVY load of the reopen films, 12 panes of a full-screen TUI
 /// that repaints 40 rows with new content at about 60 Hz. Prints
@@ -523,7 +527,7 @@ fn kill_all_right_after_a_host_reconnect_restores_the_output_of_the_gap() {
     );
 }
 
-/// Measurement, not a check (ignored: `cargo test --test terminal_host_recovery
+/// Measurement, not a check (ignored: `cargo test --test it
 /// kill_all_restore_time_of_12_terminals -- --ignored --nocapture`): the time
 /// from the new daemon's spawn to each respawned terminal's restored text,
 /// for 12 terminals killed at once, each with about 600 KB of output in its

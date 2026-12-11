@@ -24,6 +24,8 @@ use super::*;
 use crate::holder_runtime::HolderService;
 use crate::mux::holder_late::{HolderClock, set_holder_clock_for_test};
 
+mod quick_terminal;
+
 const TERMINAL: &str = "0000000000004000800000000000002b";
 const INCARNATION: &str = "1000000000004000800000000000002b";
 /// The second terminal of a session with two.
@@ -468,8 +470,7 @@ impl Session {
     }
 
     fn end(self, mux: Arc<Mux>, holder: StandIn) {
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         drop(holder);
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -553,6 +554,7 @@ fn registry_with_running_terminals(
             zoomed_pane: None,
             auto_layout: None,
             viewport: RegistryViewport::default(),
+            floating: Vec::new(),
         }),
         ResourceChange::UpsertPane(RegistryPane {
             public_id: pane.clone(),
@@ -692,8 +694,7 @@ fn a_start_ends_a_terminal_whose_holder_is_gone() {
         (TerminalLifecycle::Exited, true),
         "(lifecycle, recorded end): a refused connect means no holder runs the shell"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&session.root);
 }
 

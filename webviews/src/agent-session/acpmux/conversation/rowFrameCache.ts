@@ -7,6 +7,7 @@ export type RowFrameInputs = {
   index: number;
   top: number;
   gapBelow: number;
+  intrinsicHeight: number | undefined;
   setSize: number;
   expanded: boolean;
   active: boolean;
@@ -16,6 +17,8 @@ export type RowFrameInputs = {
   sendThinking: boolean;
   enter: boolean;
   loadFade: boolean;
+  /// The row's placed height while its contents are shelved (conversation/shelvedRows.ts), else 0.
+  shelved: number;
   older: unknown;
   repository: string | undefined;
   scope: unknown;
@@ -25,6 +28,7 @@ const INPUT_KEYS = [
   "index",
   "top",
   "gapBelow",
+  "intrinsicHeight",
   "setSize",
   "expanded",
   "active",
@@ -34,6 +38,7 @@ const INPUT_KEYS = [
   "sendThinking",
   "enter",
   "loadFade",
+  "shelved",
   "older",
   "repository",
   "scope",
@@ -45,6 +50,8 @@ type Entry = {
   first: number;
   window: readonly (AcpmuxRow | undefined)[];
   element: ReactElement;
+  /// The row object its content was given (`drawnRow`).
+  drawn: AcpmuxRow;
 };
 
 const sameList = (a: readonly unknown[], b: readonly unknown[]) =>
@@ -71,6 +78,7 @@ export class RowFrameCache {
     index: 0,
     top: 0,
     gapBelow: 0,
+    intrinsicHeight: undefined,
     setSize: 0,
     expanded: false,
     active: false,
@@ -80,6 +88,7 @@ export class RowFrameCache {
     sendThinking: false,
     enter: false,
     loadFade: false,
+    shelved: 0,
     older: undefined,
     repository: undefined,
     scope: undefined,
@@ -104,12 +113,29 @@ export class RowFrameCache {
     return entry.element;
   }
 
-  /// Keeps `element`, drawn from `scratch` and `rows[first..last]`, for `key`.
-  put(key: string, rows: readonly AcpmuxRow[], first: number, last: number, element: ReactElement): ReactElement {
+  /// The row object the content of `key`'s last element was given. A frame drawn again for its place
+  /// alone (a short chat with older history to load sits at the view's foot, so each row a send adds
+  /// moves every row's `top`: VirtualTranscript `footFill`) gives its content this object while the
+  /// new one is its field-for-field clone (virtualTranscriptModel.ts `isRowClone`), so the content's
+  /// memo holds.
+  drawnRow(key: string): AcpmuxRow | undefined {
+    return this.entries.get(key)?.drawn;
+  }
+
+  /// Keeps `element`, drawn from `scratch` and `rows[first..last]`, for `key`; `drawn`: the row its
+  /// content was given.
+  put(
+    key: string,
+    rows: readonly AcpmuxRow[],
+    first: number,
+    last: number,
+    element: ReactElement,
+    drawn: AcpmuxRow,
+  ): ReactElement {
     this.derived += 1;
     const window: (AcpmuxRow | undefined)[] = [];
     for (let at = first; at <= last; at += 1) window.push(rows[at]);
-    this.kept.set(key, { inputs: { ...this.scratch }, first, window, element });
+    this.kept.set(key, { inputs: { ...this.scratch }, first, window, element, drawn });
     return element;
   }
 

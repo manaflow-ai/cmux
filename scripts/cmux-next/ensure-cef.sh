@@ -17,7 +17,8 @@
 #   1. the local cache
 #   2. the fleet controller's artifact store: the controller signs a short-lived
 #      GET of sha256:<manifest sha256> for a caller on its tailnet (no token or
-#      credential on this host); unreachable off the tailnet, then skipped
+#      credential on this host); skipped with no address configured or when
+#      unreachable
 #   3. the private R2 bucket (manifest r2_bucket/r2_key) through the S3 API,
 #      when read credentials are set (environment or an env file, below)
 #   4. the private GitHub release on manaflow-ai/cef (gh login or a token)
@@ -34,9 +35,10 @@
 #                          ~/.secrets/cmux-cef.env) if that file exists.
 #   CMUX_CEF_R2_ENDPOINT   S3 endpoint override (default
 #                          https://<account>.r2.cloudflarestorage.com)
-#   CMUX_CEF_STORE_URL     fleet controller (default http://100.89.225.106:18765,
-#                          its tailnet address; MagicDNS does not resolve on
-#                          every fleet host)
+#   CMUX_CEF_STORE_URL     fleet controller URL. No default: else
+#                          CMUX_CI_CONTROLLER, the fleet client config, or a
+#                          CMUX_CEF_STORE_URL line in the R2 env file (store_url
+#                          below); with none the store is skipped
 #   CMUX_CEF_NO_STORE=1    skip the controller artifact store
 #   CMUX_CEF_NO_R2=1       skip R2 (test the GitHub fallback)
 #   CMUX_CEF_NO_GITHUB=1   skip the GitHub release (check-pinned-assets.sh: prove
@@ -124,14 +126,18 @@ r2_key="$(field "${prefix}r2_key")"
 
 root="$("$SCRIPT_DIR/cef-cache-root.sh")"
 dest="$root/$version$suffix"
-# The framework's GN args (archive.json gn_args): DCHECKs must be off, or a
-# DCHECK that web content reaches aborts cmux (crash-elimination.md). A warning
-# until the manifest sets "require_dcheck_off": true (the cmux.17 pin).
+# The framework's GN args and security metadata (archive.json gn_args,
+# security_flags, ct_log_list_timestamp): DCHECKs must be off, or a DCHECK
+# that web content reaches aborts cmux (crash-elimination.md). A warning
+# until the manifest sets "require_dcheck_off": true (cmux.17+); manifests
+# setting "require_security_flags": true (CEF 159+, CMUX-2537) positively
+# require V8 sandbox, DBSC, Safe Browsing, and CT log list metadata.
 check_build_flags() { # <cef folder>
-  local require=()
-  case "$(field require_dcheck_off)" in true|True|1) require=(--require) ;; esac
-  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${require[@]+"${require[@]}"} >&2 ||
-    fail "CEF $version was built with DCHECKs on; pin a framework built with dcheck_always_on=false"
+  local flags=()
+  case "$(field require_dcheck_off)" in true|True|1) flags+=(--require) ;; esac
+  case "$(field require_security_flags)" in true|True|1) flags+=(--require-security-flags) ;; esac
+  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${flags[@]+"${flags[@]}"} >&2 ||
+    fail "CEF $version failed build/security flag verification (see stderr); pin a framework built with dcheck_always_on=false and Chromium security boundaries enabled"
 }
 if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
   check_build_flags "$dest"
@@ -145,7 +151,11 @@ waited=0
 while ! mkdir "$lock" 2>/dev/null; do
   if (( waited > 900 )); then rm -rf "$lock"; continue; fi
   sleep 1; waited=$((waited + 1))
-  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then echo "$dest"; exit 0; fi
+  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 done
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp" "$lock"' EXIT
@@ -192,17 +202,38 @@ fetch_store() {
   return "$status"
 }
 
+# The controller artifact store's address. No address is built in: CMUX_CEF_STORE_URL, else the
+# fleet's CMUX_CI_CONTROLLER, else the fleet client's configured controller
+# (CMUX_FLEET_CLIENT_CONFIG, default ~/.local/share/cmux-fleet-client/client.json), else a
+# CMUX_CEF_STORE_URL line in CMUX_CEF_R2_ENV_FILE (default ~/.secrets/cmux-cef.env). With none the
+# store is skipped, as on any machine off the tailnet.
+store_url() {
+  local url="${CMUX_CEF_STORE_URL:-${CMUX_CI_CONTROLLER:-}}" file
+  if [[ -z "$url" ]]; then
+    file="${CMUX_FLEET_CLIENT_CONFIG:-$HOME/.local/share/cmux-fleet-client/client.json}"
+    [[ -r "$file" ]] && url="$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("controller") or "")' "$file" 2>/dev/null || true)"
+  fi
+  if [[ -z "$url" ]]; then
+    file="${CMUX_CEF_R2_ENV_FILE:-$HOME/.secrets/cmux-cef.env}"
+    [[ -r "$file" ]] && url="$(sed -n -E "s/^(export )?CMUX_CEF_STORE_URL=[\"']?([^\"' ]*).*/\2/p" "$file" 2>/dev/null | tail -n 1)"
+  fi
+  printf '%s' "$url"
+}
+
 # Untraced (fetch_store): ask the controller for a signed GET of the digest and download it.
 store_download() {
-  local controller="${CMUX_CEF_STORE_URL:-http://100.89.225.106:18765}" signed
+  local controller signed
+  controller="$(store_url)"
+  [[ -n "$controller" ]] || return 1
   # The artifact edge refuses some default user agents; send ours.
   signed="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
       -A cmux-ensure-cef "${controller%/}/v1/artifacts/sha256:$sha/url" 2>/dev/null |
     /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("url", ""))' 2>/dev/null || true)"
   [[ "$signed" == https://* || "$signed" == http://* ]] || return 1
   echo "==> downloading $asset ($version) from the controller artifact store" >&2
+  # --retry-max-time with --max-time bounds the whole download (Retry-After overrides --retry-delay).
   if curl --fail --silent --show-error --location --retry 3 --retry-delay 2 --connect-timeout 15 \
-      --max-time 1800 -A cmux-ensure-cef -o "$archive" "$signed" 2>&1 | sed -E 's/\?X-Amz-[^ ]*//g' >&2; then
+      --max-time 1800 --retry-max-time 600 -A cmux-ensure-cef -o "$archive" "$signed" 2>&1 | sed -E 's/\?X-Amz-[^ ]*//g' >&2; then
     verified "$archive" "the controller artifact store" && return 0
   else
     echo "warning: artifact store download failed; trying R2" >&2
@@ -227,7 +258,7 @@ fetch_r2() {
   # The credential goes through a config on stdin, never on the command line.
   if printf 'user = "%s:%s"\n' "$id" "$secret" |
     curl --config - --fail --silent --show-error --location --retry 5 --retry-delay 2 \
-      --connect-timeout 15 --max-time 1800 --aws-sigv4 "aws:amz:auto:s3" \
+      --connect-timeout 15 --max-time 1800 --retry-max-time 600 --aws-sigv4 "aws:amz:auto:s3" \
       -H "x-amz-content-sha256: UNSIGNED-PAYLOAD" \
       -o "$archive" "${endpoint%/}/$r2_bucket/$r2_key" >&2; then
     verified "$archive" R2 && return 0
@@ -242,19 +273,21 @@ fetch_github() {
   [[ "${CMUX_CEF_NO_GITHUB:-0}" == "1" ]] && return 1
   echo "==> downloading $asset ($version) from GitHub $repo" >&2
   if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-    gh release download "$tag" --repo "$repo" --pattern "$asset" --dir "$tmp" --clobber >&2 &&
+    # gh has no stall bound of its own; a stalled download falls through to the bounded curls below.
+    "$SCRIPT_DIR/../ci/timeout.sh" 1800 gh release download "$tag" --repo "$repo" --pattern "$asset" --dir "$tmp" --clobber >&2 &&
       verified "$archive" "GitHub release" && return 0
   fi
   local token="${GH_TOKEN:-${GITHUB_TOKEN:-}}" asset_api
   if [[ -n "$token" ]]; then
-    asset_api="$(curl -fsSL -H "Authorization: Bearer $token" "https://api.github.com/repos/$repo/releases/tags/$tag" |
+    asset_api="$(curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 60 --retry-max-time 120 -H "Authorization: Bearer $token" "https://api.github.com/repos/$repo/releases/tags/$tag" |
       /usr/bin/python3 -c 'import json,sys; a=sys.argv[1]; print(next(x["url"] for x in json.load(sys.stdin)["assets"] if x["name"]==a))' "$asset" || true)"
     if [[ -n "$asset_api" ]]; then
-      curl -fL --retry 5 -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
+      curl -fL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 1800 --speed-limit 1000 --speed-time 60 --retry-max-time 600 \
+        -H "Authorization: Bearer $token" -H "Accept: application/octet-stream" \
         -o "$archive" "$asset_api" >&2 && verified "$archive" "GitHub API" && return 0
     fi
   fi
-  curl -fL --retry 5 -o "$archive" "$url" >&2 2>/dev/null && verified "$archive" "$url" && return 0
+  curl -fL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 15 --max-time 1800 --speed-limit 1000 --speed-time 60 --retry-max-time 600 -o "$archive" "$url" >&2 2>/dev/null && verified "$archive" "$url" && return 0
   return 1
 }
 

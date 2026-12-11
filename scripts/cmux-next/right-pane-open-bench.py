@@ -103,6 +103,7 @@ import bench_memory as bm  # noqa: E402
 import chat_open_frames as cof  # noqa: E402
 import idle_cost_load as icl  # noqa: E402
 from bench_power import wipe_state  # noqa: E402
+from state_wait import wait_stable, wait_until  # noqa: E402
 
 SURFACES = ("terminal", "browser", "changes", "files", "new_tab", "subagent", "side_chat", "reopen_right")
 # A click on another agent's message's sender (the module doc): only when --surfaces names them.
@@ -124,6 +125,8 @@ QUICK = {"terminal": "terminal", "browser": "browser", "changes": "changes", "fi
 # A subagent's line in the transcript (chat-open-bench.py's SUBAGENT_LINES): by its name or task first.
 SUBAGENT_LINES = (".cv-subagent-done button.cv-agent-tag.is-open", "button.acpmux-agent-line__button:not([disabled])")
 NO_MATCH = "no visible element matches"
+NATIVE_ROW_TOOLS_KEY = "chrome.tabs.nativeRowTools"
+TARGET_READY_TIMEOUT = 15
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("--app", required=True)
@@ -140,7 +143,8 @@ parser.add_argument("--settle", type=float, default=6, help="stress: seconds the
 parser.add_argument("--motion", action="store_true",
                     help="also time the transition itself, open and (for a header toggle) close: composited stalls and main-thread misses")
 parser.add_argument("--tunable", action="append", default=[], metavar="KEY=VALUE",
-                    help="a debug tunable set after every launch (debug.tunables), e.g. motion.pane.variant=crisp")
+                    help="a debug tunable set after every launch (debug.tunables), e.g. motion.pane.variant=crisp; "
+                         "chrome.tabs.nativeRowTools is forced false so the measured DOM controls stay visible")
 parser.add_argument("--strips", help="keep each open's frame strip (strip.png) here, packed as STRIPS.tgz at the end")
 parser.add_argument("--vdisplay", type=float, default=120,
                     help="a 1920 x 1200 virtual main display at this rate for the whole run (perf-stress-session's), so "
@@ -266,9 +270,9 @@ def seed(root, repo):
             sent = peer.acpmux("send", session, text, timeout=180)
             if sent.returncode != 0:
                 raise SystemExit(f"right-pane-open: send {text!r}: {(sent.stdout + sent.stderr).strip()[-2000:]}")
+        template = peer.read_chat(session)  # before the stop: a stopped daemon writes no session.json
     finally:
         peer.stop()
-    template = icl.read_chat(peer.home, session)  # after the stop: its shutdown checkpoint writes session.json
     home = os.path.join(root, "acpmux")
     icl.private_dir(home)
     icl.private_dir(os.path.join(home, "sessions"))
@@ -387,16 +391,17 @@ def new_chat(binary, env, name, text):
     return session
 
 
-def wait_delivered(binary, env, home, chat, marker):
+def wait_delivered(binary, env, home, chat, marker, run=None):
     """Until the chat's log holds the message (an inbox record and its notice turn, or a queued turn from a peer),
-    then its turn's end, and the page's own draw of it."""
+    then its turn's end, and the page's own draw of it (its readiness settles, when `run` shows the chat)."""
     deadline = time.monotonic() + 90
     while marker.encode() not in chat_log(home, chat):
         if time.monotonic() > deadline:
             raise SenderError(f"the message {marker} never reached the chat's log in 90 s")
         time.sleep(0.5)  # test script: the outbox delivers it in the background
     subprocess.run([binary, "wait", chat, "--timeout", "60"], capture_output=True, timeout=90, env=env)
-    time.sleep(2)  # test script: the page draws the new line
+    if run is not None:
+        page_settled(run, f"the chat page after the message {marker}")
 
 
 class PeerSender:
@@ -455,7 +460,7 @@ class PeerSender:
         self.peer.stop()
 
 
-def seed_senders(home, chat, condition, peer):
+def seed_senders(home, chat, condition, peer, run=None):
     """Each wanted sender_* surface's message in `chat` (the condition's chat, open in the launched app), through
     the app's own acpmux daemon. Fills SENDERS; returns what each reached, for the condition's record."""
     SENDERS.clear()
@@ -501,11 +506,51 @@ def seed_senders(home, chat, condition, peer):
                 # `display_sender`).
                 run_cli(binary, env, "send", "--from", UNREACHED_SENDER, chat, text)
                 SENDERS[surface] = {"name": UNREACHED_SENDER}
-            wait_delivered(binary, env, home, chat, marker)
+            wait_delivered(binary, env, home, chat, marker, run)
         except (SenderError, OSError, RuntimeError, subprocess.SubprocessError) as error:
             SENDERS[surface] = {**SENDERS.get(surface, {}), "error": f"{type(error).__name__}: {str(error)[:500]}"}
             say(f"right-pane-open: {condition} {surface}: no message: {SENDERS[surface]['error']}")
     return {surface: dict(state) for surface, state in SENDERS.items()}
+
+
+# ---------------------------------------------------------------------------------------------
+# Settled: what each step waits on instead of a fixed pause.
+
+def page_readiness(run):
+    """The shown chat page's readiness fields that change while it reads and draws (not its clocks)."""
+    ready = run.rpc("debug.agent_pane", {"action": "readiness"}) or {}
+    return {k: ready.get(k) for k in ("error", "pane", "body_text_length", "transcript_rows", "rows")}
+
+
+def page_settled(run, what, timeout=15):
+    """Until the shown chat page's readiness (its text length and rows) reads the same about a second: its own
+    reads and draws are done. Best effort: a page still changing is logged."""
+    def read():
+        return json.dumps(page_readiness(run), sort_keys=True, default=str)
+    if wait_stable(read, what, timeout=timeout, interval=0.25, reads=4, raise_on_timeout=False) is None:
+        say(f"right-pane-open: {what} never settled in {timeout} s")
+
+
+def app_at_rest(run, what, timeout=15, reads=4):
+    """Until the topology and the shown page's readiness read the same several times in a row: a switch, open or
+    close (its layout and the page's reads) has ended. Best effort: logged."""
+    def read():
+        return json.dumps([(run.rpc("snapshot.get") or {}).get("topology"), page_readiness(run)], sort_keys=True, default=str)
+    if wait_stable(read, what, timeout=timeout, interval=0.15, reads=reads, raise_on_timeout=False) is None:
+        say(f"right-pane-open: {what} never settled in {timeout} s")
+
+
+def main_display_is_virtual():
+    """True once the system lists a main display at the virtual display's size (system_profiler)."""
+    width, height = STRESS.VDISPLAY_SIZE.split("x")
+    out = subprocess.run(["system_profiler", "SPDisplaysDataType", "-json"], capture_output=True, text=True, timeout=30).stdout
+    for gpu in json.loads(out or "{}").get("SPDisplaysDataType") or []:
+        for screen in gpu.get("spdisplays_ndrvs") or []:
+            main = str(screen.get("spdisplays_main", "")).endswith("yes")
+            size = str(screen.get("_spdisplays_resolution") or screen.get("_spdisplays_pixels") or "")
+            if main and f"{width} x {height}" in size:
+                return True
+    return False
 
 
 # ---------------------------------------------------------------------------------------------
@@ -608,7 +653,7 @@ class Chat:
         mine = next((p for p in panes if p.get("id") == self.pane), {})
         tabs = mine.get("tabs") or []
         self.tab = next((t.get("id") for t in tabs if t.get("kind") == "conversation"), tabs[0].get("id") if tabs else None)
-        time.sleep(1.5)  # test script: the page's own reads after its first content end before the first click
+        page_settled(self.run, "the chat page's first reads")
 
     def repane(self):
         """The pane that holds the chat's tab now: closing what an open added can fold the chat's pane into a new one
@@ -626,7 +671,7 @@ class Chat:
         self.repane()
         self.stress.show(self.workspace)
         self.stress.focus_pane(self.pane)
-        time.sleep(0.5)  # test script: the switch settles
+        app_at_rest(self.run, "the app after showing the chat")
 
     def tabs(self):
         return {t.get("id") for p in self.stress.panes(self.stress.workspace(self.workspace)) for t in p.get("tabs") or [] if t.get("id")}
@@ -649,8 +694,9 @@ class Chat:
                 break
             except STRESS.StressShapeError as error:
                 problem = str(error)[:600]
-                time.sleep(0.5)  # test script: an open's own focus move ends before the retry
-        time.sleep(0.6)  # test script: the close's own motion ends before the next click
+                # Retry once the open's own focus move ended (the layout reads the same again).
+                app_at_rest(self.run, "the focus move before the retry", timeout=5, reads=3)
+        app_at_rest(self.run, "the app after the close")
         panes = self.stress.panes(self.stress.workspace(self.workspace))
         if problem or left or len(panes) > 1:
             return {"focus": problem, "left_tabs": left, "panes": [{"id": p.get("id"), "tabs": [(t.get("id"), t.get("kind"), t.get("page"))
@@ -695,10 +741,67 @@ def strip(run, chat, click, label, content="rightmost"):
     return reply
 
 
+def click_probe(run, chat, target):
+    """Read the shown page after a frame-strip click could not locate its target.
+
+    `frame_strip` and `debug.agent_pane click` use the same page host, so these bounded reads show whether the
+    target was absent from the page or whether the frame-strip lookup lost the pane/page selection. The body query is
+    capped before it reaches the result JSON because a seeded transcript can be large.
+    """
+    pane = (target or {}).get("pane") or chat.pane
+    params = {"pane": pane} if pane else {}
+    readiness = run.rpc("debug.agent_pane", {"action": "readiness", **params}) or {}
+    selector = (target or {}).get("selector")
+    query_params = {"action": "query", "selector": selector or "body", **params}
+    query = run.rpc("debug.agent_pane", query_params) or {}
+    return {"pane": pane, "target": target, "readiness": readiness,
+            "query": json.loads(json.dumps(query, default=str))}
+
+
+def target_probe(run, chat, target):
+    """Read the selected chat pane and, for a CSS target, its visible matching elements."""
+    pane = (target or {}).get("pane") or chat.pane
+    params = {"pane": pane} if pane else {}
+    readiness = run.rpc("debug.agent_pane", {"action": "readiness", **params}) or {}
+    selector = (target or {}).get("selector")
+    query = None
+    if selector:
+        query = run.rpc("debug.agent_pane", {"action": "query", "selector": selector, **params}) or {}
+    return {"pane": pane, "target": target, "readiness": readiness,
+            "query": json.loads(json.dumps(query, default=str)) if query is not None else None}
+
+
+def target_is_ready(probe):
+    """Whether a bounded pre-click read found the target in the shown chat page."""
+    readiness = probe.get("readiness") or {}
+    if readiness.get("error") or not readiness.get("pane"):
+        return False
+    query = probe.get("query")
+    if query is None:
+        return (readiness.get("body_text_length") or 0) > 0
+    return not query.get("error") and bool(query.get("elements"))
+
+
+def wait_for_target(run, chat, target, timeout=TARGET_READY_TIMEOUT):
+    """Wait for a click target and return its last diagnostic when it never becomes visible."""
+    last = {}
+
+    def read_target():
+        nonlocal last
+        last = target_probe(run, chat, target)
+        return last if target_is_ready(last) else None
+
+    found = wait_until(read_target, f"the right-pane target {target}", timeout=timeout, interval=0.25,
+                       raise_on_timeout=False)
+    if found:
+        return None
+    return {"error": f"target did not become ready in {timeout:g} s", "probe": last}
+
+
 # The header buttons whose second click closes the split the first opened (AgentChatSplitToggles.panels), timed for
-# --motion: Browser (a Chromium page). Changes' second click left the chat's pane without its chat on the fleet
-# (2026-11-06), so the rows after it measured nothing.
-TOGGLES = ("browser",)
+# --motion: Browser (a Chromium page) and Terminal (a terminal split). Changes' second click left the chat's pane
+# without its chat on the fleet (2026-11-06), so the rows after it measured nothing.
+TOGGLES = ("browser", "terminal")
 # A run of unchanged composited frames this long inside a transition splits it into two motions (about 33 ms at 120 Hz).
 PHASE_GAP_FRAMES = 4
 
@@ -774,7 +877,8 @@ def open_and_close_right(run, chat, round_index, before):
         return f"open the subagent: {str(opened['error'])[:300]}"
     if not STRESS.wait(lambda: chat.tabs() - before, 15, step=0.1):
         return "the subagent's chat never opened"
-    time.sleep(2.5)  # test script: the subagent's chat draws its transcript before it closes, as a person reads it
+    # The subagent's chat drew its transcript (its page's reads and the layout settled) before it closes.
+    app_at_rest(run, "the subagent's chat after it opened")
     for tab in chat.tabs() - before:
         closed = chat.stress.action("closeTab", target=f"tab:{tab}", focus=False) or {}
         if closed.get("error"):
@@ -784,8 +888,7 @@ def open_and_close_right(run, chat, round_index, before):
         return "the subagent's chat never closed"
     if not STRESS.wait(lambda: len(chat.stress.panes(chat.stress.workspace(chat.workspace))) <= 1, 10, step=0.1):
         return "the subagent's pane never closed"
-    chat.show()
-    time.sleep(0.6)  # test script: the close's own motion ends before the timed key
+    chat.show()  # waits until the app is at rest after the close, before the timed key
     return None
 
 
@@ -806,7 +909,7 @@ def measure(run, chat, surface, label, round_index):
         # only once it is open, as a person opens it before clicking a name.
         expanded = run.rpc("debug.agent_pane", {"action": "click", "selector": INBOX_FOLDED, "pane": chat.pane}) or {}
         if not expanded.get("error"):
-            time.sleep(0.4)  # test script: the notice's own motion ends
+            page_settled(run, "the inbox notice after it opened", timeout=5)
     if surface == "reopen_right":
         problem = open_and_close_right(run, chat, round_index, before)
         if problem:
@@ -816,14 +919,21 @@ def measure(run, chat, surface, label, round_index):
         opened = run.rpc("debug.agent_pane", {"action": "click", "selector": ".acpmux-header-more", "pane": chat.pane}) or {}
         if opened.get("error"):
             return {"error": f"open the chat menu: {opened['error']}"}
-        time.sleep(0.4)  # test script: the menu's own motion ends
+        app_at_rest(run, "the chat menu after it opened", timeout=5, reads=3)
     reply, target = {}, None
     for target in clicks(surface, round_index):
+        target_error = wait_for_target(run, chat, {**target, "pane": chat.pane})
+        if target_error:
+            return {"error": target_error["error"], "click": target, "probe": target_error["probe"],
+                    "close": chat.close_new(before),
+                    **({"opened_pane": False} if sender else {})}
         reply = strip(run, chat, target, label)
         if NO_MATCH not in str(reply.get("error") or ""):
             break
     if reply.get("error"):
-        return {"error": str(reply["error"])[:400], "click": target, "close": chat.close_new(before),
+        probe = click_probe(run, chat, {**target, "pane": chat.pane}) if NO_MATCH in str(reply["error"]) else None
+        return {"error": str(reply["error"])[:400], "click": target, "probe": probe,
+                "close": chat.close_new(before),
                 **({"opened_pane": False} if sender else {})}
     # A click that failed in the app comes back in `key` (the gesture's own reply), not as the strip's error.
     clicked = reply.get("key") if isinstance(reply.get("key"), dict) else {}
@@ -850,8 +960,13 @@ def measure(run, chat, surface, label, round_index):
             record["error"] = "the click opened no pane" + ("" if record["opened_tabs"] else " (no tab either)")
     if opts.motion and surface in TOGGLES and record["opened_tabs"]:
         record["close_motion"] = measure_close(run, chat, target, label)
+        if record["close_motion"].get("error"):
+            close_error = f"close motion: {record['close_motion']['error']}"
+            record["error"] = f"{record['error']}; {close_error}" if record.get("error") else close_error
     record["close"] = chat.close_new(before)
     if record["close"]:
+        close_error = f"close layout: {json.dumps(record['close'], sort_keys=True)[:300]}"
+        record["error"] = f"{record['error']}; {close_error}" if record.get("error") else close_error
         say(f"right-pane-open: {label}: the close left the layout changed (the next open runs in it): {json.dumps(record['close'])[:800]}")
     return record
 
@@ -892,6 +1007,29 @@ def summarize(records):
         if closes:
             out["close_motion"] = motion_summary([c.get("motion") for c in closes], [c.get("main_frames") for c in closes])
     return out
+
+
+def missing_surface_samples(surfaces, condition, summaries):
+    """Return requested surfaces that produced any missed opens for `condition`.
+
+    A surface with zero valid opens is a failed measurement even when its condition completed its setup and teardown.
+    Keeping this check separate from `summarize` preserves the raw rows and their diagnostics in the JSON artifact.
+    """
+    missing = []
+    for surface in surfaces:
+        summary = (summaries.get(surface) or {}).get(condition)
+        if not summary or not summary.get("n") or summary.get("missed", 0):
+            summary = summary or {}
+            missing.append({"surface": surface, "n": summary.get("n", 0), "ok": summary.get("ok", 0),
+                            "errors": summary.get("errors", [])})
+    return missing
+
+
+def missing_surface_error(missing):
+    if not missing:
+        return None
+    detail = ", ".join(f"{row['surface']} {row['ok']}/{row['n']} valid" for row in missing)
+    return f"surface samples missing: {detail}"
 
 
 def motion_summary(motions, mains):
@@ -986,13 +1124,25 @@ def write_results(results):
 # ---------------------------------------------------------------------------------------------
 
 def set_tunables(run):
-    if not opts.tunable:
-        return
-    run.rpc("debug.tunables", {"action": "activate"})  # a bench build's tunable store is off until asked (debug-settings.md)
+    # Flat mode defaults to native row tools, which removes the React header controls that this harness measures.
+    # Activate the store on every launch, including invocations without --tunable, and force the DOM controls back on.
+    activated = run.rpc("debug.tunables", {"action": "activate"}) or {}
+    if activated.get("error"):
+        raise RuntimeError(f"debug.tunables activate: {activated['error']}")
+    requested = []
     for item in opts.tunable:
         key, _, value = item.partition("=")
+        requested.append((key, value))
+    requested = [(key, value) for key, value in requested if key != NATIVE_ROW_TOOLS_KEY]
+    requested.append((NATIVE_ROW_TOOLS_KEY, False))
+    applied = []
+    for key, value in requested:
         row = run.rpc("debug.tunables", {"action": "set", "key": key, "value": value}) or {}
         say(f"right-pane-open: tunable {key}={value}: {json.dumps(row)[:200]}")
+        if key == NATIVE_ROW_TOOLS_KEY and row.get("value") is not False:
+            raise RuntimeError(f"debug.tunables set {key}=false answered {json.dumps(row)[:300]}")
+        applied.append({"key": key, "value": row.get("value", value)})
+    return applied
 
 
 def run_surfaces(run, chat, condition, results, rounds):
@@ -1027,7 +1177,9 @@ def main():
                 # Measured on the host's display; STRESS then says why its window does not fit.
                 results["display"] = {"vdisplay_hz": opts.vdisplay, "error": str(error)[:400]}
                 say(f"right-pane-open: VDISPLAY-FALLBACK {error}")
-            time.sleep(2)  # test script: WindowServer settles the new main display before the app opens on it
+            if display is not None and not wait_until(main_display_is_virtual, "the virtual display as the main display",
+                                                      timeout=15, interval=0.5, raise_on_timeout=False):
+                say("right-pane-open: the system never listed the virtual display as main in 15 s; going on")
         repo = make_repo(root)
         say("right-pane-open: seeding")
         home, chats, meta_keys = seed(root, repo)
@@ -1054,6 +1206,12 @@ def main():
             load.stop()
             for surface in WANTED:
                 results["surfaces"].setdefault(surface, {})[condition] = summarize(results["raw"].get(surface, {}).get(condition, []))
+            missing = missing_surface_samples(WANTED, condition, results["surfaces"])
+            if missing:
+                info["missing_samples"] = missing
+                detail = missing_surface_error(missing)
+                info["error"] = f"{info['error']}; {detail}" if info.get("error") else detail
+                say(f"right-pane-open: {condition}: {detail}; diagnostics are in raw samples")
             time.sleep(3)  # test script: the machine settles between conditions
     finally:
         load.stop()
@@ -1087,12 +1245,12 @@ def run_condition(condition, runs, home, chats, load, results, info, peer=None):
     set_tunables(run)
     if not results.get("app_version"):
         results["app_version"] = (run.app.identify() or {}).get("version")
-    time.sleep(5)  # test script: let launch work end before the chat opens
+    app_at_rest(run, "the app's launch work", timeout=30, reads=5)
     chat = Chat(run)
     chat.open(chats[condition])
     if any(s in SENDER_SURFACES for s in WANTED):
         # The sender_* messages, through the app's own daemon now that it runs (untimed); the chat shown again after.
-        info["senders"] = seed_senders(home, chats[condition], condition, peer)
+        info["senders"] = seed_senders(home, chats[condition], condition, peer, run)
         chat.show()
     if condition == "stress":
         stress = chat.stress
@@ -1104,7 +1262,7 @@ def run_condition(condition, runs, home, chats, load, results, info, peer=None):
         info["busy_terminals"] = len(getattr(stress, "busy", []))
         chat.show()
         load.start(run.sock)
-        time.sleep(opts.settle)  # test script: the load reaches steady state
+        time.sleep(opts.settle)  # sleep-ok: --settle, the load's chosen run time before the first open
     if condition == "restart":
         for _ in range(opts.restarts):
             run.quit()

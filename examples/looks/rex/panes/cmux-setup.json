@@ -1,0 +1,11 @@
+{
+  "cmuxSetup": 1,
+  "id": "manaflow-ai/rex-panes",
+  "name": "Rex Panes",
+  "tagline": "Split, focus, swap and zoom panes.",
+  "description": "Split, focus, swap and zoom panes.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "cmuxProfile": 1,
+  "settings": {}
+}

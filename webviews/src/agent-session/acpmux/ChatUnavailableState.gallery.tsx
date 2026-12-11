@@ -25,8 +25,29 @@ export default componentEntry<ComponentProps<typeof ChatUnavailableState>>({
   height: 420,
   variants: {
     before: {
-      note: "Before: paused and deleted machines both offered Reconnect.",
+      note: "Offline: Reconnecting… with when it was last seen. The pane reads the machines and the chat list again on its own, so there is no Reconnect button (Leo, 2026-11-22).",
       props: { ...base, unavailable: { reason: "offline", machine: "Demo machine" } },
+    },
+    "offline-machine-stopped": {
+      note: 'Offline for a reason acpmux named (Leo, 2026-11-28: "surface concrete failure reasons instead of a blank screen"): the title says the machine is stopped, not a bare Offline.',
+      props: { ...base, unavailable: { reason: "offline", machine: "Demo machine", why: "machineStopped" } },
+    },
+    "offline-disk-full-line": {
+      note: "The same named reason as the line over the chat's kept transcript: the rows stay, the line says why the machine is down.",
+      props: {
+        ...base,
+        line: true,
+        unavailable: {
+          reason: "offline",
+          machine: "Demo machine",
+          lastSeen: Date.now() - 2 * 3_600_000,
+          why: "diskFull",
+        },
+      },
+    },
+    "offline-sign-in": {
+      note: "A machine that refused this Mac's sign-in says Sign in again, not Offline.",
+      props: { ...base, unavailable: { reason: "offline", machine: "Demo machine", why: "authFailed" } },
     },
     paused: {
       note: "Selected: same quiet card, with the precise Resume machine action.",
@@ -50,6 +71,35 @@ export default componentEntry<ComponentProps<typeof ChatUnavailableState>>({
         ...base,
         unavailable: { reason: "paused", machine: "Demo machine" },
         resuming: true,
+      },
+    },
+    "resume-long": {
+      note: "Resuming past a minute: one line says it is taking longer than usual, Resume machine works again, and Resume from Transcript stays; the reads go on.",
+      props: {
+        ...base,
+        unavailable: { reason: "paused", machine: "Demo machine" },
+        resuming: true,
+        resumeLong: true,
+      },
+    },
+    "resume-long-line": {
+      note: "The same long resume as a line over the chat's last-read rows.",
+      props: {
+        ...base,
+        line: true,
+        unavailable: { reason: "paused", machine: "Demo machine" },
+        resuming: true,
+        resumeLong: true,
+      },
+    },
+    "resume-long-no-transcript": {
+      note: "A long resume on a tab with no transcript action: Resume machine and Close Tab only.",
+      props: {
+        ...base,
+        onResume: undefined,
+        unavailable: { reason: "paused", machine: "Demo machine" },
+        resuming: true,
+        resumeLong: true,
       },
     },
     "resume-failed": {

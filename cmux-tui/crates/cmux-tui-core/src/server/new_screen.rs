@@ -93,7 +93,7 @@ fn refuse_page_spawn_fields(
     }
     let page = {
         let state =
-            mux.control_clients.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            mux.control_clients().state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         state.clients.get(&client).is_some_and(|record| {
             record.origin.derive() == crate::request_origin::RequestOrigin::Page
         })

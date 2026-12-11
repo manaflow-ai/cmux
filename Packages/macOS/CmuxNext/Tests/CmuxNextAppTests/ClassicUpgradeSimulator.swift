@@ -357,8 +357,9 @@ final class ClassicUpgradeSimulator {
         Dictionary(services.daemon.store.personal.groups.map { ($0.name, $0.collapsed) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Each window's sidebar containers (loose rows, then each group, then the Pinned band's workspaces), workspace ids
-    /// in the order shown, with the window's own top projection (`SidebarTopProjection.make`, as `SidebarBridge` draws):
+    /// Each window's sidebar containers (loose rows, then each group, then the Pinned band's workspaces) of the workspaces
+    /// it owns (#44275: windows on one space also list each other's as guests, so every classic window, all on the default
+    /// space, lists them all), workspace ids in the order shown, with the window's own top projection (`SidebarTopProjection.make`, as `SidebarBridge` draws):
     /// on the sidebar document a pinned workspace lists in the Pinned band or pinned in its group, never in the legacy
     /// Pinned list section.
     func windows() -> [[[String]]] {
@@ -368,8 +369,8 @@ final class ClassicUpgradeSimulator {
         let room = ProfileID.defaultProfile
         let top = SidebarTopProjection.make(services.sidebarLayout, machines: services.machines, room: room.rawValue)
         return services.windows.registry.value.windows.map { window in
-            let members = Set(window.workspaceIDs)
-            return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: window.workspaceIDs, profile: room, top: top).flatMap { section in
+            let members = Set(window.ownedIDs)
+            return SidebarBridge.sections(services.machines, doc: services.sidebarDoc, members: window.ownedIDs, profile: room, top: top).flatMap { section in
                 var loose: [String] = []
                 var groups: [[String]] = []
                 for node in section.nodes {
@@ -420,6 +421,7 @@ final class ClassicUpgradeSimulator {
         // The daemon keeps classic's order and leaves out only Cloud VM workspaces and repeated keys,
         // so the profile's other workspaces line up with it, window by window.
         var expectedIDs: [[String]] = []
+        var expectedPinned = Set<String>()
         var planned = decoded.makeIterator()
         var seenStable = Set<String>()
         for window in profile.windows {
@@ -442,6 +444,7 @@ final class ClassicUpgradeSimulator {
                     continue
                 }
                 ids.append(id)
+                if !profile.legacyKeys, workspace.pinned { expectedPinned.insert(id) }
                 if let title = workspace.title?.trimmingCharacters(in: .whitespaces), !title.isEmpty {
                     let name = here.name.trimmingCharacters(in: .whitespaces)
                     // A title past the daemon's limit comes over cut.
@@ -470,12 +473,15 @@ final class ClassicUpgradeSimulator {
                 "\(label): \(made.count) workspaces, classic had \(profile.expectedCount): \(made.values.map(\.name).sorted())",
                 sourceLocation: sourceLocation)
         // Each classic window is one cmux-next window; in each of its sidebar
-        // containers (loose rows, a group) classic's workspaces show in classic's order.
+        // containers (loose rows, a group) pinned members list first, preserving
+        // classic's order within the pinned and unpinned partitions. Derive the
+        // pins from the saved profile, independently of the sidebar's output.
         for ids in expectedIDs {
             let window = windows.first { $0.joined().contains(ids[0]) } ?? []
             for container in window {
                 let shown = container.filter(Set(ids).contains)
-                let classic = ids.filter(Set(shown).contains)
+                let present = ids.filter(Set(shown).contains)
+                let classic = present.filter(expectedPinned.contains) + present.filter { !expectedPinned.contains($0) }
                 let check = {
                     #expect(shown == classic, "\(label): order differs: \(shown.compactMap { made[$0]?.name.prefix(20) }) for \(classic.compactMap { made[$0]?.name.prefix(20) })",
                             sourceLocation: sourceLocation)
@@ -514,7 +520,7 @@ final class ClassicUpgradeSimulator {
     /// as already here.
     func classicWindows() async throws -> [ClassicMigrationPlan.Window] {
         let connection = try #require(services.daemon.connection, "the daemon is not connected")
-        let reply = try await ClassicImportClient(connection: connection, bundleID: "com.cmuxterm.test.classic-verify").plan(.manual)
+        let reply = try await ClassicImportClient(connection: connection, bundleID: "com.cmuxterm.test.classic-verify").planAfterConsent(.manual)
         let plan = try #require(reply.plan, "the daemon read no classic save: \(reply.error ?? "none")")
         return plan.windows
     }

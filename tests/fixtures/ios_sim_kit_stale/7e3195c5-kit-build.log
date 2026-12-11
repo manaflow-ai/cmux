@@ -1,0 +1,179 @@
+2026-11-30 21:28:11.813 xcodebuild[61791:223900001] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+
+[debug]: Compiling plugin to executable at /w/.build/ios-sim-dd/dd-test/Build/Products/PluginExecutables/DeviceGlyphGeneratorPlugin
+[debug]: Using compiler /Applications/Xcode_27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
+[debug]: Plugin compilation output directory '/w/.build/ios-sim-dd/dd-test/Build/Products/PluginExecutables'
+[debug]: Computed hash of plugin compilation inputs: bfa0fad5bce44431b4d323dce556d67ca7d86d5370d4bfb410de8a54842d19ba
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:6:36: warning: 'directory' is deprecated: renamed to 'directoryURL' [#DeprecatedDeclaration]
+ 4 | struct DeviceGlyphGeneratorPlugin: BuildToolPlugin {
+ 5 |     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] {
+ 6 |         let root = context.package.directory
+   |                                    |- warning: 'directory' is deprecated: renamed to 'directoryURL' [#DeprecatedDeclaration]
+   |                                    `- note: use 'directoryURL' instead
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:7:25: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 5 |     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] {
+ 6 |         let root = context.package.directory
+ 7 |         let repo = root.appending("../../../")
+   |                         `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:8:27: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 6 |         let root = context.package.directory
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+   |                           `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:9:26: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+   |                          `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+11 |         return [.buildCommand(
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:10:30: warning: 'pluginWorkDirectory' is deprecated: renamed to 'pluginWorkDirectoryURL' [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+   |                              |- warning: 'pluginWorkDirectory' is deprecated: renamed to 'pluginWorkDirectoryURL' [#DeprecatedDeclaration]
+   |                              `- note: use 'pluginWorkDirectoryURL' instead
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:10:50: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+   |                                                  `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:11:18: warning: 'buildCommand(displayName:executable:arguments:environment:inputFiles:outputFiles:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+11 |         return [.buildCommand(
+   |                  `- warning: 'buildCommand(displayName:executable:arguments:environment:inputFiles:outputFiles:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+12 |             displayName: "Generate device-kind glyph table",
+13 |             executable: Path("/usr/bin/python3"),
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:13:25: warning: 'init(_:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+13 |             executable: Path("/usr/bin/python3"),
+   |                         `- warning: 'init(_:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+14 |             arguments: [script, input, output],
+15 |             inputFiles: [script, input],
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+error: the following command failed with exit code 1 but produced no further output
+SwiftCompile normal arm64 (in target 'CmuxMobileLinkFFI' from project 'CmuxMobileKit')
+<unknown>:0: error: file '/w/.build/ios-sim-dd/dd-test/Build/Products/Debug-iphonesimulator/CmuxMobileLinkFFIFFI.framework/Headers/CmuxMobileLinkFFIFFI.h' has been modified since the module file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/CmuxMobileLinkFFIFFI-8JRJ1ECUO3NENQ5TTRCZGWBTY.pcm' was built
+<unknown>:0: note: size changed from expected 307661 to 307670
+<unknown>:0: note: precompiled file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/CmuxMobileLinkFFIFFI-8JRJ1ECUO3NENQ5TTRCZGWBTY.pcm' needs to be rebuilt
+<unknown>:0: note: earlier input file validation was disabled for this kind of precompiled file
+Failed frontend command:
+/Applications/Xcode_27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -frontend -emit-module -experimental-skip-non-inlinab ...
+/w/Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationLinkPreview.swift:160:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSDataDetector?', consider removing it
+158 | 
+159 |     #if canImport(Darwin)
+160 |     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSDataDetector?', consider removing it
+161 |     #endif
+162 | 
+
+/w/Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationLinkPreview.swift:425:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSDataDetector?', consider removing it
+423 |     #if canImport(Darwin)
+424 |     // NSDataDetector is documented thread-safe for matching; it is created once.
+425 |     nonisolated(unsafe) private static let detector = try? NSDataDetector(types: types)
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSDataDetector?', consider removing it
+426 |     #endif
+427 | 
+
+/w/Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationMarkdownLinks.swift:29:5: warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSRegularExpression?', consider removing it
+ 27 |     /// brackets or newlines, url without spaces or parentheses, with a scheme.
+ 28 |     /// Groups: 1 alt, 2 source; 3 text, 4 url.
+ 29 |     nonisolated(unsafe) private static let pattern = try? NSRegularExpression(
+    |     `- warning: 'nonisolated(unsafe)' is unnecessary for a constant with 'Sendable' type 'NSRegularExpression?', consider removing it
+ 30 |         pattern: #"!\[([^\[\]\n]*)\]\(<?([^\s()<>]+)>?(?:\s+"[^"\n]*")?\)|(?<!!)\[([^\[\]\n]+)\]\(([A-Za-z][A-Za-z0-9+.\-]*:[^\s()]+)\)"#
+ 31 |     )
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerTextTraits.swift:11:14: warning: main actor-isolated property 'inlinePredictionType' can not be mutated from a nonisolated context
+ 8 |     /// type (the contact, address and code cards above the keyboard), no Writing Tools panel.
+ 9 |     /// Autocorrect and the QuickType bar's word candidates stay, so typing still corrects.
+10 |     public static func blockSiriSuggestions(_ view: UITextView) {
+   |                        `- note: add '@MainActor' to make static method 'blockSiriSuggestions' part of global actor 'MainActor'
+11 |         view.inlinePredictionType = .no
+   |              `- warning: main actor-isolated property 'inlinePredictionType' can not be mutated from a nonisolated context
+12 |         view.textContentType = nil
+13 |         view.writingToolsBehavior = .none
+
+/Applications/Xcode_27.2.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk/System/Library/Frameworks/UIKit.framew ...
+258 | 
+259 | // This property controls whether inline text prediction is enabled or disabled during typing
+260 | @property(nonatomic) UITextInlinePredictionType inlinePredictionType API_AVAILABLE(ios(17.0)) API_UNAVAILABLE(watchos); // default is UITextInlinePredictionTypeDefault
+    |                                                 `- note: mutation of this property is only permitted within the actor
+261 | // Controls whether math expression completion is enabled or disabled during typing
+262 | @property(nonatomic) UITextMathExpressionCompletionType mathExpressionCompletionType API_AVAILABLE(ios(18.0)); // default is UITextMathExpressionCompletionTypeDefault
+
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerTextTraits.swift:12:14: warning: main actor-isolated property 'textContentType' can not be mutated from a nonisolated context
+ 8 |     /// type (the contact, address and code cards above the keyboard), no Writing Tools panel.
+ 9 |     /// Autocorrect and the QuickType bar's word candidates stay, so typing still corrects.
+10 |     public static func blockSiriSuggestions(_ view: UITextView) {
+   |                        `- note: add '@MainActor' to make static method 'blockSiriSuggestions' part of global actor 'MainActor'
+11 |         view.inlinePredictionType = .no
+12 |         view.textContentType = nil
+   |              `- warning: main actor-isolated property 'textContentType' can not be mutated from a nonisolated context
+13 |         view.writingToolsBehavior = .none
+14 |     }
+
+/Applications/Xcode_27.2.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk/System/Library/Frameworks/UIKit.framew ...
+271 | 
+272 | // The textContentType property is to provide the keyboard with extra information about the semantic intent of the text document.
+273 | @property(null_unspecified,nonatomic,copy) UITextContentType textContentType API_AVAILABLE(ios(10.0)) API_UNAVAILABLE(watchos); // default is nil
+    |                                                              `- note: mutation of this property is only permitted within the actor
+274 | 
+275 | // The passwordRules property is used to communicate requirements for passwords for your service
+
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerTextTraits.swift:13:14: warning: main actor-isolated property 'writingToolsBehavior' can not be mutated from a nonisolated context
+ 8 |     /// type (the contact, address and code cards above the keyboard), no Writing Tools panel.
+ 9 |     /// Autocorrect and the QuickType bar's word candidates stay, so typing still corrects.
+10 |     public static func blockSiriSuggestions(_ view: UITextView) {
+   |                        `- note: add '@MainActor' to make static method 'blockSiriSuggestions' part of global actor 'MainActor'
+11 |         view.inlinePredictionType = .no
+12 |         view.textContentType = nil
+13 |         view.writingToolsBehavior = .none
+   |              `- warning: main actor-isolated property 'writingToolsBehavior' can not be mutated from a nonisolated context
+14 |     }
+15 | }
+
+/Applications/Xcode_27.2.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk/System/Library/Frameworks/UIKit.framew ...
+318 | 
+319 | // Also see UITextInputTraits.h
+320 | @property UIWritingToolsBehavior writingToolsBehavior API_AVAILABLE(ios(18.0), visionos(2.4)) API_UNAVAILABLE(tvos, watchos);
+    |                                  `- note: mutation of this property is only permitted within the actor
+321 | 
+322 | // WARNING: UITextView does not support UIWritingToolsResultOptionsTable and will throw an exception for this value
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ComposerProof.swift:133:62: warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+131 |         let card = host.proofCardFrame
+132 |         let window = host.proofView.window
+133 |         let windowHeight = window?.bounds.height ?? UIScreen.main.bounds.height
+    |                                                              `- warning: 'main' was deprecated in iOS 26.0: Use a UIScreen instance found through context instead (i.e, view.window.windowScene.screen), or for properties like UIScreen.scale with trait equivalents, use a traitCollection found through context. [#DeprecatedDeclaration]
+134 |         let keyboardTop = keyboard ? (window.map { keyboardMinY(in: $0) } ?? windowHeight) : windowHeight
+135 |         let frac = card.height / max(keyboardTop, 1)
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileLiveTests-p.build/Objects-normal/arm64/WorkspacesChannelLostTests.o'
+
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileLiveTests-p.build/Objects-normal/arm64/WorkspacesChannelLostTests.stringsdata'
+
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileLiveTests-p.build/Objects-normal/arm64/WorkspacesChannelLostTests.swiftconstvalues'
+The following build commands failed:
+	SwiftCompile normal arm64 (in target 'CmuxMobileLinkFFI' from project 'CmuxMobileKit')
+(1 failure)
+** TEST BUILD FAILED **

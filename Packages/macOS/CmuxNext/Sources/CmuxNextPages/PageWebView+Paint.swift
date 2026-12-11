@@ -19,3 +19,13 @@ extension PageWebView {
     }
 }
 #endif
+
+extension PageWebView {
+    /// Reports `chat_page.<step>` (`setup_done`, `committed`) to ``onLaunchStep`` in every build: the agent chat
+    /// page's host makes them launch marks (the App keeps the first of each name, the chat in front at a relaunch),
+    /// splitting `chromium_page.browser_created` to `agent_pane.painted` in nightly launch data, which
+    /// ``ChatOpenTrace`` splits only in DEBUG and bench builds. `chat_page.painted` comes from ``whenPainted(_:)``.
+    func chatLaunchMark(_ step: String) {
+        onLaunchStep?("chat_page." + step)
+    }
+}

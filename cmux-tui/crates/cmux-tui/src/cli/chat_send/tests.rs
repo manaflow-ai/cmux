@@ -185,6 +185,7 @@ fn a_joined_machines_chat_goes_to_acpmux() {
             id: Some("m_desk".into()),
             name: "Desk Mac".into(),
             host: "mini-2".into(),
+            carrier: joined::Carrier::Hub,
         }))
     };
     let on = |session: &str, on: &str| {
@@ -235,6 +236,25 @@ fn read_and_wait_with_a_session_id_are_the_chats() {
     assert_eq!(session_verb(&strings(&["chat", "list", session])), None);
     assert!(is_session_id(session) && is_session_id("acp:lane-a"));
     assert!(!is_session_id("lane-a") && !is_session_id("msg_1"));
+}
+
+/// hq#11835 row 6: `cmux chat wait HOST/NAME` (the session id `cmux chat --on MACHINE`
+/// answers) is that chat's wait, through acpmux; `chat read HOST/NAME` and the Chief's refs
+/// stay where they were.
+#[test]
+fn wait_with_a_machine_chat_is_the_chats() {
+    let command = strings(&["chat", "wait", "gcp-agent-lane-3/run-tests-abcd", "--timeout", "60"]);
+    assert_eq!(session_verb(&command), Some(("wait", &command[2..])));
+    assert_eq!(session_verb(&strings(&["chat", "read", "lane/x"])), None);
+    assert!(is_machine_chat("studio/run-tests-abcd"));
+    for word in ["lane-a", "#3", "msg_1", "/x", "x/", "a/b/c", "--to", "https://x/y"] {
+        assert!(!is_machine_chat(word), "{word}");
+    }
+    // `parse_wait` keeps it whole, with the timeout.
+    assert_eq!(
+        parse_wait(&command[2..]).unwrap(),
+        Some(("gcp-agent-lane-3/run-tests-abcd".to_owned(), Duration::from_secs(60)))
+    );
 }
 
 #[test]
@@ -383,4 +403,21 @@ fn a_session_on_another_machine_than_on_names_is_refused() {
         Ok(Place::Acp("STUDIO/x".into()))
     );
     assert_eq!(send_to("x", Some("studio"), Some(account())), Ok(Place::Acp("studio/x".into())));
+}
+
+/// A chat wait ends on SIGTERM: the handler that only sets a flag is gone once the wait begins.
+#[cfg(unix)]
+#[test]
+fn a_wait_gives_sigterm_its_default_action() {
+    extern "C" fn flag_only(_: libc::c_int) {}
+    // SAFETY: a handler that does nothing, then a read of the disposition; no signal is sent.
+    let disposition = || unsafe {
+        let mut old = std::mem::zeroed::<libc::sigaction>();
+        assert_eq!(libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut old), 0);
+        old.sa_sigaction
+    };
+    unsafe { libc::signal(libc::SIGTERM, flag_only as *const () as libc::sighandler_t) };
+    assert_ne!(disposition(), libc::SIG_DFL);
+    assert_eq!(super::ends_on_signal(), None);
+    assert_eq!(disposition(), libc::SIG_DFL);
 }

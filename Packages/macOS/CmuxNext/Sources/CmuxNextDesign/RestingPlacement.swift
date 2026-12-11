@@ -18,11 +18,17 @@ public protocol RestingPlacement: NSView {
     /// gives it at the spring's start. A view that joins the content mid-spring (a split's new pane gets its
     /// terminal from the daemon's echo) asks for it here. Nil at rest or with no size change.
     var restContentSizeChange: CGSize? { get }
+    /// Whether its content waits for this view's own landing to hear the motion ended: on a spring, or held
+    /// until the landing's commit, by a view that tells its content when it lands. A settle from elsewhere (the
+    /// sidebar's slide landing, window-wide) skips it. False by default: a view that never tells its content
+    /// would leave it held for good.
+    var awaitsOwnLanding: Bool { get }
 }
 
 public extension RestingPlacement {
     var isOnLayoutSpring: Bool { restOffset != .zero }
     var restContentSizeChange: CGSize? { nil }
+    var awaitsOwnLanding: Bool { false }
 }
 
 public extension NSView {
@@ -65,6 +71,9 @@ public protocol PaneMotionTargeting: NSView {
 /// way. A Chromium page cannot lay out in the frame its pane takes a new size (the page is drawn by another
 /// process some frames later), so it keeps the size it had when the drag began, anchored at its top-left
 /// corner and clipped to the pane, and lays out once at the pane's final size.
+///
+/// A conformer lists itself in its window (``PaneResizeGestureFollowers``) from its `viewWillMove(toWindow:)`, with
+/// ``paneResizeGestureFollowerWillMove(toWindow:)``: a drag's start reads that list, never the panes' other views.
 @MainActor
 public protocol PaneResizeGestureFollowing: NSView {
     /// `true` when the drag begins, `false` once the drag ended and the motion its release started landed:
@@ -119,18 +128,11 @@ public extension NSView {
         return anchor
     }
 
-    /// Every ``PaneResizeGestureFollowing`` view in this subtree (this view included), to tell a resize drag's
-    /// start and, later, its end.
-    func paneResizeGestureFollowers() -> [any PaneResizeGestureFollowing] {
-        var found: [any PaneResizeGestureFollowing] = []
-        if let follower = self as? PaneResizeGestureFollowing { found.append(follower) }
-        for subview in subviews { found += subview.paneResizeGestureFollowers() }
-        return found
-    }
-
     /// Tells every ``PaneMotionSettling`` view in this subtree (this view included) that its
     /// placement's spring landed.
     func notifyPaneMotionSettled() {
+        // A pane still on its own spring hears its own landing (a terminal released its hold mid-spring).
+        if let placement = self as? RestingPlacement, placement.awaitsOwnLanding { return }
         if let settling = self as? PaneMotionSettling { settling.paneMotionDidSettle() }
         for subview in subviews { subview.notifyPaneMotionSettled() }
     }

@@ -94,6 +94,29 @@ const github = { rest: {
     },
   },
 } };
+// limitedFor: {'group.method': seconds}. Each named read is rate limited (primary
+// quota dry) for that long after its first call; setTimeout advances the clock.
+const waits = [];
+if (scenario.limitedFor) {
+  global.setTimeout = (resolve, ms) => { waits.push(ms); scenario.nowMs += ms; resolve(); };
+  github.hook = { wrap: (_event, wrapper) => {
+    for (const [name, seconds] of Object.entries(scenario.limitedFor)) {
+      const [group, method] = name.split('.');
+      const original = github.rest[group][method];
+      let resetMs = null;
+      github.rest[group][method] = (...args) => wrapper(async () => {
+        if (resetMs === null) resetMs = Date.now() + seconds * 1000;
+        if (Date.now() < resetMs) {
+          throw Object.assign(new Error('API rate limit exceeded for installation'), {
+            status: 403,
+            response: { headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(resetMs / 1000) } },
+          });
+        }
+        return original(...args);
+      }, { method: 'GET', url: name });
+    }
+  } };
+}
 // Classify with the real script in the real checkout, so the workflow and this
 // contract cannot disagree about what reaches the app.
 const exec = { getExecOutput: async (command, args, options) => {
@@ -112,7 +135,7 @@ const exec = { getExecOutput: async (command, args, options) => {
 const run = new Function('github', 'context', 'core', 'process', 'exec',
   `return (async () => {\n${scenario.script}\n})();`);
 run(github, context, core, process, exec).then(() => {
-  console.log(JSON.stringify({ outputs, notices, warnings, tables }));
+  console.log(JSON.stringify({ outputs, notices, warnings, tables, waits }));
 }).catch((e) => { console.error(e); process.exit(1); });
 """
 
@@ -145,6 +168,7 @@ def run_decide(
     tag_age_hours: float = 0.5,
     interval: str = "2",
     get_commit_fails: bool = False,
+    limited_for=None,
     schedule: str = "47 8 * * *",
     extra_env=None,
     comparison=None,
@@ -170,6 +194,7 @@ def run_decide(
                 "tagSha": tag_sha,
                 "tagAgeHours": tag_age_hours,
                 "getCommitFails": get_commit_fails,
+                "limitedFor": limited_for,
                 "schedule": schedule,
                 "compare": APP_CHANGE if comparison is None else comparison,
                 "classifier": classifier,
@@ -214,6 +239,26 @@ def ci_scripts():
     finally:
         sys.path[:] = original_path
     return detect, nightly
+
+
+def test_decide_waits_once_through_an_hourly_reset() -> None:
+    # Run 44849687076: the core budget was dry for 29 minutes; the old 20-minute
+    # cap gave up first. One read limited for 50 minutes now waits it out.
+    result = run_decide(event="workflow_dispatch", limited_for={"git.getRef": 3000})
+    assert sum(result["waits"]) >= 3000 * 1000
+    assert should_build(result)
+
+
+def test_decide_rate_limit_waits_share_one_decision_window() -> None:
+    # A push reads the tag, then compares paths. Each read is limited for 50
+    # minutes: 100 minutes of waiting with a cap per request. With one 65-minute
+    # window for the decision, the comparison gives up when it closes, and a
+    # failed lookup builds, as before.
+    result = run_decide(event="push", tag_age_hours=3,
+                        limited_for={"git.getRef": 3000,
+                                     "repos.compareCommitsWithBasehead": 3000})
+    assert sum(result["waits"]) <= 65 * 60 * 1000, result["waits"]
+    assert should_build(result)
 
 
 def test_decision_summary_distinguishes_push_throttle_from_manual_build() -> None:
@@ -270,9 +315,9 @@ def test_paths_that_reach_the_app_still_build() -> None:
         "Resources/bin/open-app",
         "cmux.xcodeproj/project.pbxproj",
         "package.json",
-        # The app bundles skills/cmux-cua as a folder resource, so its
+        # The app bundles skills/cmux-computer-use as a folder resource, so its
         # Markdown ships while other skills' Markdown does not.
-        "skills/cmux-cua/SKILL.md",
+        "skills/cmux-computer-use/SKILL.md",
         # Nightly signs and publishes; those helpers run in no PR lane.
         "scripts/sign-cmux-bundle.sh",
         "scripts/sparkle_generate_appcast.sh",
@@ -377,6 +422,22 @@ def test_what_the_nightly_ships_is_read_back_from_the_project() -> None:
     assert nightly.build_inputs_changed(["daemon/remote/src/lib.rs"])[0]
 
 
+def test_an_embedded_package_product_is_not_a_bundled_file() -> None:
+    """A copy-files entry for a Swift package product (productRef, no fileRef) is built from package sources.
+
+    81b17999 (CMUX-629) embeds CmuxNextApp.framework that way; reading every entry as a file reference
+    raised "missing pbx field fileRef" and broke every nightly input decision on feat-cmux-next.
+    """
+    _, nightly = ci_scripts()
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        project = (ROOT / "cmux.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+        (root / "cmux.xcodeproj").mkdir()
+        (root / "cmux.xcodeproj/project.pbxproj").write_text(project, encoding="utf-8")
+        bundled = nightly.bundled_paths(root)
+    assert "CmuxNextApp" not in " ".join(bundled), bundled
+
+
 def test_decide_checks_out_before_it_classifies() -> None:
     """Without the checkout the gate silently never fires."""
     import yaml
@@ -396,7 +457,9 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
     assert len(checkouts) == 2
     sparse = next(step for step in checkouts if "sparse-checkout" in step["with"])
     full = next(step for step in checkouts if "sparse-checkout" not in step["with"])
-    assert sparse["if"] == "github.ref == 'refs/heads/nightly-next'"
+    assert sparse["if"] == (
+        "github.ref == 'refs/heads/nightly-next' && steps.mirror.outputs.served != 'true'"
+    )
     assert full["if"] == "github.ref != 'refs/heads/nightly-next'"
     assert sparse["with"]["sparse-checkout-cone-mode"] is False
     for checkout in checkouts:
@@ -405,30 +468,71 @@ def test_next_decide_checks_out_only_its_executable_dependencies() -> None:
         assert checkout["with"]["persist-credentials"] is False
         assert steps.index(checkout) < next(i for i, step in enumerate(steps) if step.get("id") == "decide")
 
-    # Execute from precisely the declared files, without the full checkout on
-    # sys.path. Import-time dependencies must work even when no job is placed.
+    # Execute from precisely the declared files, without the full checkout on sys.path.
     paths = sparse["with"]["sparse-checkout"].split()
-    # The pickers read the declared runner set (.github/runners.json, #30173) as data.
-    assert all(path.startswith("/scripts/ci/") and path.endswith(".py")
-               or path == "/.github/runners.json" for path in paths)
+    # /.gitmodules: actions/checkout's submodule foreach reads it (test_sparse_checkout_keeps_gitmodules.py).
+    # The shadow app-input digest step runs decide-shadow-app-input-digest.sh, which bounds
+    # scripts/ci/app_input_digest.py (stdlib only) through scripts/ci/timeout.sh.
+    # decide's github-script runs scripts/ci/nightly-steps/decide.cjs (moved out to keep nightly.yml under its size limit).
+    # The saved-data step runs scripts/cmux-next/safe_storage_keys.py nightly: it reads the live feed with
+    # nightly_version.py, fetches through net-retry.sh (git_fetch_retry.py), then checks; all stdlib only.
+    # The "Read the Node pins" step reads the Node pins (.node-version*) the build jobs install.
+    assert paths == ["/scripts/ci/nightly-publication-marker.py", "/scripts/ci/app_input_digest.py",
+                     "/scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh",
+                     "/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh",
+                     "/scripts/ci/nightly-steps/net-retry.sh",
+                     "/scripts/ci/nightly-steps/decide.cjs",
+                     "/scripts/ci/git_fetch_retry.py",
+                     "/scripts/ci/nightly_version.py", "/scripts/cmux-next/safe_storage_keys.py",
+                     "/scripts/ci/timeout.sh",
+                     "/.node-version", "/.node-version-22", "/.gitmodules", "/scripts/ci/"]
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for path in paths:
             relative = path.lstrip("/")
+            source = ROOT / relative
+            if source.is_dir():
+                continue
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, target)
+            shutil.copyfile(source, target)
         marker = subprocess.run(
             [sys.executable, "scripts/ci/nightly-publication-marker.py"],
             cwd=root, input=f"<!-- cmux-published-sha: {HEAD_SHA} -->", text=True,
             capture_output=True, check=True,
         )
         assert marker.stdout.strip() == HEAD_SHA
-        placement = subprocess.run(
-            [sys.executable, "scripts/ci/portable_job_placement.py"],
-            cwd=root, env={"JOBS": ""}, text=True, capture_output=True, check=True,
-        )
-        assert "portable placement:" in placement.stdout
+        # The saved-data step's helpers start from the sparse copy alone (no import from the rest of the tree).
+        for helper in ("scripts/cmux-next/safe_storage_keys.py", "scripts/ci/nightly_version.py",
+                       "scripts/ci/git_fetch_retry.py"):
+            subprocess.run([sys.executable, "-I", helper, "--help"], cwd=root, capture_output=True, check=True)
+        subprocess.run(["bash", "-n", "scripts/ci/nightly-steps/net-retry.sh"], cwd=root, check=True)
+
+
+def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
+    """A nightly-next build that could make Chromium delete saved cookies or passwords never builds.
+
+    The step (scripts/cmux-next/safe_storage_keys.py nightly; tests/test_cmux_next_safe_storage_keys.py) fails the job, and
+    decide's should_build turns false, so the jobs gated on always() (the push retry) skip it too (#77869).
+    """
+    import yaml
+
+    job = yaml.safe_load(nightly_expand(WORKFLOW.read_text(encoding="utf-8")))["jobs"]["decide"]
+    steps = job["steps"]
+    guard = next(step for step in steps if step.get("id") == "saved-data")
+    cleanup = next(step for step in steps if step.get("name") == "Drop the mirror-borrowing git store")
+    assert steps.index(guard) < steps.index(cleanup), "the mirror git store stays through the saved-data check"
+    assert steps.index(guard) > next(i for i, step in enumerate(steps) if step.get("id") == "decide")
+    assert guard["run"] == "python3 scripts/cmux-next/safe_storage_keys.py nightly"
+    assert "|| true" not in guard["run"], "the check fails closed"
+    assert "github.ref == 'refs/heads/nightly-next'" in guard["if"]
+    assert "steps.decide.outputs.should_build == 'true'" in guard["if"]
+    assert "continue-on-error" not in guard, "a refusal must fail the nightly"
+    assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
+    assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
+    assert job["outputs"]["should_build"] == (
+        "${{ steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' "
+        "&& steps.decide.outputs.should_build || 'false' }}")
 
 
 def test_a_failing_classifier_builds() -> None:

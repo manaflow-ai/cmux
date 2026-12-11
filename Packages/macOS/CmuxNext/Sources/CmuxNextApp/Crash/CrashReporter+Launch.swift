@@ -16,18 +16,18 @@ extension CrashReporter {
         bundleID: String?,
         info: [String: Any] = Bundle.main.infoDictionary ?? [:],
         defaults: UserDefaults = .standard,
-        managed: any ManagedPreferenceReader = ManagedPreferenceLocation.defaultReader(),
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        managed: any ManagedPreferenceReader = ManagedPreferenceLocation.reader(keys: [CrashReportingPolicy.disableTelemetryPolicyKey]),
+        environment: [String: String] = ProcessInfo.processInfo.environment, processName: String = ProcessInfo.processInfo.processName,
+        isDebugBuild: Bool = DevTools.isDebugBuild
     ) -> CrashReporter {
         let forced = managed.read().forced[CrashReportingPolicy.disableTelemetryPolicyKey]?.boolValue == true
         return CrashReporter(policy: CrashReportingPolicy(
             bundleID: bundleID,
             shortVersion: info["CFBundleShortVersionString"] as? String ?? "0",
             build: info["CFBundleVersion"] as? String ?? "0",
-            isDebugBuild: DevTools.isDebugBuild,
-            telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults),
-            managedDisablesTelemetry: forced,
-            processEnvironment: environment), identity: CrashReportIdentity(defaults: defaults, info: info))
+            isDebugBuild: isDebugBuild,
+            telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults), managedDisablesTelemetry: forced,
+            processEnvironment: environment, processName: processName), identity: CrashReportIdentity(defaults: defaults, info: info))
     }
 }
 
@@ -76,6 +76,8 @@ struct AppCrashReporting: Sendable {
         chiefPanics = .started(log: RustPanicSource.chiefLog(muxHome: HomeBrainHost.muxHome(tag: environment.tag)),
                                stateDirectory: state, stateName: "chief-panic-forwarder.json", sends: sends, source: .chief)
         Self.installLayoutPassGuard(reporter: reporter)
+        UncaughtExceptionRecorder.reportLostExecutors { [reporter] message, name, frames in reporter.captureNonFatal(
+            message, type: "SwiftExecutorLost", fingerprint: ["swift-executor-lost", name], extra: ["throw": frames]) }
     }
 
     /// A layout feedback loop (one view laid out more than

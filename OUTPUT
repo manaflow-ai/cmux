@@ -1,15 +1,24 @@
-ci-step focus-audit-58539eb6edf8-v1: scripts/ci/run-swift-testing-suites.sh Packages/macOS/CmuxNext at 58539eb6edf8f4b828b73b9a282ccc98b2aa9890: exit 1
-==> same-tree cmux-tui: source=published-after-fallback fallback_seconds=43 total_seconds=54
-/Volumes/ephemeral0/cmux-ci/fleet-worker/step-warm/slot-1/wsrc/Packages/macOS/CmuxNext/Sources/CmuxNextFocusUI/FocusLog/FocusLog.swift:66:118: error: property 'value' is internal and cannot be referenced from a default argument value
-    |                                                                                                                      `- error: property 'value' is internal and cannot be referenced from a default argument value
-error: emit-module command failed with exit code 1 (use -v to see invocation)
-/Volumes/ephemeral0/cmux-ci/fleet-worker/step-warm/slot-1/wsrc/Packages/macOS/CmuxNext/Sources/CmuxNextFocusUI/FocusLog/FocusLog.swift:66:118: error: property 'value' is internal and cannot be referenced from a default argument value
-    |                                                                                                                      `- error: property 'value' is internal and cannot be referenced from a default argument value
-error: cancelled
-error: cancelled
-error: cancelled
-error: cancelled
-error: cancelled
-error: cancelled
-error: fatalError
-ci-step focus-audit-58539eb6edf8-v1 exited 1
+[
+ {
+  "package": "app",
+  "sha": "50ff45e89a0c72418d2274f819411d86b58a95e6",
+  "toolchain_id": "swift-6.3.3-cmux+Xcode_26.6/736c824e5bb154f0",
+  "inputs_hash": "0e632fea9a7bb4d3572cab62ba7a4ff139130f7454f8e1e7ed4f3c52420cbeef",
+  "ok": false,
+  "seconds": 408.9,
+  "log_url": "http://100.89.225.106:18765/v1/jobs/log?id=1e79443a382385c78697df73",
+  "targets": [],
+  "recipe_version": 2
+ },
+ {
+  "package": "cmux-tui",
+  "sha": "50ff45e89a0c72418d2274f819411d86b58a95e6",
+  "toolchain_id": "swift-6.3.3-cmux+Xcode_26.6/736c824e5bb154f0",
+  "inputs_hash": "e1e6bb85977f4d0f081ace3eef6e16673289a9b5b347cfcb009b0515a45e470f",
+  "ok": false,
+  "seconds": 479.1,
+  "log_url": "http://100.89.225.106:18765/v1/jobs/log?id=1e79443a382385c78697df73",
+  "targets": [],
+  "recipe_version": 2
+ }
+]

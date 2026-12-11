@@ -8,6 +8,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { PermissionClientState, PermissionGroup } from "../src/agent-session/acpmux/permissions/protocol";
 import { settleReact } from "./support/domTeardown";
+import { hoverTooltip } from "./support/hoverTooltip";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -233,7 +234,6 @@ test("a pending edit's approval shows the file's change without Expand details",
     root!.render(
       <PermissionPanel
         state={state}
-        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -241,18 +241,20 @@ test("a pending edit's approval shows the file's change without Expand details",
       />,
     ),
   );
-  const card = host.querySelector(".acpmux-ask")!;
-  // Drawn, not folded: no closed <details> above it.
-  const shown = [...card.querySelectorAll<HTMLElement>(".cv-edit-diff")].filter(
+  const card = host.querySelector(".acpmux-ask-group")!;
+  // Drawn in the card's well, not folded: no closed <details> above it, and one file named once, in the
+  // card's header with its counts (Unified C2).
+  const shown = [...card.querySelectorAll<HTMLElement>(".acpmux-ask-well .cv-edit-diff")].filter(
     (diff) => !diff.closest("details:not([open])"),
   );
-  expect(
-    shown.map((diff) => ({
-      name: diff.querySelector(".cv-edit-diff__name")?.textContent,
-      added: diff.querySelector(".cv-edit-diff__add")?.textContent,
-      removed: diff.querySelector(".cv-edit-diff__del")?.textContent,
-    })),
-  ).toEqual([{ name: "upload.sh", added: "+1", removed: "-0" }]);
+  expect(shown.length).toBe(1);
+  expect(shown[0]!.querySelector(".cv-edit-diff__header")).toBeNull();
+  expect({
+    name: card.querySelector(".acpmux-ask-title-code")?.textContent,
+    added: card.querySelector(".acpmux-ask-stat-add")?.textContent,
+    removed: card.querySelector(".acpmux-ask-stat-del")?.textContent,
+    path: await hoverTooltip(card.querySelector(".acpmux-ask-title-text")!),
+  }).toEqual({ name: "upload.sh", added: "+1", removed: "-0", path });
 });
 
 test("a long edit awaiting approval shows whole, never cut to a preview", async () => {
@@ -284,7 +286,6 @@ test("a long edit awaiting approval shows whole, never cut to a preview", async 
     root!.render(
       <PermissionPanel
         state={{ ...state, groups: [longGroup] }}
-        working
         onRespond={() => {}}
         onRetry={() => {}}
         onRevoke={() => {}}
@@ -292,7 +293,7 @@ test("a long edit awaiting approval shows whole, never cut to a preview", async 
       />,
     ),
   );
-  const diff = host.querySelector(".acpmux-ask .cv-edit-diff")!;
+  const diff = host.querySelector(".acpmux-ask-group .cv-edit-diff")!;
   expect(Boolean(diff)).toBe(true);
   expect(diff.querySelector(".cv-edit-diff__body")?.hasAttribute("data-preview")).toBe(false);
   expect([...diff.querySelectorAll("button")].some((node) => node.textContent?.startsWith("Show all"))).toBe(false);
@@ -314,7 +315,6 @@ async function renderAsk(toolCall: Record<string, unknown>, grouped: boolean, v2
       root!.render(
         <PermissionPanel
           state={{ ...state, groups: [{ ...group, items: [{ ...group.items[0]!, request }] }] }}
-          working
           onRespond={() => {}}
           onRetry={() => {}}
           onRevoke={() => {}}
@@ -332,13 +332,21 @@ async function renderAsk(toolCall: Record<string, unknown>, grouped: boolean, v2
   });
 }
 
+/// Each file the ask shows: its name and counts, from the file's own header, or from the card's header
+/// when the file is drawn headless (Unified C2: one file is named once, in the card's header).
 function shownChanges() {
-  return [...host.querySelectorAll(".cv-edit-diff")].map((diff) => ({
-    name: diff.querySelector(".cv-edit-diff__name")?.textContent,
-    added: diff.querySelector(".cv-edit-diff__add")?.textContent,
-    removed: diff.querySelector(".cv-edit-diff__del")?.textContent,
-    cut: diff.querySelector(".cv-edit-diff__body")?.hasAttribute("data-preview"),
-  }));
+  return [...host.querySelectorAll<HTMLElement>(".cv-edit-diff")].map((diff) => {
+    const head = diff.hasAttribute("data-headless") ? diff.closest(".acpmux-permission-ask") : diff;
+    return {
+      name: head?.querySelector(diff.hasAttribute("data-headless") ? ".acpmux-ask-title-code" : ".cv-edit-diff__name")
+        ?.textContent,
+      added: head?.querySelector(diff.hasAttribute("data-headless") ? ".acpmux-ask-stat-add" : ".cv-edit-diff__add")
+        ?.textContent,
+      removed: head?.querySelector(diff.hasAttribute("data-headless") ? ".acpmux-ask-stat-del" : ".cv-edit-diff__del")
+        ?.textContent,
+      cut: diff.querySelector(".cv-edit-diff__body")?.hasAttribute("data-preview"),
+    };
+  });
 }
 
 function shownLines() {
