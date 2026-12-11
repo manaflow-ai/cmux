@@ -105,7 +105,6 @@ PICKS: dict[str, int] = {
     "cmux-vm-clients.yml": 2,
     "cmux-vm-cloud.yml": 1,
     "cmux-vm.yml": 8,
-    "docs-deploy-reusable.yml": 1,
     "feature-flag-review-drift.yml": 1,
     "fleet-artifact-cdn.yml": 2,
     "fleet-compile-check.yml": 1,
