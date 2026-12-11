@@ -73,7 +73,6 @@ button.acpmux-summary-row.acpmux-summary-link.acpmux-running-tray__head text 1.1
 button.acpmux-summary-row.acpmux-summary-link.acpmux-summary-agent icon 1.99
 button.acpmux-summary-tab__close icon 2.91
 button.acpmux-task-dismiss icon 1.56
-button.acpmux-tour-offer-take icon 1.85
 button.acpmux-tray-pull__tab icon 1.87
 button.acpmux-unavailable-action text 3.79
 button.acpmux-workflow-agent__button.acpmux-workflow-agent__button--detail icon 2.15
