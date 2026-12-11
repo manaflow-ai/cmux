@@ -300,42 +300,67 @@ def render(graph: dict) -> str:
     return json.dumps(graph, indent=2, sort_keys=False) + "\n"
 
 
-def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
-    """Potential local target invalidation, not actual compiler work.
-
-    Count unique tracked Swift files under declared production target directories,
-    excluding test/plugin/binary targets. This is a source inventory: it does not
-    evaluate individual file exclusions, generated files or external packages.
-    """
+def reverse_dependencies(graph: dict) -> dict[str, set[str]]:
+    """The local dependency graph, including the generator/tool edges."""
     targets = graph["targets"]
-    production = {name for name, entry in targets.items() if entry["kind"] in ("regular", "executable")}
-    reverse: dict[str, set[str]] = {name: set() for name in production}
-    for name in production:
-        for dependency in targets[name]["targets"]:
-            if dependency in production:
-                reverse[dependency].add(name)
+    reverse: dict[str, set[str]] = {name: set() for name in targets}
+    for name, entry in targets.items():
+        for dependency in entry["targets"]:
+            if dependency not in reverse:
+                raise ValueError(f"{name}: missing dependency {dependency}")
+            reverse[dependency].add(name)
+    try:
+        tuple(TopologicalSorter({name: entry["targets"] for name, entry in targets.items()}).static_order())
+    except CycleError as error:
+        raise ValueError("target dependency cycle: " + " -> ".join(error.args[1])) from error
+    return reverse
+
+
+def reverse_reach(reverse: dict[str, set[str]], changed: str) -> set[str]:
+    reached = {changed}
+    pending = [changed]
+    while pending:
+        new = reverse[pending.pop()] - reached
+        reached.update(new)
+        pending.extend(new)
+    return reached
+
+
+def source_inventory(graph: dict, tracked_paths: list[str]) -> dict[str, set[str]]:
+    """Count tracked Swift sources in buildable target directories, once per path."""
     swift = {path for path in tracked_paths if path.endswith(".swift")}
     inventory = {}
-    for name in production:
-        directory = targets[name]["path"]
+    for name, entry in graph["targets"].items():
+        if entry["kind"] not in ("regular", "executable"):
+            continue
+        directory = entry["path"]
         if not directory:
             inventory[name] = set()
             continue
         prefix = directory.rstrip("/") + "/"
         inventory[name] = {path for path in swift if path.startswith(prefix)}
+    return inventory
+
+
+def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
+    """Potential local target invalidation, not actual compiler work.
+
+    Count unique tracked Swift files under declared production target directories,
+    excluding test/plugin/binary target sources. Traverse all local dependencies,
+    including plugins that connect an executable generator to its consumers.
+    This inventory does not evaluate file exclusions, generated files or external packages.
+    """
+    reverse = reverse_dependencies(graph)
+    inventory = source_inventory(graph, tracked_paths)
+    production = set(inventory)
     rows = []
     for name in sorted(production):
-        reached = {name}
-        pending = [name]
-        while pending:
-            new = reverse[pending.pop()] - reached
-            reached.update(new)
-            pending.extend(new)
+        reached = reverse_reach(reverse, name) & production
         files = set().union(*(inventory[target] for target in reached))
         rows.append({
             "target": name,
             "own_swift_files": len(inventory[name]),
-            "direct_dependents": sorted(reverse[name]),
+            "direct_dependents": sorted(reverse[name] & production),
             "reachable_targets": sorted(reached),
             "reachable_swift_files": len(files),
         })
@@ -350,31 +375,13 @@ def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
 def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
     """Model every single local-target edit using the same edges as CI routing."""
     targets = graph["targets"]
-    reverse: dict[str, set[str]] = {name: set() for name in targets}
-    for name, entry in targets.items():
-        for dependency in entry["targets"]:
-            if dependency not in reverse:
-                raise ValueError(f"{name}: missing dependency {dependency}")
-            reverse[dependency].add(name)
-    try:
-        tuple(TopologicalSorter({name: entry["targets"] for name, entry in targets.items()}).static_order())
-    except CycleError as error:
-        raise ValueError("target dependency cycle: " + " -> ".join(error.args[1])) from error
-    buildable = {name for name, entry in targets.items() if entry["kind"] in ("regular", "executable")}
+    reverse = reverse_dependencies(graph)
+    inventory = source_inventory(graph, tracked_paths)
+    buildable = set(inventory)
     tests = {name for name, entry in targets.items() if entry["kind"] == "test"}
-    swift = {path for path in tracked_paths if path.endswith(".swift")}
-    inventory = {
-        name: {path for path in swift if directory and path.startswith(directory.rstrip("/") + "/")}
-        for name in buildable for directory in (targets[name]["path"],)
-    }
     rows = []
     for changed in sorted(targets):
-        reached = {changed}
-        pending = [changed]
-        while pending:
-            new = reverse[pending.pop()] - reached
-            reached.update(new)
-            pending.extend(new)
+        reached = reverse_reach(reverse, changed)
         affected = reached & buildable
         files = set().union(*(inventory[name] for name in affected))
         rows.append({
@@ -417,16 +424,14 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return REFUSED
-    if args.matrix:
+    if args.matrix or args.reach:
         try:
-            report = change_matrix(graph, tracked_swift_inventory())
+            report_fn = change_matrix if args.matrix else source_reach
+            report = report_fn(graph, tracked_swift_inventory())
         except ValueError as error:
             print(f"refused: {error}", file=sys.stderr)
             return REFUSED
         print(json.dumps(report, indent=2))
-        return 0
-    if args.reach:
-        print(json.dumps(source_reach(graph, tracked_swift_inventory()), indent=2))
         return 0
     text = render(graph)
     if args.check:
