@@ -467,14 +467,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/placement"
           # scripts/ci is outside this job's sparse checkout: without the flag restore finds no path.
-          # One fetch of every blob the restore reads. Without it a partial clone's restore fetched them one
-          # request each: 3.7 min on the GCP pool, and 13 min then a failure on a Freestyle VM (cmux#47189,
-          # 2026-11-23); a local blobless clone made 1,675 fetches for 981 files. A failed batch leaves the
-          # restore to fetch them itself.
-          git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/ci | awk '$1 == "blob" { print $2 }' |
+          # The scripts come from cmux-infra's ci-stable (public ci-infra/stable): since RFD 0284 step 3 no base commit
+          # carries scripts/ci. One depth-1 blobless fetch, then one batched blob fetch for the restore: a partial
+          # clone's restore fetched blobs one request each (cmux#47189, 13 min then a failure on a Freestyle VM).
+          git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --depth=1 --recurse-submodules=no \
+            --filter=blob:none origin "+refs/heads/ci-infra/stable:refs/ci-infra-stable"
+          git ls-tree -r --format='%(objecttype) %(objectname)' refs/ci-infra-stable -- scripts/ci | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
-          git --work-tree="$RUNNER_TEMP/placement" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/ci
+          git --work-tree="$RUNNER_TEMP/placement" restore --ignore-skip-worktree-bits --source=refs/ci-infra-stable --worktree -- scripts/ci
 
       - name: Mint the cmux-bot read token
         # Every run reads on cmux-bot's installation budget, so per-PR reads
@@ -531,7 +532,7 @@ jobs:
           set +e
           tip="$RUNNER_TEMP/grant-tip/scripts/ci"; mkdir -p "$tip"; src="$RUNNER_TEMP/placement/scripts/ci"
           for f in mac_grants.py mac-grants.json; do
-            curl -fsS --max-time 10 -o "$tip/$f" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_REF/scripts/ci/$f" || rm -f "$tip/$f"
+            curl -fsS --max-time 10 -o "$tip/$f" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/$f" || rm -f "$tip/$f"
           done
           [ -f "$tip/mac_grants.py" ] && [ -f "$tip/mac-grants.json" ] && src="$tip"
           if [ -f "$src/mac_grants.py" ] && [ -f "$src/mac-grants.json" ]; then python3 "$src/mac_grants.py"; fi
@@ -1358,9 +1359,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/autofix"
+          # scripts/ci is cmux-infra's ci-stable (public ci-infra/stable): since RFD 0284 step 3 no base commit carries it.
+          git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --depth=1 --recurse-submodules=no \
+            --filter=blob:none origin "+refs/heads/ci-infra/stable:refs/ci-infra-stable"
           if [[ -f "$RUNNER_TEMP/pr-autofix-context/generator-inputs-verified" ]]; then
             base_manifest="$RUNNER_TEMP/autofix-base-manifest"
-            git ls-tree -r --full-tree "$BASE_SHA" -- scripts/cmux-next scripts/ci |
+            { git ls-tree -r --full-tree "$BASE_SHA" -- scripts/cmux-next; git ls-tree -r --full-tree refs/ci-infra-stable -- scripts/ci; } |
               awk '$2 == "blob" && $4 !~ /\/\.gitignore$/ { print $3 "\t" $4 }' > "$base_manifest"
             artifact_ok=true
             artifact_paths="$RUNNER_TEMP/autofix-artifact-paths"
@@ -1431,10 +1435,12 @@ jobs:
           # request each: 3.7 min on the GCP pool, and 13 min then a failure on a Freestyle VM (cmux#47189,
           # 2026-11-23); a local blobless clone made 1,675 fetches for 981 files. A failed batch leaves the
           # restore to fetch them itself.
-          git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next scripts/ci | awk '$1 == "blob" { print $2 }' |
+          { git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next
+            git ls-tree -r --format='%(objecttype) %(objectname)' refs/ci-infra-stable -- scripts/ci; } | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
-          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next scripts/ci
+          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next
+          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source=refs/ci-infra-stable --worktree -- scripts/ci
           echo "AUTOFIX=$RUNNER_TEMP/autofix/scripts/cmux-next" >> "$GITHUB_ENV"
 
       - name: Refuse stale generator inputs

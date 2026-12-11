@@ -104,10 +104,14 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
-            if step.get("name") == LAY:
+            # The token-free composite (.github/actions/ci-infra-stable) lays public ci-infra/stable the same way.
+            public = str(step.get("uses", "")).startswith("./.github/actions/ci-infra-stable")
+            if step.get("name") == LAY or public:
                 laid = True
-                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
-                if not called and JOB not in upstream(job_name):
+                w = step.get("with") or {}
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/") if public
+                                 else str(w.get("path", "")).rstrip("/"))
+                if not public and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
             if cmux_tree(step):

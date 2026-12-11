@@ -63,11 +63,19 @@ FROM_COMMIT = re.compile(
     r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci\b"
     r"|git\b[^\n|;&]*\barchive\b[^\n|;&]*\sscripts/ci/[\w.-]"
     r"|git\b[^\n|;&]*\bcheckout\s+\"?\$?[\w{}.\"-]+\"?\s+--\s[^\n|;&]*scripts/ci/"
-    r"|contents/scripts/ci\b")
+    r"|git\b[^\n|;&]*\brestore\b[^\n|;&]*--source[= ]\"?\$?[\w{}.\"-]+\"?[^\n|;&]*\sscripts/ci\b"
+    r"|contents/scripts/ci\b"
+    # ci-pr-superseded-cancel.yml fetched raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/X: a 404
+    # on #80161's first run. refs/heads/ci-infra/stable is the one ref that still carries it.
+    r"|raw\.githubusercontent\.com/(?![^\s\"']*refs/heads/ci-infra/stable/)[^\s\"']*/scripts/ci/")
 
 
 def norm(path) -> str:
     p = str(path or "").strip().strip('"')
+    # ${{ format('{0}/Packages/macOS/CmuxNext', ROOT) }} is ROOT/Packages/macOS/CmuxNext (cmux-next.yml generated-files).
+    m = re.fullmatch(r"\$\{\{\s*format\('\{0\}/([^']*)',\s*(.*?)\s*\)\s*\}\}", p)
+    if m:
+        p = "${{ " + m.group(2) + " }}/" + m.group(1)
     for prefix in ("${{ github.workspace }}", "$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}"):
         p = p.removeprefix(prefix)
     p = p.strip("/").removeprefix("./")
@@ -151,6 +159,21 @@ LOADS_CI = re.compile(r"scripts/ci\b|[\"']scripts[\"']\s*[,/)]\s*(?:/\s*)?[\"']c
 _INDIRECT: set[str] | None = None
 
 
+LOAD_VERB = re.compile(r"spec_from_file_location|exec_module|run_path|import_module|\bmodule\(|sys\.path|"
+                       r"(?<![.\w-])(?:python3?|bash|sh|source|node|exec)\b|^\s*\.\s|subprocess|check_output|\brun\(")
+
+
+def runs_it(text: str, m: re.Match) -> bool:
+    """The line naming the file loads or runs it (a mention in prose or a comment does not)."""
+    line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.end()) % (len(text) + 1)]
+    return not line.lstrip().startswith(("#", "//", "*")) and bool(LOAD_VERB.search(line))
+
+
+def loads_ci(text: str) -> bool:
+    """A code line (not a comment) that loads or runs a scripts/ci file."""
+    return any(runs_it(text, m) for m in LOADS_CI.finditer(text))
+
+
 def indirect_readers() -> set[str]:
     """Tracked files outside scripts/ci, named by a workflow or composite action, whose text loads scripts/ci."""
     global _INDIRECT
@@ -159,15 +182,24 @@ def indirect_readers() -> set[str]:
         for p in list(WORKFLOWS.glob("*.y*ml")) + list(ACTIONS.rglob("*.y*ml")):
             named |= {m.group(1) for m in RUNS_FILE.finditer(p.read_text())}
         _INDIRECT = set()
+        texts: dict[str, str] = {}
+
+        def text(rel):
+            if rel not in texts:
+                f = ROOT / rel
+                try:
+                    texts[rel] = "" if rel.startswith("scripts/ci/") or not f.is_file() else f.read_text(errors="replace")
+                except OSError:
+                    texts[rel] = ""
+            return texts[rel]
+
         for rel in named:
-            f = ROOT / rel
-            if rel.startswith("scripts/ci/") or not f.is_file():
-                continue
-            try:
-                if LOADS_CI.search(f.read_text(errors="replace")):
-                    _INDIRECT.add(rel)
-            except OSError:
-                pass
+            body = text(rel)
+            # Two levels: tests/test_rfd0135_gates.py loads scripts/cmux-next/rfd0135_gates.py, which imports
+            # scripts/ci/job_deadline.py (rfd0135-gates.yml unit: ModuleNotFoundError on #80161's first run).
+            if body and (LOADS_CI.search(body) or any(loads_ci(text(m.group(1)))
+                                                      for m in RUNS_FILE.finditer(body) if runs_it(body, m))):
+                _INDIRECT.add(rel)
     return _INDIRECT
 
 
@@ -187,6 +219,8 @@ def reads(step, cwd: str = ".") -> set[str]:
     """The directories (workspace-relative) whose scripts/ci this step runs: '.' for the workspace root."""
     # Comment lines name scripts for the reader; they run nothing.
     text = "\n".join(line for line in body(step).splitlines() if not line.lstrip().startswith("#"))
+    # A URL's scripts/ci is a fetch (FROM_COMMIT judges which ref), not a read of a workspace tree.
+    text = re.sub(r"https?://[^\s\"']+", "URL", text)
     out = set()
     hits = [m for m in READ.finditer(text) if m.group(0).removeprefix("./") not in TRACKED and not guarded(text, m)]
     # A tracked script or test that itself loads scripts/ci (a test importing scripts/ci modules, nightly-sim's lint
@@ -424,7 +458,9 @@ jobs:
         self.assertIn("from a commit", findings("w.yml", show)[0])
         for line in ('git --git-dir="$m" archive "$SHA" scripts/ci/x.py | tar -x',
                      'git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py',
-                     'gh api "repos/$R/contents/scripts/ci/x.py?ref=$SHA"'):
+                     'gh api "repos/$R/contents/scripts/ci/x.py?ref=$SHA"',
+                     'git --work-tree="$T" restore --source="$BASE_SHA" --worktree -- scripts/ci',
+                     'curl -o x.py "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/x.py"'):
             self.assertTrue(findings("w.yml", show.replace('git show "$BASE:scripts/ci/ci_receipt.py" > v.py', line)),
                             line)
         nightly = """on: push

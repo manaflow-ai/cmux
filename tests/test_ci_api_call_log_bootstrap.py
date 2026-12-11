@@ -7,7 +7,7 @@ those 294 runs, 307 set BASH_ENV to ${GITHUB_WORKSPACE}/scripts/ci/api_call_log/
 tree without that file and 46 checked out nothing, so bash read no file and their calls went unnamed (only 112 jobs,
 22%, could log). Every workflow now sets BASH_ENV to one command substitution, which bash expands when each step's
 shell starts: the checkout's env.sh when it is there; else the same files at a fixed commit, fetched once a job from
-raw.githubusercontent.com at the job's own commit (GITHUB_SHA; no API call, no token); else a file that unsets BASH_ENV, so a step that appends to
+raw.githubusercontent.com at cmux-infra ci-stable (public ci-infra/stable, RFD 0284 step 3: cmux tracks no scripts/ci; no API call, no token); else a file that unsets BASH_ENV, so a step that appends to
 "$BASH_ENV" (scripts/install-rust-ci.sh) skips it, as it does when env.sh switches off.
 
 This test runs each distinct BASH_ENV value the workflows set, in bash -e steps, with a fake curl that serves the
