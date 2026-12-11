@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48896020972",
+  "recorded_at": "2026-12-11T23:18:38Z",
+  "reason": "cmux-tui 4bdaef0e78c4 changes the image's cmux-tui (pinned ffe30b8d9568)",
+  "dry_run": false,
+  "cmux_tui": "4bdaef0e78c4f18e337eea92626022b4a0bb0466",
+  "fixes": [
+    {
+      "sha": "4bdaef0e78c4f18e337eea92626022b4a0bb0466",
+      "mergedAt": "2026-12-11T22:57:52Z",
+      "subject": "acpmux v2 9a: measure the startup listener at god size (#80679)"
+    },
+    {
+      "sha": "e9a296527c0c351c8962634ee0774e5b155df402",
+      "mergedAt": "2026-12-11T22:44:24Z",
+      "subject": "acpmux hub carrier: a relay with a fallback gets 2 s to take the socket (#80966)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T23:18:38Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
