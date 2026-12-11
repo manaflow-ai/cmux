@@ -289,6 +289,7 @@ jobs:
             /.gitmodules
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - &ci-infra-scripts
         name: Run cmux-infra's CI scripts from the checked-in pin
@@ -442,6 +443,7 @@ jobs:
             /.node-version
             /.node-version-22
             /.gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -600,6 +602,7 @@ jobs:
             .github/release-surface.txt
             scripts/ci/nightly_next_fix_forward.py
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -3299,6 +3302,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-checkout-build-ref.md
           submodules: false
@@ -4526,6 +4530,7 @@ jobs:
             scripts/ci/nightly-steps/visual-gate-pick-runner.sh
             scripts/ci/warm_distance.py
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -4718,6 +4723,7 @@ jobs:
             scripts/ci/nightly-steps/visual-gate-await.sh
             scripts/ci/nightly-steps/visual-gate-fail-when-held.sh
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -5173,6 +5179,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
       - name: Put .publish-tooling back
@@ -6199,6 +6206,7 @@ jobs:
           sparse-checkout: |
             scripts
 
+            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - *ci-infra-scripts
       - &checkout-the-gh-token-wrapper
@@ -7905,6 +7913,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/cmux-next/lib
+            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
       - *ci-infra-scripts
       - &mint-dispatch-pools
@@ -8644,6 +8653,7 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
+            /scripts/ci/
       - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication
