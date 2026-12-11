@@ -143,7 +143,7 @@ extension CEFPaneHost {
         }
         runtime.register(tab, browser: page.browser)
         runtime.spareWindow.pageJoined(runtime: runtime)
-        if !url.isEmpty { shim.loadURL(page.browser, url) }
+        if page.ahead != nil { tab.replayEarlyEvents() }; if !url.isEmpty, url != page.ahead { shim.loadURL(page.browser, url) } // not again when the page began it before the tab took it (`CEFSpareWindow.loadAhead`): the tab replays that load's events
         return page.browser
     }
 }

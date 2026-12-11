@@ -35,10 +35,11 @@ extension TabStripView {
     /// this (``TabRowAccessoryFit``, #53314); infinite for a tab that fills the strip (Full Width Tab).
     public var naturalWidth: CGFloat {
         if case .fullWidth = result.share { return .infinity }
-        let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
+        let scale = window?.backingScaleFactor ?? 2
+        let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
         let share = TabLayoutEngine.rowShare(count: result.flexibleCount, available: .greatestFiniteMagnitude, style: model.style, metrics: metrics)
         let tabs = (0..<result.flexibleCount).reduce(result.reservedWidth) { $0 + share.width(at: $1) }
-        return 2 * padding + titlebarTrailingRoom + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
+        return edges.leading + edges.trailing + titlebarTrailingRoom + windowControlsInset + tabs + (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0)
     }
 
     /// Lays the superview (the pane) out again when the layout just made changed ``naturalWidth`` (a tab opened or

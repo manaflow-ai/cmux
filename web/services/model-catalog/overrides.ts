@@ -182,4 +182,5 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
   { id: "hermes", docsUrl: "https://github.com/NousResearch/hermes-agent", name: "Hermes Agent", brand: "hermes", families: ["hermes"], modelSource: "probe" },
   { id: "deepseek", name: "DeepSeek", brand: "deepseek", families: ["deepseek"], modelSource: "probe" },
   { id: "openclaw", docsUrl: "https://github.com/openclaw/openclaw", name: "OpenClaw", brand: "openclaw", families: ["openclaw"], modelSource: "probe" },
+  { id: "kiro", docsUrl: "https://kiro.dev/docs/cli/acp/", name: "Kiro", brand: "kiro", families: ["kiro"], modelSource: "probe" },
 ];

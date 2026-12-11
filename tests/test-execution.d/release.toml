@@ -32,4 +32,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_release_signer_sign_app.py"
 lane = "linux-guard"
-

@@ -10,8 +10,10 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 - **Who sends:** cmux team accounts and TestFlight (cmux INTERNAL) builds always; App Store builds by default, with
   Settings → Help → Diagnostics → Share diagnostics to turn it off. App Store records carry no name, email or account id, but they are not anonymous: a random
   per-install id is stored with each record, which the App Store label declares as linked; fixed vocabulary only. The upload's network address is used only for the anonymous rate limit and is not stored; Sentry receives, and may keep under its own retention, the address of the connection that delivers a crash report, and derives an approximate location (country, region, city) from it that it keeps with the report: for now the Sentry project does not turn on "Prevent Storing of IP Addresses" (a decision of 2026-12-05), and the privacy policy, `docs/privacy.md` and the App Store label (Coarse Location) say so. Axiom deletes the records 30 days after they arrive (dataset retention, set 2026-12-08). The service decides the audience from the verified
-  token; the phone never claims it. Turning the App Store default on waits for the privacy-policy decision
-  (PrivacyInfo.xcprivacy, App Store Connect label, review note), so it ships default-off until that lands.
+  token; the phone never claims it. The App Store default is on (`TelemetryPreference.appStoreDefaultOn`, Aziz,
+  2026-12-08): a new install shares until the person turns the switch off, and an install that never chose starts
+  sharing with the update that carries this. The privacy policy, `docs/privacy.md`, PrivacyInfo.xcprivacy and the App
+  Store Connect label must say so before a build with it ships.
 
 ## Principles
 
@@ -39,6 +41,7 @@ flaky, where the latency is, and what crashes, hangs or exhausts the phone. Deci
 | MetricKit subscriber, resource sampler, unclean-exit sentinel | `CmuxMobileModel` / app | resources |
 | Latency windows (link, RPC, terminal, streams) and usage counters | per surface | latency |
 | Settings → Help → Diagnostics (Copy Logs, Share diagnostics, diagnostic id) | `CmuxMobileSettings` | settings |
+| Verbose session timeline (`timeline_event`), manaflow.ai accounts only | `CmuxTelemetryUplink` `Timeline/`, hooks per surface, `cmux-mobile-host` `timeline.rs` | timeline |
 
 ## Wire
 
@@ -140,6 +143,166 @@ sign-out, and otherwise every 15 minutes of foreground time.
   (`excused_mac_offline_ms`), and nothing is fed while the link is up. A verdict covers its stretch back to the
   stretch's start, so a drop up to 45 s before the Mac's last ping may be excused with the sleep that followed it.
 
+## Session timeline (verified manaflow.ai accounts only)
+
+Goal: answer "why was this slow for this person at this time" from data alone. The windows above say how often;
+the timeline says what happened, step by step, on both ends. Decided 2026-12-10 (Aziz), built off by default in
+production.
+
+- **Who.** Only an account whose primary email, as the service reads it from the verified token, is verified and
+  at `manaflow.ai` (exactly that domain; not `cmux.com`, not a subdomain, not the agent accounts). The phone and
+  the Mac's phone host ask `GET /v1/diagnostics/timeline` and record nothing until it says `granted`; the service
+  refuses a `timeline_event` from anyone else (`not_allowed`) whatever the client believes. Production keeps the
+  route off until the Worker var `TIMELINE_ENABLED` is `true`.
+- **Off switch.** Settings → Developer → Session Timeline → Record Session Timeline. A build without a Developer
+  section (TestFlight, App Store) draws that section, with this one row, for granted accounts only. Off stops it
+  and deletes what the iPhone kept and what waited to be sent.
+- **What.** `timeline_event` records (`contract/telemetry/timeline_event.json`): words, numbers and flags only. A
+  word is a literal in the source, a protocol identifier (`TimelineWord.id`: one token of letters, digits, `.`,
+  `_`, `-`; anything else becomes `other`), a classified reason (`TimelineWord.reason`) or the SHA-256 prefix of an
+  id (`TimelineWord.hash`). There is no way to make a word from a plain string, so a workspace name, a path, chat
+  or terminal content, a key or a token cannot be recorded by mistake.
+- **Both ends.** The phone says `side: phone`, the Mac's phone host `side: mac` (`cmux-mobile-host` `timeline.rs`).
+  Both hash the same ids the same way, so `trace` (phone and Mac together), `peer` and `mac` join them.
+- **On the device.** The newest 6,000 events stay in a ring (`telemetry-timeline.json`, Application Support, out of
+  backups) whether sent or not; Session Timeline → Copy Timeline reads it. The Mac keeps 4,000 in
+  `cmux-mobile-host/timeline.jsonl`.
+- **Cost.** Recording an event takes one lock and no I/O. Uploads ride the uplink above: HTTPS to the mobile API,
+  never the Mac link, on any network (Low Data Mode and Low Power Mode defer them as for every record). At most
+  4 MB of events a UTC day per device: past 80 % the high-volume events (fast requests that worked, RTT samples,
+  quick service calls) stay in the ring and are not sent; past 100 % nothing more is sent, and one `meta`
+  `budget_used` event says so. A burst over 3,000 events in 10 s is counted (`dropped`) and not kept.
+
+### Events
+
+| Area | Names | Says |
+|---|---|---|
+| `app` | `launch`, `foreground`, `background`, `memory_warning` | The app's life. |
+| `net` | `path`, `path_changed` (phone: `network`, `vpn`, `expensive`, `constrained`); `path_changed` (Mac); `roamed` | The network under the link. |
+| `signal` | `up`, `down` + `reason`, `ms` up (Mac) | The signaling socket. |
+| `dial` | `start`, `ok`, `failed` + `error_code`, `ms`; `dial_start`, `dial_ok`, `dial_failed`; `step` + `route`, `ms` (each timed step of a dial or roam); `answer_failed` (Mac) | Each dial attempt and where its time went. |
+| `link` | `connecting`, `up` + `path`, `down` + `reason`, `ms` up, `path` + `from`, `to`, `rtt` + `rtt_ms`, `phase`, `probe_ok`, `probe_failed`, `dropped`, `media`, `incident` | The link's life. |
+| `channel` | `open` + `service`, `lane`, `ms`; `open_failed`; `close` + `trigger` (`mac`, `phone`), `reason_code`, `reason` | Each channel. |
+| `request` | `done`, `failed` + `op`, `ms`, `queued_ms`, `first_byte_ms`, `bytes`, `bytes_out`, `error_code` | Every daemon request. |
+| `list` | `start` + `resumed`, `first_rows`, `page` + `page`, `rows`, `bytes`, `ms`, `restart`, `page_failed`, `done`/`failed` + `pages`, `bytes`, `total_rows`, `rows_per_s`, `ms` | One whole read of a Mac's workspace list. |
+| `hub` | `ready`, `bind_failed`, `channel_closed`, `channel_recover`, `read_recovered`, `list_whole` | Binds and rebinds of the Mac's lists. |
+| `ui` | `banner_shown`/`banner_hidden` + `state`, `phase`, `rule`, `reason`, `ms` shown; `chat_banner_*`; `rows` + `from`, `to`, `rule`; `dim_shown`/`dim_hidden` + `ms` | What the person saw, why, and for how long. |
+| `backend` | `call` + `route`, `status`, `error_code`, `request_id`, `ms` | The phone's calls to the cmux service. |
+| `traffic` | `window` + `service`, `bytes_in`, `bytes_out`, `ms` | What used the link, per service per 10 s, on each end. |
+| `meta` | `timeline_on`, `budget_used` | The timeline itself. |
+
+Not covered yet: the phone's own signaling socket and the service calls the Rust link core makes (ICE, signal
+upgrade) are inside the FFI; their steps arrive as a dial's `step` events, not as their own. The Mac says a
+channel's open, not its close. The two ends name a channel's `service` differently (the phone: `daemon`, `acpmux`,
+`chief`; the Mac its channel kinds: `terminal`, `chat`, `control`), so traffic per service joins by `trace` and
+time, not by name (seen on the first real run, 2026-12-10).
+
+### Fields
+
+| Field | Type | What it is |
+|---|---|---|
+| `side` | code | Which end said it: `phone` or `mac`. |
+| `area` | code | The part of the session (closed list). |
+| `name` | code | The step, one of the app's own words (`up`, `page`, `banner_shown`). |
+| `seq` | number | Order within one launch. |
+| `t_ms` | number | Monotonic milliseconds since the process started its timeline. |
+| `launch` | code | Random per process launch (8 characters). |
+| `trace` | code | SHA-256 prefix of the phone's and the Mac's device ids together: the join key of the two ends. |
+| `peer` | code | SHA-256 prefix of the phone's device id. |
+| `mac` | code | SHA-256 prefix of the Mac's device id. |
+| `link_id` | code | Random per link session (phone), or the link session id hashed (Mac). |
+| `outcome` | code | `info`, `success` or `failure`. |
+| `reason` | code | Why something ended, classified into a fixed list (`timeout`, `peer_closed`, `turn_lost`, ...); the text is read and thrown away. No match is `other`. |
+| `error_code` | code | The link's, the daemon's or the service's own error code (`reply_timeout`, `membership_unavailable`). |
+| `reason_code` | code | A channel's close code (`eof`, `reattach`). |
+| `state` | code | What is shown or which mode (`reconnecting`, `updating`, `dimmed`, `snapshot`). |
+| `phase` | code | The link machine's phase when a banner was decided. |
+| `from` | code | The state before a change. |
+| `to` | code | The state after it. |
+| `rule` | code | The rule that caused a change (`received`, `disconnected`, `redial_backoff`, `mac_list_reading`). |
+| `trigger` | code | What kind of thing caused it (`link_phase`, `list_refresh`, `mac`, `phone`). |
+| `path` | code | The link's route: direct, tailnet, TURN, TURN over TLS, cmux's relay, none. |
+| `network` | code | The phone's network kind. No SSID, address or carrier. |
+| `transport` | code | WireGuard, WebRTC or Tailscale. |
+| `route` | code | A service route with ids replaced (`get_v1_teams_id_macs`), a dial step's name, or the Mac's path label. |
+| `service` | code | The link service a channel carries (`daemon`, `terminal`, `chat`). |
+| `lane` | code | Bulk or input stream. |
+| `op` | code | The daemon request's name from the RPC catalog (`workspace_list`). |
+| `request_id` | code | The cmux service's own id for a request (`X-Request-Id`, `CF-Ray`): what its logs are searched by. |
+| `ms` | number | A duration. |
+| `queued_ms` | number | Asked to written on the channel. |
+| `first_byte_ms` | number | Written to first reply byte. |
+| `ttfb_ms` | number | Dial start to first byte. |
+| `rtt_ms` | number | One round-trip sample. |
+| `retry_in_ms` | number | The backoff before the next dial. |
+| `bytes` | number | Reply or page size. |
+| `bytes_in` | number | Received in a traffic window. |
+| `bytes_out` | number | Sent (a request, or a traffic window). |
+| `wire_bytes` | number | Size on the channel when compressed. |
+| `rows` | number | Workspaces in a page or a list. |
+| `page` | number | Page number. |
+| `pages` | number | Pages read. |
+| `total_rows` | number | Workspaces in the whole list. |
+| `rows_per_s` | number | Workspaces per second over the whole read. |
+| `attempt` | number | Dial attempt. |
+| `status` | number | HTTP status. |
+| `channel` | number | The channel's number on its link. |
+| `count` | number | A count (restarts, steps, interfaces, pages in flight). |
+| `dropped` | number | Events the burst limit dropped. |
+| `max_ms` | number | The largest of a set of durations. |
+| `vpn` | flag | A VPN carries the phone's traffic. |
+| `expensive` | flag | The system calls the path expensive (cellular, hotspot). |
+| `constrained` | flag | Low Data Mode. |
+| `resumed` | flag | A list read went on from where an earlier one stopped. |
+| `own_stream` | flag | The channel has its own stream on the link. |
+| `ok` | flag | It worked. |
+
+### Queries
+
+Dataset by backend (`cmux-ios-telemetry-preview`, `cmux-ios-telemetry-prod`); `kind == "timeline_event"`. Take
+`trace` (or `user_id`) and a time range from the report, then:
+
+```kusto
+// 1. How long did the list take, and why
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "list"
+| project _time, side, name, ['page'], rows, bytes, ms, total_rows, rows_per_s, pages, resumed, error_code | sort by _time asc
+
+// 2. Why did "Reconnecting" show at T: every banner with its cause and how long it stayed
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "ui" and name in ("banner_shown", "banner_hidden", "chat_banner_shown", "chat_banner_hidden")
+| project _time, name, state, phase, rule, reason, ms | sort by _time asc
+
+// 3. What was the link doing: both ends, one timeline
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area in ("link", "signal", "dial", "net")
+| project _time, side, area, name, ['path'], reason, error_code, rtt_ms, ms | sort by _time asc
+
+// 4. Was the backend failing
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "backend"
+| summarize calls = count(), failures = countif(ok == false), p95_ms = percentile(ms, 95), ids = make_set(request_id, 5) by route, status, error_code | sort by failures desc
+
+// 5. Who was hogging the link
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "traffic"
+| summarize bytes_in = sum(bytes_in), bytes_out = sum(bytes_out) by bin(_time, 10s), side, service | sort by _time asc
+
+// 6. Which requests were slow, and was it the queue or the Mac
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "request"
+| summarize n = count(), failed = countif(ok == false), p50 = percentile(ms, 50), p95 = percentile(ms, 95), queued_p95 = percentile(queued_ms, 95), first_byte_p95 = percentile(first_byte_ms, 95), bytes = sum(bytes) by op | sort by p95 desc
+
+// 7. How long were rows dimmed, and what dimmed and undimmed them
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "ui" and name in ("rows", "dim_shown", "dim_hidden")
+| project _time, name, ['from'], ['to'], rule, rows, ms | sort by _time asc
+
+// 8. One moment, everything: the 60 s around T on both ends
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area != "request" and area != "traffic"
+| project _time, side, area, name, state, ['path'], reason, rule, error_code, status, ms | sort by _time asc
+
+// 9. Where did a dial's time go (its timed steps)
+['cmux-ios-telemetry-preview'] | where kind == "timeline_event" and area == "dial" and name == "step"
+| summarize n = count(), p50 = percentile(ms, 50), max_ms = max(ms) by route | sort by max_ms desc
+```
+
+For query 2, add `or (area == "link" and name in ("phase", "down", "probe_failed"))`: a banner is recorded by the
+Workspaces screen that draws it, so on another screen the link's phase and the rows' dimming say the same thing.
+
 ## Sentry
 
 Crashes, app hangs, watchdog and out-of-memory terminations, release health. Off: screenshots, view hierarchy, replay,
@@ -171,7 +334,7 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
-  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `false`). The account
+  (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
@@ -182,7 +345,8 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   1Password and the workflow secret, never in the repository.
 - **Privacy:** `App/PrivacyInfo.xcprivacy` declares `CrashData`, `PerformanceData` and `OtherDiagnosticData` (not linked,
   no tracking, App Functionality), and sentry-cocoa carries its own manifest. The App Store Connect privacy label must list
-  the same three types before `appStoreDefaultOn` is turned on (App Store reports are off until the person shares).
+  the same three types before a build with `appStoreDefaultOn` on ships (App Store reports are on until the person
+  turns Share diagnostics off).
 
 ## Resources
 
@@ -256,8 +420,10 @@ LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", since: start
   `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`) ride in the same window as a
   key's samples, through `record(surface:op:context:counters:)`: counts add, the p50s keep the newest, the maximum keeps
   the largest. `timeoutCount` adds operations that timed out with no duration (a key that never got output) to
-  `timeout_count`. A key with only counters (`stream_quality`) sends no `latency_ms` or counts. Counters are dropped while
-  the app is in the background.
+  `timeout_count`. A key with only counters (`stream_quality`, `link_quality`) sends no `latency_ms` or counts. Counters
+  are dropped while the app is in the background. A link's own counts are `Counters.link` (`LatencyRecorder.LinkQuality`:
+  `probe_*`, `repair_*`, `held_*`, `peak_*`, `drop_*`): counts add, a peak keeps the largest, a zero is not sent, and each
+  is sent at most at its catalog `max`.
 - **Wall-clock durations:** `recordAcrossSuspension` keeps a duration that is meaningful over a suspension (a push's
   delivery to its opening: the app is usually suspended when the person taps), tagged with the state the app is in now.
 
@@ -268,6 +434,43 @@ What the link lane feeds it:
 | `link_rtt` | `connect`, `probe` | the round trip a connect measured, and each heartbeat or foreground probe that answered by pong |
 | `dial` | the step's name (`signaling_open`, `answer_received`, ...), `total`, `roam_<step>` | the Rust link's step timings, the whole dial (outcome ok, fail or timeout), a network roam's steps |
 | `ttu` | `cached_rows`, `link_connected`, `usable`; `link` for a reconnect | `ConnectTimeline` steps measured from the attempt's start; a link that dropped under the phone and came back |
+| `link_rtt` | `path_change` | after the link's path changes to a working one, one ping on the link's main stream to its pong: how long the stream took to answer on the new path, behind whatever the tunnel still resends. Given up at 60 s, which counts in `timeout_count` and adds no duration |
+| `link_rtt` | `busy` | a ping on the main stream while it carries a transfer (32 KiB in the last two seconds, or 64 KiB queued behind it), at most one every 2 s: what the transport adds to a keystroke's echo behind heavy output, and to anything beside an upload. Given up at 30 s (`timeout_count`): a stream that stalled |
+| `link_quality` | `link` | counts only, no `latency_ms`: `probe_count`, `probe_late_count`, `probe_lane_count`; `repair_on_count`, `repair_rebuilt_count`; `held_ms`, `held_bytes`; `peak_up_bytes`, `peak_down_bytes`; `drop_count`, `drop_busy_count`, `drop_probe_count` (below) |
+
+**What the link measures about itself** (`cmux_mobile_link::link_proof` in Rust, read through `MacLink.takeLinkProof()`).
+A ping round trip on an idle link says nothing about the cases that were slow: a route change in the middle of output, an
+upload on a relayed route, a liveness check behind a full stream. These are the numbers a transport change should move,
+so two builds can be compared (see "Did a transport change help").
+
+| Key | What it counts | Read it as |
+|---|---|---|
+| `probe_count` | liveness checks the app began (`Link::probe`: the heartbeat, a return to the front) | the denominator of the next two |
+| `probe_late_count` | checks whose pong was late enough (500 ms, or a quarter of the timeout) that the link also asked on its input lane | `/ probe_count`: how often the main stream was slow to answer |
+| `probe_lane_count` | late checks the input lane answered while nothing had arrived on the main stream | each is a redial the lane avoided |
+| `repair_on_count`, `repair_rebuilt_count` | loss repair on the built-in tunnel: times Auto turned it on, datagrams rebuilt from repair data | zero on WebRTC and a Tailscale-only link |
+| `held_ms`, `held_bytes` | time the main stream wrote with 64 KiB or more queued behind it, and the bytes it took then | `held_bytes / held_ms`: the rate of a transfer the link, not the sender, was holding back |
+| `peak_up_bytes`, `peak_down_bytes` | the best single second each way in the window (the largest, not a sum) | a ceiling; a collapsed upload still has one good second, so compare `held_*` for that |
+| `drop_count` | links that closed under the app | the denominator of the next two |
+| `drop_busy_count` | of those, a transfer was in flight (64 KiB queued, or 256 KiB moved in the link's last seconds) | the "Reconnecting" a person sees mid-upload |
+| `drop_probe_count` | of those, a liveness check had failed in the 5 s before | a drop the app made itself after a check heard nothing |
+
+- **No timer.** `LinkController` takes the numbers on the heartbeat's own wake and when the link drops, and
+  `LinkConnectivityEvents.measured` records them. A record is keyed by the transport and path the link has when taken, so a
+  number measured just before a path change can land under the new path; the network is the recorder's.
+- **The two pings are the only traffic this adds**, and only after a path change or during a transfer: an idle link on a
+  steady path sends none. They are not the link's own pings (`Link::proof_ping`): `link_rtt` `probe`, the link's ping
+  counts and its `link_stat` frame keep their meaning.
+- **Durations are recorded when taken**, up to a heartbeat after they were measured, so the suspension rule can drop one
+  that ended just before the app came to the front. Counts taken in the background are dropped, like every counter.
+- **Not sent, because a record already carries it:** the keystroke round trips (the lane's reply and the quiet-stream echo
+  are in Settings → Connection only; `terminal_echo` `keystroke` is the fleet's number); checks that heard nothing
+  (`link_rtt` `probe`, `timeout_count` and `fail_count`); the plain round trip (`link_rtt` `connect` and `probe`); the build
+  (`app_version`, `build`, `config` in every record's client block).
+- **`drop_count` is not `connection_window.drops`.** The ledger counts the detector's drops (app in front, a network,
+  outside the settle period) per link session; `drop_count` is every close the controller saw on a live link, per
+  transport and path, so the two shares above have a denominator beside them.
+- Settings → Connection → Status shows the same measurements for the live link, since it came up.
 
 `ttu` populations: `cold` (a launch with no saved workspace list), `warm` (a launch with one), `foreground` (a return
 to the front of a running app), `reconnect` (a drop, not a launch). Usable is the first live workspace row on screen
@@ -306,7 +509,51 @@ sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the networ
 (`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
 test scripts.
 
+## Did a transport change help: before and after by build
+
+Every record names its build (`app_version`, `build`, `config`), so a change to the link is read by comparing the build
+that has it with the one before, per `transport` and `path`. Use the Axiom CLI as the `cmux-cloud-observability` skill
+says (`axiom auth status` first; a read token, never an ingest token), with an explicit UTC range. Read
+`cmux-ios-telemetry-prod` and `-preview` both (principle 6). A dataset in which no record carries a field yet answers
+`field '<name>' not found`: that is "no data", not a broken query. A share whose denominator is 0 prints `<nil>`.
+
+`latency_ms` is the histogram's 15 bucket counts, with upper bounds 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
+10000 and 30000 ms and then the overflow bucket. Sums of buckets merge exactly across windows and phones; a percentile of
+the per-window `latency_ms_p50` does not, so compare shares over a bound first and treat `median_of_windows` as a hint.
+
+1. **The two durations, every build** (`path_change`, `busy`; the same query reads `probe` and `connect`):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_rtt' and op in ('path_change', 'busy') | extend over_500 = toint(latency_ms[9]) + toint(latency_ms[10]) + toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]), over_2s = toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]) | summarize windows = count(), installs = dcount(install_id), answered = sum(ok_count), given_up = sum(timeout_count), over_500ms = sum(over_500), over_2s = sum(over_2s), median_of_windows = percentile(latency_ms_p50, 50), slowest_ms = max(latency_ms_max) by op, app_version, build, transport, path | extend pct_over_500ms = round(100.0 * over_500ms / answered, 1), pct_over_2s = round(100.0 * over_2s / answered, 1), pct_given_up = round(100.0 * given_up / (answered + given_up), 1) | order by op asc, transport asc, path asc, build asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+2. **The counts, every build** (`link_quality`):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_quality' | summarize windows = count(), installs = dcount(install_id), probes = sum(probe_count), late = sum(probe_late_count), lane = sum(probe_lane_count), repair_on = sum(repair_on_count), rebuilt = sum(repair_rebuilt_count), held_ms = sum(held_ms), held_bytes = sum(held_bytes), peak_up_bytes = max(peak_up_bytes), peak_down_bytes = max(peak_down_bytes), drops = sum(drop_count), drops_busy = sum(drop_busy_count), drops_after_probe = sum(drop_probe_count) by app_version, build, transport, path | extend pct_probes_late = round(100.0 * late / probes, 1), held_kib_per_s = round(held_bytes / 1024.0 / (held_ms / 1000.0), 0), pct_drops_busy = round(100.0 * drops_busy / drops, 1), pct_drops_after_probe = round(100.0 * drops_after_probe / drops, 1) | order by transport asc, path asc, build asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+3. **Two builds side by side**, one row per op, transport and path (put the two `build` values in; for the counts, swap
+   the `where` for `surface == 'link_quality'` and the sums for `sumif(held_bytes, build == '<A>')` and so on):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_rtt' and op in ('path_change', 'busy') and build in ('<BEFORE>', '<AFTER>') | extend over_500 = toint(latency_ms[9]) + toint(latency_ms[10]) + toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]) | summarize before_n = sumif(ok_count, build == '<BEFORE>'), after_n = sumif(ok_count, build == '<AFTER>'), before_slow = sumif(over_500, build == '<BEFORE>'), after_slow = sumif(over_500, build == '<AFTER>'), before_given_up = sumif(timeout_count, build == '<BEFORE>'), after_given_up = sumif(timeout_count, build == '<AFTER>'), before_installs = dcountif(install_id, build == '<BEFORE>'), after_installs = dcountif(install_id, build == '<AFTER>') by op, transport, path | extend before_pct_over_500ms = round(100.0 * before_slow / before_n, 1), after_pct_over_500ms = round(100.0 * after_slow / after_n, 1) | project op, transport, path, before_installs, after_installs, before_n, after_n, before_pct_over_500ms, after_pct_over_500ms, before_given_up, after_given_up | order by op asc, transport asc, path asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+Reading the answer: worked when the share over the bound, the given-up count or the held rate moves the right way on the
+paths the change was for (`relay`, `turn`, `turn_tls`), with enough samples on both sides (`*_n`, `windows`) from more
+than a couple of installs; regressed when it moves the wrong way there or on `direct`; did nothing when both sides are
+within what two windows of the same build differ by. One install on each side is one person's network, not the build.
+Two builds are only comparable over the same days if the same people ran both, so prefer TestFlight builds a day apart.
+
 ## Adding a field
 
 Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
 list. Nothing else in the contract changes.
+
+**Order.** The Worker compiles the catalogs in, so it must be deployed with the new key before a phone that sends it:
+a record with a key (or a `values` code) the running Worker does not list is refused whole, and a refused record is not
+retried (the rest of its batch still lands). A new `op` needs no deploy (`op` is any code). The dev Worker deploys when
+the change merges (`mobile-worker-dev-deploy.yml`); production moves only when asked: a PR that adds one dated line to
+`.github/mobile-worker-prod-deploy/request` (`mobile-worker-prod-deploy.yml`; a catalog change has no migration, so its
+`PROD_DB_LATEST_MOBILE_MIGRATION` gate stays as it is). Merge, deploy production, then ship the build.

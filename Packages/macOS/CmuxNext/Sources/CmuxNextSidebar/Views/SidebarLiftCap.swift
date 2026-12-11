@@ -6,9 +6,9 @@ import QuartzCore
 /// Lawrence 2026-10-23: "groups that are too tall, when i drag around, get a max height, animated").
 ///
 /// A mask on the card's content: opaque down to `fade` above the card's bottom, clear at the bottom, so the rows
-/// past the cut fade out under the edge. The edge rides on the card's bottom on the card's own move spring: it
-/// starts at the uncut bottom, moves up as the card shrinks, and moves past the content when the card grows back
-/// to the whole group (a landing), so nothing is faded then.
+/// past the cut fade out under the edge. The edge stands at the cut card's bottom from the frame the card lifts in
+/// (the cut is made at once), and rides on the card's bottom on the card's own move spring when the card grows back
+/// to the whole group (a landing): it moves past the content, so nothing is faded then.
 @MainActor final class SidebarLiftCap {
     /// The content's uncut height (the whole group).
     let full: CGFloat

@@ -1,3 +1,4 @@
+import type { FrontLinkRpc } from "./front-link.ts"
 import type { AddressDO } from "./address-do.ts"
 import type { ConversationDO } from "./conversation-do.ts"
 import type { MuxDO } from "./mux-do.ts"
@@ -42,6 +43,11 @@ export interface WorkerBindings {
   readonly STACK_TEST_JWKS?: string
   /** Secret: ES256 private JWK that signs install access tokens. */
   readonly JWT_PRIVATE_JWK: string
+  /**
+   * The front Worker only (front.ts): the API Worker's FrontLink entrypoint (front-link.ts). With it the front verifies
+   * install tokens with the API's public keys and reads Stack teams through the API, holding neither secret.
+   */
+  readonly FRONT_LINK?: FrontLinkRpc
   readonly USER_DO: DurableObjectNamespace<UserDO>
   readonly TEAM_DO: DurableObjectNamespace<TeamDO>
   /** One SchedulerDO per owner team: automation definitions, schedules, recent runs. */
@@ -72,6 +78,8 @@ export interface WorkerBindings {
   readonly HAND_DO: DurableObjectNamespace<HandDO>
   /** "1": Chief hands are on (the /hand and /v1/hands routes, and the brain's hands tools). Off by default; production keeps it off until hands are ready (decision 2026-10-19). */
   readonly HANDS_ENABLED?: string
+  /** Who may pair a hand (hand-api.ts handsAllowed): comma-separated team or user ids, "*" = everyone; unset = nobody. */
+  readonly HANDS_ALLOWED_TEAMS?: string
   /** "1": Cloud requests may reach a `mac` profile hand. Off until the Mac hand trust post (#13742) is confirmed. */
   readonly HANDS_MAC_ENABLED?: string
   /** Comma list of user ids: with HANDS_MAC_ENABLED, only their mac hands take Cloud requests (a scoped test). */
