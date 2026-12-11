@@ -57,7 +57,7 @@
 
   // Layout: one borderless card inset into the colored frame on every side, no hairlines (the card
   // edge against the frame is the only line), the frame shaded apart from the card.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

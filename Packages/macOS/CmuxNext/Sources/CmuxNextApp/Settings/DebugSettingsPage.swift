@@ -1,9 +1,9 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSettingsWindow
-import Observation
 
 extension PageDescriptor {
     /// Debug Settings (cmux-page://cmux.debug-settings/, DEV and NIGHTLY builds): every tunable of
@@ -28,7 +28,9 @@ final class DebugSettingsPageProvider: PageProvider {
     /// The watchdog's hang files, listed in the state's `hangs`.
     private let hangs: HangEpisodeRecorder?
     private var listeners: [UUID: @MainActor (JSONValue) -> Void] = [:]
-    private var watching = false
+    /// The armed tracking of the page's state, nil while no page listens: one at a time (the page reads every setting and
+    /// the composite tokens, so one write called a plain tracking's `onChange` twice and each call armed one more).
+    private var pageTracking: CancellableTracking.Held?
     /// Follows ``HangEpisodeRecorder/changes()`` while a page listens.
     private var hangWatch: Task<Void, Never>?
 
@@ -90,7 +92,7 @@ final class DebugSettingsPageProvider: PageProvider {
         guard stream == "cmux.debug.tunables.changed" else { throw PageError.unknownOp(stream) }
         let id = UUID()
         listeners[id] = onEvent
-        if !watching { watch() }
+        if pageTracking == nil { watch() }
         if hangWatch == nil, let changes = hangs?.changes() { // subscribed now: no later change is missed
             // task-owner: one change event per hang file change; the last listener leaving (the page closed) cancels it
             hangWatch = Task { @MainActor [weak self] in
@@ -113,14 +115,13 @@ final class DebugSettingsPageProvider: PageProvider {
     /// turn coalesce into one event.
     private func watch() {
         guard !listeners.isEmpty else {
-            watching = false
+            pageTracking = nil // its end cancels it
             return
         }
-        watching = true
-        withObservationTracking { model.touchPageState() } onChange: { [weak self] in
+        pageTracking = CancellableTracking.track { model.touchPageState() } onChange: { [weak self] in
             // task-owner: one coalesced change event; the provider re-arms its observation there
             Task { @MainActor in self?.changed() }
-        }
+        }.registration.held
     }
 
     private func changed() {

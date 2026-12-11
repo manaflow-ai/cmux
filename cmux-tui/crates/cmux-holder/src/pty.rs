@@ -3,8 +3,44 @@
 use std::ffi::CString;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::SpawnRequest;
+
+/// Test and GUI-proof knob: refuse the first N PTY opens in this holder with `ENXIO`
+/// (`PTY_EXHAUSTED`) so tests and screenshots can reach PTY exhaustion without filling
+/// the host's PTY table.
+pub const TEST_OPENPTY_FAILURES_ENV: &str = "CMUX_HOLDER_TEST_OPENPTY_FAILURES";
+
+/// A PTY open that failed because the system has no free PTYs.
+#[derive(Debug)]
+struct PtyExhausted(String);
+
+impl std::fmt::Display for PtyExhausted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PtyExhausted {}
+
+/// Whether `error` from [`spawn`] failed because the OS could not allocate a PTY.
+pub(crate) fn is_pty_exhausted(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<PtyExhausted>())
+}
+
+fn take_injected_openpty_failure() -> bool {
+    static REMAINING: OnceLock<AtomicU64> = OnceLock::new();
+    let remaining = REMAINING.get_or_init(|| {
+        let count = std::env::var(TEST_OPENPTY_FAILURES_ENV)
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        AtomicU64::new(count)
+    });
+    remaining.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1)).is_ok()
+}
 
 /// A child forked on a new PTY. Whether it entered its directory and runs
 /// its program is not known yet: [`Self::start`] says, later.
@@ -119,6 +155,11 @@ fn open_pty(
     slave: &mut libc::c_int,
     size: &mut libc::winsize,
 ) -> io::Result<()> {
+    if take_injected_openpty_failure() {
+        let error = io::Error::from_raw_os_error(libc::ENXIO);
+        let message = format!("open a PTY: {error} (injected), 1 try ({})", pty_table());
+        return Err(io::Error::new(error.kind(), PtyExhausted(message)));
+    }
     let mut second_tries: u32 = 0;
     loop {
         // SAFETY: out-pointers to live locals; no name buffer, default termios.
@@ -145,28 +186,63 @@ fn open_pty(
             second_tries += 1;
             continue;
         }
-        return Err(io::Error::new(
-            error.kind(),
-            format!("open a PTY: {error}, {} tries ({})", second_tries + 1, pty_table()),
-        ));
+        let counts = pty_table_counts();
+        let message = format!(
+            "open a PTY: {error}, {} tries ({})",
+            second_tries + 1,
+            format_pty_table(counts)
+        );
+        if is_pty_exhausted_errno(code, counts) {
+            return Err(io::Error::new(error.kind(), PtyExhausted(message)));
+        }
+        return Err(io::Error::new(error.kind(), message));
     }
 }
 
-/// "N PTYs open of LIMIT": the `/dev/ttys*` nodes (macOS makes one per open
+/// Whether `code` after `openpty` retries indicates PTY table exhaustion.
+fn is_pty_exhausted_errno(code: i32, (open, limit): (Option<usize>, Option<usize>)) -> bool {
+    if matches!(code, libc::ENXIO | libc::EAGAIN | libc::ENOSPC | libc::EMFILE | libc::ENFILE) {
+        return true;
+    }
+    if code == -6 {
+        return match (open, limit) {
+            (Some(open), Some(limit)) => open.saturating_add(4) >= limit,
+            _ => true,
+        };
+    }
+    false
+}
+
+/// "N PTYs open of LIMIT": the `/dev/ttysNNN` nodes (macOS makes one per open
 /// PTY) and `kern.tty.ptmx_max`; a part that cannot be read says so.
 fn pty_table() -> String {
-    let open = std::fs::read_dir("/dev").map(|entries| {
+    format_pty_table(pty_table_counts())
+}
+
+fn format_pty_table((open, limit): (Option<usize>, Option<usize>)) -> String {
+    let open = open.map_or_else(|| "unknown".to_string(), |count| count.to_string());
+    let limit = limit.map_or_else(|| "an unread limit".to_string(), |value| value.to_string());
+    format!("{open} PTYs open of {limit}")
+}
+
+fn pty_table_counts() -> (Option<usize>, Option<usize>) {
+    let open = std::fs::read_dir("/dev").ok().map(|entries| {
         entries
             .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"ttys"))
+            .filter(|entry| {
+                entry.file_name().to_str().is_some_and(|name| {
+                    name.strip_prefix("ttys").is_some_and(|digits| {
+                        digits.len() >= 3 && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                })
+            })
             .count()
     });
-    let open = open.map_or_else(|error| format!("unknown ({error})"), |count| count.to_string());
-    format!("{open} PTYs open of {}", ptmx_max())
+    (open, ptmx_max())
 }
 
 #[cfg(target_os = "macos")]
-fn ptmx_max() -> String {
+fn ptmx_max() -> Option<usize> {
     let mut value: libc::c_int = 0;
     let mut length = size_of::<libc::c_int>();
     // SAFETY: a NUL-terminated name and an out-buffer of the length passed.
@@ -179,12 +255,12 @@ fn ptmx_max() -> String {
             0,
         )
     };
-    if read == 0 { value.to_string() } else { "an unread limit".to_string() }
+    (read == 0 && value > 0).then_some(value as usize)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn ptmx_max() -> String {
-    "an unread limit".to_string()
+fn ptmx_max() -> Option<usize> {
+    None
 }
 
 const STAGE_CHDIR: u8 = b'C';

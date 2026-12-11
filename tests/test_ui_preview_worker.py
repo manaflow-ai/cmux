@@ -864,6 +864,25 @@ class FollowTests(unittest.TestCase):
             self.assertEqual(w.follow_once(FakeWorker(Path(tmp)), w.queue.Queue(), 90, call), 3)
 
 
+class WarmBaseTests(unittest.TestCase):
+    def test_warm_bases_fetches_under_the_per_ref_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            stop = threading.Event()
+            fetched = []
+            worker.fetch_branches = lambda *branches: fetched.append(branches)
+            worker.warm_tips = lambda: []
+
+            def warm_base(tip, should_stop):
+                stop.set()
+                return {"shot": 0}
+
+            worker.warm_base = warm_base
+            with mock.patch.object(w, "git", return_value=HEAD):
+                worker.warm_bases(w.queue.Queue(), stop)
+            self.assertEqual(fetched, [(w.BASE_BRANCH,)])
+
+
 class SpeedTests(unittest.TestCase):
     """The look's waits that were not the look's (the first real post took 126 s): the receipt publish, the fetch,
     a cold chromium per shot, one look at a time, requests no look shows."""

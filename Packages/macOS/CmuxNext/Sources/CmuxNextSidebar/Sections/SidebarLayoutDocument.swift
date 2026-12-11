@@ -142,7 +142,4 @@ public nonisolated struct SidebarLayoutDocument: Hashable, Sendable, Codable {
         for section in sections { if let item = section.items.first(where: { $0.ref == ref }) { return item } }
         return nil
     }
-
-    /// The Home item is in the sidebar, so it stands for the home workspace and that workspace's own row is hidden.
-    public var hidesHome: Bool { firstItem(with: Self.homeRef) != nil }
 }

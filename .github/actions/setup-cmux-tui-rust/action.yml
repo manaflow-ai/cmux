@@ -6,6 +6,13 @@ inputs:
     description: Pre-resolved trusted Python 3 command.
     required: false
     default: ""
+  targets:
+    description: >-
+      Space-separated extra Rust targets the job needs (aarch64-apple-ios ...). They are installed with the
+      toolchain; when one is missing and the pinned toolchain lives on a read-only volume (a shared toolchain
+      image), the job installs into a private RUSTUP_HOME instead of failing on "Read-only file system".
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -60,6 +67,7 @@ runs:
       env:
         TOOLCHAIN_FILE: ${{ github.action_path }}/../../../cmux-tui/rust-toolchain.toml
         REQUESTED_PYTHON_COMMAND: ${{ inputs.python-command }}
+        CMUX_RUST_TARGETS: ${{ inputs.targets }}
       run: |
         if [[ -n "$REQUESTED_PYTHON_COMMAND" ]]; then
           python_cmd="$REQUESTED_PYTHON_COMMAND"
@@ -106,14 +114,42 @@ runs:
         # A runner host can carry a rustup home the runner user cannot write (a root-owned /opt/rustup:
         # "could not create temp file ... Permission denied", every job on that host red). Use a private
         # home under the runner's temp dir for this job instead, and tell the later steps.
-        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
+        def use_private_home(why):
             private_home = pathlib.Path(os.environ.get("RUNNER_TEMP") or "/tmp") / "rustup-home"
-            print(f"::warning::{rustup_home} is not writable by this runner; using {private_home}")
+            print(f"::warning::{why}; using {private_home}")
             private_home.mkdir(parents=True, exist_ok=True)
-            rustup_home = private_home
             os.environ["RUSTUP_HOME"] = str(private_home)
             with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_file:
                 print(f"RUSTUP_HOME={private_home}", file=env_file)
+            return private_home
+
+        if rustup_home.exists() and not os.access(rustup_home, os.W_OK | os.X_OK):
+            rustup_home = use_private_home(f"{rustup_home} is not writable by this runner")
+
+        # Extra targets (the iOS slices). A Mac whose pinned toolchain sits on a read-only shared volume cannot
+        # take a target it lacks: `rustup target add` failed "could not create component directory ...
+        # Read-only file system (os error 30)" (cmux-mobile-ffi apple, run 47560008107). The volume's toolchain
+        # is used as is when it carries every target; otherwise this job installs into a private home.
+        targets = os.environ.get("CMUX_RUST_TARGETS", "").split()
+        if targets:
+            listed = subprocess.run(
+                ["rustup", "target", "list", "--installed", "--toolchain", channel],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            have = set(listed.stdout.split()) if listed.returncode == 0 else set()
+            missing = [target for target in targets if target not in have]
+            frozen = [
+                path
+                for path in (rustup_home / "toolchains").glob(f"{channel}-*")
+                for path in [path / "lib" / "rustlib" if (path / "lib" / "rustlib").is_dir() else path]
+                if not os.access(path, os.W_OK | os.X_OK)
+            ]
+            if missing and frozen:
+                rustup_home = use_private_home(
+                    f"{frozen[0]} is read-only and lacks {' '.join(missing)}"
+                )
         lock_file = None
         try:
             import fcntl
@@ -136,6 +172,8 @@ runs:
             command = ["rustup", "toolchain", "install", channel, "--profile", profile]
             for component in components:
                 command.extend(["--component", component])
+            for target in targets:
+                command.extend(["--target", target])
             for wait in install_waits + (None,):
                 if subprocess.run(command, check=False).returncode == 0:
                     return True
@@ -173,9 +211,31 @@ runs:
                     return f"{channel} {tool} --version failed: {version.stderr.strip()}"
             return None
 
-        installed = install()
-        problem = None if installed else f"rustup toolchain install {channel} failed"
-        problem = problem or broken()
+        def missing_components():
+            """The pinned components the toolchain lacks (all of them when rustup cannot list them)."""
+            listed = subprocess.run(
+                ["rustup", "component", "list", "--toolchain", channel, "--installed"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if listed.returncode != 0:
+                return list(components)
+            have = listed.stdout.split()
+            return [c for c in components if not any(h == c or h.startswith(f"{c}-") for h in have)]
+
+        # A toolchain that already runs with every pinned component is used as found: no install, no write to
+        # the rustup home. A runner image that bakes the toolchain into a root-owned RUSTUP_HOME (/opt/rustup,
+        # the owned container slots) refused every write, so "rustup toolchain install" failed four times, the
+        # repair could not remove it either, and the job failed with the toolchain it needed already in place
+        # (cmux-tui headless debug daemon, run 47510666100, 2026-12-05).
+        if broken() is None and not missing_components():
+            print(f"pinned Rust {channel}: already installed and runs; nothing to install")
+            installed, problem = True, None
+        else:
+            installed = install()
+            problem = None if installed else f"rustup toolchain install {channel} failed"
+            problem = problem or broken()
         if problem is not None:
             print(f"::warning::pinned Rust {channel} is broken ({problem}); reinstalling it")
             if subprocess.run(["rustup", "toolchain", "uninstall", channel], check=False).returncode != 0:
@@ -192,7 +252,9 @@ runs:
                     f"pinned Rust {channel} is still broken after a reinstall ({problem}); "
                     "see cmuxterm-hq REPAIR.md for the rustup toolchain repair"
                 )
-        subprocess.run(["rustup", "default", channel], check=True)
+        current_default = subprocess.run(["rustup", "default"], check=False, capture_output=True, text=True)
+        if current_default.returncode != 0 or not current_default.stdout.strip().startswith(channel):
+            subprocess.run(["rustup", "default", channel], check=True)
         if lock_file is not None:
             lock_file.close()
 
@@ -254,3 +316,13 @@ runs:
     - name: Give this runner instance its own CARGO_HOME
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
+    # The ten highest-minute CI rows that compile or test cmux-tui all reach Cargo
+    # through this action. Populate this runner's CARGO_HOME from lock checksums
+    # first, so a warm source-CAS object avoids a crates.io transfer. The helper
+    # keeps its verified upstream fallback and prints one key-addressed line per
+    # source-cache read, plus the aggregate counters used by nightly readback.
+    - name: Read Cargo sources from the hash cache
+      if: ${{ runner.os != 'Windows' }}
+      continue-on-error: true
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/source-cache-cargo.sh"

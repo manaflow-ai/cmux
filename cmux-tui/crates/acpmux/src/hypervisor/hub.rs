@@ -175,7 +175,7 @@ impl<P: HubPost> HubSource<P> {
         let Some(token) = token else {
             bail!("{WHAT}: the hub's answer has no token");
         };
-        let token = crate::cli::cloud_join::parse_token_text(&token)
+        let token = crate::cloud_join::parse_token_text(&token)
             .map_err(|_| anyhow::anyhow!("{WHAT}: the hub's token is malformed"))?;
         Ok(ChildJoin::new(self.post.origin(), zeroize::Zeroizing::new(token)))
     }
@@ -262,11 +262,11 @@ impl JoinedHub {
         let Some(record) = crate::machine_record::load()? else {
             bail!("this machine is not joined to a hub: run `acpmux machine join` first");
         };
-        let origin = crate::cli::cloud_join::hub_origin(&record.hub_origin)?;
-        crate::cli::cloud_join::read_join_credential(&origin)?;
+        let origin = crate::cloud_join::hub_origin(&record.hub_origin)?;
+        crate::cloud_join::read_join_credential(&origin)?;
         Ok(Self {
             origin,
-            client: crate::cli::cloud_join::http_client()?,
+            client: crate::cloud_join::http_client()?,
             runtime: tokio::runtime::Handle::current(),
         })
     }
@@ -282,8 +282,7 @@ impl HubPost for JoinedHub {
     }
 
     fn post(&mut self, path: &str, body: &Value) -> Result<(u16, Value)> {
-        let token =
-            zeroize::Zeroizing::new(crate::cli::cloud_join::read_join_credential(&self.origin)?);
+        let token = zeroize::Zeroizing::new(crate::cloud_join::read_join_credential(&self.origin)?);
         let request = self
             .client
             .post(format!("{}{path}", self.origin))
