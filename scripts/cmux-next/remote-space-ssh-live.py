@@ -974,6 +974,17 @@ def front_window():
     return (rpc("debug.windows").get("recency") or [None])[0]
 
 
+def pane_origin(pane, tab=None, seconds=20):
+    """debug.remote.origin's pane (its tabs, `daemon_local`) as a dict, once it lists `tab` when given; {} when the app
+    does not know the pane (it answers a string then, as for a stand-in pane not made yet)."""
+    if not pane:
+        return {}
+    def read():
+        got = (rpc("debug.remote.origin", {"pane": pane}) or {}).get("pane")
+        return got if isinstance(got, dict) and (tab is None or any(t.get("id") == tab for t in got.get("tabs") or [])) else None
+    return wait(read, f"the app's origin of pane {pane}", seconds) or {}
+
+
 def window_of_workspace(ws):
     """The window that lists `ws`: its id, the Space it shows and the workspace it selects (C8's evidence)."""
     return next(({"window": w.get("id"), "space": w.get("space"), "selected": w.get("selected")}
@@ -1066,16 +1077,24 @@ def second_window_judge():
     # The decoy by its page (the second window shows its workspace), and as the daemon and the app's resolver see it:
     # a tab of This Mac's daemon with no session (nothing was sent to it).
     decoy_tab = next((t for t in all_tabs() if t["id"] == c8["decoy"]), {})
-    where = rpc("debug.remote.origin", {"pane": decoy_tab.get("pane")}) if decoy_tab.get("pane") else {}
-    decoy_row = next((t for t in (where.get("pane") or {}).get("tabs") or [] if t.get("id") == c8["decoy"]), {})
-    page_origin = ((decoy_state or {}).get("composerInputs") or {}).get("origin")
-    on_this_mac = (where.get("pane") or {}).get("daemon_local") is True and decoy_row.get("origin") == "home"
+    where = pane_origin(decoy_tab.get("pane"), c8["decoy"])
+    decoy_row = next((t for t in where.get("tabs") or [] if t.get("id") == c8["decoy"]), {})
+    inputs = (decoy_state or {}).get("composerInputs") or {}
+    page_origin = inputs.get("origin")
+    on_this_mac = where.get("daemon_local") is True and decoy_row.get("origin") == "home"
+    decoy_window = window_of_workspace(decoy_tab.get("workspace"))
+    evidence = dict(space_chat_origin=origin, c1_passed=S.get("c1_passed"), decoy_rows=prompts[:3], decoy_error=decoy.get("error"),
+                    decoy_window=decoy_window, setup_window=c8.get("placed"), decoy_tab=decoy_tab, decoy_resolver=decoy_row,
+                    decoy_daemon_local=where.get("daemon_local"), decoy_page_origin=page_origin, decoy_page_local=inputs.get("local"),
+                    decoy_page_connection=(decoy_state or {}).get("connection"), windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
+    if (decoy_window or {}).get("window") != c8["second"] or decoy.get("error") or "connection" not in (decoy_state or {}):
+        # Not this check's question: the second window does not show the decoy's workspace, or no page answered for it.
+        record("chat", "C8", "UNVERIFIED", why="the second window shows no page of the decoy chat", **evidence)
+        return
+    # The decoy's own page answers in the second window: it says This Mac (or names no computer yet, a chat with no
+    # session), and the daemon and the app's resolver put the tab on This Mac; nothing reached it.
     check("chat", "C8", origin == "remote" and S.get("c1_passed") is True and not prompts and not decoy_tab.get("agent_session")
-          and on_this_mac and not decoy.get("error") and page_origin in (None, "local"),
-          space_chat_origin=origin, c1_passed=S.get("c1_passed"), decoy_rows=prompts[:3], decoy_error=decoy.get("error"),
-          decoy_window=window_of_workspace(decoy_tab.get("workspace")), setup_window=c8.get("placed"),
-          decoy_tab=decoy_tab, decoy_resolver=decoy_row, decoy_daemon_local=(where.get("pane") or {}).get("daemon_local"),
-          decoy_page_origin=page_origin, windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
+          and on_this_mac and page_origin != "remote" and inputs.get("local") is not False, **evidence)
 
 
 @owns("C6")
@@ -1150,11 +1169,16 @@ def host_terminal_made(cid, why, make, prepare=None):
     new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                  and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), f"{cid}'s terminal tab", 30) or {}
     row = machine() or {}
-    after_origin = rpc("debug.remote.origin", {"pane": new_tab.get("pane")}) if new_tab.get("pane") else {}
-    ref = next((t.get("remote") for t in (after_origin.get("pane") or {}).get("tabs") or [] if t.get("id") == new_tab.get("id")), None) or {}
     shells_after = wait(lambda: (lambda now: now if now - shells_before else None)(host_shells()), f"a new shell on the host ({cid})", 30) or host_shells()
+    # Read once the new pane is made (a split's pane is a stand-in at first) and lists the tab.
+    ref = next((t.get("remote") for t in pane_origin(new_tab.get("pane"), new_tab.get("id")).get("tabs") or []
+                if t.get("id") == new_tab.get("id")), None) or {}
+    typed = extra.pop("typed", None)  # T10: the command must show in the host terminal it made
+    text = wait(lambda: (lambda t: t if typed in t else None)(terminal_text(new_tab.get("id"))), f"{cid}'s typed command", 20) if typed else None
+    if typed:
+        extra["terminal_text"] = (text or terminal_text(new_tab.get("id")))[-300:]
     check("terminal", cid, new_tab.get("kind") == "remote-terminal" and bool(row.get("session_id")) and ref.get("session") == row.get("session_id")
-          and bool(shells_after - shells_before) and local_terminals() == local_before,
+          and bool(shells_after - shells_before) and local_terminals() == local_before and (not typed or bool(text)),
           host_tab=remote_tab, host_tab_selected=selected, made=made, new_tab=new_tab, reference=ref, host_session=row.get("session_id"),
           new_host_shells=sorted(shells_after - shells_before)[:4], new_local_terminals=sorted(set(local_terminals()) - set(local_before)), prepared=prepared, **extra)
 
@@ -1165,7 +1189,10 @@ def d3_page_pick():
     workspace: a New Tab page browser pick (T9), a typed `!` command (T10) and a divider's Insert New (T11). T9: the
     New Tab page opens beside the host terminal (its source tab); the Browser kind, a typed address, Return."""
     ws = S["local_ws"]
+    shells_start = host_shells()
     _, remote_tab, selected = host_terminal_here("for the New Tab page's browser pick")
+    # Its own shell first, so a late one never counts as T10's.
+    wait(lambda: (lambda now: now if now - shells_start else None)(host_shells()), "T9's host terminal shell", 30)
     before = {t["id"] for t in all_tabs()}
     opened = act("newTab.page", {}, target={"kind": "pane", "id": remote_tab["pane"]})
     page_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before and t.get("pane") == remote_tab["pane"]
@@ -1177,6 +1204,12 @@ def d3_page_pick():
         record("terminal", "T9", "UNVERIFIED", why="the New Tab page beside the host terminal showed no field", opened=opened, page_tab=page_tab)
     else:
         kind = chat("click", tab=page_tab["id"], selector=".acpmux-newtab-switch button:nth-of-type(2)")
+        chosen = wait(lambda: next((e for e in chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind.is-selected").get("elements") or []
+                                    if "Browser" in (e.get("text") or "")), None), "the page's Browser kind selected", 10)
+        if not chosen:
+            record("terminal", "T9", "UNVERIFIED", why="the click on the page's Browser kind did not select it", kind_click=kind,
+                   kinds=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-kind").get("elements"))
+            return
         decoy_before, mark = len(gets(S["decoy_log"])), time.time()
         browsers = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
         typed = [rpc("debug.key", {"key": c, "window": S.get("main_window")} if S.get("main_window") else {"key": c}).get("error") for c in [*url, "return"]]
@@ -1185,10 +1218,10 @@ def d3_page_pick():
         page = wait(lambda: (lambda s: s if "cmux proxy demo" in s or "DECOY" in s else None)(page_text(tab.get("id"))), "T9's page", 30) or ""
         hops, by_daemon = daemon_hops(mark, "/")
         decoy_new = gets(S["decoy_log"])[decoy_before:]
-        where = rpc("debug.remote.origin", {"pane": tab.get("pane")}) if tab.get("pane") else {}
+        where = pane_origin(tab.get("pane"), tab.get("id"))
         check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new,
               host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, kind_click=kind, key_errors=typed[:3], browser_tab=tab, page=page[:160],
-              hops=hops[-2:], decoy_gets=decoy_new[:3], origin=(where.get("pane") or {}).get("tabs"),
+              hops=hops[-2:], decoy_gets=decoy_new[:3], origin=where.get("tabs"),
               field=chat("query", tab=page_tab["id"], selector=".acpmux-newtab-field").get("elements"))
 
 
@@ -1196,7 +1229,7 @@ def d3_page_pick():
 def d3_typed_command():
     """T10: New Tab from Text with a `!` command, aimed at the host terminal's pane (its selected tab)."""
     host_terminal_made("T10", "for New Tab from Text", lambda tab: (
-        act("newTab.submit", {"text": "!echo rs-proof-t10"}, target={"kind": "pane", "id": tab["pane"]}), {}))
+        act("newTab.submit", {"text": "!echo rs-proof-t10"}, target={"kind": "pane", "id": tab["pane"]}), {"typed": "rs-proof-t10"}))
 
 
 @owns("T11")
