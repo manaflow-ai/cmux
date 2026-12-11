@@ -20,7 +20,7 @@ public nonisolated enum BrowserHistoryEntryClick {
     /// whether that tab opens in the background (a middle click or Cmd-click, through `newTab(flags:...)`).
     @MainActor public static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool) -> (newTab: Bool, background: Bool) {
         let flags: NSEvent.ModifierFlags = [command ? .command : [], shift ? .shift : []]
-        guard button == 2 || command, let disposition = newTab(flags: flags, button: button, mapping: personMapping) else { return (newTab, false) }
+        guard button == 2 || command, let disposition = Self.newTab(flags: flags, button: button, mapping: personMapping) else { return (newTab, false) }
         return (true, disposition == .backgroundTab)
     }
 
@@ -36,7 +36,7 @@ public nonisolated enum BrowserHistoryEntryClick {
 
 extension BrowserNewTabDisposition {
     /// cmux-browser-rules' `NewTabDisposition` name.
-    init?(ruleName: String) {
+    nonisolated init?(ruleName: String) {
         switch ruleName {
         case "foregroundTab": self = .foregroundTab
         case "backgroundTab": self = .backgroundTab
