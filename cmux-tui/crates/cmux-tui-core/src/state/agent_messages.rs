@@ -29,6 +29,7 @@ impl Mux {
         expected_revision: Option<u64>,
         selectors: &crate::ResourceSelectors,
         message: NewAgentMessage,
+        phone_lane: Option<&str>,
     ) -> anyhow::Result<StateCommit> {
         let agent = policy::sender_address(&mutation.actor);
         let fingerprint = serde_json::json!({
@@ -80,6 +81,7 @@ impl Mux {
                     terminal_exists: &terminal_exists,
                     workspace_of: &workspace_of,
                     rule,
+                    phone_lane,
                 };
                 let value = messages::send(
                     transaction,
@@ -120,7 +122,7 @@ impl Mux {
                 sessions.push(session.to_owned());
             }
         }
-        self.acp_session_workspace_keys(&sessions)
+        (crate::server_hooks::server_hooks().acp_session_workspace_keys)(self, &sessions)
     }
 
     /// `agent.message.mark`.
@@ -287,9 +289,25 @@ impl Mux {
             // A hand-over went out (or one whose attempt could not be noted).
             let tried = !target.never_tried()
                 || self.agent_message_attempt_unnoted(message_id, &target.recipient);
-            match self.acp_withdraw_message(session, message_id) {
+            // acpmux restarting (no answer) or a hand-over still on its way
+            // (not held yet) settles in moments: ask again, briefly, before
+            // the person is told it failed. A withdraw that answered is final.
+            let withdraw = crate::server_hooks::server_hooks().acp_withdraw_message;
+            let asked = crate::retry::Patience::new("acpmux to answer", unsend::UNSEND_WAIT)
+                .quiet()
+                .run(|| match withdraw(self, session, message_id) {
+                    Ok(Withdrawn::NotFound) if tried && target.state == "queued" => {
+                        Err(crate::retry::Attempt::Retry(Ok(Withdrawn::NotFound)))
+                    }
+                    Err(WithdrawError::Unavailable) if tried => {
+                        Err(crate::retry::Attempt::Retry(Err(WithdrawError::Unavailable)))
+                    }
+                    answer => Ok(answer),
+                })
+                .unwrap_or_else(|last| last);
+            match asked {
                 // acpmux holds no such prompt yet, but the hand-over may
-                // still reach it and run: not unsent, try again. A session
+                // still reach it and run: not unsent. A session
                 // acpmux no longer knows (`NoSession`: deleted, and no peer
                 // runs it) takes nothing late.
                 Ok(Withdrawn::NotFound) if tried && target.state == "queued" => {
@@ -354,7 +372,10 @@ impl Mux {
 /// from one is held.
 #[cfg(not(unix))]
 impl Mux {
-    fn acp_session_workspace_keys(&self, sessions: &[String]) -> HashMap<String, Option<String>> {
+    pub(crate) fn acp_session_workspace_keys(
+        &self,
+        sessions: &[String],
+    ) -> HashMap<String, Option<String>> {
         sessions.iter().map(|session| (session.clone(), None)).collect()
     }
 }

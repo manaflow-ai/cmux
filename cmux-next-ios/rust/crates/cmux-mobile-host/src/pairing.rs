@@ -12,6 +12,11 @@
 //!   Otherwise hostd asks the app (`pair_request`), which asks the user ("Allow
 //!   <phone> to connect?"), and waits up to [`APPROVAL_WAIT`] for the app's
 //!   next `devices` list to approve or deny it.
+//! - While it waits, the phone hears `{"pending":true,"asked":false}` at once (hold on, the app
+//!   decides), then `{"pending":true,"asked":true}` only once the app's `pair_asking` line names
+//!   this request: the person is asked. A request the app decides by itself (a phone already in a
+//!   list that was still loading, a tagged dev build's own phone, the auto-approve setting) is never
+//!   "asked", so a paired phone that reconnects never says "Approve this iPhone".
 //! - `{action: "unpair"}` with a valid signature by an approved key tells the
 //!   app to forget that device (the phone's sign-out).
 //!
@@ -36,6 +41,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use cmux_mobile_link::ChannelEvent;
+pub use cmux_mobile_link::dial::TunnelKeys;
 use cmux_mobile_link::link::{ChannelReceiver, ChannelSender};
 use futures_util::future::BoxFuture;
 use serde::Deserialize;
@@ -44,11 +50,21 @@ use tokio::sync::watch;
 
 use crate::control::Event;
 
-/// How long a link waits for the user to answer the Mac's pairing prompt.
-pub const APPROVAL_WAIT: Duration = Duration::from_secs(120);
+/// How long a link waits for the user to answer the Mac's pairing prompt: long enough that the
+/// person gets to the Mac whenever they like, and the moment they press Allow the phone that asked
+/// is in, with nothing more to do on it. The Mac's prompt does not expire, so a shorter wait only
+/// made the phone ask again every couple of minutes (2026-12-03, Aziz's other Mac: `unpaired` on
+/// every channel about every 2 minutes while he used his first Mac).
+pub const APPROVAL_WAIT: Duration = Duration::from_secs(30 * 60);
 /// How long hostd waits for the phone's signature.
 const SIGNATURE_WAIT: Duration = Duration::from_secs(30);
 const DOMAIN: &str = "cmux-mobile-link-auth-v1";
+/// The domain of the phone's signature when it covers the link's tunnel keys.
+const DOMAIN_V2: &str = "cmux-mobile-link-auth-v2";
+/// `proofVersion` of an `auth` (and its challenge) whose identity proofs
+/// cover the WireGuard keys of the link they run on. A peer that sends none
+/// gets the v1 proofs, as before.
+pub const PROOF_V2: &str = "2";
 /// How long a request waits for the app's first `devices` list.
 pub const TRUST_WAIT: Duration = Duration::from_secs(10);
 /// How many channels may wait behind a link's running `auth`.
@@ -122,6 +138,10 @@ pub struct TrustedDevice {
     /// lanes are unchanged.
     #[serde(default, deserialize_with = "crate::peer::known_grants")]
     pub grants: Vec<crate::peer::Grant>,
+    /// The device's own name as the app lists it (added 2026-12-04 for `standby.json`, PROTOCOL.md
+    /// "Starting cmux from a phone"); empty from an older app.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// What the app approved and refused, as it last said.
@@ -138,6 +158,29 @@ pub struct DeviceTrust {
 pub struct DeniedDevice {
     pub id: String,
     pub identity_key: String,
+}
+
+/// A request the app puts before its person (a prompt, or a row in Settings > Mobile), from its
+/// `pair_asking` line: hostd tells that phone it is asked (`{"pending":true,"asked":true}`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AskingRequest {
+    pub id: String,
+    pub identity_key: String,
+    /// Empty for a machine, which has none.
+    #[serde(default)]
+    pub approval_key: String,
+    /// What asks (absent: a phone), so a machine's request never marks a phone with its id as asked.
+    #[serde(default)]
+    pub kind: crate::peer::PeerKind,
+}
+
+impl AskingRequest {
+    fn names(&self, id: &str, identity_key: &str, approval_key: &str, kind: crate::peer::PeerKind) -> bool {
+        self.id == id
+            && self.identity_key == identity_key
+            && self.approval_key == approval_key
+            && self.kind == kind
+    }
 }
 
 /// Where a decision about this request stands.
@@ -207,6 +250,9 @@ pub struct Pairing {
     pub spent_replies: Arc<crate::mailbox::SpentReplies>,
     /// What other machines did here (`activity.rs`).
     pub activity: Arc<crate::activity::Activity>,
+    /// The requests the app is asking its person about (`pair_asking`), the whole set each time.
+    /// Without the app's line nobody is ever "asked": a phone hears only that it is held.
+    pub asking: watch::Receiver<Vec<AskingRequest>>,
 }
 
 impl Pairing {
@@ -226,7 +272,14 @@ impl Pairing {
             push_keys: Arc::new(crate::push_keys::PushKeys::memory()),
             spent_replies: Arc::new(crate::mailbox::SpentReplies::memory()),
             activity: Arc::new(crate::activity::Activity::memory()),
+            asking: watch::channel(Vec::new()).1,
         }
+    }
+
+    /// With the app's `pair_asking` line.
+    pub fn with_asking(mut self, asking: watch::Receiver<Vec<AskingRequest>>) -> Self {
+        self.asking = asking;
+        self
     }
 
     /// With the machine Activity log.
@@ -349,8 +402,11 @@ enum AuthState {
 pub struct LinkAuth {
     state: watch::Sender<AuthState>,
     waiters: std::sync::atomic::AtomicUsize,
-    /// Who passed `auth` on this link: its kind and identity key.
-    peer: Mutex<Option<(crate::peer::PeerKind, String)>>,
+    /// Who passed `auth` on this link: the exact approved kind and keys.
+    peer: Mutex<Option<(crate::peer::PeerKind, String, String)>>,
+    /// The WireGuard keys this link's tunnel handshook with (`None` on
+    /// WebRTC): a v2 `auth`'s proofs cover them.
+    tunnel_keys: Option<TunnelKeys>,
 }
 
 impl Default for LinkAuth {
@@ -359,6 +415,7 @@ impl Default for LinkAuth {
             state: watch::channel(AuthState::Idle).0,
             waiters: std::sync::atomic::AtomicUsize::new(0),
             peer: Mutex::new(None),
+            tunnel_keys: None,
         }
     }
 }
@@ -374,14 +431,20 @@ pub enum Gate {
 }
 
 impl LinkAuth {
+    /// A link whose tunnel handshook with `keys` (None: not a tunnel).
+    pub fn with_tunnel_keys(keys: Option<TunnelKeys>) -> Self {
+        Self { tunnel_keys: keys, ..Self::default() }
+    }
+
     /// The kind and identity key that passed `auth` on this link (`None`
     /// before, or for an unsupervised hostd, which pairs nobody).
     pub fn peer(&self) -> Option<(crate::peer::PeerKind, String)> {
-        self.peer.lock().expect("link peer").clone()
+        self.peer.lock().expect("link peer").as_ref().map(|(kind, identity, _)| (*kind, identity.clone()))
     }
 
-    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str) {
-        *self.peer.lock().expect("link peer") = Some((kind, identity_key.to_owned()));
+    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str, approval_key: &str) {
+        *self.peer.lock().expect("link peer") =
+            Some((kind, identity_key.to_owned(), approval_key.to_owned()));
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -473,7 +536,45 @@ impl LinkAuth {
     }
 }
 
-/// The bytes the phone's identity key signs.
+/// Whether a live link must reauthenticate after the app updates its approved devices.
+pub async fn trust_watch_requires_reauthentication(
+    auth: &LinkAuth,
+    phone: &str,
+    mut trust: watch::Receiver<Option<DeviceTrust>>,
+) -> bool {
+    let mut state = auth.state.subscribe();
+    loop {
+        let paired = *state.borrow_and_update() == AuthState::Paired;
+        let revoked = {
+            let current = trust.borrow_and_update();
+            paired
+                && !current.as_ref().is_some_and(|devices| {
+                    auth.peer.lock().expect("link peer").as_ref().is_some_and(|(kind, identity, approval)| {
+                        devices.standing_as(phone, identity, approval, *kind) == Standing::Trusted
+                    })
+                })
+        };
+        if revoked {
+            return true;
+        }
+        tokio::select! {
+            changed = state.changed() => if changed.is_err() { return true; },
+            changed = trust.changed() => if changed.is_err() { return true; },
+        }
+    }
+}
+
+/// `domain`, then each part after a NUL.
+fn joined(domain: &str, parts: &[&str]) -> Vec<u8> {
+    let mut out = domain.as_bytes().to_vec();
+    for part in parts {
+        out.push(0);
+        out.extend_from_slice(part.as_bytes());
+    }
+    out
+}
+
+/// The bytes the phone's identity key signs (v1: no tunnel keys).
 pub fn challenge_message(
     mac: &str,
     phone: &str,
@@ -482,12 +583,21 @@ pub fn challenge_message(
     approval_key: &str,
     action: &str,
 ) -> Vec<u8> {
-    let mut out = DOMAIN.as_bytes().to_vec();
-    for part in [mac, phone, nonce, identity_key, approval_key, action] {
-        out.push(0);
-        out.extend_from_slice(part.as_bytes());
-    }
-    out
+    joined(DOMAIN, &[mac, phone, nonce, identity_key, approval_key, action])
+}
+
+/// The bytes the phone's identity key signs in a v2 `auth`: v1's parts, then
+/// the tunnel's dialer and answerer WireGuard keys.
+pub fn challenge_message_v2(
+    mac: &str,
+    phone: &str,
+    nonce: &str,
+    identity_key: &str,
+    approval_key: &str,
+    action: &str,
+    keys: &TunnelKeys,
+) -> Vec<u8> {
+    joined(DOMAIN_V2, &[mac, phone, nonce, identity_key, approval_key, action, &keys.dialer, &keys.answerer])
 }
 
 /// A refusal: close code and reason.
@@ -495,17 +605,26 @@ pub type Refused = (&'static str, String);
 
 /// The domain of the Mac's identity proof.
 const MAC_DOMAIN: &str = "cmux-mobile-mac-identity-v1";
+/// The domain of the Mac's identity proof when it covers the tunnel keys.
+const MAC_DOMAIN_V2: &str = "cmux-mobile-mac-identity-v2";
 
 /// The bytes the Mac's identity key signs for a phone: this Mac's device id,
 /// the phone, the phone's own nonce (`macNonce`, so a recorded proof cannot be
 /// replayed) and this `auth`'s challenge.
 pub fn mac_proof_message(mac: &str, phone: &str, phone_nonce: &str, challenge: &str) -> Vec<u8> {
-    let mut out = MAC_DOMAIN.as_bytes().to_vec();
-    for part in [mac, phone, phone_nonce, challenge] {
-        out.push(0);
-        out.extend_from_slice(part.as_bytes());
-    }
-    out
+    joined(MAC_DOMAIN, &[mac, phone, phone_nonce, challenge])
+}
+
+/// The Mac's proof in a v2 `auth`: v1's parts, then the tunnel's dialer and
+/// answerer WireGuard keys as this Mac's tunnel handshook with them.
+pub fn mac_proof_message_v2(
+    mac: &str,
+    phone: &str,
+    phone_nonce: &str,
+    challenge: &str,
+    keys: &TunnelKeys,
+) -> Vec<u8> {
+    joined(MAC_DOMAIN_V2, &[mac, phone, phone_nonce, challenge, &keys.dialer, &keys.answerer])
 }
 
 /// This Mac's long-lived P-256 identity key (the app keeps it in the
@@ -596,10 +715,9 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
-/// A pairing code's pre-approval as the Mac mints it: 16 to 64 base64url characters.
-fn is_pair_token(token: &str) -> bool {
-    (16..=64).contains(&token.len())
-        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+/// An app bundle id as a phone states it: 1 to 155 ASCII letters, digits, `.` and `-`.
+fn is_bundle_id(id: &str) -> bool {
+    (1..=155).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
 fn new_nonce() -> Result<String, Refused> {
@@ -633,7 +751,7 @@ pub async fn serve(
     receiver: &mut ChannelReceiver,
 ) -> Result<(), Refused> {
     // The accept loop counted this channel when it opened (`begin`).
-    let result = authenticate(pairing, phone, args, sender, receiver).await;
+    let result = authenticate(pairing, phone, link.tunnel_keys.as_ref(), args, sender, receiver).await;
     // A machine's every pairing attempt is in Activity, allowed or not (a phone's is not).
     let kind = crate::peer::PeerKind::parse(args.get("kind").and_then(Value::as_str).unwrap_or_default());
     if let (Some(pairing), Some(kind)) = (pairing, kind)
@@ -652,7 +770,8 @@ pub async fn serve(
     let paired = result.is_ok() && action_is_pair(args);
     if paired && let Ok(Some(kind)) = &result {
         let identity_key = args.get("identityKey").and_then(Value::as_str).unwrap_or_default();
-        link.set_peer(*kind, identity_key);
+        let approval_key = args.get("approvalKey").and_then(Value::as_str).unwrap_or_default();
+        link.set_peer(*kind, identity_key, approval_key);
     }
     link.end(paired);
     result.map(|_| ())
@@ -665,6 +784,7 @@ fn action_is_pair(args: &Value) -> bool {
 async fn authenticate(
     pairing: Option<&Pairing>,
     phone: &str,
+    tunnel_keys: Option<&TunnelKeys>,
     args: &Value,
     sender: &ChannelSender,
     receiver: &mut ChannelReceiver,
@@ -690,6 +810,11 @@ async fn authenticate(
         return Err(("bad_request", "keys must be 65-byte uncompressed P-256 points as hex".into()));
     }
     let name: String = text("name").chars().filter(|c| !c.is_control()).take(64).collect();
+    // The phone app's bundle id, forwarded with a pairing request for the app's DEBUG-only dev
+    // auto-approve. A machine's, or one of another shape, is dropped (never refused: an older
+    // or odd phone is only asked, as before).
+    let bundle_id =
+        Some(text("bundleId")).filter(|id| !kind.is_machine() && is_bundle_id(id)).map(str::to_owned);
     let Some(pairing) = pairing else {
         // Unsupervised: no app to approve; every link is served as before.
         // A machine is never admitted here: only an app can grant it anything.
@@ -708,6 +833,12 @@ async fn authenticate(
         });
     let nonce = new_nonce()?;
     let mut challenge = json!({"challenge": nonce, "mac": pairing.mac_device_id});
+    // A peer that asks for v2 on a tunnel gets proofs over the keys this Mac's
+    // own tunnel handshook with, both ways.
+    let bound = tunnel_keys.filter(|_| text("proofVersion") == PROOF_V2);
+    if bound.is_some() {
+        challenge["proofVersion"] = json!(PROOF_V2);
+    }
     // A phone that pins Macs sends its own nonce: the Mac signs it with its
     // identity key, so a host registered with a stolen token cannot pass as it.
     let phone_nonce = text("macNonce");
@@ -718,7 +849,10 @@ async fn authenticate(
         }
         let identity = pairing.identity.borrow().clone();
         if let Some(identity) = identity {
-            let proof = mac_proof_message(&pairing.mac_device_id, phone, phone_nonce, &nonce);
+            let proof = match bound {
+                Some(keys) => mac_proof_message_v2(&pairing.mac_device_id, phone, phone_nonce, &nonce, keys),
+                None => mac_proof_message(&pairing.mac_device_id, phone, phone_nonce, &nonce),
+            };
             challenge["macKey"] = json!(identity.public_key());
             challenge["macSignature"] = json!(identity.sign(&proof));
             // The box key replies are sealed to, vouched for by the identity key
@@ -729,24 +863,13 @@ async fn authenticate(
         }
     }
     send(sender, challenge).await;
-    // With the signature, a phone that scanned the Mac's pairing code sends its pre-approval
-    // (`pairToken`), only after this challenge proved the Mac's key. hostd checks nothing but its
-    // shape and forwards it with the request: the app decides, and only for a phone this host
-    // already admitted as the owner's.
-    let (signature, pair_token) = match tokio::time::timeout(SIGNATURE_WAIT, receiver.recv()).await {
-        Ok(Some(ChannelEvent::Data(bytes))) => {
-            let reply = serde_json::from_slice::<Value>(&bytes).ok();
-            let signature = reply
-                .as_ref()
-                .and_then(|v| v.get("signature").and_then(Value::as_str).map(str::to_owned))
-                .ok_or(("bad_request", "expected {signature}".to_owned()))?;
-            let pair_token =
-                reply.as_ref().and_then(|v| v.get("pairToken")).and_then(Value::as_str).map(str::to_owned);
-            if pair_token.as_deref().is_some_and(|token| !is_pair_token(token)) {
-                return Err(("bad_request", "pairToken is 16 to 64 base64url characters".into()));
-            }
-            (signature, pair_token)
-        }
+    // The phone answers with its signature. An older phone that scanned the Mac's retired pairing
+    // code also sends `pairToken` beside it: ignored, so that phone asks as every phone does.
+    let signature = match tokio::time::timeout(SIGNATURE_WAIT, receiver.recv()).await {
+        Ok(Some(ChannelEvent::Data(bytes))) => serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("signature").and_then(Value::as_str).map(str::to_owned))
+            .ok_or(("bad_request", "expected {signature}".to_owned()))?,
         // The phone refused the challenge itself (it closes `auth` at once when this Mac proves
         // another key than the one it pinned, or names another Mac): say so, not "timeout", so the
         // log shows the real cause (2026-11-03: a 6 ms "timeout" hid `mac_identity_changed`).
@@ -757,8 +880,18 @@ async fn authenticate(
         Ok(None) => return Err(("phone_closed", "the iPhone closed pairing".into())),
         Err(_) => return Err(("timeout", "no signature".into())),
     };
-    let message =
-        challenge_message(&pairing.mac_device_id, phone, &nonce, identity_key, approval_key, action);
+    let message = match bound {
+        Some(keys) => challenge_message_v2(
+            &pairing.mac_device_id,
+            phone,
+            &nonce,
+            identity_key,
+            approval_key,
+            action,
+            keys,
+        ),
+        None => challenge_message(&pairing.mac_device_id, phone, &nonce, identity_key, approval_key, action),
+    };
     if !verify(identity_key, &message, &signature) {
         return Err(("unpaired", "the signature does not match the identity key".into()));
     }
@@ -782,21 +915,24 @@ async fn authenticate(
         Ok(Err(_)) => return Err(("unavailable", "the app is gone".into())),
         Err(_) => return Err(("unavailable", "the Mac app has not loaded its paired iPhones yet".into())),
     }
-    let mut asked = false;
+    // `requested`: the app heard this request (`pair_request`). `told`: what the phone heard.
+    let mut requested = false;
+    let mut told = Told::Nothing;
+    let mut asking = pairing.asking.clone();
     let result = tokio::time::timeout(APPROVAL_WAIT, async {
         loop {
             let current = trust.borrow_and_update().clone().unwrap_or_default();
             match current.standing_as(phone, identity_key, approval_key, kind) {
                 Standing::Trusted => return Ok(()),
                 Standing::Denied => {
-                    if asked {
+                    if requested {
                         pairing.limiter.lock().expect("limiter").denied(phone, identity_key, Instant::now());
                     }
                     return Err(("denied", format!("the Mac did not allow this {noun}")));
                 }
                 Standing::Unknown => {}
             }
-            if !asked {
+            if !requested {
                 let admitted = pairing.limiter.lock().expect("limiter").admit(
                     phone,
                     identity_key,
@@ -809,7 +945,7 @@ async fn authenticate(
                         format!("the Mac asked about this {noun} recently; try again in {}", wait_text(wait)),
                     ));
                 }
-                asked = true;
+                requested = true;
                 let registered_at_ms = match &pairing.registration {
                     Some(lookup) => {
                         tokio::time::timeout(REGISTRATION_WAIT, lookup(phone.to_owned())).await.ok().flatten()
@@ -822,14 +958,22 @@ async fn authenticate(
                     identity_key: identity_key.to_owned(),
                     approval_key: approval_key.to_owned(),
                     registered_at_ms,
-                    // A pairing code pre-approves phones only: a machine always asks.
-                    pair_token: if kind.is_machine() { None } else { pair_token.clone() },
+                    bundle_id: bundle_id.clone(),
                     kind,
                 });
-                send(sender, json!({"pending": true})).await;
             }
-            if trust.changed().await.is_err() {
-                return Err(("unavailable", "the app is gone".into()));
+            let asked =
+                asking.borrow_and_update().iter().any(|a| a.names(phone, identity_key, approval_key, kind));
+            if let Some(frame) = told.next(asked) {
+                send(sender, frame).await;
+            }
+            tokio::select! {
+                changed = trust.changed() => {
+                    if changed.is_err() {
+                        return Err(("unavailable", "the app is gone".into()));
+                    }
+                }
+                () = changed_or_never(&mut asking) => {}
             }
         }
     })
@@ -844,6 +988,41 @@ async fn authenticate(
         }
         Ok(Err(refused)) => Err(refused),
         Err(_) => Err(("timeout", "nobody answered the Mac's prompt".into())),
+    }
+}
+
+/// What a waiting phone heard on `auth`: nothing yet, that it is held while the app decides, or
+/// that the person is asked. Each is said once, in that order (a held phone may go straight to
+/// asked; an asked one never hears held again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    Nothing,
+    Held,
+    Asked,
+}
+
+impl Told {
+    /// The frame to send now that the app is (`asked`) or is not asking about this request, if any.
+    /// An older phone reads any `pending` as asked, as before; `asked` tells a newer one apart.
+    fn next(&mut self, asked: bool) -> Option<Value> {
+        match (*self, asked) {
+            (Told::Asked, _) | (Told::Held, false) => None,
+            (_, true) => {
+                *self = Told::Asked;
+                Some(json!({"pending": true, "asked": true}))
+            }
+            (Told::Nothing, false) => {
+                *self = Told::Held;
+                Some(json!({"pending": true, "asked": false}))
+            }
+        }
+    }
+}
+
+/// The next change of `rx`; never, once its sender is gone (a hostd whose app sends no such line).
+async fn changed_or_never<T>(rx: &mut watch::Receiver<T>) {
+    if rx.changed().await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -878,6 +1057,115 @@ async fn send(sender: &ChannelSender, value: Value) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn changed_device_keys_revoke_an_existing_link() {
+        let original = DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for replacement in [
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "new-identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            },
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "new-approval".into(),
+                ..Default::default()
+            },
+        ] {
+            let (tx, rx) = watch::channel(Some(original.clone()));
+            let auth = Arc::new(LinkAuth::default());
+            auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+            auth.end(true);
+            let watcher = tokio::spawn({
+                let auth = Arc::clone(&auth);
+                async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+            });
+            tx.send_replace(Some(DeviceTrust { devices: vec![replacement], ..Default::default() }));
+            assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_changed_during_auth_is_checked_after_pairing() {
+        let (tx, rx) = watch::channel(Some(DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let auth = Arc::new(LinkAuth::default());
+        let watcher = tokio::spawn({
+            let auth = Arc::clone(&auth);
+            async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+        });
+        tx.send_replace(Some(DeviceTrust::default()));
+        auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+        auth.end(true);
+        assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+    }
+
+    /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
+    /// like (its prompt never expires), so the phone is not asked again every couple of minutes
+    /// (2026-12-03), and a channel behind `auth` waits that long too.
+    #[test]
+    fn an_unanswered_ask_is_held_half_an_hour() {
+        assert!(APPROVAL_WAIT >= Duration::from_secs(30 * 60));
+    }
+
+    /// A waiting phone hears "held" at once and "asked" only when the app asks its person: a
+    /// request the app decides by itself (a reconnecting paired phone) never says "asked".
+    #[test]
+    fn a_waiting_phone_hears_held_then_asked_each_once() {
+        let mut told = Told::Nothing;
+        assert_eq!(told.next(false), Some(json!({"pending": true, "asked": false})));
+        assert_eq!(told.next(false), None);
+        assert_eq!(told.next(true), Some(json!({"pending": true, "asked": true})));
+        assert_eq!(told.next(true), None);
+        assert_eq!(told.next(false), None);
+        // Already asked when the request arrives (the phone asked again while the prompt is up).
+        let mut told = Told::Nothing;
+        assert_eq!(told.next(true), Some(json!({"pending": true, "asked": true})));
+        assert_eq!(told.next(false), None);
+    }
+
+    #[test]
+    fn an_asking_request_names_one_key_pair() {
+        use crate::peer::PeerKind;
+        let asking = AskingRequest {
+            id: "p".into(),
+            identity_key: "04a".into(),
+            approval_key: "04b".into(),
+            kind: PeerKind::Phone,
+        };
+        assert!(asking.names("p", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04c", PeerKind::Phone));
+        assert!(!asking.names("q", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04b", PeerKind::Mac), "a machine's ask is not a phone's");
+    }
+
+    #[test]
+    fn a_bundle_id_is_forwarded_only_in_its_plain_shape() {
+        assert!(is_bundle_id("dev.cmux.mobile.my-tag-v2"));
+        assert!(is_bundle_id("com.cmux.app"));
+        assert!(!is_bundle_id(""));
+        assert!(!is_bundle_id("dev.cmux.mobile.a b"));
+        assert!(!is_bundle_id("dev.cmux.mobile.\u{202e}x"));
+        assert!(!is_bundle_id(&"a".repeat(156)));
+    }
+
     #[test]
     fn the_challenge_is_fixed() {
         // The same vector is in the phone's LinkAuthTests.
@@ -886,6 +1174,24 @@ mod tests {
         assert_eq!(&m[..25], b"cmux-mobile-link-auth-v1\0");
         let hex: String = digest(&SHA256, &m).as_ref().iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(hex, "9b706236232d90e6548bf7de5c624845d5209a65bb08dba15e4561b85fd26ae2");
+    }
+
+    #[test]
+    fn the_v2_messages_cover_the_tunnel_keys() {
+        // The same vectors are in the phone's MacPinTests.
+        let keys = TunnelKeys { dialer: "D".into(), answerer: "A".into() };
+        assert_eq!(
+            challenge_message_v2("m", "p", "n", "i", "a", "pair", &keys),
+            b"cmux-mobile-link-auth-v2\0m\0p\0n\0i\0a\0pair\0D\0A"
+        );
+        assert_eq!(
+            mac_proof_message_v2("m", "p", "pn", "c", &keys),
+            b"cmux-mobile-mac-identity-v2\0m\0p\0pn\0c\0D\0A"
+        );
+        assert_eq!(
+            challenge_message("m", "p", "n", "i", "a", "pair"),
+            b"cmux-mobile-link-auth-v1\0m\0p\0n\0i\0a\0pair"
+        );
     }
 
     #[tokio::test]
@@ -1061,5 +1367,35 @@ mod tests {
         assert_eq!(trust.standing("q", "i", "a"), Standing::Denied);
         // A new identity key (the phone signed out and in) asks again.
         assert_eq!(trust.standing("q", "j", "a"), Standing::Unknown);
+    }
+
+    /// `cargo test --release -p cmux-mobile-host --lib -- --ignored --nocapture
+    /// proof_cost`: the cost of v1 against v2 (tunnel keys) `auth` proofs.
+    #[test]
+    #[ignore]
+    fn proof_cost() {
+        let id = MacIdentity::generate().unwrap();
+        let hex = "ab".repeat(32);
+        let keys = TunnelKeys { dialer: "A".repeat(43) + "=", answerer: "B".repeat(43) + "=" };
+        let v1 = challenge_message("mac-0123", "phone-0123", &hex, id.public_key(), id.public_key(), "pair");
+        let v2 = challenge_message_v2(
+            "mac-0123",
+            "phone-0123",
+            &hex,
+            id.public_key(),
+            id.public_key(),
+            "pair",
+            &keys,
+        );
+        let n = 20_000u32;
+        for (name, message) in [("v1", &v1), ("v2", &v2)] {
+            let started = Instant::now();
+            let signature = (0..n).map(|_| id.sign(message).unwrap()).next_back().unwrap();
+            let sign = started.elapsed() / n;
+            let started = Instant::now();
+            assert!((0..n).all(|_| verify(id.public_key(), message, &signature)));
+            let check = started.elapsed() / n;
+            println!("{name}: {} bytes, sign {sign:?}, verify {check:?} (n={n})", message.len());
+        }
     }
 }

@@ -62,6 +62,7 @@ function Pair({ arm }: { arm: Arm }) {
         </div>
         <div className="cv-md" style={{ "--cv-media-radius": radii.reply } as CSSProperties}>
           <p>The toolbar draws before the sidebar measures itself:</p>
+          {/* stable-ref-read: `urls` is filled once in its initializer and never changes. */}
           <img className="cv-img" src={urls.get("reply")} alt="" />
         </div>
         <div style={{ color: "var(--cv-text-muted)", fontSize: "var(--text-caption)" }}>{radii.label}</div>

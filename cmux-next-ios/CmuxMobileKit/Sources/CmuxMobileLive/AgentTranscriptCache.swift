@@ -23,6 +23,20 @@ public struct AgentTranscriptEntry: Sendable, Hashable, Codable {
 
     /// The newest seq kept (0: none).
     public var lastSeq: Int { Int(records.last?["seq"]?.numberValue ?? 0) }
+
+    /// The entry a kept file holds, nil when it is not one. Parsed by `JSONSerialization`
+    /// (`JSONValue(jsonData:)`), not by `JSONDecoder`: `JSONValue`'s `Decodable` tries each JSON
+    /// type in turn at every value, with an error thrown per miss, and a reopened chat's head file
+    /// (up to 64 KB, read on the main actor for its first frame) took 240 ms of an iPhone 16 Plus's
+    /// main thread that way (2026-12-07, the stall monitor: `JSONValue.init(from:)`, 21 frames deep).
+    /// A file `JSONSerialization` refuses goes through `JSONDecoder` as before.
+    static func decoded(_ data: Data) -> AgentTranscriptEntry? {
+        if let value = JSONValue(jsonData: data), let sessionID = value["sessionID"]?.stringValue,
+           case .bool(let earlier)? = value["earlier"], case .array(let records)? = value["records"] {
+            return AgentTranscriptEntry(sessionID: sessionID, earlier: earlier, records: records)
+        }
+        return try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data)
+    }
 }
 
 /// Keeps one `AgentTranscriptEntry` per chat (account, Mac and tab) on disk, in Application
@@ -58,6 +72,12 @@ public final class AgentTranscriptCache: @unchecked Sendable {
     @MainActor private var recent: [String] = []
     /// Bumps on `removeAll`: a read that started before it never lands after it.
     @MainActor private var generation = 0
+    /// Bumps per chat on `forget`: a read of that chat that started before it never lands after it
+    /// (the whole copy's refill reads while the attach may drop the kept copy).
+    @MainActor private var forgets: [String: Int] = [:]
+    /// The last head file read (``firstScreen(_:)``): an open reads it twice in one turn (the
+    /// coordinator for the session, the source for the turns). Dropped on any change of its chat.
+    @MainActor private var lastHead: (key: String, entry: AgentTranscriptEntry)?
 
     public init(directory: URL, recordLimit: Int = 600, entryBytes: Int = 512 * 1024, totalBytes: Int = 48 << 20,
                 memoryEntries: Int = 12, writeDelay: DispatchTimeInterval = .seconds(1)) {
@@ -91,17 +111,38 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         return entry
     }
 
+    /// Records in a chat's head file: its newest turns, at most `firstScreenBytes`, from a prompt.
+    public static let firstScreenRecords = 120
+    public static let firstScreenBytes = 64 * 1024
+
+    /// The newest turns kept for `key`, for a reopened chat's first frame: from memory, else one
+    /// small head file (at most ``firstScreenBytes``) read in this turn, as the Workspaces cache's
+    /// head is (`LiveSnapshotStore.loadFirstScreen`). The head says `earlier` when the kept copy
+    /// holds more; ``load(_:)`` reads that off the main thread. Nil when nothing is kept, or it was
+    /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to be
+    /// quiet and load faster/percievably load faster".
+    @MainActor public func firstScreen(_ key: String) -> AgentTranscriptEntry? {
+        if let held = cached(key) { return held }
+        if let lastHead, lastHead.key == key { return lastHead.entry }
+        // A bounded read on the main actor, on purpose: the first frame draws the kept turns,
+        // never "Loading chat…" over a chat this phone holds.
+        guard let data = try? Data(contentsOf: headFile(for: key)),
+              let entry = AgentTranscriptEntry.decoded(data) else { return nil }
+        lastHead = (key, entry)
+        return entry
+    }
+
     /// The entry for `key`: from memory, else read from disk off the main thread.
     @MainActor public func load(_ key: String) async -> AgentTranscriptEntry? {
         if let held = cached(key) { return held }
-        let url = file(for: key), started = generation
+        let url = file(for: key), started = generation, forgot = forgets[key, default: 0]
         let read: AgentTranscriptEntry? = await withCheckedContinuation { continuation in
             queue.async {
                 let data = try? Data(contentsOf: url)
-                continuation.resume(returning: data.flatMap { try? JSONDecoder().decode(AgentTranscriptEntry.self, from: $0) })
+                continuation.resume(returning: data.flatMap(AgentTranscriptEntry.decoded))
             }
         }
-        guard started == generation else { return nil }
+        guard started == generation, forgot == forgets[key, default: 0] else { return nil }
         // A save during the read is newer than what was on disk.
         if let held = cached(key) { return held }
         if let read { remember(key, read) }
@@ -114,6 +155,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         let entry = AgentTranscriptEntry(sessionID: sessionID, earlier: earlier, records: records)
         guard memory[key] != entry else { return }
         remember(key, entry)
+        if lastHead?.key == key { lastHead = nil }
         let waiting = pending.withLock { pending in
             defer { pending[key] = entry }
             return pending[key] != nil
@@ -125,15 +167,21 @@ public final class AgentTranscriptCache: @unchecked Sendable {
     /// Forgets one chat's kept copy (too old to catch up from), in memory and on disk.
     @MainActor public func forget(_ key: String) {
         memory[key] = nil
+        forgets[key, default: 0] += 1
+        if lastHead?.key == key { lastHead = nil }
         recent.removeAll { $0 == key }
         pending.withLock { _ = $0.removeValue(forKey: key) }
-        let url = file(for: key)
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        let url = file(for: key), head = headFile(for: key)
+        queue.async {
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: head)
+        }
     }
 
     /// Sign-out: every kept chat leaves this device.
     @MainActor public func removeAll() {
         memory = [:]
+        lastHead = nil
         recent = []
         generation += 1
         pending.withLock { $0 = [:] }
@@ -168,6 +216,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         guard let data = Self.encoded(entry, recordLimit: recordLimit, entryBytes: entryBytes) else {
             // Not even the newest turn fits: an older copy must not stay behind it.
             try? FileManager.default.removeItem(at: file(for: key))
+            try? FileManager.default.removeItem(at: headFile(for: key))
             return
         }
         var directory = directory
@@ -180,6 +229,15 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         }
         let url = file(for: key)
         try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // The newest turns on their own, for the next open's first frame (``firstScreen(_:)``);
+        // a newest turn too big for the head leaves none (the open reads the whole copy then).
+        let head = headFile(for: key)
+        if let headData = Self.encoded(entry, recordLimit: min(recordLimit, Self.firstScreenRecords),
+                                       entryBytes: min(entryBytes, Self.firstScreenBytes)) {
+            try? headData.write(to: head, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else {
+            try? FileManager.default.removeItem(at: head)
+        }
         ConversationTranscriptCache.trim(directory, to: totalBytes, keeping: url)
     }
 
@@ -210,12 +268,27 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         return Array(records[first...])
     }
 
+    /// A prompt record: where a turn starts, so where a page or a kept copy may begin. A message
+    /// steered into a running turn (`msg.steer`) is a `user_message` too, and starts none; nor does
+    /// acpmux's next attempt at a cut turn (`_meta.provenance.kind` `auto_resume`,
+    /// hub/auto_resume.rs), which continues the turn before it: a page that began there drew the
+    /// attempt's instructions as the person's message, a turn apart from the one it continues.
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        guard record["kind"]?.stringValue == "user_message", let msg = record["msg"] else { return false }
+        return msg["steer"] != .bool(true) && msg["_meta"]?["provenance"]?["kind"]?.stringValue != "auto_resume"
     }
 
     func file(for key: String) -> URL {
+        directory.appending(path: "\(Self.safeName(key)).json")
+    }
+
+    /// The head file of `key` (`.head` keeps it apart from every chat file: a safe name has no dot).
+    func headFile(for key: String) -> URL {
+        directory.appending(path: "\(Self.safeName(key)).head.json")
+    }
+
+    private static func safeName(_ key: String) -> String {
         let safe = key.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? String($0) : "_" }.joined()
-        return directory.appending(path: "\(safe.isEmpty ? "default" : safe).json")
+        return safe.isEmpty ? "default" : safe
     }
 }

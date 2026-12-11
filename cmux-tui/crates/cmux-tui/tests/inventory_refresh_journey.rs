@@ -31,6 +31,12 @@ fn native(root: &Path, name: &str, acpmux: &Path) -> Machine {
     fs::create_dir_all(dir.join("home")).unwrap();
     fs::create_dir_all(dir.join("acpmux")).unwrap();
     fs::write(dir.join("acpmux/config.json"), "{\"harnesses\":{}}").unwrap();
+    // acpmux refuses a config another user can write; a 002 umask (Ubuntu's default) gives 664.
+    fs::set_permissions(
+        dir.join("acpmux/config.json"),
+        <fs::Permissions as PermissionsExt>::from_mode(0o600),
+    )
+    .unwrap();
     let machine = Machine {
         socket: dir.join("mux.sock"),
         session: format!("inventory-refresh-{name}"),
@@ -170,6 +176,8 @@ impl AcpmuxOwner {
             sources: Some(Sources {
                 npm: format!("{}/npm", registry.url),
                 brew: format!("{}/brew", registry.url),
+                antigravity: format!("{}/antigravity", registry.url),
+                claude: format!("{}/claude", registry.url),
             }),
             ..Settings::default()
         });
@@ -247,8 +255,8 @@ async fn cmux_next_inventory_refresh_journey_registry_and_watch_stay_on_selected
     assert_eq!(
         registry.asked.lock().unwrap().as_slice(),
         [
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
+            "GET /claude/latest HTTP/1.1",
+            "GET /claude/latest HTTP/1.1",
         ]
     );
     for secret in ["private@example.test", "secret-token", "program", "path"] {
