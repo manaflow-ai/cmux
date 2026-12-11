@@ -113,7 +113,7 @@ nonisolated struct SidebarBandRuns: Hashable, Sendable {
     }
 
     // A RUN IN LINES: a dragged group's places are the gaps between the list's top-level blocks, and a run of pinned
-    // workspaces is one block, so a group had no place between two of them (Aziz 2026-12-07: "reorder the pinned
+    // workspaces is one block, so a group had no place between two of them (user 2026-12-07: "reorder the pinned
     // rows amongst each other in any way i want"). While a group is dragged the list cuts each run of item rows
     // into lines: the run's first item keeps the run's block, and every later item draws alone in a block of its
     // own right under it (`SidebarListBlocks.lined`).

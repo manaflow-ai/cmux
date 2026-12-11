@@ -1,7 +1,5 @@
 //! Close 1012 reconnect behavior, using only public APIs present on the unfixed base.
 
-use crate::daemon_env;
-
 use acpmux::peer::Peer;
 use acpmux::peer_link::Backoff;
 use futures_util::SinkExt;

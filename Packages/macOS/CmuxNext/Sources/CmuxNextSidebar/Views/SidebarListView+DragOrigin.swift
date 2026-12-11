@@ -47,4 +47,17 @@ extension SidebarListViewComponents {
         let before = geometry.hit(CGPoint(x: deepest, y: gapY + 1))?.target
         if before != after, before != member.target { _ = holds(before) }
     }
+
+    /// Names the rows' own place again to the hit geometry made again under the held `drag`: the rows changed under
+    /// it (a row added, closed or moved by another session), a block changed, an empty zone opened. Read once for
+    /// each geometry, when it is made, and only while a drop there still leaves the dragged rows where they are.
+    ///
+    /// Seen with sessions running, 2026-12-08: the new geometry began without that place (`holdOrigin` looks once
+    /// in a drag), so from the next move the rule read the way back as it did before it knew one, and a row brought
+    /// back to the point it was pressed at was dropped in the far place.
+    func keepHome(_ drag: SidebarListDrag) {
+        guard let geometry = drag.docGeometry, geometry.home == nil, let home = drag.home, let items = drag.docItems,
+              dropKeepsPlace(items, home) else { return }
+        geometry.home = home
+    }
 }

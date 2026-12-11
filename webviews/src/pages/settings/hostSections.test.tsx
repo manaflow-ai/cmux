@@ -231,22 +231,35 @@ test("a space and a browser profile with a stored image or SVG icon draw it from
   browser.unmount();
 });
 
-test("Development shows only when the host is a DEV build, however it is reached", async () => {
-  const dev = await renderPage({ path: "/settings/development" });
-  expect(dev.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("development");
-  expect(dev.container.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).not.toBeNull();
-  dev.unmount();
-  // NIGHTLY and Release: the deep link (and the relay key's focus link) open the default page.
-  for (const path of ["/settings/development", "/settings/development?focus=macScreen.debug.relayOnly"]) {
-    const page = await renderPage({
-      path,
-      setup: (provider) => provider.setHost({ ...provider.host, dev_build: false }),
-    });
-    expect(page.container.querySelector("[data-section]")?.getAttribute("data-section")).toBe("general");
-    expect(page.container.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).toBeNull();
-    expect(page.container.querySelector('[data-section-link="development"]')).toBeNull();
-    page.unmount();
-  }
+test("Development is cut: Developer > Internal holds Relay Only and the device hub, shown only with Internal Developer Mode on", async () => {
+  // Leo 2026-12-08: "agree development/developer".
+  const off = await renderPage({
+    path: "/settings/developer",
+    mock: { values: { "app.internalDeveloperMode": false } },
+  });
+  expect(off.container.querySelector('[data-section-link="development"]')).toBeNull();
+  expect(off.container.querySelector('[data-row-key="app.internalDeveloperMode"]')).not.toBeNull();
+  expect(off.container.querySelector('[data-group="developer.internal"]')).toBeNull();
+  expect(off.container.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).toBeNull();
+  off.unmount();
+
+  const on = await renderPage({ path: "/settings/developer", mock: { values: { "app.internalDeveloperMode": true } } });
+  const internal = on.container.querySelector('[data-group="developer.internal"]')!;
+  expect(internal).not.toBeNull();
+  expect(internal.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).not.toBeNull();
+  expect(internal.querySelector('[data-row-key="deviceHub.url"]')).not.toBeNull();
+  // Their help says what they do, not their titles again.
+  expect(internal.textContent).toContain("TURN relay");
+  expect(on.container.querySelectorAll('[data-row-key="app.internalDeveloperMode"]').length).toBe(1);
+  on.unmount();
+
+  // A link to the relay row still lands on it with the mode off.
+  const linked = await renderPage({
+    path: "/settings/developer?focus=macScreen.debug.relayOnly",
+    mock: { values: { "app.internalDeveloperMode": false } },
+  });
+  expect(linked.container.querySelector('[data-row-key="macScreen.debug.relayOnly"]')).not.toBeNull();
+  linked.unmount();
 });
 
 test("Devices shows in NIGHTLY and Release builds too, from the sidebar and its deep link", async () => {

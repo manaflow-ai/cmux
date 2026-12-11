@@ -126,7 +126,7 @@ fn a_promoted_pair_refuses_both_pushes_before_they_dial() {
 fn parses_promote_with_a_socket_and_undo_without_one() {
     use super::super::{Command, parse};
     let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-    let Some(Command::Promote { socket, local, remote, undo }) =
+    let Some(Command::Promote { socket, local, remote, undo, store: None, status: None }) =
         parse(&args(&["promote", "--socket", "/s", "/a", "/home/w/a/"]))
     else {
         panic!("promote");
@@ -154,3 +154,112 @@ fn only_a_folder_left_promoted_keeps_its_store_root_alive() {
     assert!(!keeps_root(true, true));
     assert!(!keeps_root(false, false));
 }
+
+#[test]
+fn parses_status_with_or_without_a_socket_and_json() {
+    use super::super::{Command, parse};
+    let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    assert!(matches!(
+        parse(&args(&["promote", "--status", "/a", "/b"])),
+        Some(Command::Promote { socket: None, undo: false, status: Some(false), .. })
+    ));
+    assert!(matches!(
+        parse(&args(&["promote", "--status", "--socket", "/s", "--json", "/a", "/b"])),
+        Some(Command::Promote { socket: Some(_), status: Some(true), .. })
+    ));
+    assert!(parse(&args(&["promote", "--status", "--undo", "/a", "/b"])).is_none());
+    assert!(parse(&args(&["promote", "--socket", "/s", "--json", "/a", "/b"])).is_none());
+    assert!(parse(&args(&["pull", "--socket", "/s", "--status", "/a", "/b"])).is_none());
+}
+
+#[test]
+fn status_names_each_rows_line_and_the_command_that_runs_each_action() {
+    use cmux_cloud_start_core::moves::promote::Row;
+    let (local, target) = (Path::new("/Users/me/app"), Path::new("/Users/me/app (from Cloud)"));
+    let socket = Some(Path::new("/tmp/link.sock"));
+    let say = |row| super::status_line(row, socket, local, "/home/w/app", target);
+
+    let candidate = say(Row::Candidate);
+    assert_eq!(candidate["row"]["state"], "candidate");
+    assert_eq!(candidate["line"], "Folder deleted on this Mac. The Cloud copy is the only one.");
+    assert_eq!(candidate["next"][0]["title"], "Keep Cloud Copy");
+    assert_eq!(
+        candidate["next"][0]["command"],
+        "cmux link seed promote --socket '/tmp/link.sock' '/Users/me/app' '/home/w/app'"
+    );
+
+    let promoted = say(Row::Promoted { missing: Some(3) });
+    assert_eq!(promoted["line"], "Cloud copy is the source (partial, 3 files missing)");
+    assert_eq!(promoted["next"][0]["action"], "bring_back_to_new_folder");
+    assert_eq!(
+        promoted["next"][0]["command"],
+        "cmux link seed fetch --socket '/tmp/link.sock' --adopt '/Users/me/app (from Cloud)' '/home/w/app'"
+    );
+
+    let back = say(Row::PromotedSourceBack);
+    let titles: Vec<_> =
+        back["next"].as_array().unwrap().iter().map(|step| &step["title"]).collect();
+    assert_eq!(titles, ["Resume From This Mac", "Keep Apart"]);
+    assert_eq!(
+        back["next"][0]["command"],
+        "cmux link seed promote --undo '/Users/me/app' '/home/w/app'"
+    );
+    assert_eq!(
+        back["next"][1]["command"],
+        "cmux link seed push --socket '/tmp/link.sock' '/Users/me/app' NEW_REMOTE_FOLDER"
+    );
+
+    for row in [Row::None, Row::Rehydrated] {
+        let quiet = say(row);
+        assert!(quiet["line"].is_null() && quiet["next"].as_array().unwrap().is_empty(), "{quiet}");
+        assert_eq!(
+            super::human(&quiet, local),
+            "/Users/me/app: nothing to do; it reads as a normal folder."
+        );
+    }
+    assert_eq!(
+        super::human(&candidate, local),
+        "Folder deleted on this Mac. The Cloud copy is the only one.\n  Keep Cloud Copy: \
+         cmux link seed promote --socket '/tmp/link.sock' '/Users/me/app' '/home/w/app'"
+    );
+    // Without a socket the command names where it goes.
+    let bare = super::status_line(Row::Candidate, None, Path::new("/a/it's"), "/b", target);
+    assert_eq!(
+        bare["next"][0]["command"],
+        "cmux link seed promote --socket PATH '/a/it'\\''s' '/b'"
+    );
+}
+
+#[test]
+fn status_reads_the_record_and_disk_without_a_socket() {
+    if std::env::var_os(STATUS_CHILD).is_some() {
+        let folder = PathBuf::from(std::env::var_os("CMUX_PROMOTE_TEST_FOLDER").unwrap());
+        let gone = folder.join("gone");
+        super::super::record::save(&gone, REMOTE, &kept(true)).unwrap();
+        let line = super::status(None, &gone, REMOTE).unwrap();
+        assert_eq!(line["row"]["state"], "promoted", "{line}");
+        std::fs::create_dir(&gone).unwrap();
+        let line = super::status(None, &gone, REMOTE).unwrap();
+        assert_eq!(line["row"]["state"], "promoted_source_back", "{line}");
+        std::fs::write(gone.join(".cmux-partial"), "source_missing").unwrap();
+        let line = super::status(None, &gone, REMOTE).unwrap();
+        assert_eq!(line["row"]["state"], "rehydrated", "{line}");
+        let none = super::status(None, &folder.join("never"), REMOTE).unwrap();
+        assert_eq!(none["row"]["state"], "none", "{none}");
+        return;
+    }
+    let state = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("status_reads_the_record_and_disk_without_a_socket")
+        .arg("--nocapture")
+        .env("CMUX_TUI_STATE_DIR", state.path())
+        .env("CMUX_PROMOTE_TEST_FOLDER", work.path())
+        .env(STATUS_CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "the child's checks failed");
+}
+
+const STATUS_CHILD: &str = "CMUX_PROMOTE_STATUS_CHILD";
+const REMOTE: &str = "/home/w/app";
