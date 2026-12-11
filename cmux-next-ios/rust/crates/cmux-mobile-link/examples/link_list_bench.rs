@@ -566,7 +566,7 @@ fn window_json(side: &str, window: &cmux_mobile_link::bandwidth::Window) -> Stri
         .collect();
     format!(
         "{{\"window\":\"{side}\",\"ms\":{},\"verdict\":\"{}\",\"waited\":\"{}\",\"behind\":\"{}\",\"bytes_out\":{},\"bytes_in\":{},\
-         \"tx_kbps_p50\":{},\"tx_kbps_peak\":{},\"tx_samples\":{},\"tx_busy_ms\":{},\"tx_kbps_seen\":{},\"rx_kbps_p50\":{},\
+         \"tx_kbps\":{},\"tx_kbps_p50\":{},\"tx_kbps_peak\":{},\"tx_samples\":{},\"tx_busy_ms\":{},\"tx_kbps_seen\":{},\"rx_kbps_p50\":{},\
          \"rx_kbps_peak\":{},\"rtt_ms\":{},\"rtt_var_ms\":{},\"rtt_max_ms\":{},\"pings\":{},\"lost\":{},\"lanes\":[{}]}}",
         window.ms,
         window.verdict.name(),
@@ -574,6 +574,7 @@ fn window_json(side: &str, window: &cmux_mobile_link::bandwidth::Window) -> Stri
         window.behind.unwrap_or(""),
         window.bytes_out,
         window.bytes_in,
+        optional(window.tx_kbps),
         optional(window.tx_kbps_p50),
         optional(window.tx_kbps_peak),
         window.tx_samples,
@@ -593,7 +594,7 @@ fn window_json(side: &str, window: &cmux_mobile_link::bandwidth::Window) -> Stri
 /// One end's summary: the median and the spread of its windows' estimates, and its verdicts.
 fn side_json(side: &str, windows: &[(&'static str, cmux_mobile_link::bandwidth::Window)]) -> String {
     let own: Vec<_> = windows.iter().filter(|(name, _)| *name == side).map(|(_, window)| window).collect();
-    let mut rates: Vec<u64> = own.iter().filter_map(|window| window.tx_kbps_p50).collect();
+    let mut rates: Vec<u64> = own.iter().filter_map(|window| window.tx_kbps).collect();
     rates.sort_unstable();
     let rank = |p: usize| {
         rates
@@ -607,7 +608,7 @@ fn side_json(side: &str, windows: &[(&'static str, cmux_mobile_link::bandwidth::
         other.iter().fold((0u64, 0u64), |(bytes, ms), window| (bytes + window.bytes_in, ms + window.ms));
     let delivered = if over == 0 { 0 } else { received * 8 / over };
     format!(
-        "{{\"delivered_kbps\":{delivered},\"windows\":{},\"with_estimate\":{},\"tx_kbps_p50\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
+        "{{\"delivered_kbps\":{delivered},\"windows\":{},\"with_estimate\":{},\"tx_kbps\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
          \"rx_kbps_peak\":{},\"link_limited\":{},\"queue_limited\":{},\"app_limited\":{},\"peer_limited\":{},\"idle\":{},\
          \"pings\":{},\"lost\":{}}}",
         own.len(),

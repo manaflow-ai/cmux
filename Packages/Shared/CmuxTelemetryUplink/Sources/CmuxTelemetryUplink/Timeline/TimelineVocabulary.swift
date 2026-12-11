@@ -18,7 +18,7 @@ public struct TimelineVocabulary {
         "seq", "t_ms", "ms", "queued_ms", "first_byte_ms", "ttfb_ms", "rtt_ms", "retry_in_ms",
         "bytes", "bytes_in", "bytes_out", "wire_bytes", "rows", "page", "pages", "total_rows", "rows_per_s",
         "attempt", "status", "channel", "count", "dropped", "max_ms",
-        "tx_kbps_p50", "tx_kbps_peak", "tx_kbps_seen", "tx_samples", "tx_busy_ms", "rx_kbps_p50", "rx_kbps_peak",
+        "tx_kbps", "tx_kbps_p50", "tx_kbps_peak", "tx_kbps_seen", "tx_samples", "tx_busy_ms", "rx_kbps_p50", "rx_kbps_peak",
         "rtt_var_ms", "rtt_min_ms", "rtt_max_ms", "pings", "lost", "peer_wait_ms", "gaps",
         "queued_bytes", "queue_age_ms", "blocked_ms",
     ]

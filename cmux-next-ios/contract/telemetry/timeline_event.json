@@ -250,6 +250,9 @@
     "max_ms": {
       "type": "number"
     },
+    "tx_kbps": {
+      "type": "number"
+    },
     "tx_kbps_p50": {
       "type": "number"
     },

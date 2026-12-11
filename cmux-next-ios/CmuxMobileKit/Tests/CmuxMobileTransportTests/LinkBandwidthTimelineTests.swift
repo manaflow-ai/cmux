@@ -5,7 +5,7 @@ import Testing
 @Suite struct LinkBandwidthTimelineTests {
     private func window() -> LinkBandwidthWindow {
         LinkBandwidthWindow(
-            ms: 10_000, bytesOut: 600_000, bytesIn: 40_000, txKbpsP50: 430, txKbpsPeak: 520, txSamples: 8,
+            ms: 10_000, bytesOut: 600_000, bytesIn: 40_000, txKbps: 410, txKbpsP50: 430, txKbpsPeak: 520, txSamples: 8,
             txBusyMs: 9_700, txKbpsSeen: 900, rxKbpsPeak: 60, rxKbpsP50: nil, rttMs: 140, rttVarMs: 30,
             rttMinMs: 120, rttMaxMs: 180, pings: 2, lost: 0, peerWaitMs: nil, gaps: 0,
             verdict: "queue_limited", waited: "input", behind: "bulk",
@@ -37,6 +37,7 @@ import Testing
         #expect(link.codes["radio"]?.value == "5g")
         #expect(TimelineVocabulary.word("path", link.codes["path"]?.value ?? "") == "turn_tls")
         #expect(link.numbers["tx_kbps_p50"] == 430)
+        #expect(link.numbers["tx_kbps"] == 410)
         #expect(link.numbers["rx_kbps_p50"] == nil)
         #expect(link.numbers["gaps"] == nil)
         #expect(link.flags == ["vpn": true, "expensive": true, "constrained": false])

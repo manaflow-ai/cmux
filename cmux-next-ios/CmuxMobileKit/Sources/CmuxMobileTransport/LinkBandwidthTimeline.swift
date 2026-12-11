@@ -24,6 +24,7 @@ struct LinkBandwidthWindow: Sendable, Equatable {
     var ms: UInt64
     var bytesOut: UInt64
     var bytesIn: UInt64
+    var txKbps: UInt64?
     var txKbpsP50: UInt64?
     var txKbpsPeak: UInt64?
     var txSamples: UInt32
@@ -69,6 +70,7 @@ struct LinkBandwidthWindow: Sendable, Equatable {
             "rx_kbps_peak": Double(rxKbpsPeak), "pings": Double(pings), "lost": Double(lost),
         ]
         let optional: [(String, Double?)] = [
+            ("tx_kbps", txKbps.map(Double.init)),
             ("tx_kbps_p50", txKbpsP50.map(Double.init)), ("tx_kbps_peak", txKbpsPeak.map(Double.init)),
             ("rx_kbps_p50", rxKbpsP50.map(Double.init)), ("rtt_ms", rttMs.map(Double.init)),
             ("rtt_var_ms", rttVarMs.map(Double.init)), ("rtt_min_ms", rttMinMs.map(Double.init)),
@@ -152,7 +154,8 @@ final class LinkNetworkWords: @unchecked Sendable {
 extension LinkBandwidthWindow {
     init(_ window: BandwidthWindow) {
         self.init(
-            ms: window.ms, bytesOut: window.bytesOut, bytesIn: window.bytesIn, txKbpsP50: window.txKbpsP50,
+            ms: window.ms, bytesOut: window.bytesOut, bytesIn: window.bytesIn, txKbps: window.txKbps,
+            txKbpsP50: window.txKbpsP50,
             txKbpsPeak: window.txKbpsPeak, txSamples: window.txSamples, txBusyMs: window.txBusyMs,
             txKbpsSeen: window.txKbpsSeen, rxKbpsPeak: window.rxKbpsPeak, rxKbpsP50: window.rxKbpsP50,
             rttMs: window.rttMs, rttVarMs: window.rttVarMs, rttMinMs: window.rttMinMs, rttMaxMs: window.rttMaxMs,

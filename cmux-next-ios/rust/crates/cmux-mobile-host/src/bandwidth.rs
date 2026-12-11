@@ -64,6 +64,7 @@ pub fn events(window: &Window, tags: &Tags, route: &str) -> Vec<Event> {
         }
     }
     let numbers = [
+        ("tx_kbps", window.tx_kbps),
         ("tx_kbps_p50", window.tx_kbps_p50),
         ("tx_kbps_peak", window.tx_kbps_peak),
         ("rx_kbps_p50", window.rx_kbps_p50),
@@ -157,6 +158,7 @@ mod tests {
             ms: 10_000,
             bytes_out: 600_000,
             bytes_in: 40_000,
+            tx_kbps: Some(410),
             tx_kbps_p50: Some(430),
             tx_kbps_peak: Some(520),
             tx_samples: 8,

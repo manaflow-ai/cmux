@@ -17,7 +17,9 @@
 //! them on the wire (feed to flush), never bytes over wall time: an idle link
 //! is not a slow link. Only a second in which the writer was held for at
 //! least [`SATURATED`] counts as a sample of what the path carries
-//! (`tx_kbps_p50`, `tx_kbps_peak`); a burst the transport's own buffer
+//! (`tx_kbps_p50`, `tx_kbps_peak`, and `tx_kbps`: those seconds' bytes over
+//! their wire time, so a write that was held for five seconds weighs five
+//! seconds); a burst the transport's own buffer
 //! swallowed at once says nothing about the path and is left out. With no
 //! such second the window has no estimate, only what was seen
 //! (`tx_kbps_seen`, `rx_kbps_peak`: lower bounds). The receiving direction is
@@ -202,6 +204,8 @@ pub struct Window {
     pub bytes_out: u64,
     pub bytes_in: u64,
     /// The path's sending rate, from saturated seconds only (kilobits a second).
+    /// Those seconds' bytes over their wire time.
+    pub tx_kbps: Option<u64>,
     pub tx_kbps_p50: Option<u64>,
     pub tx_kbps_peak: Option<u64>,
     /// How many seconds were saturated, and the writers' wire time.
@@ -250,6 +254,8 @@ struct Acc {
     bytes_out: u64,
     bytes_in: u64,
     busy: Duration,
+    /// Bytes and wire time of the saturated seconds.
+    held: (u64, Duration),
     tx_rates: Vec<u64>,
     tx_seen: u64,
     rx_rates: Vec<u64>,
@@ -271,6 +277,7 @@ impl Acc {
             bytes_out: 0,
             bytes_in: 0,
             busy: Duration::ZERO,
+            held: (0, Duration::ZERO),
             tx_rates: Vec::new(),
             tx_seen: 0,
             rx_rates: Vec::new(),
@@ -370,6 +377,7 @@ impl Windows {
             }
             if busy >= SATURATED {
                 acc.tx_rates.push(kbps(wrote, busy));
+                acc.held = (acc.held.0 + wrote, acc.held.1 + busy);
             }
         }
         acc.rtt.extend_from_slice(&reading.wire.rtt_samples);
@@ -431,6 +439,7 @@ impl Windows {
             ms: u64::try_from(now.saturating_duration_since(acc.started).as_millis()).unwrap_or(u64::MAX),
             bytes_out: acc.bytes_out,
             bytes_in: acc.bytes_in,
+            tx_kbps: (!acc.tx_rates.is_empty()).then(|| kbps(acc.held.0, acc.held.1)),
             tx_kbps_p50: median(&acc.tx_rates),
             tx_kbps_peak: acc.tx_rates.iter().copied().max(),
             tx_samples,
@@ -571,6 +580,7 @@ mod tests {
         });
         let window = &windows[0];
         assert_eq!((window.tx_kbps_p50, window.tx_samples, window.tx_kbps_seen), (None, 0, 512));
+        assert_eq!(window.tx_kbps, None);
         assert_eq!(window.verdict, Verdict::AppLimited);
     }
 
@@ -664,6 +674,27 @@ mod tests {
             (window.gaps, window.tx_samples, window.tx_kbps_seen, window.bytes_out),
             (1, 0, 0, 1_000_000)
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_held_for_seconds_weighs_those_seconds() {
+        // Four seconds at 1 Mbit/s, then one write of 25 000 bytes that the path held for six
+        // seconds and that finished in the tenth: the median says 1 Mbit/s, the bytes over the
+        // wire time say what ten seconds really carried.
+        let windows = run(10, |second, reading| {
+            let (bytes, busy) = match second {
+                1..=4 => (second * 125_000, second),
+                5..=9 => (500_000, 4),
+                _ => (525_000, 10),
+            };
+            reading.frame_bytes_out = bytes;
+            reading.wire.bytes = bytes;
+            reading.wire.busy = Duration::from_secs(busy);
+            reading.lanes[0].bytes_out = bytes;
+        });
+        let window = &windows[0];
+        assert_eq!((window.tx_samples, window.tx_kbps_p50, window.tx_kbps_peak), (5, Some(1000), Some(1000)));
+        assert_eq!(window.tx_kbps, Some(420));
     }
 
     #[test]
