@@ -90,6 +90,16 @@ final class CustomSidebarDataContextStore {
                     self.scheduleRefresh()
                 }
                 .store(in: &managerSubscriptions)
+
+        // The transcript service is replaced during app composition and in
+        // tests. Rebinding is otherwise only reached by a later data event,
+        // leaving the store attached to the old service in the meantime.
+        NotificationCenter.default.publisher(
+            for: .customSidebarAgentServiceDidChange,
+            object: TerminalController.shared
+        )
+        .sink { [weak self] _ in self?.scheduleRefresh() }
+        .store(in: &managerSubscriptions)
     }
 
     private func rebindWorkspacesIfNeeded() {
