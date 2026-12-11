@@ -556,7 +556,7 @@ class Route(unittest.TestCase):
         git("add", "-A")
         git("commit", "-qm", "change")
         own = types.SimpleNamespace(base=base, head=git("rev-parse", "HEAD"))
-        rows = [row("dead-vm/acpmux-owner", "ready"), row("host-a/coordinator", "running")]
+        rows = [row("dead-vm/acpmux-owner", "ready", owns="PL-acpmux"), row("host-a/coordinator", "running")]
         sent = []
 
         def notify(to, area, key, text):
@@ -568,7 +568,7 @@ class Route(unittest.TestCase):
         # The next in the chain is the coordinator standing in: no live holder, so the pushing lane owns its push
         # and nobody else is told (the base's fallback rule).
         self.assertEqual(sent, ["dead-vm/acpmux-owner"])
-        self.assertEqual(lines, ["owner: acpmux daemon has no live holder (acpmux-owner gone; the coordinator) "
+        self.assertEqual(lines, ["owner: acpmux daemon has no live holder (no live lane owns it (owns= tag); the coordinator) "
                                  "(skipped gone: dead-vm/acpmux-owner); you own this push, nobody told"])
         # A send that fails for another reason (a timeout) is reported, never a reason to tell someone else.
         sent.clear()
