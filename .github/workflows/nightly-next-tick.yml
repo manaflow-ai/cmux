@@ -696,15 +696,21 @@ jobs:
               echo "not promoting ${sha:0:12}: its request-nightly-next.sh predates the web bundle check (#60088), so its web bundles are unchecked" | tee -a "$refusals"
               continue
             fi
-            if [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
+            request_args=(--tree-ready "$sha" --repo "$GITHUB_REPOSITORY")
+            if grep -q '^    --exact-candidate)' scripts/cmux-next/request-nightly-next.sh; then
+              # Reuse tree probes by key. Check admission per commit: its FFI pin and web
+              # bundles can differ even when a newer refusal has the same cmux-tui key.
+              request_args+=(--exact-candidate)
+            elif [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
                && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
                && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
+              # Legacy scripts walk other same-key commits themselves.
               [[ "$asked_keys" != *" $key "* ]] || continue
               asked_keys+="$key "
             fi
             asked_at=$SECONDS
             rc=0
-            out="$(timeout -k 10 "${TICK_COMMIT_SECONDS:-330}" scripts/cmux-next/request-nightly-next.sh --tree-ready "$sha" --repo "$GITHUB_REPOSITORY" 2>&1)" || rc=$?
+            out="$(timeout -k 10 "${TICK_COMMIT_SECONDS:-330}" scripts/cmux-next/request-nightly-next.sh "${request_args[@]}" 2>&1)" || rc=$?
             printf '%s\n' "$out"
             echo "(${sha:0:12} answered in $((SECONDS - asked_at))s)"
             if (( rc == 124 || rc == 137 )); then
