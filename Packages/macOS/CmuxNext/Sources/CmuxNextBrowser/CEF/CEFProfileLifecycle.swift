@@ -238,7 +238,9 @@ nonisolated enum CEFProfileLifecycle {
     }
 
     /// One reply of the owner: its JSON object, the state after the call, and the error it reported.
-    struct Reply {
+    /// The object is plain JSON (strings, numbers, arrays, dictionaries) Rust wrote, read once and never mutated
+    /// in place.
+    struct Reply: @unchecked Sendable {  // crash-allow: an immutable JSONSerialization tree, copied by value, never shared mutably
         var object: [String: Any]
         var state: String
         var error: String? { object["error"] as? String }
