@@ -29,6 +29,7 @@ public nonisolated struct AgentPaneCloudRepick: Sendable, Equatable {
 }
 
 /// Version marker for the wake-on-intent hint sent by the app to the Cloud rules.
-public enum AgentPaneCloudWakeOnIntent {
+public struct AgentPaneCloudWakeOnIntent {
+    public init() {}
     public static let version = 1
 }
