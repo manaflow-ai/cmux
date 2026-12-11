@@ -570,7 +570,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: &pool-tokens ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
         run: &run-pick-pool-token |
           best=""; most=-1
@@ -1083,7 +1083,7 @@ jobs:
         uses: *a-checkout
         with: &build-ref-recursive
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: &tui-build-sha-ref ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       - *ci-infra-scripts
 
@@ -1105,7 +1105,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-restore-only-no-save-nothing-restored-th-l976.md
       - name: Cache Zig packages
         if: inputs.nightly_next_unsigned_run == ''
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: &a-cache-restore actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: &zig-cache
           path: ~/.cache/zig
           key: &zig-key zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}
@@ -1246,7 +1246,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           persist-credentials: false
       - name: Confirm the exact RC input source
         if: steps.inputs-source-mirror.outputs.served == 'true'
@@ -1297,7 +1297,7 @@ jobs:
         uses: *a-checkout
         with: &build-ref-no-submodules
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           submodules: false
       - &checkout-build-ref-retry
         name: Checkout build ref (once more, in a clean tree)
@@ -1305,7 +1305,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           submodules: false
           clean: true
       - *ci-infra-scripts
@@ -1322,7 +1322,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: &a-setup-bun oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
@@ -1340,7 +1340,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "${{ needs.decide.outputs.node_version }}" || true
 
       - name: Setup Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: &a-setup-node actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with: &decide-node-version
           node-version: ${{ needs.decide.outputs.node_version }}
 
@@ -1487,7 +1487,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint the glaeda read token
@@ -1605,7 +1605,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint the glaeda read token for the unsigned restore
@@ -1829,7 +1829,7 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: &warm-checkout-run bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       - *ci-infra-scripts
 
       - &x10
@@ -1984,7 +1984,7 @@ jobs:
         id: chief-cache-restore
         if: steps.chief-cache-key.outputs.cache_key != '' && !env.LEFT_SLOT
         continue-on-error: true
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
@@ -2009,7 +2009,7 @@ jobs:
         id: mobile-host-cache
         if: steps.mobile-host-key.outputs.key != ''
         continue-on-error: true
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with:
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
@@ -2069,7 +2069,7 @@ jobs:
       - &x26
         name: Set up Bun (cmux-next web bundles)
         if: *shared-if-2
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: *a-setup-bun
         with:
           bun-version: "1.4.4"
 
@@ -2093,7 +2093,7 @@ jobs:
       - &x27
         name: Setup Node (cmux-next web bundles)
         if: *shared-if-2
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: *a-setup-node
         with:
           node-version: ${{ steps.web-node-pin.outputs.node_version }}
 
@@ -2178,7 +2178,7 @@ jobs:
         if: ${{ ((inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '') && steps.golden-shadow-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: *a-app-token
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -2227,7 +2227,7 @@ jobs:
         name: Save the OptChat Chief cache
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && steps.chief-cache-key.outputs.cache_key != '' && steps.chief-cache-result.outputs.rebuilt == 'true' && !env.LEFT_SLOT
         continue-on-error: true
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: &a-cache-save actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
@@ -2235,7 +2235,7 @@ jobs:
       - name: Publish the iPhone host for unchanged inputs
         if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next'
         continue-on-error: true
-        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-save
         with:
           path: .nightly-mobile-host
           key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
@@ -2765,7 +2765,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint the glaeda read token for the build-commit choice
@@ -2915,13 +2915,13 @@ jobs:
       - *restore-pinned-bun
 
       - &setup-pinned-bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: *a-setup-bun
         with:
           no-cache: *same-no-cache-2
           bun-version: "1.4.4"
       - *restore-pinned-node
 
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - uses: *a-setup-node
         with: *decide-node-version
       - name: Webview checks on the build commit
         id: checks
@@ -2974,7 +2974,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           submodules: false
           clean: false
       - *ci-infra-scripts
@@ -3072,7 +3072,7 @@ jobs:
       - *setup-pinned-bun
       - *restore-pinned-node
 
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - uses: *a-setup-node
         with: *decide-node-version
       - name: Webview checks on the tip commit
         id: checks
@@ -3150,7 +3150,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-3.md
           submodules: false
       - *checkout-build-ref-retry
@@ -3496,7 +3496,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          ref: *tui-build-sha-ref
           filter: blob:none
           sparse-checkout: |
             /*
@@ -3612,7 +3612,7 @@ jobs:
       - &set-up-node
         name: Set up Node
         if: ${{ !env.LEFT_SLOT }}
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: *a-setup-node
         with:
           node-version: ${{ needs.decide.outputs.node_version_22 }}
 
@@ -4821,7 +4821,7 @@ jobs:
       - *restore-pinned-bun
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        uses: *a-setup-bun
         with:
           no-cache: *same-no-cache-2
           bun-version: "1.4.4"
@@ -4830,7 +4830,7 @@ jobs:
       - *restore-pinned-node
 
       - name: Setup Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        uses: *a-setup-node
         with: *decide-node-version
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-visual-gate-nightly-claim-a-tour-slot-on-this-mac.md
@@ -5505,7 +5505,7 @@ jobs:
           LEASE_RENEW: 60
           LEASE_MAX_HOLD: 10800
           LEASE_WAIT: 3600
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+        run: &publish-lease-lock bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
 
       - &x82
         name: Recheck the recovered build against both feeds
@@ -5654,7 +5654,7 @@ jobs:
         if: *shared-if-4
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: *a-app-token
         with:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-mint-release-tag-app-token.md
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
@@ -6073,7 +6073,7 @@ jobs:
           LEASE_RENEW: 60
           LEASE_MAX_HOLD: 10800
           LEASE_WAIT: 3600
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+        run: *publish-lease-lock
 
       - name: Take the published feed
         if: steps.names_lease.outcome == 'success'
@@ -6097,7 +6097,7 @@ jobs:
         if: steps.publish_names.outputs.newest == 'true'
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: *a-app-token
         with: *release-app-with
       - name: Record the published build in the release body
         if: steps.publish_names.outputs.newest == 'true'
@@ -6687,7 +6687,7 @@ jobs:
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_ENDPOINT: *next-r2-endpoint
           # Why: docs/ci/nightly-workflow-notes/admit-published-every-s-300.md
           ADMIT_PUBLISHED_EVERY_S: "300"
         # Why: docs/ci/nightly-workflow-notes/block-6602.md
@@ -6739,7 +6739,7 @@ jobs:
         timeout-minutes: 1
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: *pool-tokens
           POOL_FLOOR: "1000"
         run: *run-pick-pool-token
       - name: Mint a spare read token for the pick
@@ -6822,7 +6822,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_ENDPOINT: *next-r2-endpoint
         run: bash scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
       - name: Cleanup keychain
         if: always()
@@ -6995,7 +6995,7 @@ jobs:
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_ENDPOINT: *next-r2-endpoint
         # Why: docs/ci/nightly-workflow-notes/2026-12-11-publish-tooling.md
         run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-mint-the-release-app-token-for-the-warm-che.md
@@ -7019,7 +7019,7 @@ jobs:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: *warm-checkout-run
       - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
       - name: Leave the push slot to a newer nightly-next push
@@ -7079,7 +7079,7 @@ jobs:
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - name: Cache Zig packages
         if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with: *zig-cache
       - &one-helper-key
         name: Key the Ghostty CLI helper cache
@@ -7492,7 +7492,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          R2_ENDPOINT: *next-r2-endpoint
           REQUIRED: *same-required-52
           SOURCE: own
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
@@ -7633,7 +7633,7 @@ jobs:
           SIGNER_JOB_ID: ${{ job.check_run_id }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_ENDPOINT: *next-r2-endpoint
         run: python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" release --job-id "$SIGNER_JOB_ID"
       - name: Wipe this job's credentials and temp files
         if: always()
@@ -7665,7 +7665,7 @@ jobs:
           BUILD_SHA: *build-sha
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_ENDPOINT: *next-r2-endpoint
         run: python3 scripts/ci/nightly_next_signer_admission.py release
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-05-shadow-release-publisher.md
@@ -7730,7 +7730,7 @@ jobs:
         if: *warm-checkout-if
         timeout-minutes: 15
         env: *warm-checkout-env
-        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: *warm-checkout-run
       - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
@@ -7749,13 +7749,13 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-prebuild-zig-packages.md
       - name: Cache Zig packages
         if: *same-if-23
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with: *zig-cache
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with: *helper-cache
       - *one-helper-build
       - *x4
@@ -7964,7 +7964,7 @@ jobs:
         if: *warm-checkout-if
         timeout-minutes: 15
         env: *warm-checkout-env
-        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+        run: *warm-checkout-run
       # Why: docs/ci/nightly-workflow-notes/ci-infra-scripts-3.md
       - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-claim-like-nightly-next-one.md
@@ -7980,13 +7980,13 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/restore-zig-packages.md
       - name: Restore Zig packages
         if: *same-if-23
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with: *zig-cache
       - *one-helper-key
       - name: Restore the Ghostty CLI helper
         id: helper-cache
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: *a-cache-restore
         with: *helper-cache
       - *one-helper-build
       - *x4
@@ -8396,7 +8396,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          R2_ENDPOINT: *next-r2-endpoint
           LIVE_CODE_MODULES_UPLOAD: ${{ runner.temp }}/live-code-modules-upload
         run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -8648,7 +8648,7 @@ jobs:
         if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: *a-app-token
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
@@ -8767,7 +8767,7 @@ jobs:
       - name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+        run: *publish-lease-lock
       - name: Restore and verify the public signed pair
         env:
           GH_TOKEN: ${{ github.token }}
@@ -8877,7 +8877,7 @@ jobs:
       - name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+        run: *publish-lease-lock
       - name: Recheck the NEXT publication head
         id: current
         env:
