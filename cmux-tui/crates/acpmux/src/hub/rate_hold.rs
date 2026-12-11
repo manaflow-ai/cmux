@@ -1,7 +1,7 @@
 //! A chat whose account hit its rate limit starts no turn until the limit resets (Leo,
 //! 2026-11-17: "the old coord keeps running into these rate limit spirals" / "oh i mean not gh").
 //!
-//! claude-sr2-coord-old (a 323K-token context) failed 207 of its last 400 turns with "API Error:
+//! A session with a 323K-token context failed 207 of its last 400 turns with "API Error:
 //! Request rejected (429) · This request would exceed your account's rate limit". Each failed turn
 //! sent the whole context again, against the same account limit: 49.4M input tokens in a day. The
 //! 429 was retried as a 529 (`capacity`), and every message from another agent (26 of them) and

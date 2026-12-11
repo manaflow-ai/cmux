@@ -263,7 +263,7 @@ mod tests {
             "Claude AI usage limit reached|1760000000",
             "You have hit your usage limit for Opus.",
             "API Error: 429 rate_limit_error",
-            // claude-sr2-coord-old, 2026-11-16: 207 of 400 turns failed with this one.
+            // One session, 2026-11-16: 207 of 400 turns failed with this one.
             "API Error: Request rejected (429) · This request would exceed your account's rate limit",
         ] {
             assert!(is_limit_error(m), "{m}");

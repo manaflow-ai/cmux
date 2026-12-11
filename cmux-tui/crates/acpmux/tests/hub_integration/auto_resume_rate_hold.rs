@@ -1,6 +1,6 @@
 //! The account's rate limit holds the chat until its reset (`hub/rate_hold.rs`). Leo,
 //! 2026-11-17: "the old coord keeps running into these rate limit spirals" / "oh i mean not gh".
-//! claude-sr2-coord-old failed 207 of 400 turns on one 429: every message from another agent
+//! One long session failed 207 of 400 turns on one 429: every message from another agent
 //! started a turn of its own, each resending a 323K context into the same limit.
 use super::*;
 
