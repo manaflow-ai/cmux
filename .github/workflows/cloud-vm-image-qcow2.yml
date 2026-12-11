@@ -19,9 +19,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # RFD 0284: this workflow also starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
+  # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-vm-image-qcow2
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The roll's promote succeeded (so the roll ran, baked and kept a candidate): read its candidate from the bake's
   # uploaded record; the revision is the bake tag (ci-<run id>-<attempt>), the same one the roll used.
   gate:
+    needs: ci-infra-overlay
     if: github.event.workflow_run.head_branch == 'feat-cmux-next' && github.repository_owner == 'manaflow-ai'
     runs-on: cmux-need-secret-deploy
     timeout-minutes: 10
