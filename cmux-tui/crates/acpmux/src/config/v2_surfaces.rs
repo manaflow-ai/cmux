@@ -1,3 +1,5 @@
+//! The opt-in `acpmux.v2` surfaces (moved from `config.rs`, unchanged).
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 
@@ -19,7 +21,11 @@ impl V2Surfaces {
                 log_unknown_surface(name);
             }
         }
-        if known.contains("chat") || known.contains("start") {
+        // `start` is the opt-in for the actor service: it turns on chat routing and the books.
+        if known.contains("start") {
+            known.insert("chat");
+        }
+        if known.contains("chat") {
             known.insert("books");
         }
         known

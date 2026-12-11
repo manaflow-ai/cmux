@@ -21,6 +21,12 @@ fn v2_surfaces_are_opt_in_and_default_empty() {
 }
 
 #[test]
+fn v2_start_alone_enables_books_and_chat() {
+    let config = Config { acpmux_v2: V2Surfaces(vec!["start".into()]), ..Config::default() };
+    assert_eq!(config.acpmux_v2.enabled(), ["books", "chat", "start"].into_iter().collect());
+}
+
+#[test]
 fn v2_surfaces_round_trip_without_writing_the_empty_default() {
     let empty = serde_json::to_value(Config::default()).unwrap();
     assert!(empty.get("acpmux.v2").is_none());

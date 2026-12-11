@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 static HOME_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+// The opt-in `acpmux.v2` surfaces (`config/v2_surfaces.rs`).
 mod v2_surfaces;
 pub use v2_surfaces::{V2_SURFACES, V2Surfaces};
 
