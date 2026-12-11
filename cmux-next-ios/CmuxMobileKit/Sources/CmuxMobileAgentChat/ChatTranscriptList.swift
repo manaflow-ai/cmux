@@ -457,6 +457,8 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         #if DEBUG
         ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
                                   context.contentOffsetAdjustment.y, UIView.inheritedAnimationDuration))
+        ChatShiftRecorder.cause(String(format: "size %@%+.0f adj%.0f", String(items[row].id.prefix(2)), Double(delta),
+                                       Double(context.contentOffsetAdjustment.y)))
         #endif
         return context
     }
@@ -523,10 +525,16 @@ final class ChatTranscriptCollectionView: UICollectionView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if DEBUG
+        layoutPasses &+= 1
+        #endif
         didLayout?()
     }
 
     #if DEBUG
+    /// Layout passes so far (`ChatShiftRecorder`: a frame with none, at the same offset, moved no row).
+    private(set) var layoutPasses = 0
+
     // Every move of the offset that the reader's finger does not drive, with its callers, in the
     // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat
     // that was meant to stand still (I36).
@@ -582,6 +590,21 @@ final class ChatTranscriptCollectionView: UICollectionView {
     override var isTracking: Bool { benchTracking || super.isTracking }
     override var isDragging: Bool { benchTracking || super.isDragging }
     override var isDecelerating: Bool { benchDecelerating || super.isDecelerating }
+
+    /// The finger let go of the page past the rows held, in the room kept for turns not held, and
+    /// the page glides on (`ChatTranscriptList.fingerLetGo`).
+    var letGoInRoom = false
+
+    /// The list ends a fling itself (`ChatTranscriptList.glideBack`): UIKit's, and the bench's stand-in for one.
+    func endFling() {
+        benchDecelerating = false
+        endingFling = true
+        haltScrollMomentum()
+        endingFling = false
+    }
+
+    /// Inside `endFling`: UIKit stops its glide with a write of the offset it is at, which reports a scroll.
+    private(set) var endingFling = false
     #endif
 }
 
@@ -610,12 +633,42 @@ final class ChatRowCell: UICollectionViewCell {
     var costKind = "?"
     #endif
 
+    #if DEBUG
+    /// A sizing pass came while the cell was in no window and was not taken (`chat.seedCheck` at
+    /// `window`): the cell sizes itself once it is in one.
+    private var owesSizing = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard owesSizing, window != nil else { return }
+        owesSizing = false
+        invalidateIntrinsicContentSize()
+    }
+    #endif
+
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
         if (attributes as? ChatRowAttributes)?.held == true { return attributes }
         if let known {
             self.known = nil
             if abs(known.width - attributes.size.width) < 0.5, abs(known.height - attributes.size.height) < 0.5 { return attributes }
         }
+        // A cell the list made ahead is sized before it is in a window. A SwiftUI row that sizes itself
+        // against its container (a steered message's bubble is 80% of it) has none there: it measured
+        // one letter wide, 359 to 1,885 pt tall for a bubble of 43 to 97 pt, the row took that height,
+        // and the cell measured again in its window 1 to 195 ms later put it back (every one of the 13
+        // first-show misses on two iPhones in five days, 2026-12-07 to 12-11). With `chat.seedCheck` at
+        // `window` the height the row was laid out at stands until the cell can measure itself where it
+        // draws; `chat.sizedOffWindow` counts the passes taken with no window.
+        #if DEBUG
+        if window == nil {
+            if ChatListEngine.checksInWindow {
+                owesSizing = true
+                ChatPerfSignal.count("chat.sizedOffWindowSkipped")
+                return attributes
+            }
+            ChatPerfSignal.count("chat.sizedOffWindow")
+        }
+        #endif
         // The hosted view applies a new configuration, and a disclosure change its views read
         // themselves, in its own layout pass. Measured before it (the sizing pass right after a
         // reconfigure), it reported its old or a half-applied drawing, which was kept as the
@@ -632,6 +685,12 @@ final class ChatRowCell: UICollectionViewCell {
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         fitted.size = CGSize(width: attributes.size.width, height: max(1, ceil(size.height)))
         (fitted as? ChatRowAttributes)?.shown = shown
+        #if DEBUG
+        // Sized with no window, to another height than the row was laid out at.
+        if window == nil, abs(fitted.size.height - attributes.size.height) > 0.5 {
+            ChatPerfSignal.event("chat.sizedOffWindowMiss", String(format: "%@ %.0f->%.0f", costKind, Double(attributes.size.height), Double(fitted.size.height)))
+        }
+        #endif
         return fitted
     }
 }
@@ -995,6 +1054,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        #if DEBUG
+        fingerLetGo(willDecelerate: decelerate)
+        #endif
         scrollDelegate?.scrollViewDidEndDragging?(scrollView, willDecelerate: decelerate)
         if !decelerate {
             spillIfResting()
@@ -1760,6 +1822,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // and SwiftUI, or a streaming block that became a list) is reloaded.
             if let was = lookup.shownPool[id], was != lookup.pool(for: id) { reloadIDs.append(id) } else { reconfigure.append(id) }
         }
+        #if DEBUG
+        let rowsBefore = shownIDs.count
+        var sprung = false
+        #endif
         if ids != shownIDs {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
@@ -1788,6 +1854,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             snapshotApplies += 1
             if folds {
                 foldSprings += 1
+                #if DEBUG
+                sprung = true
+                #endif
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
                 } completion: { [weak self] _ in
@@ -1842,6 +1911,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let anchorShift = anchor.flatMap { held in layout.top(of: held.id).map { $0 - held.top } } ?? 0
         ChatMotionLog.note(String(format: "agent reload rows=%d changed=%d anchor=%.1f height=%.1f inh=%.3f", ids.count, changed.count,
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
+        // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
+        let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
         #endif
         loaded = true
         if seekLands, !ids.isEmpty, !store.isSeeking { seekLands = false }

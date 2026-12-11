@@ -27,6 +27,18 @@ enum ChatListEngine {
     static var trustsMeasures: Bool {
         UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
     }
+
+    /// `chat.seedCheck` at `window`: a SwiftUI row's cell sizes itself only once it is in a window
+    /// (`ChatRowCell.preferredLayoutAttributesFitting`). Developer builds only, read once a launch
+    /// (a cell's sizing pass asks); `CMUX_MOBILE_CHAT_SEED_CHECK` says it for one launch.
+    static let checksInWindow: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SEED_CHECK"] { return asked == "window" }
+        return DevSwitch.chatSeedCheck.current() == "window"
+        #else
+        return false
+        #endif
+    }()
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads

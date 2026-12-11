@@ -29,7 +29,14 @@ import UIKit
 /// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
 /// turn streams: its `jump` says whether the tap reached the list's first row (`landed`), how often the
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
-/// own scroll to the top, as before the fix).
+/// own scroll to the top, as before the fix;
+/// `overpull` is a finger that pulls the page past the top of the rows held, into the room the `length`
+/// indicator keeps for older turns, and lets go while it still moves, six times (run it with
+/// `CMUX_MOBILE_CHAT_INDICATOR=length`): its `pull` says how deep the page went and how the rows came back).
+///
+/// Each phase's `truth` is what the shift recorder (`ChatShiftRecorder`) saw in it: the rows as each
+/// frame left them, against what the bench meant to move. `shift` is the bench's own, older measure,
+/// which takes whatever its write to the offset left behind as the move it made.
 @MainActor
 final class ChatScrollBench: NSObject {
     /// The transcript the bench drives (`ChatTranscriptController.benchPort`).
@@ -97,6 +104,12 @@ final class ChatScrollBench: NSObject {
         /// bottom) in one frame and held there (the `knob` pass): the list is put at that share
         /// of its length, as the system's drag of the indicator does.
         case knob(place: CGFloat)
+        /// A fling up to the top of the rows held, where room is kept above them for turns not held
+        /// (the `length` indicator), or to the chat's first turn.
+        case flingToRows
+        /// A finger pulls the page at `velocity` for a tenth of a second and lets go, the page
+        /// still moving (the `overpull` pass).
+        case flick(velocity: CGFloat)
     }
 
     private struct Step {
@@ -203,6 +216,14 @@ final class ChatScrollBench: NSObject {
         /// The most turns the chat held in memory at once (its window, however far the reader went).
         var turnsMax = 0
         var cpuStart = 0.0, mainCpuStart = 0.0
+        /// What the shift recorder (`ChatShiftRecorder`) sent in the phase: its first events, and
+        /// the largest shift in one frame.
+        var truthEvents: [String] = []
+        var truthWorst = 0.0
+        /// The `overpull` pass: the room above the rows as the pull began, how far into it the page
+        /// went, frames it was there, and how long after the finger let go the offset was back at the rows.
+        var pullRoom = 0.0, pullMost = 0.0, pullBackMs: Double?
+        var pullFrames = 0
 
         mutating func note(_ shift: ShiftRecord) {
             shifts += 1
@@ -259,6 +280,10 @@ final class ChatScrollBench: NSObject {
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
+    /// The shift recorder's count over the whole run, quiet steps too.
+    private var truthFrames = 0.0, truthPt = 0.0, truthWorst = 0.0
+    private var truthEvents: [String] = []
+    private var letGoAt: CFTimeInterval?
     private let speed: CGFloat
     private let edgeSeconds: Double
     private let logURL: URL?
@@ -356,6 +381,12 @@ final class ChatScrollBench: NSObject {
             }
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
+        if name == "chat.sizedOffWindowMiss", stats.seedMissKinds.count < 60 { stats.seedMissKinds["offWindow " + detail, default: 0] += 1 }
+        if name == "chat.shift" || name == "chat.shift.anim" {
+            let text = (name == "chat.shift" ? "" : "anim ") + detail
+            if stats.truthEvents.count < 6 { stats.truthEvents.append(text) }
+            if truthEvents.count < 24 { truthEvents.append((stepIndex >= 0 ? steps[stepIndex].name : "") + ": " + text) }
+        }
     }
 
     @objc private func perfCount(_ note: Notification) {
@@ -365,6 +396,12 @@ final class ChatScrollBench: NSObject {
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
+        case "chat.shift.frames": truthFrames += by
+        case "chat.shift.pt":
+            // One post a shift frame: its size.
+            truthPt += by
+            truthWorst = max(truthWorst, by)
+            stats.truthWorst = max(stats.truthWorst, by)
         default: break
         }
     }
@@ -413,6 +450,19 @@ final class ChatScrollBench: NSObject {
                 for place in [0.5, 0.1, 0.9, 0.3, 0.7, 0.02] {
                     steps.append(Step(pass: name, name: "knobTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
                     steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 1.5))
+                }
+                continue
+            }
+            if name == "overpull" {
+                // A finger pulls the page past the top of the rows held, into the room kept for older
+                // turns, and lets go while it still moves (Aziz's recording of 2026-12-09 21:42, at
+                // 72.7 s: the room showed, up to 506 pt of it, and the rows were back in one frame).
+                steps += [
+                    Step(pass: name, name: "flingUpToRowsTop", drive: .flingToRows, seconds: edgeSeconds, quiet: true),
+                    Step(pass: name, name: "settleAtRowsTop", drive: .rest, seconds: 0.5, quiet: true),
+                ]
+                for pull in 1...6 {
+                    steps.append(Step(pass: name, name: "pullPastRows\(pull)", drive: .flick(velocity: -5000), seconds: 1))
                 }
                 continue
             }
@@ -788,6 +838,7 @@ final class ChatScrollBench: NSObject {
                 checksAnchors = false
                 beginDrag(scrollView, list)
                 let target = minOffset + (maxOffset - minOffset) * place
+                ChatShiftRecorder.cause("knob", readerAsked: true)
                 UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
                 stats.traveled += Double(abs(target - offset))
             } else {
@@ -829,6 +880,37 @@ final class ChatScrollBench: NSObject {
                 }
                 stats.knob = knob
             }
+        case .flingToRows:
+            velocity = -speed
+            flingFrame(scrollView, list)
+            // Held at the rows' top by the list (`holdFlingAtRows`), or at the chat's first turn.
+            let room = list.layout.room.before
+            let atRows = room > 0 ? abs(offset - (room - scrollView.adjustedContentInset.top)) < 1 : offset <= minOffset + 0.5
+            edgeFrames = atRows ? edgeFrames + 1 : 0
+            if edgeFrames >= 6 {
+                stats.reachedEdge = room > 0
+                done = true
+            }
+        case .flick(let v):
+            let room = list.layout.room.before
+            if stepFrames == 0 {
+                beginDrag(scrollView, list)
+                stats.pullRoom = Double(room)
+                letGoAt = nil
+            } else if scrollView.benchTracking, elapsed >= 0.1 {
+                release(scrollView, list, decelerate: true)
+                letGoAt = now
+            }
+            // How far past the rows' top the page is: that much of the room shows above them.
+            let past = room > 0 ? Double(room - scrollView.adjustedContentInset.top - offset) : 0
+            if past > 0.5 {
+                stats.pullFrames += 1
+                stats.pullMost = max(stats.pullMost, past)
+            } else if let letGoAt, stats.pullBackMs == nil {
+                stats.pullBackMs = (now - letGoAt) * 1000
+            }
+            // The list ends the glide itself when it brings the rows back on a spring (`endFling`).
+            if scrollView.benchTracking || scrollView.benchDecelerating { velocity = v }
         }
         if done {
             stats.endFromTopPt = Double(offset - minOffset)
@@ -840,6 +922,8 @@ final class ChatScrollBench: NSObject {
         if velocity != 0 {
             let target = min(max(offset + velocity * dt, minOffset), maxOffset)
             if abs(target - offset) > 0.01 {
+                // What the bench means to move: the shift recorder takes any other move as a shift.
+                ChatShiftRecorder.driven(by: target - offset)
                 UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
                 applied = scrollView.contentOffset.y - offset
                 stats.traveled += Double(abs(applied))
@@ -914,6 +998,9 @@ final class ChatScrollBench: NSObject {
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
+            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "seedCheck": ChatListEngine.checksInWindow ? "window" : "first",
+            "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
+            "truth": ChatShiftRecorder.isWanted,
         ]
         results.append(start)
         emit(Self.line(start))
@@ -1151,6 +1238,16 @@ final class ChatScrollBench: NSObject {
         }
         if case .zigzag = step.drive { line["reversals"] = stats.reversals }
         if let knob = stats.knob { line["knob"] = knob }
+        if case .flick = step.drive {
+            var pull: [String: Any] = ["roomBefore": num(stats.pullRoom, 0), "intoRoomPt": num(stats.pullMost, 0), "framesInRoom": stats.pullFrames]
+            if let ms = stats.pullBackMs { pull["backMs"] = num(ms, 0) }
+            line["pull"] = pull
+        }
+        line["truth"] = ["frames": Int(stats.counts["chat.shift.frames"] ?? 0), "totalPt": num(stats.counts["chat.shift.pt"] ?? 0, 1),
+                         "worstPt": num(stats.truthWorst, 1), "inPt": num(stats.counts["chat.shift.inPt"] ?? 0, 1),
+                         "animPt": num(stats.counts["chat.shift.animPt"] ?? 0, 1), "streamPt": num(stats.counts["chat.shift.streamPt"] ?? 0, 1),
+                         "checked": Int(stats.counts["chat.shift.checked"] ?? 0), "dropped": Int(stats.counts["chat.shift.dropped"] ?? 0),
+                         "events": stats.truthEvents] as [String: Any]
         if stats.followFrames > 0 {
             let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
                                          "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters]
@@ -1209,6 +1306,7 @@ final class ChatScrollBench: NSObject {
             var totals: [String: Any] = [
                 "frames": lines.reduce(0) { $0 + ($1["frames"] as? Int ?? 0) },
                 "shiftFrames": sum("shift", "frames"), "shiftWorstPt": num(most("shift", "worstPt"), 1),
+                "truthShiftFrames": sum("truth", "frames"), "truthShiftWorstPt": num(most("truth", "worstPt"), 1),
                 "resizeFrames": sum("resize", "frames"),
                 "over20": sum("hitch", "over20"), "over33": sum("hitch", "over33"), "over100": sum("hitch", "over100"),
                 "worstFrameMs": num(most("hitch", "worstMs"), 1),
@@ -1232,6 +1330,8 @@ final class ChatScrollBench: NSObject {
         }
         let worst: [[String: Any]] = allShifts.map { $0.json }
         summary["worstShifts"] = worst
+        // The shift recorder over the whole run, the steps between phases too.
+        summary["truth"] = ["frames": Int(truthFrames), "totalPt": num(truthPt, 1), "worstPt": num(truthWorst, 1), "events": truthEvents] as [String: Any]
         summary["seedMissRows"] = seedMissRows
         results.append(summary)
         emit(Self.line(summary))
