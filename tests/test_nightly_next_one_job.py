@@ -423,8 +423,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
         # The pinned CI-infra bootstrap runs once, after the job's last checkout (cmux-infra
         # cmux/live_ref_steps.py), and reads no secret (tests/test_nightly_overlay_tokenless.py).
-        bootstrap = names.index("Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)")
-        self.assertEqual(names.count(names[bootstrap]), 1)
+        bootstrap_matches = [
+            i for i, name in enumerate(names) if name.startswith("Run cmux-infra's CI scripts")
+        ]
+        self.assertEqual(len(bootstrap_matches), 1)
+        bootstrap = bootstrap_matches[0]
         self.assertEqual(secrets, [read_r2, build, upload])
         self.assertLess(0, bootstrap)
         self.assertEqual(
