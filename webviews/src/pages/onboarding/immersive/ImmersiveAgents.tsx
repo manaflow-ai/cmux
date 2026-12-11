@@ -14,6 +14,34 @@ import { OnboardingContext } from "../parts";
 import { useOnboardingReadiness } from "../signInReadiness";
 import { OnboardingStore } from "../store";
 
+type LegacyAgent = {
+  id?: unknown;
+  name?: unknown;
+  installed?: unknown;
+  signedIn?: unknown;
+};
+
+function normalizeAgents(input: unknown): AgentsState | null {
+  if (!Array.isArray(input)) return (input as AgentsState | null) ?? null;
+  const rows = input
+    .filter((item): item is LegacyAgent => item != null && typeof item === "object")
+    .filter((item) => item.id !== "github-copilot")
+    .map((item, index) => {
+      const id = typeof item.id === "string" && item.id.length > 0 ? item.id : `agent-${index}`;
+      const installed = item.installed === true;
+      const signedIn = item.signedIn === true;
+      return {
+        id,
+        name: id === "claude" ? "Claude Code" : typeof item.name === "string" ? item.name : id,
+        auth: signedIn ? "signedIn" : "signedOut",
+        offersSignIn: !signedIn,
+        icon: null,
+        ...(installed ? {} : { install: { state: "idle" as const } }),
+      };
+    });
+  return { rows, loaded: true, signingIn: null, signInFailed: false };
+}
+
 /** The part of the immersive state the list reads: the card's own keys. */
 export interface ImmersiveAgentsState {
   agents: AgentsState | null;
@@ -34,10 +62,11 @@ export function ImmersiveAgentsList({
    *  hand-off route (the stage steps aside). It rejects when the host refused it. */
   onOpenLink: (url: string) => Promise<unknown>;
 }) {
+  const agents = useMemo(() => normalizeAgents(state.agents), [state.agents]);
   // Not started: the immersive root already follows the host's stream; this store only carries the
   // card's gestures and holds the newest state for the sign-in controller's fallback.
   const store = useMemo(() => new OnboardingStore(client), [client]);
-  const shared = state as unknown as OnboardingState;
+  const shared = useMemo(() => ({ ...(state as unknown as OnboardingState), agents }), [agents, state]);
   useEffect(() => {
     store.set(shared);
   }, [store, shared]);
@@ -75,7 +104,7 @@ export function ImmersiveAgentsList({
   return (
     <OnboardingContext.Provider value={value}>
       <div className="imm-agents" ref={box}>
-        <AgentsStep agents={state.agents} look="list" readiness={readiness} />
+        <AgentsStep agents={agents} look="list" readiness={readiness} />
       </div>
     </OnboardingContext.Provider>
   );
