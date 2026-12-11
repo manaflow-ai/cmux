@@ -135,25 +135,26 @@ mod tests {
         let (sent_held, sent_most) = (Arc::clone(&held), Arc::clone(&most));
         let producer = tokio::spawn(async move {
             for _ in 0..LINES {
-                tx.send(vec![0; LINE]).await.unwrap();
+                // Counted before it is sent, so the count is never under what the lane holds.
                 let now = sent_held.fetch_add(LINE, Ordering::SeqCst) + LINE;
                 sent_most.fetch_max(now, Ordering::SeqCst);
+                tx.send(vec![0; LINE]).await.unwrap();
             }
         });
         let mut taken = 0usize;
         while let Some(line) = rx.recv().await {
             taken += line.line.len();
-            if taken % (256 * LINE) == 0 {
+            if taken.is_multiple_of(256 * LINE) {
                 tokio::task::yield_now().await;
             }
-            // Counted as gone before its room is: the high mark can only read too high.
-            held.fetch_sub(LINE, Ordering::SeqCst);
+            // Its room is freed before it is counted as gone: the count can only read high.
             drop(line);
+            held.fetch_sub(LINE, Ordering::SeqCst);
         }
         producer.await.unwrap();
         assert_eq!(taken, LINES * LINE);
-        // `held` is raised after a send returns and lowered before the room is freed, so at
-        // any instant it is at most the budget, plus the lines in those two windows.
+        // The count covers the queue (at most the budget), the one line whose send is waiting
+        // and the one line taken but not yet counted as gone.
         let most = most.load(Ordering::SeqCst);
         assert!(most <= BUDGET + 2 * LINE, "held {most} bytes of a {BUDGET} byte budget");
     }
@@ -205,7 +206,8 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!waiting.is_finished(), "the ninth KiB did not wait");
         drop(rx);
-        let sent = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("the sender kept waiting");
+        let sent =
+            tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("the sender kept waiting");
         assert!(sent.unwrap().is_err());
         // The queued lines went with the receiver: all the room is back, and only this test
         // still holds the budget.
