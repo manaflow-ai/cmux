@@ -513,7 +513,7 @@ class SharedWebArtifact(unittest.TestCase):
         import yaml
         steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
         stage_at, stage = next((i, step) for i, step in enumerate(steps)
-                               if step.get("name") == "Stage ci-stable scripts/ci outside checkout for live-base reset")
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
         merge_at, merge = next((i, step) for i, step in enumerate(steps)
                                if step.get("name") == "Merge the head onto the live base")
         lay_at, lay = next((i, step) for i, step in enumerate(steps)
@@ -523,7 +523,9 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertLess(merge_at, lay_at)
         self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
         self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
-        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+        # RFD 0284 step 3: the root lay after the reset is unconditional (no commit carries scripts/ci, and every
+        # later step that runs one needs it); before it, the early check reads the staged copy.
+        self.assertNotIn("if", lay)
 
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
