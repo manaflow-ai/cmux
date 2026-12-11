@@ -18,6 +18,9 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
     /// Called with true when the field takes the keyboard and false when its edit ends, for a
     /// container that shows focus (`ThemedFieldBox`).
     public var onEditingChange: ((Bool) -> Void)?
+    /// Called after each edit the user types, for a container that follows the text (a search
+    /// box's clear button), beside the delegate's `controlTextDidChange`.
+    public var onTextChange: (() -> Void)?
 
     /// The placeholder carries its own font: it follows the field's.
     public override var font: NSFont? {
@@ -68,6 +71,11 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         applyThemeColors()
         if became { onEditingChange?(true) }
         return became
+    }
+
+    public override func textDidChange(_ notification: Notification) {
+        super.textDidChange(notification)
+        onTextChange?()
     }
 
     public override func textDidEndEditing(_ notification: Notification) {

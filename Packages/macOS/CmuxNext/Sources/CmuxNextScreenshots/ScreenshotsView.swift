@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+import CmuxNextDesign
 public import CmuxNextFileGrid
 public import CmuxNextFiles
 import Observation
@@ -14,8 +15,16 @@ public final class ScreenshotsView: NSView {
     public let model: ScreenshotsModel
     /// The grid (the shared file-grid core).
     public let grid: FileGridView
-    private let sourceMenu = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let search = NSSearchField()
+    private let sourceMenu = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    private let search = ThemedTextField()
+    /// Frame-laid like the header's other controls, at their height.
+    private lazy var searchBox: ThemedFieldBox = {
+        let box = ThemedFieldBox(field: search, height: Self.searchHeight, search: true)
+        box.translatesAutoresizingMaskIntoConstraints = true
+        box.frame = CGRect(x: 0, y: 0, width: 80, height: Self.searchHeight)
+        return box
+    }()
+    private static let searchHeight: CGFloat = 22
     private let count = NSTextField(labelWithString: "")
     private let saver: ScreenshotDropSaver
     private let commands: ScreenshotsCommands
@@ -70,18 +79,14 @@ public final class ScreenshotsView: NSView {
         sourceMenu.controlSize = .small
         sourceMenu.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         search.placeholderString = ScreenshotsStrings.filter
-        search.focusRingType = .none
-        search.controlSize = .small
         search.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        search.target = self
-        search.action = #selector(searchChanged)
-        search.sendsSearchStringImmediately = true
+        search.delegate = self
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.textColor = secondaryText
         count.alignment = .right
         grid.onDrop = { [weak self] pasteboard in self?.saveDrop(pasteboard) ?? false }
         configurePrompt()
-        for view in [sourceMenu, search, count, grid, prompt] as [NSView] { addSubview(view) }
+        for view in [sourceMenu, searchBox, count, grid, prompt] as [NSView] { addSubview(view) }
         setAccessibilityLabel(ScreenshotsStrings.title)
         refresh()
         observe()
@@ -94,14 +99,14 @@ public final class ScreenshotsView: NSView {
         super.layout()
         let pad: CGFloat = 10
         let top = bounds.height - Self.headerHeight
-        let controlHeight: CGFloat = 22
+        let controlHeight = Self.searchHeight
         let y = top + (Self.headerHeight - controlHeight) / 2
         let menuWidth = min(max(sourceMenu.intrinsicContentSize.width, 140), 260)
         sourceMenu.frame = CGRect(x: pad, y: y, width: menuWidth, height: controlHeight)
         let countWidth: CGFloat = 64
         count.frame = CGRect(x: bounds.width - pad - countWidth, y: y + 3, width: countWidth, height: controlHeight - 4)
         let searchX = sourceMenu.frame.maxX + 8
-        search.frame = CGRect(x: searchX, y: y, width: max(80, count.frame.minX - 8 - searchX), height: controlHeight)
+        searchBox.frame = CGRect(x: searchX, y: y, width: max(80, count.frame.minX - 8 - searchX), height: controlHeight)
         grid.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, top))
         let promptWidth = min(max(0, bounds.width - 2 * pad), 360)
         let promptSize = prompt.fittingSize
@@ -229,7 +234,7 @@ public final class ScreenshotsView: NSView {
         reconcileAccess()
         let gated = !model.isListing
         prompt.isHidden = !gated
-        for view in [sourceMenu, search, count, grid] as [NSView] { view.isHidden = gated }
+        for view in [sourceMenu, searchBox, count, grid] as [NSView] { view.isHidden = gated }
         let items = model.visibleItems
         grid.show(items)
         grid.emptyText = model.listing.count == 0 ? ScreenshotsStrings.empty : ScreenshotsStrings.noMatches
@@ -265,7 +270,7 @@ public final class ScreenshotsView: NSView {
         model.selectedSourceID = sourceMenu.selectedItem?.representedObject as? String
     }
 
-    @objc private func searchChanged() {
+    private func searchChanged() {
         model.query = search.stringValue
     }
 
@@ -292,5 +297,14 @@ public final class ScreenshotsView: NSView {
             }
         }
         return true
+    }
+}
+
+/// The filter field: typing filters at once, Escape clears (NSSearchField's behavior).
+extension ScreenshotsView: NSTextFieldDelegate {
+    public func controlTextDidChange(_ notification: Notification) { searchChanged() }
+
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        searchBox.clearsOnEscape(commandSelector)
     }
 }
