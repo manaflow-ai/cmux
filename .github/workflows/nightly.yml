@@ -246,12 +246,17 @@ jobs:
         shell: bash
         env:
           FETCH_TOKEN: ${{ github.token }}
+          BUILD_SOURCE_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         run: |
           # Why: docs/ci/nightly-workflow-notes/2026-11-28-mac-git-token-header.md
           set -euo pipefail
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-mac-source-from-local-mirror.md
-          m=/Users/Shared/cmux-build-fleet/git/cmux.git
-          ! git --git-dir=$m cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
+          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+          echo CMUX_SRC_LOCAL=0 >>"$GITHUB_ENV"
+          if [[ "${BUILD_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ && -f "$m/glaeda-verified" && ! -e "$m/glaeda-repair-pending" ]] &&
+             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-objects --git-dir="$m" cat-file -e "$BUILD_SOURCE_SHA^{commit}" 2>/dev/null; then
+            echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
+          fi
           [ -n "${FETCH_TOKEN:-}" ] || exit 0
           header=$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$header"
