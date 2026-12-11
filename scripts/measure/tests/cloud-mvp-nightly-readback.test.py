@@ -79,9 +79,10 @@ class CloudFirstSendTest(unittest.TestCase):
         # The fake driver advances only when it receives the exact UI action for that state.
         actions = []
         state = {"page": "initial", "cloud": False, "folder": None, "prompt": None, "stopped": False}
-        canary = "a" * 32
-        dirname = "cloud-folder-" + "a" * 16
-        expected = "CMUX-FOLDER-" + "a" * 16 + ":" + (canary if reconnect else "NAECO")
+        folder_nonce = "b" * 16
+        canary = "c" * 32
+        dirname = f"cloud-folder-{folder_nonce}"
+        expected = f"CMUX-FOLDER-{folder_nonce}:" + (canary if reconnect else "NAECO")
 
         def element(index, role, label):
             return {"element_index": index, "role": role, "label": label, "_window": 7}
@@ -190,7 +191,7 @@ class CloudFirstSendTest(unittest.TestCase):
             patch.object(rb, "window_id", return_value=7),
             patch.object(rb, "process_executable", side_effect=executable),
             patch.object(rb.os, "kill", side_effect=kill),
-            patch.object(rb.secrets, "token_hex", side_effect=lambda size: "a" * (2 * size)),
+            patch.object(rb.secrets, "token_hex", side_effect={8: folder_nonce, 16: canary}.__getitem__),
             patch.object(rb.lkr, "cua_binary", return_value="fixture-driver"),
             patch.object(rb.lkr, "rpc", return_value={"pid": 72}),
             patch.object(rb.lkr, "wait_for", side_effect=lambda fn, *_a, **_kw: fn()),
