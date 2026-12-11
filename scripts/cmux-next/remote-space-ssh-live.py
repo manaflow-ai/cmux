@@ -933,6 +933,15 @@ def new_chat_beside_host(cid, why):
         S.setdefault("host_chats_here", []).append({"pane": cpane, "tab": chat_tab["id"], "session": session, "cid": cid})
 
 
+def host_shells():
+    """The host's shells whose parent is its cmux-tui (a terminal's shell), by pid, for T8: a new terminal there starts
+    one. Shells of this script's own ssh commands have sshd as parent and never count."""
+    rows = [line.split(None, 2) for line in ssh("ps -eo pid=,ppid=,comm=").splitlines() if len(line.split(None, 2)) == 3]
+    comm = {pid: name for pid, _, name in rows}
+    return {pid for pid, ppid, name in rows if name.lstrip("-").split("/")[-1] in ("bash", "zsh", "sh", "fish")
+            and "cmux-tui" in comm.get(ppid, "")}
+
+
 @owns("C6")
 def mixed_chat_before():
     try:
@@ -953,24 +962,20 @@ def mixed_chat_after():
     here, remote_tab, selected = host_terminal_here("after the link drop, for a new terminal")
     origin = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
-    local_before = local_terminals()
+    local_before, shells_before = local_terminals(), host_shells()
     made = act("newSurface", {}, target={"kind": "tab", "id": remote_tab["id"]})
     new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                  and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), "the new terminal tab", 30) or {}
-    # The new shell writes the host's name and its pid to a file: the file must be on the host, not on this Mac (the
-    # screen text of a reference tab is not read here; rs-chatp-diag2 read none).
-    path = f"{REMOTE_DIR}/t8-shell.txt"
-    if new_tab.get("id"):
-        act("tab.focus", target={"kind": "tab", "id": new_tab["id"]})
-        send(new_tab["id"], f"printf 'host=%s pid=%s\\n' \"$(hostname)\" \"$$\" > {path}\n")
-    content = wait(lambda: (lambda c: c if c.startswith("host=") else None)(ssh(f"cat {path} 2>/dev/null")), "the T8 shell's file on the host", 30) or ""
-    fields = dict(part.split("=", 1) for part in content.split() if "=" in part)
-    on_host = ssh(f"ps -o pid=,comm= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
-    new_origin = rpc("debug.remote.origin", {"pane": new_tab.get("pane")}) if new_tab.get("pane") else {}
-    check("terminal", "T8", new_tab.get("kind") == "remote-terminal" and fields.get("host") == host_name and bool(on_host)
-          and not on_host.startswith("ERROR") and not os.path.exists(path) and local_terminals() == local_before,
-          host_tab=remote_tab, host_tab_selected=selected, origin=origin, made=made, new_tab=new_tab, host_file=content,
-          ps_on_host=on_host, new_tab_origin=(new_origin.get("pane") or {}).get("tabs"),
+    # terminal.sendText refuses a reference tab ("the tab is not a terminal", rs-chatp-3), so the shell is judged
+    # by the reference (its session is the host's) and by a new shell process on the host, none on this Mac.
+    row = machine() or {}
+    after_origin = rpc("debug.remote.origin", {"pane": new_tab.get("pane")}) if new_tab.get("pane") else {}
+    ref = next((t.get("remote") for t in (after_origin.get("pane") or {}).get("tabs") or [] if t.get("id") == new_tab.get("id")), None) or {}
+    shells_after = wait(lambda: (lambda now: now if now - shells_before else None)(host_shells()), "a new shell on the host", 30) or host_shells()
+    check("terminal", "T8", new_tab.get("kind") == "remote-terminal" and bool(row.get("session_id")) and ref.get("session") == row.get("session_id")
+          and bool(shells_after - shells_before) and local_terminals() == local_before,
+          host_tab=remote_tab, host_tab_selected=selected, origin=origin, made=made, new_tab=new_tab, reference=ref,
+          host_session=row.get("session_id"), new_host_shells=sorted(shells_after - shells_before)[:4],
           new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
 
 
