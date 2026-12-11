@@ -1125,7 +1125,7 @@ class RegistrySplitTests(unittest.TestCase):
         self.assertTrue((root / registry.FRAGMENTS / "test_new_area.toml").is_file())
         self.assertEqual((root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"), other_before)
         self.assertEqual(registry.layout_findings(root), [])
-        self.assertIn("tests/test_ci_beta.py", by_path(registry.load_tree(root)))
+        self.assertIn("tests/test_ci_beta.py", [entry["path"] for entry in registry.load_tree(root)])
 
     def test_an_entry_file_is_named_for_its_test_and_never_for_an_area(self) -> None:
         self.assertEqual(registry.entry_name("tests/test_ci_foo.py"), "test_ci_foo.toml")
