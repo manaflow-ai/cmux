@@ -49,9 +49,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Callable, Iterable
 
 SOURCE = "feat-cmux-next"
@@ -126,6 +128,35 @@ def verdict_document(build: str, verdict: str, commit: str, run_url: str, now: C
 CANARY_WORKFLOW = ".github/workflows/nightly-next-canary.yml"
 
 
+def read_canary_report(path: Path) -> object:
+    with path.open("rb") as report:
+        data = report.read(8193)
+    if len(data) > 8192:
+        raise ValueError("oversized canary report")
+    return json.loads(data)
+
+
+def canary_report_matches(report: object, doc: dict) -> bool:
+    return (isinstance(report, dict) and report.get("build") == doc["build"]
+            and isinstance(report.get("source_commit"), str) and bool(SHA_RE.fullmatch(report["source_commit"]))
+            and report.get("canaryRun") == doc.get("canaryRun") and bool(doc.get("canaryRun"))
+            and type(report.get("canaryAttempt")) is int and report["canaryAttempt"] == doc.get("canaryAttempt")
+            and report["canaryAttempt"] > 0)
+
+
+def download_canary_report(repo: str, run_id: str, build: str, attempt: int) -> object:
+    name = f"canary-latency-{build}-{attempt}"
+    with tempfile.TemporaryDirectory() as directory:
+        proc = subprocess.run(["gh", "run", "download", run_id, "--repo", repo, "--name", name, "--dir", directory],
+                              capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise TrainError(f"run {run_id}: downloading {name} failed: {proc.stderr.strip()[:500]}")
+        try:
+            return read_canary_report(Path(directory) / "canary-latency.json")
+        except (OSError, ValueError) as error:
+            raise TrainError(f"run {run_id}: reading {name} failed: {error}") from error
+
+
 def build_commit(api: Callable[..., object], repo: str, build: str) -> str | None:
     """The nightly-next commit of a build (nightly_next_fix_forward.build_commit)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -145,12 +176,13 @@ def checked_verdict(api: Callable[..., object], repo: str, build: str, verdict: 
     if verdict not in VERDICTS_ALLOWED:
         raise TrainError(f"verdict {verdict!r} is not one of {', '.join(VERDICTS_ALLOWED)}")
     commit = build_commit(api, repo, build)
-    if not commit:
+    if not commit and verdict != "pass":
         raise TrainError(f"build {build} has no nightly-next run in {repo}, so no commit")
     run = api(f"repos/{repo}/actions/runs/{canary_run}")
     if not isinstance(run, dict) or run.get("path") != CANARY_WORKFLOW or (run.get("repository") or {}).get("full_name") != repo:
         raise TrainError(f"run {canary_run} is not a {CANARY_WORKFLOW} run of {repo}")
-    doc = verdict_document(build, verdict, commit, f"https://github.com/{repo}/actions/runs/{canary_run}", now, repo)
+    run_url = f"https://github.com/{repo}/actions/runs/{canary_run}"
+    attempt = None
     if verdict == "pass":
         if run.get("event") != "schedule":
             raise TrainError(f"a pass needs a scheduled canary run; run {canary_run} is a {run.get('event')} run")
@@ -164,8 +196,19 @@ def checked_verdict(api: Callable[..., object], repo: str, build: str, verdict: 
         # its name (nightly-next-canary.yml job `verdict`).
         if not any(j.get("name") == f"verdict pass {build}" for j in (jobs or {}).get("jobs", [])):  # type: ignore[union-attr]
             raise TrainError(f"run {canary_run} recorded no pass for build {build}")
-        if producer.get("run_attempt"):
-            doc["canaryAttempt"] = producer["run_attempt"]
+        attempt = producer.get("run_attempt")
+        if not commit:
+            # A build published outside this repository may have no nightly-next
+            # run here. The scheduled canary reports the signed bundle's source.
+            if type(attempt) is not int or attempt < 1:
+                raise TrainError(f"run {canary_run} has no producer attempt for build {build}")
+            report = download_canary_report(repo, canary_run, build, attempt)
+            if not canary_report_matches(report, {"build": build, "canaryRun": run_url, "canaryAttempt": attempt}):
+                raise TrainError(f"run {canary_run}: source report does not match build {build}, attempt {attempt}")
+            commit = report["source_commit"]
+    doc = verdict_document(build, verdict, commit, run_url, now, repo)
+    if attempt:
+        doc["canaryAttempt"] = attempt
     return doc
 
 

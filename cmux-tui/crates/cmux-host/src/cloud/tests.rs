@@ -49,6 +49,8 @@ struct FakeState {
     empty_posts: Vec<Seen>,
     /// The platform edge's sign-in answer; none answers 404.
     edge: Option<(u16, Value)>,
+    /// How many `/v1/ops` sends come back with nothing (a dropped connection).
+    op_drops: usize,
 }
 
 #[derive(Clone, Default)]
@@ -113,6 +115,10 @@ impl Http for Fake {
                     json!({ "access_token": "tok-1", "token_type": "Bearer", "expires_at": T0 + 3_600_000,
                         "user": USER, "install": INSTALL, "grant": "grant_v000000000000000004", "team": TEAM }),
                 ))
+            }
+            "/v1/ops" if st.op_drops > 0 => {
+                st.op_drops -= 1;
+                Err("connection reset".to_owned())
             }
             "/v1/ops" => Ok(st.ops.pop_front().unwrap_or((200, applied()))),
             "/v1/cloud/machine-identity/token" => Ok(st.edge.clone().unwrap_or((404, json!({})))),
@@ -462,6 +468,41 @@ fn carrier_ticket_request_uses_an_empty_body() {
     let request = &state.empty_posts[0];
     assert_eq!(request.url, format!("{DEV}/v1/cloud/machines/{MACHINE}/carrier"));
     assert_eq!(request.bearer.as_deref(), Some("tok-1"));
+}
+
+/// cmux VM run 48596825725 (deploy-staging, "break glass: keep warm"): `cmux machine keep-warm`
+/// answered `machine.unreachable` when one send to `/v1/ops` came back with nothing, while the same
+/// step passed on the next try. A keep-warm sets the hold's end, so asking again is safe: a lost
+/// answer is asked again, and only one that stays lost is the agent's `machine.unreachable`.
+#[test]
+fn keep_warm_asks_again_after_a_lost_answer() {
+    use super::client::CloudClient;
+    use super::keep_warm::check_ask;
+
+    let fake = Fake::new();
+    let rng = SystemRandom::new();
+    let mut store = MemoryStore::default();
+    store.write(BIND_FILE, &bind_text(), 0o600).unwrap();
+    let key = ensure_install_key(&mut store, "i-original", &rng).unwrap().key;
+    let result = bind_machine(&mut store, &fake, &key, "AAAA=", &daemon(), None, T0);
+    assert!(matches!(result, BindResult::Bound(..)), "original bind failed");
+    let saved: Bound = serde_json::from_str(&store.read(BOUND_FILE).unwrap()).unwrap();
+    let mut client = CloudClient::new(fake.clone(), saved, key);
+    let ask = check_ask(&json!({"hours": 1, "for": "journey"})).unwrap();
+    let kept = json!({ "ok": true, "value": { "outcome": "kept", "message": "awake", "machine": MACHINE } });
+
+    fake.0.borrow_mut().op_drops = 1;
+    fake.0.borrow_mut().ops.push_back((200, kept));
+    let reply = client.machine_keep_warm(&ask, T0);
+    assert_eq!(reply["ok"], true, "one lost answer is asked again: {reply}");
+    assert_eq!(reply["outcome"], "kept");
+    let sends = fake.0.borrow().seen.iter().filter(|s| s.url.ends_with("/v1/ops")).count();
+    assert_eq!(sends, 2);
+
+    // An answer that stays lost is still the agent's machine.unreachable.
+    fake.0.borrow_mut().op_drops = usize::MAX;
+    let reply = client.machine_keep_warm(&ask, T0);
+    assert_eq!(reply["error"]["code"], "machine.unreachable", "{reply}");
 }
 
 /// The bind endpoint answering from a script, then like [`Fake`].
