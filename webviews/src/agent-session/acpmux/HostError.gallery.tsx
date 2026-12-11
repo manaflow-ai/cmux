@@ -38,9 +38,9 @@ type Props = {
   /// `restoring` is the host's "Restoring sessions" as a chip.
   chip?: ConnectionChipVariant | "restoring";
   /// Shipped: the host status in the composer's quiet row (HostFoot.tsx), not over the transcript
-  /// (Leo, 2026-11-22: "it overlays and overlaps with text"). `restoring` and `reconnecting` are the
-  /// chip's words, `failed` the failure line with its action and Details.
-  foot?: "restoring" | "reconnecting" | "failed";
+  /// (Leo, 2026-11-22: "it overlays and overlaps with text"). `restoring` is the restore's chip words,
+  /// `failed` the failure line with its action and Details.
+  foot?: "restoring" | "failed";
 };
 
 /// The pane's dock around the host line: three transcript rows above, the composer under. The slot sits
@@ -68,7 +68,7 @@ function MockDock({ children, slotted, foot }: { children: ReactNode; slotted: b
           data-footer-look="plain"
           style={{ display: "flex", alignItems: "center", gap: 8, margin: "6px 16px 8px", opacity: 1 }}
         >
-          <span style={{ opacity: 0.7 }}>Bypass permissions</span>
+          <span style={{ opacity: 0.7, order: -2 }}>Bypass permissions</span>
           <HostFootStatus.Provider value={children}>
             <HostFoot />
           </HostFootStatus.Provider>
@@ -131,11 +131,7 @@ function GalleryHostError({
             onRestart={() => setRestarting(true)}
           />
         ) : foot ? (
-          <HostRecoveringLine
-            linkDown={foot === "reconnecting"}
-            restoring={foot === "restoring" ? { waitedMs: 12_000, at: 0 } : undefined}
-            now={12_000}
-          />
+          <HostRecoveringLine linkDown restoring={{ waitedMs: 12_000, at: 0 }} now={12_000} />
         ) : chip ? (
           <HostRecoveringLine
             linkDown
@@ -230,10 +226,6 @@ export default componentEntry<Props>({
     "foot-restoring": {
       props: { message: "", initialRetrying: false, withRetry: false, foot: "restoring" },
       note: 'Shipped: "Restoring sessions… m:ss" fades in in the composer\'s quiet row between the mode and the model, never over the chat\'s text (Leo, 2026-11-22: "it overlays and overlaps with text"). No dot (Leo, 2026-11-30).',
-    },
-    "foot-reconnecting": {
-      props: { message: "", initialRetrying: false, withRetry: false, foot: "reconnecting" },
-      note: 'Shipped: a lost link\'s "Reconnecting…" in the same place; it goes when the link is back, and no row moves either way.',
     },
     "foot-failed": {
       props: {
