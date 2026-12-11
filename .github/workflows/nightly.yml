@@ -6356,8 +6356,6 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
-
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
@@ -8081,7 +8079,6 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/cmux-next/lib
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
 
       - *ci-infra-scripts
@@ -8818,7 +8815,6 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
-            /scripts/ci/
       - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication
