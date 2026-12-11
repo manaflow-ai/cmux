@@ -45,7 +45,11 @@ env:
 jobs:
   bench:
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The job waits on the exclusive queue (p90 744 min on 2026-11-30) and then the build (~52 min) and 9 browsers x 3
     # rounds (~3 h); 420 cancelled run 46130129434 at exactly 7h00m while its step was still queued. The run itself
     # stays bounded by --timeout below and the controller's measured bound; this only stops the client giving up.
