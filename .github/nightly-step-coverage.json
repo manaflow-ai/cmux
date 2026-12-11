@@ -560,6 +560,14 @@
         },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
+        },
+        "Start building fast arm64 cmux-tui client": {
+          "plumbing": true,
+          "note": "starts the arm64 cmux-tui and acpmux cargo build beside Swift, package setup and web bundles; tests/test_nightly_helpers_beside_release_build.py pins the overlap"
+        },
+        "Finish building fast arm64 cmux-tui client": {
+          "plumbing": true,
+          "note": "joins the fast cmux-tui build before its local client is bundled; a failed cargo build still fails the nightly"
         }
       },
       "build-nightly-remote-daemon": {

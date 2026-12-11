@@ -1862,7 +1862,7 @@ jobs:
           ZIG_FORCE_LOCAL_INSTALL: "1"
         run: ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig" ./scripts/install-zig-ci.sh
 
-      - name: Build fast arm64 cmux-tui client
+      - name: Start building fast arm64 cmux-tui client
         if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: 0.0.0-nightly-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
@@ -1870,7 +1870,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-6.md
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO: packed
-        run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh
+        run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh start
 
       - name: Cache Swift packages
         if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track != 'nightly-next' || steps.release-derived-data.outputs.mode == '')
@@ -2132,8 +2132,14 @@ jobs:
           path: .spm-cache
           key: spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
 
+      - name: Finish building fast arm64 cmux-tui client
+        if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh join
+
       - name: Bundle the fast cmux-tui client
         if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        env:
+          CMUX_TUI_BUILD_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         run: bash scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh
 
       - &x44
