@@ -125,6 +125,8 @@ QUICK = {"terminal": "terminal", "browser": "browser", "changes": "changes", "fi
 # A subagent's line in the transcript (chat-open-bench.py's SUBAGENT_LINES): by its name or task first.
 SUBAGENT_LINES = (".cv-subagent-done button.cv-agent-tag.is-open", "button.acpmux-agent-line__button:not([disabled])")
 NO_MATCH = "no visible element matches"
+NATIVE_ROW_TOOLS_KEY = "chrome.tabs.nativeRowTools"
+TARGET_READY_TIMEOUT = 15
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 parser.add_argument("--app", required=True)
@@ -141,7 +143,8 @@ parser.add_argument("--settle", type=float, default=6, help="stress: seconds the
 parser.add_argument("--motion", action="store_true",
                     help="also time the transition itself, open and (for a header toggle) close: composited stalls and main-thread misses")
 parser.add_argument("--tunable", action="append", default=[], metavar="KEY=VALUE",
-                    help="a debug tunable set after every launch (debug.tunables), e.g. motion.pane.variant=crisp")
+                    help="a debug tunable set after every launch (debug.tunables), e.g. motion.pane.variant=crisp; "
+                         "chrome.tabs.nativeRowTools is forced false so the measured DOM controls stay visible")
 parser.add_argument("--strips", help="keep each open's frame strip (strip.png) here, packed as STRIPS.tgz at the end")
 parser.add_argument("--vdisplay", type=float, default=120,
                     help="a 1920 x 1200 virtual main display at this rate for the whole run (perf-stress-session's), so "
@@ -755,6 +758,46 @@ def click_probe(run, chat, target):
             "query": json.loads(json.dumps(query, default=str))}
 
 
+def target_probe(run, chat, target):
+    """Read the selected chat pane and, for a CSS target, its visible matching elements."""
+    pane = (target or {}).get("pane") or chat.pane
+    params = {"pane": pane} if pane else {}
+    readiness = run.rpc("debug.agent_pane", {"action": "readiness", **params}) or {}
+    selector = (target or {}).get("selector")
+    query = None
+    if selector:
+        query = run.rpc("debug.agent_pane", {"action": "query", "selector": selector, **params}) or {}
+    return {"pane": pane, "target": target, "readiness": readiness,
+            "query": json.loads(json.dumps(query, default=str)) if query is not None else None}
+
+
+def target_is_ready(probe):
+    """Whether a bounded pre-click read found the target in the shown chat page."""
+    readiness = probe.get("readiness") or {}
+    if readiness.get("error") or not readiness.get("pane"):
+        return False
+    query = probe.get("query")
+    if query is None:
+        return (readiness.get("body_text_length") or 0) > 0
+    return not query.get("error") and bool(query.get("elements"))
+
+
+def wait_for_target(run, chat, target, timeout=TARGET_READY_TIMEOUT):
+    """Wait for a click target and return its last diagnostic when it never becomes visible."""
+    last = {}
+
+    def read_target():
+        nonlocal last
+        last = target_probe(run, chat, target)
+        return last if target_is_ready(last) else None
+
+    found = wait_until(read_target, f"the right-pane target {target}", timeout=timeout, interval=0.25,
+                       raise_on_timeout=False)
+    if found:
+        return None
+    return {"error": f"target did not become ready in {timeout:g} s", "probe": last}
+
+
 # The header buttons whose second click closes the split the first opened (AgentChatSplitToggles.panels), timed for
 # --motion: Browser (a Chromium page) and Terminal (a terminal split). Changes' second click left the chat's pane
 # without its chat on the fleet (2026-11-06), so the rows after it measured nothing.
@@ -879,6 +922,11 @@ def measure(run, chat, surface, label, round_index):
         app_at_rest(run, "the chat menu after it opened", timeout=5, reads=3)
     reply, target = {}, None
     for target in clicks(surface, round_index):
+        target_error = wait_for_target(run, chat, {**target, "pane": chat.pane})
+        if target_error:
+            return {"error": target_error["error"], "click": target, "probe": target_error["probe"],
+                    "close": chat.close_new(before),
+                    **({"opened_pane": False} if sender else {})}
         reply = strip(run, chat, target, label)
         if NO_MATCH not in str(reply.get("error") or ""):
             break
@@ -1076,13 +1124,25 @@ def write_results(results):
 # ---------------------------------------------------------------------------------------------
 
 def set_tunables(run):
-    if not opts.tunable:
-        return
-    run.rpc("debug.tunables", {"action": "activate"})  # a bench build's tunable store is off until asked (debug-settings.md)
+    # Flat mode defaults to native row tools, which removes the React header controls that this harness measures.
+    # Activate the store on every launch, including invocations without --tunable, and force the DOM controls back on.
+    activated = run.rpc("debug.tunables", {"action": "activate"}) or {}
+    if activated.get("error"):
+        raise RuntimeError(f"debug.tunables activate: {activated['error']}")
+    requested = []
     for item in opts.tunable:
         key, _, value = item.partition("=")
+        requested.append((key, value))
+    requested = [(key, value) for key, value in requested if key != NATIVE_ROW_TOOLS_KEY]
+    requested.append((NATIVE_ROW_TOOLS_KEY, False))
+    applied = []
+    for key, value in requested:
         row = run.rpc("debug.tunables", {"action": "set", "key": key, "value": value}) or {}
         say(f"right-pane-open: tunable {key}={value}: {json.dumps(row)[:200]}")
+        if key == NATIVE_ROW_TOOLS_KEY and row.get("value") is not False:
+            raise RuntimeError(f"debug.tunables set {key}=false answered {json.dumps(row)[:300]}")
+        applied.append({"key": key, "value": row.get("value", value)})
+    return applied
 
 
 def run_surfaces(run, chat, condition, results, rounds):
