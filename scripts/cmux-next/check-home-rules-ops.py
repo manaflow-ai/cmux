@@ -42,18 +42,30 @@ def const_strings(text: str, name: str) -> list[str]:
     return STRING_RE.findall(LINE_COMMENT_RE.sub("", m.group(1)))
 
 
+OP_NAME_RE = re.compile(r'\bop\(\s*"((?:[^"\\]|\\.)*)"')
+
+
+def op_names(text: str) -> list[str]:
+    """The op names of `pub const OPS`: `&[&str]` strings, or #71195's `&[Op]` of `op("name", Cost)`."""
+    m = re.search(r"pub const OPS\s*:\s*&\[Op\]\s*=\s*&\[(.*?)\];", text, re.S)
+    if m:
+        return OP_NAME_RE.findall(LINE_COMMENT_RE.sub("", m.group(1)))
+    return const_strings(text, "OPS")
+
+
 def rust_ops(root: str) -> set[str]:
     src = os.path.join(root, RULES)
     with open(os.path.join(src, "ops.rs"), encoding="utf-8") as f:
-        areas = const_strings(f.read(), "AREAS")
+        top = f.read()
+    areas = const_strings(top, "AREAS")
     if not areas:
         raise SystemExit(f"check-home-rules-ops: no AREAS in {RULES}/ops.rs")
-    names = {"ops.list"}
+    names = {"ops.list"} | {f"ops.{op}" for op in op_names(top)}
     for area in areas:
         for path in (os.path.join(src, area + ".rs"), os.path.join(src, area, "mod.rs")):
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
-                    ops = const_strings(f.read(), "OPS")
+                    ops = op_names(f.read())
                 if not ops:
                     raise SystemExit(f"check-home-rules-ops: no OPS in {os.path.relpath(path, root)}")
                 names.update(f"{area}.{op}" for op in ops)
