@@ -219,8 +219,10 @@ function build(key) {
   const env = { ...process.env, ...PROFILE };
   const target = process.env.CARGO_TARGET_DIR || join(tui, "target");
   env.CARGO_TARGET_DIR = target;
-  // A fixed path, so the wasm's file names do not vary by run; the toolchain file beside it pins rustc.
-  const standalone = join(target, "github-refs-standalone");
+  // One folder per run: the bundle builders run side by side and each makes this file, so a shared folder would
+  // be removed under another run's cargo. The crate has no panics and the module is stripped, so the folder's name
+  // is not in the wasm; the toolchain file beside it pins rustc.
+  const standalone = join(target, `github-refs-standalone-${process.pid}`);
   rmSync(standalone, { recursive: true, force: true });
   mkdirSync(standalone, { recursive: true });
   cpSync(join(crate, "src"), join(standalone, "src"), { recursive: true });
@@ -228,18 +230,22 @@ function build(key) {
   writeFileSync(join(standalone, "Cargo.toml"), standaloneManifest());
   const run = (cmd, args) =>
     execFileSync(cmd, args, { cwd: standalone, env, stdio: ["ignore", "pipe", "inherit"] }).toString();
-  ensureTarget(env, run);
-  run("cargo", [
-    "build",
-    "--manifest-path",
-    join(standalone, "Cargo.toml"),
-    "--release",
-    "-p",
-    "cmux-github-refs",
-    "--target",
-    TARGET,
-  ]);
-  return moduleText(key, readFileSync(join(target, TARGET, "release", "cmux_github_refs.wasm")));
+  try {
+    ensureTarget(env, run);
+    run("cargo", [
+      "build",
+      "--manifest-path",
+      join(standalone, "Cargo.toml"),
+      "--release",
+      "-p",
+      "cmux-github-refs",
+      "--target",
+      TARGET,
+    ]);
+    return moduleText(key, readFileSync(join(target, TARGET, "release", "cmux_github_refs.wasm")));
+  } finally {
+    rmSync(standalone, { recursive: true, force: true });
+  }
 }
 
 // A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
