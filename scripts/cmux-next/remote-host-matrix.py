@@ -609,6 +609,49 @@ def max_logins_in_flight_since(link: "Link", tag: str) -> int:
     return most
 
 
+def recovery_steps(link: "Link", tag: str, restored: float, usable: float) -> str:
+    """Where a recovery's time went, from the wall-clock moment the network came back (`restored`) to the
+    moment the terminal echoed (`usable`): until the first login started (the client noticing the path,
+    its probe or its backoff), the login itself (the watcher's start and end), the login's end to the
+    link being ready (the session's remote exec and the handshake), and the link being ready to the echo
+    (the terminal's own round trip). A recovery with no login says so."""
+    try:
+        runs = (link.workdir / "ssh-runs.log").read_text().splitlines()
+        log = (link.workdir / "connect.log").read_text(errors="replace").splitlines()
+    except OSError:
+        return "steps unknown"
+    marks = [i for i, line in enumerate(runs) if line == f"mark {tag}"]
+    starts, ends = {}, {}
+    for line in runs[marks[-1] + 1:] if marks else runs:
+        parts = line.split()
+        if len(parts) == 3 and parts[0] in ("start", "end"):
+            (starts if parts[0] == "start" else ends).setdefault(parts[1], float(parts[2]))
+    ready = None
+    for line in log:
+        head, _, rest = line.partition(" ")
+        try:
+            at = float(head)
+        except ValueError:
+            continue
+        if at >= restored and rest.startswith("cmux-remote-timing link-ready"):
+            ready = at
+            break
+    words = []
+    first = min(starts.items(), key=lambda item: item[1], default=None)
+    if first is not None:
+        pid, began = first
+        words.append(f"to login start {max(0.0, began - restored):.2f}s")
+        if pid in ends:
+            words.append(f"login {ends[pid] - began:.2f}s")
+            if ready is not None:
+                words.append(f"login end to link ready {max(0.0, ready - ends[pid]):.2f}s")
+    elif ready is not None:
+        words.append(f"no login; to link ready {max(0.0, ready - restored):.2f}s")
+    if ready is not None:
+        words.append(f"link ready to echo {max(0.0, usable - ready):.2f}s")
+    return "steps: " + ", ".join(words) if words else "steps unknown"
+
+
 def time_to_usable(link: Link, term: Terminal, tag: str, timeout=240.0) -> float:
     """Seconds until the link is connected again and the terminal echoes a marker."""
     t0 = mono()
@@ -1301,6 +1344,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             time.sleep(seconds)  # the cut itself: a fixed outage, not a synchronization wait
             runs_mark(link, f"cut{seconds}")
             cut(False)
+            restored = time.time()
             alive = link.proc.poll() is None
             if not alive:
                 ev0 = f"client EXITED {link.proc.returncode} during the cut ({link.log_tail()[-160:]}); restarted; "
@@ -1308,13 +1352,15 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             else:
                 ev0 = ""
             dt = time_to_usable(link, t1, f"RSM-CUT{seconds}")
+            steps = recovery_steps(link, f"cut{seconds}", restored, time.time())
             logins = logins_since(link, f"cut{seconds}")
             in_flight = max_logins_in_flight_since(link, f"cut{seconds}")
             st, ev = survivors("cut")
             res.add(st if alive else "FAIL", row, f"{seconds}s cut ({cut_mode}); {ev0}usable {dt:.2f}s after restore; {ev}",
                     **{f"cut{seconds}_restore_to_usable_s": round(dt, 2), f"cut{seconds}_logins": logins,
                        f"cut{seconds}_logins_in_flight": in_flight})
-            res.add(budget(dt, logins, in_flight), f"usable<1s-after-{seconds}s-cut", budget_words(dt, logins, in_flight))
+            res.add(budget(dt, logins, in_flight), f"usable<1s-after-{seconds}s-cut",
+                    f"{budget_words(dt, logins, in_flight)}; {steps}")
         except Exception as e:
             cut(False)
             res.add("FAIL", row, str(e)[:300])
@@ -1332,12 +1378,14 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             time.sleep(args.offline_seconds)  # the outage itself
             runs_mark(link, "offline")
             cut(False)
+            restored = time.time()
             alive = link.proc.poll() is None
             if not alive:
                 res.add("FAIL", "client-start-offline", f"remote connect exited {link.proc.returncode} during a "
                         f"{args.offline_seconds}s outage at start: {link.log_tail()[-240:]}")
                 link.start(install=False)
             dt = time_to_usable(link, t1, "RSM-OFFLINE")
+            steps = recovery_steps(link, "offline", restored, time.time())
             logins = logins_since(link, "offline")
             in_flight = max_logins_in_flight_since(link, "offline-start")
             if alive:
@@ -1346,7 +1394,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                         "in flight from the start",
                         offline_start_to_usable_s=round(dt, 2), offline_logins=logins, offline_logins_in_flight=in_flight)
                 res.add(budget(dt, logins, in_flight), "usable-budget-after-offline-start",
-                        budget_words(dt, logins, in_flight))
+                        f"{budget_words(dt, logins, in_flight)}; {steps}")
         except Exception as e:
             cut(False)
             res.add("FAIL", "client-start-offline", str(e)[:300])
@@ -1452,6 +1500,19 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             c = handshake(link.sock)
             parked = named_tab(c.req({"cmd": "list-workspaces"}), "remote-host-matrix", "shell")
             c.close()
+            # Evidence only (the row's verdict stays on the first read): a tab that has no name yet
+            # may get it later (a restore that finished after the link said connected) or never.
+            late = ""
+            if parked is None:
+                waited = mono()
+                while parked is None and mono() - waited < 15:
+                    time.sleep(0.5)  # a bounded look again for evidence, not a synchronization
+                    c = handshake(link.sock)
+                    parked = named_tab(c.req({"cmd": "list-workspaces"}), "remote-host-matrix", "shell")
+                    c.close()
+                late = (f"; shell tab named {mono() - waited:.1f}s later" if parked is not None
+                        else "; shell tab still unnamed 15s later")
+                parked = None
             sb = ""
             if parked is not None and parked.get("surface") is not None:
                 t1.surface = parked["surface"]
@@ -1466,7 +1527,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             res.add("PASS" if ok else "FAIL", "host-reboot",
                     f"ssh back {back:.0f}s, link {state.get('state')} {dt:.0f}s after reboot after {starts} client start(s); before {before_ws}; after {after_ws}; "
                     f"shell tab {'not found' if parked is None else how}; same terminal id {surface is not None}; "
-                    f"scrollback {'kept' if lines_ok else 'LOST'}; restored line {restored}")
+                    f"scrollback {'kept' if lines_ok else 'LOST'}; restored line {restored}{late}")
         except Exception as e:
             res.add("FAIL", "host-reboot", str(e)[:300])
     else:

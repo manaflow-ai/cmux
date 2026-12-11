@@ -18,6 +18,7 @@ use cmux_remote::daemon::{
     serve_direct_websocket,
 };
 use cmux_remote::identity::AuthDatabase;
+use cmux_remote::observability::ConnectionState;
 use cmux_remote::provider::{ConnectRequest, DirectWebSocketProvider, TransportProvider};
 use cmux_remote::session::SessionLimits;
 use cmux_remote_protocol::{LanePolicy, SessionId};
@@ -71,12 +72,17 @@ impl Host {
     /// A daemon with the default (long) resume lease and `client_limit` slots. Its application
     /// reads every session, so it sees a link that ends.
     async fn start(client_limit: usize) -> Self {
+        Self::start_with(client_limit, DaemonSessionPolicy::default()).await
+    }
+
+    /// A daemon with `policy` (a lease, or none: [`DaemonSessionPolicy::held`]).
+    async fn start_with(client_limit: usize, policy: DaemonSessionPolicy) -> Self {
         let state = tempdir().unwrap();
         let auth = AuthDatabase::load_or_create(state.path(), "held-sessions-e2e", false).unwrap();
         let (daemon, mut accepted) = RemoteDaemon::with_client_limit(
             auth.clone(),
             SessionLimits::default(),
-            DaemonSessionPolicy::default(),
+            policy,
             client_limit,
         )
         .unwrap();
@@ -185,14 +191,16 @@ impl Host {
         }
     }
 
-    /// Waits until the daemon holds `count` sessions for clients that went away.
+    /// Waits until the daemon holds `count` sessions for clients that went away (with a lease or
+    /// none: a held session waits for its client to reconnect).
     async fn wait_for_held(&self, count: usize) {
         let deadline = tokio::time::Instant::now() + STEP_TIMEOUT;
         loop {
             let mut held = 0;
             for connection in self.daemon.connections().await {
-                held +=
-                    usize::from(connection.snapshot().await.resume_lease_remaining_ms.is_some());
+                held += usize::from(
+                    connection.snapshot().await.state == ConnectionState::Reconnecting,
+                );
             }
             if held == count {
                 return;
@@ -240,7 +248,19 @@ async fn a_full_daemon_gives_a_held_sessions_slot_to_a_new_client() {
 /// `MAX_HELD_SESSIONS` stay held for their clients to resume.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn at_most_max_held_sessions_are_held() {
-    let host = Host::start(MAX_HELD_SESSIONS + 4).await;
+    at_most_max_held_sessions_are_held_with(DaemonSessionPolicy::default()).await;
+}
+
+/// The same bound for a daemon that holds sessions with no lease at all (a link's own daemon on
+/// a host: a client back after days resumes): a held session has no deadline then, and still
+/// counts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn at_most_max_held_sessions_are_held_with_no_lease() {
+    at_most_max_held_sessions_are_held_with(DaemonSessionPolicy::held()).await;
+}
+
+async fn at_most_max_held_sessions_are_held_with(policy: DaemonSessionPolicy) {
+    let host = Host::start_with(MAX_HELD_SESSIONS + 4, policy).await;
     let proxy = Proxy::start(host.server.local_addr()).await;
     let mut gone = Vec::new();
     for index in 0..=MAX_HELD_SESSIONS {

@@ -602,6 +602,62 @@ async fn an_unattended_open_logs_in_only_once_the_host_answers() {
     assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
 }
 
+/// A host that stays down gets few logins: the dial's first login with no probe answer goes out
+/// after [`dial::BLIND_LOGIN_AFTER`]; it cannot reach the host, so the next one waits twice as
+/// long. Within `2 * BLIND_LOGIN_AFTER + 4 s` there is one login, not two (the dial keeps going
+/// after the run that asked for it gave up).
+#[tokio::test]
+async fn a_host_that_stays_down_gets_ever_fewer_logins() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: UNREACHABLE });
+    std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let began = Instant::now();
+
+    let error = share.client_arguments(&fake.target()).await.unwrap_err();
+    assert!(error.is_transient(), "{error}");
+    tokio::time::sleep_until((began + dial::BLIND_LOGIN_AFTER * 2 + Duration::from_secs(4)).into())
+        .await;
+
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
+/// One login to a host in flight at a time, across shares of the process: a second share's run
+/// whose host answered waits for the slot, and gives up after [`dial::UNREACHED_WAIT`] with a
+/// transient "login in flight" (the link redials), never with a second login.
+#[tokio::test]
+async fn a_run_that_waits_for_the_login_slot_gives_up_in_time() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fake = FakeSsh::new(Mode::AwaitRelease);
+    std::fs::write(fake.log.with_extension("log.config"), format!("hostname 127.0.0.1\nport {port}\n"))
+        .unwrap();
+    let first = SshConnectionShare::new().with_unattended_dials();
+    let second = SshConnectionShare::new().with_unattended_dials();
+    let target = fake.target();
+    let held = tokio::spawn({
+        let target = target.clone();
+        async move { first.client_arguments(&target).await.map(|_| first) }
+    });
+    wait_until(|| fake.authentications() == 1).await;
+    let began = Instant::now();
+
+    let error = second.client_arguments(&target).await.unwrap_err();
+
+    assert!(matches!(error, SshConnectionError::LoginInFlight), "{error}");
+    assert!(error.is_transient(), "{error}");
+    assert!(began.elapsed() >= dial::UNREACHED_WAIT, "gave up after {:?}", began.elapsed());
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+    std::fs::write(fake.log.with_extension("log.release"), "").unwrap();
+    let _first = held.await.unwrap().unwrap();
+    drop(listener);
+}
+
 /// An unhedged share (the default) still opens one master: a second would prompt a person
 /// again.
 #[tokio::test]
