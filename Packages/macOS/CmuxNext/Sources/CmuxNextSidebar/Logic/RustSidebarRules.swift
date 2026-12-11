@@ -42,8 +42,11 @@ nonisolated enum RustSidebarRules {
         var rule: String, held: [String: JoinEntry]?, nodes: [JoinNode]?, catching_up: Bool?, id: String?, statuses: [String?]?, quiet_resume: Bool?
         var state: SeedState?, live: [SeedSection]?, launching: Bool?, failed: [String]?, unloaded: [String]?
         var folds: Folds?, group: String?, collapsed: Bool?, until_shown: Bool?, serial: Int?, shown: [String: Bool]?, last: [GroupFold]?
+        var rows: [LeadRow]?, lead: SidebarLaunchLead?, awaits_document: Bool?, has_document: Bool?, has_blocks: Bool?
         init(_ rule: String) { self.rule = rule }
     }
+    struct LeadRow: Encodable { var kind: String; var id: String; var y: Double; var height: Double }
+    struct LeadReply: Decodable { var lead: SidebarLaunchLead?; var shown: SidebarLaunchLead?; var spent: Bool? }
     struct Reply: Decodable {
         var held: [String: JoinEntry]?, hidden: [String]?, due: [Due]?, claimed: Bool?, verdicts: [String]?
         var folds: Folds?, serial: Int?, holds: Bool?, dropped: Bool?, writes: [Write]?

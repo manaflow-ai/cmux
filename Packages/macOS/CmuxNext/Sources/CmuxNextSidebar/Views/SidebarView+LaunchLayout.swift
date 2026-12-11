@@ -21,14 +21,14 @@ extension SidebarView {
         }
         let folds = (model.openDoneFolds.map(\.cacheKey).map { "d" + $0 } + model.openShowMore.map(\.cacheKey).map { "s" + $0 }).sorted()
         return LayoutCacheSidebar(width: width, collapsed: collapsed, scrollY: Double(max(0, clip.minY)), rowHeights: heights,
-                                  openFolds: folds.isEmpty ? nil : folds)
+                                  openFolds: folds.isEmpty ? nil : folds, lead: SidebarLaunchLead.capture(list.displayed.rows))
     }
 
     /// Applies a cached sidebar before the first render: saved rows draw at their saved heights, the folds that were
     /// open are open, and the list opens at its saved offset (SidebarListView/applyRestoredScroll()).
     public func restoreLaunchLayout(_ cached: LayoutCacheSidebar) {
         model.restoreLaunchLayout(rowHeights: cached.rowHeights, openFolds: cached.openFolds ?? [])
-        if cached.scrollY > 0 { list.launch.restoredScrollY = CGFloat(cached.scrollY) }
+        list.launch.restore(scrollY: cached.scrollY, lead: cached.lead) // the saved offset, and sec_top's place (+Lead)
         // Rows already laid out (the window's making ran its rows pass) take the heights now, before the window shows.
         if !list.displayed.rows.isEmpty { list.reload(animated: false) }
     }

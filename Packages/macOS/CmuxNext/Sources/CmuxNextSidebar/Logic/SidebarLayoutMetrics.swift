@@ -91,6 +91,9 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// The height of each document section's block (its items in its own arrangement), by section id; a later run
     /// of a band (`blockRuns`) by its own key.
     public var blockHeights: [String: CGFloat] = [:]
+    /// A relaunch's held lead (`SidebarListLaunch.lead`): block rows at their saved places before any section, the
+    /// sections' rows from `rowsStart`, while the document that draws them is not back (`SidebarLaunchLead.place`).
+    public var lead: SidebarLaunchLead?
     /// The block rows a band section draws under its groups, by section id: the keys of its runs after the leading
     /// one, in document order (`SidebarBandRuns`). Each draws under the rows of the group its key names. No entry:
     /// the section's items are one block, before its groups.

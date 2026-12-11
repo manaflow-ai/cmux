@@ -508,3 +508,91 @@ fn the_json_channel_answers_each_rule() {
     );
     assert_eq!(holds["holds"], json!(true));
 }
+
+fn lead_row(kind: &str, id: &str, y: f64, height: f64) -> LeadRow {
+    LeadRow { kind: kind.to_owned(), id: id.to_owned(), y, height }
+}
+
+/// The relaunch bench's list at the quit: Home's `sec_top` block on top, the workspace rows under it.
+fn quit_rows() -> Vec<LeadRow> {
+    vec![
+        lead_row("block", "sec_top", 0.0, 32.0),
+        lead_row("workspace", "a", 36.0, 28.0),
+        lead_row("workspace", "b", 68.0, 28.0),
+        lead_row("workspace", "c", 100.0, 28.0),
+    ]
+}
+
+#[test]
+fn seeded_first_layout_holds_sec_top() {
+    // The relaunch bench (ab2-head-fix): `insert block("sec_top")` after the first layout, then every row 32 pt
+    // lower (4 -> 36, 36 -> 68, ...). The seeded first layout draws sec_top's place and the rows where they end.
+    let lead = lead_capture(&quit_rows()).expect("a list that starts with a block has a lead");
+    assert_eq!(lead.blocks, vec![LeadBlock { id: "sec_top".into(), y: 0.0, height: 32.0 }]);
+    assert_eq!(
+        lead.rows_start, 36.0,
+        "the first row starts where it ends, not at the list's top padding"
+    );
+    // Launching: the saved sidebar drew the document, which is not back yet.
+    let first = lead_shown(Some(lead.clone()), true, false, false);
+    assert!(!first.spent);
+    let shown = first.shown.expect("the first layout holds the document's blocks");
+    assert_eq!(shown.blocks[0].id, "sec_top");
+    assert_eq!(shown.blocks[0].height, 32.0);
+    // The document is back but its blocks are not in the list yet: still held (no frame without sec_top).
+    assert_eq!(lead_shown(Some(lead.clone()), false, true, false).shown, Some(lead.clone()));
+    // The blocks drew: they took the lead's place, which is spent.
+    assert_eq!(
+        lead_shown(Some(lead.clone()), false, true, true),
+        LeadVerdict { shown: None, spent: true }
+    );
+    // The launch ended without the document: nothing to hold for.
+    assert_eq!(
+        lead_shown(Some(lead), false, false, false),
+        LeadVerdict { shown: None, spent: true }
+    );
+}
+
+#[test]
+fn lead_capture_takes_only_the_blocks_above_the_first_row() {
+    let mut rows =
+        vec![lead_row("block", "sec_top", 0.0, 32.0), lead_row("block", "sec_pinned", 36.0, 40.0)];
+    rows.extend(quit_rows().into_iter().skip(1).map(|mut r| {
+        r.y += 44.0;
+        r
+    }));
+    rows.push(lead_row("block", "sec_apps", 400.0, 60.0));
+    let lead = lead_capture(&rows).unwrap();
+    assert_eq!(
+        lead.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
+        ["sec_top", "sec_pinned"]
+    );
+    assert_eq!(lead.rows_start, 80.0);
+    // A list that starts with a row, an empty list, or a block with no height: no lead.
+    assert_eq!(lead_capture(&quit_rows()[1..]), None);
+    assert_eq!(lead_capture(&[]), None);
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, 0.0)]), None);
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, f64::NAN)]), None);
+    // Blocks alone: the rows (none yet) start under the last one.
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, 32.0)]).unwrap().rows_start, 32.0);
+}
+
+#[test]
+fn lead_rules_over_the_wire() {
+    let answer = |request: Value| respond(serde_json::from_value(request).unwrap());
+    let captured = answer(json!({ "rule": "lead_capture", "rows": [
+        { "kind": "block", "id": "sec_top", "y": 0.0, "height": 32.0 },
+        { "kind": "workspace", "id": "a", "y": 36.0, "height": 28.0 },
+    ] }));
+    assert_eq!(
+        captured["lead"],
+        json!({ "blocks": [{ "id": "sec_top", "y": 0.0, "height": 32.0 }], "rows_start": 36.0 })
+    );
+    let shown =
+        answer(json!({ "rule": "lead_shown", "lead": captured["lead"], "awaits_document": true }));
+    assert_eq!(shown["shown"], captured["lead"]);
+    assert_eq!(shown["spent"], json!(false));
+    let spent =
+        answer(json!({ "rule": "lead_shown", "lead": captured["lead"], "has_blocks": true }));
+    assert_eq!(spent, json!({ "shown": null, "spent": true }));
+}
