@@ -45,7 +45,7 @@ jobs:
     with:
       name: nightly-golden-compile
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   compile:
     if: github.repository == 'manaflow-ai/cmux'
@@ -218,6 +218,11 @@ jobs:
 
   verdict:
     name: record golden compile verdict
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     needs: compile
     # GitHub preserves compile's outputs when only this job is rerun. Keep ref writes in the same workflow
     # concurrency group as normal pushes and record only on feat-cmux-next.

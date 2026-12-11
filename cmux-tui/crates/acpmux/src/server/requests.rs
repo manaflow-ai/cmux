@@ -3136,8 +3136,9 @@ async fn dispatch_method(
             }
             reply
         }
-        name if super::account_sign_in::METHODS.contains(&name) => {
-            heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
+        // Recorded in the account lifecycle around the sign-in itself (`account_lifecycle.rs`).
+        name if super::account_sign_in::lifecycle::handles(name) => {
+            heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;

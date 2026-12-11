@@ -391,7 +391,7 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
-        self.assertFalse(job.get("needs"))
+        self.assertEqual(job.get("needs"), "nightly-handoff-gate")
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":
@@ -403,13 +403,13 @@ class Wiring(unittest.TestCase):
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
-        self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
-        # The one secret: the generated cmux-infra ci-stable overlay step (cmux-infra cmux/live_ref_steps.py) after the
-        # preflight checkout, so the preflight runs current CI scripts; its read token reaches no other step.
+        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
+        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
+        # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
+        # dispatchable job needs no environment (test_supplychain_security).
         overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
-        self.assertEqual([s["env"]["CI_INFRA_TOKEN"] for s in overlay], ["${{ secrets.CI_INFRA_READ_TOKEN }}"])
-        text = json.dumps({**job, "steps": [s for s in job["steps"] if s not in overlay]})
+        self.assertEqual(len(overlay), 1)
+        text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
         self.assertIn("/scripts/ci/deadline_http.py", next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["sparse-checkout"])
