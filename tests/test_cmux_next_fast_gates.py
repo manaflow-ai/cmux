@@ -820,7 +820,8 @@ class WorkflowShape(unittest.TestCase):
             for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
                         "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
                         "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py"):
+                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
+                        "scripts/ci/pr_head_ref.py"):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / rel, repo / rel)
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
@@ -3653,10 +3654,15 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         self.assertIn("steps.route.outputs.static", route["outputs"]["static"])
         route_step = next(s for s in route["steps"] if s.get("id") == "route")
         self.assertIn('fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt"', route_step["run"])
+        # The step that runs the guards; #76594's "Key the fallback concurrency comparison" step also calls the script,
+        # with --concurrency-key, only to name the reuse key, and runs under the same controller condition.
         guard_steps = [s for s in static["steps"]
-                       if "fast_gate_static_checks.py" in s.get("run", "")]
+                       if "fast_gate_static_checks.py" in s.get("run", "") and "--concurrency-key" not in s["run"]]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
+        key_steps = [s for s in static["steps"] if "--concurrency-key" in s.get("run", "")]
+        for step in key_steps:
+            self.assertIn("steps.controller.outputs.verdict != 'pass'", step["if"])
 
         # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the

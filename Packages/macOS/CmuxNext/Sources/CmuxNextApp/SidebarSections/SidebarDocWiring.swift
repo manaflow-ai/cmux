@@ -1,4 +1,5 @@
 import CmuxNextActions
+import CmuxNextAppCore
 import CmuxNextBookmarks
 import CmuxNextBridge
 import CmuxNextCompat
@@ -57,7 +58,7 @@ extension SidebarDocument {
                                           byOrigin: { openTabs.byOrigin }, faviconKey: BookmarkURL.faviconKey(for:))
         docMachines.follow(store, connected: { local.connection != nil }, serves: serves, connectedRemotes: {
             Set(machines.remoteDaemons.filter { $0.connection != nil }.compactMap(\.store.registryID))
-        }, shown: { if layout.docLayout != $0 { layout.docLayout = $0 } })
+        }, shown: { [weak self] shown in if layout.docLayout != shown { layout.docLayout = shown }; if let shown { SidebarStrayHome.cleanIfReady(shown, active: self?.isActive == true, machines: machines) { _ = try self?.sendLayout($0, over: shown, title: "", undoable: false) } } })
     }
 
     /// Why band edits are refused now: nil while the document is active (it takes them), else the older owner's reason.
