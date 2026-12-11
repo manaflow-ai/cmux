@@ -181,7 +181,15 @@ START_BELOW_RATIO = 0.5
 # 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
 # NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
 # moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
-KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
+# 600 s, not 3600 (2026-12-11): an hour's gap left an idle slot about 20 feat-cmux-next commits behind, and a lane
+# branched from the tip then rebuilt all of them on its first push (aws-m4pro-8:b: 304 files, cargo 1161 s, 1306 s
+# in all, for a one-line Swift edit). keep-warm's tick is 600 s, so an idle slot now follows the tip every tick.
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
+# What keep-warm moves an idle slot to: the exact tip (default), or latest-ish (the newest commit with published
+# daemons, which lags the tip by 20 or more commits). Daemons are reused by cmux-tui tree hash, so following the tip
+# runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
+# LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
+KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 
 
 def log(msg: str) -> None:
@@ -1202,7 +1210,7 @@ def sync_submodules(p) -> None:
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
         upstream = git(p, "config", "-f", ".gitmodules", f"submodule.{name}.url", check=False)
         if mirror.is_dir() and not has_commit(mirror, pin) and upstream:
-            run(["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
+            run(["git", "-C", str(mirror), "fetch", "--no-recurse-submodules", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
             if has_commit(mirror, pin):
                 run(["git", "-C", str(mirror), "update-ref", f"refs/pins/{pin}", pin], check=False)
         if mirror.is_dir() and has_commit(mirror, pin):
@@ -3072,7 +3080,8 @@ def remote_keep_warm(args) -> int:
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
+        report.append(refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
+                                   owner=KEEP_WARM_OWNER))
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
