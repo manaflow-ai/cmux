@@ -144,6 +144,8 @@ final class ChatSteadyHeights {
     /// call as the cell on screen (`ChatRowLookup.configure`, `ChatRowCell`).
     func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat) -> CGFloat {
         let start = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("row.measure", openMark) }
         let key = row.hostedReuseKey
         let cell: ChatRowCell
         if let made = sizers[key] {
@@ -235,6 +237,8 @@ final class ChatSteadyHeights {
 
     fileprivate func frame() {
         let start = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("steady.frame", openMark) }
         let budget = isScrolling() ? Self.scrollBudget : Self.restBudget
         let width = width()
         if width > 0, let context = context() {

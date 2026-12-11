@@ -1,0 +1,260 @@
+// DEBUG and Demo builds only (compiled out of Release): what the main thread does while a chat opens.
+#if DEBUG && os(iOS)
+import Darwin
+import Foundation
+import QuartzCore
+import UIKit
+
+/// `CMUX_MOBILE_CHAT_OPEN_BENCH=N` (with `CMUX_MOBILE_STRESS_MOCK=M`): opens the stress chats one
+/// after another, N times in all, and says what the main thread spent on each open, on each
+/// composer change in the open chat (focus, the slash list, clearing, blur) and on leaving it.
+/// The first open of a chat is cold (its store is made and its history arrives); with N over M
+/// the later ones are reopens of a chat whose store is kept.
+///
+/// The numbers are the main thread's own CPU time between two display-link ticks
+/// (`ChatOpenTrace.threadCPU`): a frame that used 120 ms of it was on screen for at least 120 ms,
+/// whatever else the host ran. Wall-clock frame times are reported beside it and are only as good
+/// as the host was quiet (`load`). With `CMUX_MOBILE_CHAT_BENCH_SAMPLE=1` each window also names
+/// its functions from the main thread's sampled stacks (`ChatFrameSampler`); that run's CPU
+/// numbers carry the sampler's cost and are not evidence.
+///
+/// One `CHATOPEN {json}` line per window, then `CHATOPEN done`, in `Documents/chat-open-bench.log`.
+@MainActor
+public final class ChatOpenBench: NSObject {
+    public static let cycles = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_BENCH"] ?? "") ?? 0
+    public static var isRequested: Bool { cycles > 0 }
+    private static var running: ChatOpenBench?
+
+    /// `open(cycle)` opens that cycle's chat as a tap on its row does and returns its name (nil:
+    /// there is none); `close()` leaves it as Back does.
+    public static func run(open: @escaping @MainActor (Int) -> String?, close: @escaping @MainActor () -> Void) {
+        guard isRequested, running == nil else { return }
+        let bench = ChatOpenBench(open: open, close: close)
+        running = bench
+        Task { @MainActor in await bench.run() }
+    }
+
+    private struct Frame {
+        var at: Double
+        var wall: Double
+        var cpu: Double
+        var named: Double
+        var spans: [String: Double]
+    }
+
+    private let open: @MainActor (Int) -> String?
+    private let close: @MainActor () -> Void
+    private let logPaths: [String]
+    private let openSeconds: Double
+    private let composer: Bool
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_UNDER=NAME;NAME`: with the sampler on, what ran inside each function named.
+    private let under: [String]
+    private var link: CADisplayLink?
+    private var frames: [Frame] = []
+    private var measuring = false
+    private var windowStart: CFTimeInterval = 0
+    private var lastTick: CFTimeInterval = 0
+    private var lastCPU = 0.0
+    private var quietRun = 0
+    private var perf: [String: Double] = [:]
+    private var events: [String] = []
+    private var seen: Set<String> = []
+
+    private init(open: @escaping @MainActor (Int) -> String?, close: @escaping @MainActor () -> Void) {
+        self.open = open
+        self.close = close
+        let environment = ProcessInfo.processInfo.environment
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+        logPaths = [documents?.appending(path: "chat-open-bench.log").path(percentEncoded: false),
+                    environment["CMUX_LIVE_CODE_DIR"].map { $0 + "/live-code.log" }].compactMap { $0 }
+        openSeconds = Double(environment["CMUX_MOBILE_CHAT_OPEN_BENCH_WINDOW"] ?? "") ?? 2.5
+        composer = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_COMPOSER"] != "0"
+        under = (environment["CMUX_MOBILE_CHAT_OPEN_BENCH_UNDER"] ?? "").split(separator: ";").map(String.init)
+        super.init()
+        if let first = logPaths.first { FileManager.default.createFile(atPath: first, contents: Data()) }
+    }
+
+    private func run() async {
+        ChatFrameSampler.startIfRequested()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(perfCount(_:)), name: ChatPerfSignal.countName, object: nil)
+        center.addObserver(self, selector: #selector(perfEvent(_:)), name: ChatPerfSignal.eventName, object: nil)
+        center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        emit("waiting")
+        // The launch's own work is not an open's.
+        try? await Task.sleep(for: .seconds(3))
+        for cycle in 0..<Self.cycles {
+            var before = await quiet()
+            var name: String?
+            await measure(seconds: openSeconds) { name = self.open(cycle) }
+            guard let name else {
+                emit("error no chat to open (CMUX_MOBILE_STRESS_MOCK unset?)")
+                break
+            }
+            let cold = seen.insert(name).inserted
+            var base: [String: Any] = ["cycle": cycle, "chat": name, "cold": cold]
+            report("open", base, before)
+            if composer, let surface = ChatOpenTrace.surface {
+                let steps: [(String, @MainActor () -> Void)] = [
+                    ("focus", { surface.composerFocused = true }),
+                    ("slash", { surface.text = "/" }),
+                    ("clear", { surface.text = "" }),
+                    ("blur", { surface.composerFocused = false }),
+                ]
+                for (step, action) in steps {
+                    before = await quiet()
+                    await measure(seconds: 1.2, action)
+                    report(step, base, before)
+                }
+            } else if composer {
+                base["noSurface"] = true
+            }
+            before = await quiet()
+            await measure(seconds: 1.2) { self.close() }
+            report("close", base, before)
+        }
+        link.invalidate()
+        emit("done")
+    }
+
+    // MARK: Measuring
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime(), cpu = ChatOpenTrace.threadCPU
+        defer {
+            lastTick = now
+            lastCPU = cpu
+        }
+        quietRun = cpu - lastCPU < 2 ? quietRun + 1 : 0
+        guard measuring else { return }
+        let taken = ChatOpenTrace.takeFrame()
+        frames.append(Frame(at: (lastTick - windowStart) * 1000, wall: (now - lastTick) * 1000, cpu: cpu - lastCPU, named: taken.named, spans: taken.spans))
+    }
+
+    /// Waits until the main thread has been idle for half a second of frames (at most 8 s), so one
+    /// window's late work is not the next one's. Returns how long that took and what it cost.
+    private func quiet() async -> [String: Any] {
+        let start = CACurrentMediaTime(), cpu = ChatOpenTrace.threadCPU
+        quietRun = 0
+        while quietRun < 30, CACurrentMediaTime() - start < 8 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return ["ms": Self.round((CACurrentMediaTime() - start) * 1000), "cpuMs": Self.round(ChatOpenTrace.threadCPU - cpu), "reached": quietRun >= 30]
+    }
+
+    private var windowEnd: CFTimeInterval = 0
+    private var windowTrace: (spans: [String: [Double]], counts: [String: Double]) = ([:], [:])
+
+    private func measure(seconds: Double, _ action: @MainActor () -> Void) async {
+        perf = [:]
+        events = []
+        frames = []
+        ChatOpenTrace.begin()
+        windowStart = CACurrentMediaTime()
+        lastTick = windowStart
+        lastCPU = ChatOpenTrace.threadCPU
+        measuring = true
+        let mark = ChatOpenTrace.mark()
+        action()
+        ChatOpenTrace.end("bench.action", mark)
+        try? await Task.sleep(for: .seconds(seconds))
+        measuring = false
+        windowEnd = CACurrentMediaTime()
+        windowTrace = ChatOpenTrace.finish()
+    }
+
+    private func report(_ phase: String, _ base: [String: Any], _ before: [String: Any]) {
+        var out = base
+        out["phase"] = phase
+        out["before"] = before
+        var load = [Double](repeating: 0, count: 3)
+        getloadavg(&load, 3)
+        out["load"] = Self.round(load[0])
+        out["sampled"] = ChatFrameSampler.isEnabled
+        out["frames"] = frames.count
+        out["cpuMs"] = Self.round(frames.reduce(0) { $0 + $1.cpu })
+        out["namedMs"] = Self.round(frames.reduce(0) { $0 + $1.named })
+        out["maxFrameCpu"] = Self.round(frames.map(\.cpu).max() ?? 0)
+        out["maxFrameWall"] = Self.round(frames.map(\.wall).max() ?? 0)
+        out["cpuOver16"] = frames.count { $0.cpu > 16.7 }
+        out["cpuOver33"] = frames.count { $0.cpu > 33.4 }
+        out["cpuOver50"] = frames.count { $0.cpu > 50 }
+        out["cpuOver100"] = frames.count { $0.cpu > 100 }
+        out["wallOver33"] = frames.count { $0.wall > 33.4 }
+        out["wallOver50"] = frames.count { $0.wall > 50 }
+        out["wallOver100"] = frames.count { $0.wall > 100 }
+        // The push's own frames: what the person watches move.
+        let early = frames.filter { $0.at < 500 }
+        out["early"] = ["cpuMs": Self.round(early.reduce(0) { $0 + $1.cpu }), "maxFrameCpu": Self.round(early.map(\.cpu).max() ?? 0),
+                        "over16": early.count { $0.cpu > 16.7 }, "over33": early.count { $0.cpu > 33.4 }, "over50": early.count { $0.cpu > 50 },
+                        "lostMs": Self.round(early.reduce(0) { $0 + max(0, $1.cpu - 16.7) })]
+        // Settled: the end of the last frame that did real work.
+        if let last = frames.lastIndex(where: { $0.cpu > 4 }) {
+            out["settleMs"] = Self.round(frames[last].at + frames[last].wall)
+            out["settleCpu"] = Self.round(frames[...last].reduce(0) { $0 + $1.cpu })
+        }
+        // Every frame that did work, in order: when it began, its CPU, its length.
+        out["busy"] = frames.filter { $0.cpu >= 2 }.prefix(80).map { [Self.round($0.at), Self.round($0.cpu), Self.round($0.wall)] }
+        let heavy = frames.sorted { $0.cpu > $1.cpu }.prefix(4).filter { $0.cpu >= 8 }
+        out["heavy"] = heavy.map { frame -> [String: Any] in
+            var entry: [String: Any] = ["at": Self.round(frame.at), "cpu": Self.round(frame.cpu), "wall": Self.round(frame.wall), "named": Self.round(frame.named),
+                                        "spans": frame.spans.mapValues(Self.round)]
+            let from = windowStart + frame.at / 1000
+            if let raw = ChatFrameSampler.take(from: from, to: from + frame.wall / 1000) { entry["profile"] = ChatFrameSampler.inclusive(raw, top: 28) }
+            return entry
+        }
+        out["spans"] = windowTrace.spans
+        out["counts"] = windowTrace.counts
+        out["perf"] = perf.mapValues(Self.round)
+        out["events"] = Array(events.prefix(40))
+        if let raw = ChatFrameSampler.take(from: windowStart, to: windowEnd) {
+            out["profile"] = ChatFrameSampler.inclusive(raw, top: 60)
+            if !under.isEmpty { out["under"] = Dictionary(uniqueKeysWithValues: under.map { ($0, ChatFrameSampler.under(raw, $0)) }) }
+        }
+        emit(Self.line(out))
+    }
+
+    @objc private func perfCount(_ note: Notification) {
+        guard measuring, let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
+        perf[name, default: 0] += by
+    }
+
+    @objc private func perfEvent(_ note: Notification) {
+        guard measuring, let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
+        events.append("\(Int((CACurrentMediaTime() - windowStart) * 1000)) \(name) \(detail.prefix(90))")
+    }
+
+    @objc private func keyboard(_ note: Notification) {
+        guard measuring else { return }
+        events.append("\(Int((CACurrentMediaTime() - windowStart) * 1000)) \(note.name == UIResponder.keyboardWillShowNotification ? "keyboardWillShow" : "keyboardWillHide")")
+    }
+
+    // MARK: Output
+
+    private static func round(_ value: Double) -> Double { (value * 10).rounded() / 10 }
+
+    private static func line(_ object: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return "{}" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func emit(_ text: String) {
+        let line = "CHATOPEN " + text
+        NSLog("%@", line.count > 900 ? String(line.prefix(900)) : line)
+        let data = Data((line + "\n").utf8)
+        for path in logPaths {
+            if let handle = FileHandle(forWritingAtPath: path) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            } else {
+                FileManager.default.createFile(atPath: path, contents: data)
+            }
+        }
+    }
+}
+#endif

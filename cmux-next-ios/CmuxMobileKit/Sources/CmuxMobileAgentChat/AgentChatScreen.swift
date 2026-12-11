@@ -519,6 +519,7 @@ public struct AgentChatScreen: View {
     }
 
     public var body: some View {
+        let _ = ChatOpenTrace.count("body.screen")
         // The transcript hosts the composer itself, docked to the keyboard
         // (ChatTranscriptController), instead of a SwiftUI safe-area inset.
         AgentChatTranscript(store: store, surface: surface, placement: .owned)
@@ -670,6 +671,7 @@ public struct AgentChatTranscript: View {
     }
 
     public var body: some View {
+        let _ = ChatOpenTrace.count("body.transcript")
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
         transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
     }
@@ -908,6 +910,7 @@ public struct AgentChatBottomStack: View {
     }
 
     public var body: some View {
+        let _ = ChatOpenTrace.count("body.stack")
         VStack(spacing: 12) {
             // The composer is offered the stack's room less what shows over it, as a height
             // (`BottomStackColumn`); nothing the stack draws comes back into its own layout.

@@ -112,6 +112,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var quickSlide = QuickSlideState()
     /// The dock's frozen previews of the active pane's tabs, kept warm (`QuickSlidePreviewStore`).
     @State private var quickPreviews = QuickSlidePreviewStore()
+    /// Developer switch `devswitch.tabs.stillsOnOpen`: when the dock's stills are drawn after the page opens.
+    @AppStorage(TabsKitDevSwitch.stillsOnOpenKey) private var stillsOnOpen = TabsKitDevSwitch.stillsNow
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
@@ -1406,6 +1408,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         var tabs: [TabsKitTab]
         var active: TabsKitTab.ID?
         var layout: QuickSlidePreviewStore.Layout
+        /// `devswitch.tabs.stillsOnOpen` is `settled` (`QuickSlidePreviewStore.paced`).
+        var paced = false
     }
 
     private var quickPreviewPlan: QuickPreviewPlan {
@@ -1415,7 +1419,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scale = QuickSlidePreviewBudget.scale(count: tabs.count, card: still, display: displayScale)
         return QuickPreviewPlan(tabs: tabs, active: activeID,
                                 layout: .init(page: size, card: still, scale: scale, dark: colorScheme == .dark,
-                                              typeSize: dynamicTypeSize))
+                                              typeSize: dynamicTypeSize),
+                                paced: stillsOnOpen == TabsKitDevSwitch.stillsSettled)
     }
 
     /// No still is drawn while a quick slide, a swipe or a zoom runs, or off the page.
@@ -1428,6 +1433,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let scheme = colorScheme, typeSize = dynamicTypeSize, theme = theme
         let source = source
         quickSlide.previews = quickPreviews
+        quickPreviews.paced = plan.paced
         quickPreviews.sync(plan.tabs, active: plan.active, layout: plan.layout,
                            capturable: { source.capturesLivePage(for: $0) }) { tab in
             // The page at its full size, as the swipe's neighbours draw it; the still scales it into

@@ -553,6 +553,8 @@ final class ChatTranscriptCollectionView: UICollectionView {
     }
 
     override func layoutSubviews() {
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("list.layoutSubviews", openMark) }
         super.layoutSubviews()
         didLayout?()
         placeOwnIndicator?()
@@ -1766,6 +1768,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if placePursues { return pursuePlace() }
         if placeSeeks, store.isSeeking { return }
         ChatPerfSignal.count("chat.reloads")
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("list.reload", openMark) }
         let reloadStart = ContinuousClock.now
         let wasReloading = reloading
         reloading = true
@@ -2396,6 +2400,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool)
         -> (ids: [String], items: [ChatTranscriptLayout.Item], boundary: Int, end: Int) {
         guard let steady else { return ([], [], staged.count, staged.count) }
+        let openMark = ChatOpenTrace.mark()
+        defer { ChatOpenTrace.end("list.commit", openMark) }
         let screen = collectionView.bounds.height > 0 ? collectionView.bounds.height : 900
         let firstCommitted = staged.firstIndex { committedTurns.contains($0) }
         let opens = firstCommitted == nil
@@ -2868,7 +2874,9 @@ final class ChatRowLookup {
 
     func configureNative(_ cell: ChatNativeRowCell, id: String) {
         let began = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
         defer {
+            ChatOpenTrace.end("cell.native", openMark)
             ChatPerfSignal.count("chat.cellNative")
             ChatPerfSignal.count("chat.cellNativeMs", (CACurrentMediaTime() - began) * 1000)
         }
@@ -2907,7 +2915,9 @@ final class ChatRowLookup {
 
     func configure(_ cell: ChatRowCell, id: String) {
         let began = CACurrentMediaTime()
+        let openMark = ChatOpenTrace.mark()
         defer {
+            ChatOpenTrace.end("cell.hosted", openMark)
             ChatPerfSignal.count("chat.cellHosted")
             ChatPerfSignal.count("chat.cellHostedMs", (CACurrentMediaTime() - began) * 1000)
         }

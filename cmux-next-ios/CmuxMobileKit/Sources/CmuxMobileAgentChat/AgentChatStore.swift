@@ -454,10 +454,13 @@ public final class AgentChatStore {
         self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
+        let openMark = ChatOpenTrace.mark()
         let (held, stream) = source.openEvents()
         // What the source holds now (a reopened chat's kept turns) is applied here, so the
         // chat's first frame draws it: read from the stream, it came a main-queue turn later.
         for event in held { receive(event) }
+        ChatOpenTrace.end("store.open", openMark)
+        ChatOpenTrace.count("store.heldEvents", Double(held.count))
         task = Task { [weak self] in
             for await event in stream {
                 guard let self else { return }
