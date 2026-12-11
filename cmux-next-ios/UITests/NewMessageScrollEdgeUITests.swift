@@ -6,8 +6,9 @@ import XCTest
 /// Chief tab's "…" menu; the Chief root's own message box stays under the sheet) has the Cloud Chief
 /// Atlas (the main Chief, the root), the Mac's Chief, Builder, Reviewer, a second Builder and 26 more
 /// Chiefs. Real touches, light then dark: the list at
-/// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (no message
-/// bar: the rows run to the keyboard); the refusal line under To:; a Chief's conversation under To:.
+/// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (the message
+/// bar stays on the keyboard, NewMessageKeyboardUITests); the refusal line under To:; a Chief's
+/// conversation under To:.
 final class NewMessageScrollEdgeUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -64,10 +65,10 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             XCTAssertEqual(header.frame.minY, restY, accuracy: 1, "\(look): back at rest under To:")
             attach(app, "\(look)-4-back-at-rest")
 
-            // Typed matches: the message bar hides and the rows run to the keyboard.
+            // Typed matches: the message bar stays on the keyboard and the rows scroll under it.
             to.typeText("Chief")
             pause(1.2)
-            XCTAssertFalse(plus.exists && plus.isHittable, "\(look): matches hide the message bar")
+            XCTAssertTrue(plus.exists && plus.isHittable, "\(look): matches keep the message bar")
             attach(app, "\(look)-5-typed")
             list.swipeUp(velocity: .slow)
             pause(1.2)

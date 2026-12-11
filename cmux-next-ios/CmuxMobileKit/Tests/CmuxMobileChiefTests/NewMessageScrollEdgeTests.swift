@@ -122,9 +122,10 @@ import UIKit
         #expect(compose.recipientField.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.count == 1)
     }
 
-    /// Typed text that matches hides the message bar: the rows run to the keyboard, and the bottom
-    /// edge, whose element is the shelf behind the bar, hides with it.
-    @Test func typedMatchesRunToTheKeyboardWithoutABottomEdge() async throws {
+    /// Typed text that matches keeps the message bar on the keyboard (Aziz, 2026-12-10: "in New
+    /// Message the keyboard overtakes the composer"; the bar used to hide here): the rows rest above
+    /// the bar and scroll under it, into its bottom edge.
+    @Test func typedMatchesKeepTheMessageBarAndItsBottomEdge() async throws {
         guard #available(iOS 26.0, *) else { return }
         let compose = Self.sheet(chiefs: 24)
         let window = Self.show(compose)
@@ -133,12 +134,14 @@ import UIKit
         let bar = try Self.bar(compose)
         _ = compose.labCommand("to Chief 2")
         // The search answers on the main actor after the text changes.
-        for _ in 0..<200 where !bar.isHidden { await Task.yield() }
+        func matches() -> Int { compose.session.rows.filter(\.isSelectable).count }
+        for _ in 0..<200 where matches() == 24 { await Task.yield() }
         compose.view.layoutIfNeeded()
-        #expect(bar.isHidden, "matches hide the message bar")
+        #expect(matches() > 0 && matches() < 24, "the typed name narrows the list to its matches")
+        #expect(!bar.isHidden, "matches keep the message bar")
         #expect(!list.isHidden)
-        #expect(list.contentInset.bottom == 0)
-        #expect(list.bottomEdgeEffect.isHidden)
+        #expect(list.contentInset.bottom == list.frame.maxY - bar.frame.minY, "the last match rests above the bar")
+        #expect(!list.bottomEdgeEffect.isHidden)
     }
 }
 #endif

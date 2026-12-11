@@ -438,10 +438,11 @@ public final class ConversationComposeViewController: UIViewController {
         existingContainer.setNeedsLayout()
     }
 
-    /// Messages hides the message bar while matches for typed text show (the list runs to the
-    /// keyboard) and while a conversation under To: has its own; otherwise the list ends above it.
+    /// The message bar hides only while a conversation under To: has its own. Matches for typed
+    /// text keep it on the keyboard, the rows scrolling above and under it: hiding it there left
+    /// the keyboard where the bar had been, as if the keyboard covered it (Aziz, 2026-12-10).
     private func updateComposerVisibility() {
-        let hidden = existingController != nil || (!session.draft.query.isEmpty && !session.rows.isEmpty)
+        let hidden = existingController != nil
         guard composerContainer.isHidden != hidden else { return }
         // A recording under a bar that goes away could never be stopped: it ends with the bar.
         if hidden, audioComposer.isActive { audioComposer.cancel() }
