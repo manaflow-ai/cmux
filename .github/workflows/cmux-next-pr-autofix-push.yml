@@ -184,8 +184,10 @@ jobs:
             exit 0
           fi
           cd head
-          git config user.name "cmux-autofix[bot]"
-          git config user.email "cmux-autofix[bot]@users.noreply.github.com"
+          # An email with the account id resolves to a GitHub login; the bare slug address did not, so the
+          # approve gate saw a commit author with no account and refused the PR. 41898282 is github-actions[bot].
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git commit --quiet -m "chore(next): PR autofix at ${HEAD_SHA:0:12}" \
             -m "$(git diff --cached --name-only | sed 's/^/- /')" \
