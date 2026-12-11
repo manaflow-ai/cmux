@@ -1,13 +1,16 @@
 import AppKit
+@testable import CmuxNextApp
 import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The thin sidebar (`sidebar.style` = rail; Lawrence 2026-10-21: "make a minimal custom design for
 /// the sidebar that is thinner and takes up virtually 0 horizontal space and is still very clean";
 /// plans/cmux-next/minimal-sidebar.md). A 6 pt rail of workspace ticks; Toggle Sidebar opens the
 /// full sidebar over the content.
-@MainActor
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows)
 struct SidebarRailTests {
     private static func mark(_ id: String, selected: Bool = false, _ state: SidebarRailMark.State = .idle) -> SidebarRailMark {
         SidebarRailMark(target: .workspace(WorkspaceID(id)), isSelected: selected, state: state)
@@ -101,5 +104,42 @@ struct SidebarRailTests {
         container.revealRail()
         #expect(model.isRailOpen)
         #expect(container.targetWidth == 260)
+    }
+
+    // MARK: Window pins
+
+    @Test func railPinsIncludeTheCornerFlushGapOnBothSides() throws {
+        let design = DesignSettings.shared
+        let before = (design.chromeStyle, design.cornerFlush)
+        defer { (design.chromeStyle, design.cornerFlush) = before }
+        design.chromeStyle = .flat
+        design.cornerFlush = .flush
+
+        for side in [SidebarSide.left, .right] {
+            let model = SidebarModel()
+            model.style = .rail
+            let root = WindowRootView(sidebar: SidebarContainerView(model: model))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.titlebarAppearsTransparent = true
+            window.contentView = root
+            root.sidebarSide = side
+            root.needsLayout = true
+            root.layoutSubtreeIfNeeded()
+
+            let inset = model.contentInset
+            let gutter = CornerFlush.current.sidebarGap ?? Metrics.mainPaneGutter
+            #expect(gutter != Metrics.mainPaneGutter, "the flush rail regression needs a distinct sidebar gap")
+            let pins = root.constraints.filter { $0.identifier == "sidebar.rail.pin" && $0.isActive }
+            let contentPin = try #require(pins.first { $0.firstItem === root.contentHost })
+            let titlePin = try #require(pins.first { $0.firstItem === root.titlebar })
+            let sign: CGFloat = side == .left ? 1 : -1
+            #expect(contentPin.constant == sign * (inset + gutter))
+            #expect(titlePin.constant == sign * inset)
+
+            window.close()
+        }
     }
 }
