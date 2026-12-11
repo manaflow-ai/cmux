@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48881004516",
+  "recorded_at": "2026-12-11T21:48:28Z",
+  "reason": "cmux-tui 6fb687d7b2b4 changes the image's cmux-tui (pinned e48a6e360d1c)",
+  "dry_run": false,
+  "cmux_tui": "6fb687d7b2b4bffc454e78719d8307e1ee7f2856",
+  "fixes": [
+    {
+      "sha": "4905b83b91f9dcec8c2cf169fdddd0306b32febe",
+      "mergedAt": "2026-12-11T20:44:51Z",
+      "subject": "acpmux: cap the bundles folder (old bundles go after each export and import) (#77921)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T21:48:28Z",
+    "snapshot_id": "sh-792c34b684c045efbc5196989f7defe7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48881004516): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "7cba997d3f2a566791ee4fc58500aeff271ea9b8",
+    "image": "cloud-native-auto-6fb687d7-48881004516-1",
+    "revision": "ci-48881004516-1",
+    "at": "2026-12-11T21:48:28Z"
+  },
+  "rolled_back": false
+}
