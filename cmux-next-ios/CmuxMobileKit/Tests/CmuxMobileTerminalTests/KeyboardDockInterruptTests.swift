@@ -159,7 +159,7 @@ import UIKit
     /// back up. The stack must carry on down from where it is drawn and never pass rest.
     @Test func aShowReversedIntoAHideOutsideAnyAnimationNeverDrawsTheStackPastRest() async throws {
         let center = NotificationCenter()
-        // A still clock: the hide comes inside the show's 0.383 s however slow the host is.
+        // A still clock: the hide comes inside the show's animation however slow the host is.
         let tracker = MobileKeyboardFrameTracker(notificationCenter: center, now: { 100 })
         let controller = UIViewController()
         let screen = UIScreen.main.bounds
@@ -193,10 +193,12 @@ import UIKit
         }
         #expect(abs(drawn() - bottom) < 0.5, "the stack starts at rest")
 
-        // The show, inside the keyboard's own animation, as UIKit posts it.
+        // The show, inside the keyboard's own animation, as UIKit posts it. UIKit's show and hide
+        // take the same time (0.383 s); both take 2 s here so a slow host still reverses a moving show.
+        let duration = 2.0
         // motion: allow test stand-in for the system keyboard's animation.
-        UIView.animate(withDuration: 0.383, delay: 0, options: UIView.AnimationOptions(rawValue: 7 << 16)) {
-            center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info(shown, 0.383))
+        UIView.animate(withDuration: duration, delay: 0, options: UIView.AnimationOptions(rawValue: 7 << 16)) {
+            center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info(shown, duration))
         }
         try await Task.sleep(for: .milliseconds(100))
         let beforeReversal = drawn()
@@ -206,13 +208,13 @@ import UIKit
 
         // iOS 27.2: the show's did with a 0-high frame, then the hide with a duration and no animation.
         center.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil, userInfo: info(gone, 0))
-        center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info(gone, 0.383))
+        center.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: info(gone, duration))
         #expect(dock.guide.layoutFrame.minY == bottom, "the dock goes back to rest")
 
         // Every frame until both animations are over: never below rest, and no step from where it was.
         var lowest = drawn(), previous = beforeReversal, largestStep: CGFloat = 0
         let start = ContinuousClock.now
-        while ContinuousClock.now - start < .milliseconds(700) {
+        while ContinuousClock.now - start < .milliseconds(2300) {
             let now = drawn()
             lowest = max(lowest, now)
             largestStep = max(largestStep, abs(now - previous))
