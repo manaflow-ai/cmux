@@ -199,6 +199,10 @@ fn a_title_label_is_not_part_of_the_title() {
         Some("Settings: Cloud billing fix")
     );
     assert_eq!(clean("Fix the chat title: labels").as_deref(), Some("Fix the chat title: labels"));
+    assert_eq!(
+        clean("Window title: wrong after rename").as_deref(),
+        Some("Window title: wrong after rename")
+    );
 }
 
 #[test]

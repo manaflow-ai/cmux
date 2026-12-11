@@ -800,12 +800,18 @@ pub(super) fn clean(out: &str) -> Option<String> {
 }
 
 /// `line` without a label that only names it a title: "Title:", "Chat title:",
-/// "**Suggested title:**". A colon in a title of its own ("Settings: Cloud billing") stays.
+/// "**Suggested title:**". A colon in a title of its own stays: "Settings: Cloud billing",
+/// and "Window title: wrong after rename", a chat about a title.
 fn strip_title_label(line: &str) -> &str {
     let Some((label, rest)) = line.split_once(':') else { return line };
-    let words: Vec<_> = label.trim_matches(['*', '_', '"', '`', ' ']).split_whitespace().collect();
-    let names_title =
-        words.len() <= 2 && words.last().is_some_and(|w| w.eq_ignore_ascii_case("title"));
+    let label = label.trim_matches(['*', '_', '"', '`', ' ']).to_ascii_lowercase();
+    let names_title = match label.split_whitespace().collect::<Vec<_>>()[..] {
+        ["title"] => true,
+        [kind, "title"] => {
+            ["chat", "suggested", "proposed", "session", "conversation"].contains(&kind)
+        }
+        _ => false,
+    };
     if names_title { rest } else { line }
 }
 
