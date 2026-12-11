@@ -88,9 +88,25 @@ class VerdictTests(unittest.TestCase):
 
     def test_static_archive_rust_exports_still_must_match(self):
         archive = ["LC_BUILD_VERSION", "LC_SYMTAB"]
-        mac = info(load_commands=archive, exported=["_cmux_rd_new", "__ZN3foo3barE"])
+        mac = info(load_commands=archive, exported=["__ZN3foo3barE", "_cmux_rd_new"])
         linux = info(load_commands=archive, exported=["_cmux_rd_new", "__ZN3foo3bazE"])
         self.assertFalse(self.verdict(mac, linux)["checks"]["exported_symbols"])
+
+    def test_private_externs_are_not_exports(self):
+        # Apple's ld -r leaves zstd's private-extern common; cctools ld64 makes it non-external.
+        nm = """
+aarch64-apple-darwin.o:
+0000000000000004 (common) (alignment 2^2) private external _g_ZSTD_threading_useless_symbol
+000000000005ca14 (__TEXT,__text) external _cmux_rd_new
+0000000000000010 (__TEXT,__text) external __ZN3foo3bar17h0123456789abcdefE
+"""
+        self.assertEqual(parity.exported_names(nm), ["__ZN3foo3barE", "_cmux_rd_new"])
+
+    def test_relocatable_optimization_hints_are_linker_noise(self):
+        archive = ["LC_BUILD_VERSION", "LC_SYMTAB"]
+        mac = info(load_commands=archive)
+        linux = info(load_commands=archive + ["LC_LINKER_OPTIMIZATION_HINT"])
+        self.assertTrue(self.verdict(mac, linux)["checks"]["load_commands_unexpected"])
 
 
 if __name__ == "__main__":

@@ -48,14 +48,16 @@ public struct MoveTabToSplitRespawnRequest: TerminalSpawningRequest {
     public var edge: PaneEdge
     public var ratio: Double?
     public var respawn: SplitRespawn
+    public var sizing: SplitSizingPolicy?
     public var transaction: ClientTransactionID?
     public init(surface: SurfaceID, pane: PaneID, edge: PaneEdge, ratio: Double? = nil, respawn: SplitRespawn,
-                transaction: ClientTransactionID? = nil) {
+                sizing: SplitSizingPolicy? = nil, transaction: ClientTransactionID? = nil) {
         self.surface = surface
         self.pane = pane
         self.edge = edge
         self.ratio = ratio
         self.respawn = respawn
+        self.sizing = sizing
         self.transaction = transaction
     }
 }
@@ -66,6 +68,7 @@ extension MoveTabToSplitRespawnRequest {
     @discardableResult
     public func send(on connection: DaemonConnection) async throws -> TabMoveResult {
         var request = self
+        if await !ExtraWire.supports(.splitSizingPolicy, on: connection) { request.sizing = nil }
         if case .terminal(let options) = respawn { request.respawn = .terminal(await connection.placed(options)) }
         return try await connection.request(request)
     }

@@ -132,7 +132,7 @@ struct ImportCardDeckTests {
         let deck = Self.deck([Self.classicAllHere], jobs: ledger)
         let settings = deck.cards().first
         #expect(settings?.state == .done && settings?.primary?.action == .start && settings?.primary?.title == "Import Again")
-        #expect(settings?.status == ImportSuggestionStrings.importedSessions(0))
+        #expect(settings?.status == ImportSuggestionStrings.done)
         job.importedClassic(2, now: Self.now)
         ledger.put(job)
         let again = try #require(Self.deck([Self.classicAllHere], jobs: ledger).cards().first)
@@ -224,6 +224,28 @@ struct ImportCardDeckTests {
         #expect(relaunched.job("browser.firefox")?.resumesQuietly == true)
         let card = try #require(Self.deck([], jobs: relaunched).cards().first { $0.id == "browser.chrome" })
         #expect(card.state == .paused && card.primary?.action == .resume)
+    }
+
+    /// A ledger saved by a build that had a source this one dropped (AutoCloud, #76577): that job goes, the paused
+    /// Chrome import next to it stays with its progress.
+    @Test func aJobOfASourceThisBuildDroppedGoesAndTheOthersStay() throws {
+        var ledger = ImportJobLedger()
+        var chrome = ImportJob(finding: Self.chrome, now: Self.now)
+        chrome.finishedStep(1, counts: ImportCounts(), now: Self.now)
+        ledger.put(chrome)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder.importJobs.encode(ledger)) as? [String: Any])
+        var jobs = try #require(json["jobs"] as? [[String: Any]])
+        var gone = try #require(jobs.first)
+        gone["id"] = "cloud.moveThisMac"
+        gone["kind"] = "autoCloud"
+        jobs.insert(gone, at: 0)
+        json["jobs"] = jobs
+        let url = FileManager.default.temporaryDirectory.appending(path: "import-jobs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+        let loaded = ImportJobLedger.load(from: url)
+        #expect(loaded.jobs.map(\.id) == ["browser.chrome"], "the ledger lost the readable jobs: \(loaded.jobs.map(\.id))")
+        #expect(loaded.job("browser.chrome")?.steps.map(\.done) == chrome.steps.map(\.done))
     }
 
     @Test func anUnreadableLedgerStartsEmpty() throws {

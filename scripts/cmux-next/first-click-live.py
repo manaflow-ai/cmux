@@ -7,7 +7,9 @@ first press in a window that is not key on making it key unless the view under i
 `FirstClickPolicy` (CmuxNextDesign) makes the main window key first, so the press acts.
 
 Launches a tagged DEV app (bench_launch.py) as the active app (NO_ACTIVATE off: the case is a person using cmux),
-opens a Chromium tab, and per round makes the page window key (`debug.first_click make_key: page`), then:
+opens a Chromium tab, and per round makes the page window key (`debug.first_click make_key: page`), then (that
+window exists only with in-tree pages off, on by default: the app launches with CMUX_IN_TREE_PAGES=0, in_tree_mode.py,
+and the run stops when it reports another mode):
 
   audit        every click target of the window (`debug.first_click`): class, label, whether a press at its center
                reaches it (`hit`), its own acceptsFirstMouse answer and the window policy's; FIRST-CLICK-AUDIT rows
@@ -29,6 +31,7 @@ import argparse, json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from bench_launch import BenchApp  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -109,7 +112,8 @@ class Run:
         self.click(target)
         first = wait(lambda: (lambda n: n if n is not None and n > before else None)(workspace_count(self.rpc)), 3)
         click_ms = round((time.monotonic() - start) * 1000, 1) if first else None
-        time.sleep(0.5)  # settle: a second workspace from a double delivery shows by now
+        # sleep-ok: an observation window for a doubled click; a second workspace has no signal but its arrival.
+        time.sleep(0.5)
         after = workspace_count(self.rpc) if first else before
         row.update(before=before, after=after, acted=bool(first) and after == before + 1, target=target["class"], click_ms=click_ms)
         if first:
@@ -159,11 +163,19 @@ def main(argv=None):
     page = os.path.join(opts.out, "first-click-page.html")
     with open(page, "w") as f:
         f.write("<!doctype html><title>first click</title><body style='font:16px sans-serif'>first click page</body>")
-    app = BenchApp(opts.app, out=opts.out, window=(40, 40, 1440, 900), env={"CMUX_NEXT_NO_ACTIVATE": None})
+    # The rounds make the page's child window key (debug.first_click make_key page), which exists only with in-tree
+    # pages off, and they are on by default.
+    app = BenchApp(opts.app, out=opts.out, window=(40, 40, 1440, 900),
+                   env=in_tree_mode.apply("off", {"CMUX_NEXT_NO_ACTIVATE": None}))
     ok = False
     try:
         app.launch(timeout=180)
         run = Run(app, report)
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(run.rpc))
+        if in_tree_problem:
+            report["error"] = in_tree_problem
+            print("FIRST-CLICK-RESULT " + json.dumps({"ok": False, "error": report["error"]}), flush=True)
+            return 1
         run.rpc("action.run", {"action": "openBrowser", "args": {"url": "file://" + page}, "focus": True})
         if not wait(lambda: not run.rpc("debug.first_click", {"make_key": "page"}).get("error"), 60, 0.25):
             report["error"] = "no Chromium page window took the key"

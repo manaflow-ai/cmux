@@ -148,7 +148,7 @@ fn handle_browser_mouse_command(
     // Capability-aware clients keep a connection-scoped capture owner. Legacy
     // one-shot calls share a bounded compatibility owner so down/move/up calls
     // issued through separate short-lived sockets remain wire-compatible.
-    let input_owner = mux.control_clients.browser_pointer_owner(client)?;
+    let input_owner = mux.control_clients().browser_pointer_owner(client)?;
     surface.browser_mouse_event_for_frame_from(BrowserMouseDispatch {
         input_owner,
         event_type,
@@ -174,7 +174,7 @@ fn handle_browser_wheel_command(
         frame_seq.ok_or_else(|| anyhow::anyhow!("browser pointer input requires a frame guard"))?;
     let surface = get_surface(mux, surface)?;
     require_browser(mux, &surface)?;
-    let input_owner = mux.control_clients.browser_pointer_owner(client)?;
+    let input_owner = mux.control_clients().browser_pointer_owner(client)?;
     surface.browser_wheel_for_frame_from(input_owner, x_px, y_px, delta_y_px, Some(frame_seq))?;
     Ok(json!({}))
 }
