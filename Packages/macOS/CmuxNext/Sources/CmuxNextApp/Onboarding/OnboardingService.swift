@@ -66,6 +66,7 @@ final class OnboardingService {
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
+    var classicSessionsDirectory: URL?  // Where a failed launch import looks for classic's saved session; nil: this build's.
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
     var classicMigrationAtLaunch: Bool?
     /// Answers the migration preview; nil presents the native cmux dialog.
