@@ -129,11 +129,12 @@ impl Refusal {
     pub fn message(self) -> &'static str {
         match self {
             Refusal::Off => {
-                "iPhone Use is off on this Mac. The person can turn it on in Settings > iPhone Use \
-                 (setting iphoneUse.mode)."
+                "iPhone Use is off on this Mac. The person can turn it on in Settings > Computer Use > \
+                 iPhone Use (setting iphoneUse.mode)."
             }
             Refusal::NeverAllowed => {
-                "The person chose Never for this phone. They can change it in Settings > iPhone Use."
+                "The person chose Never for this phone. They can change it in Settings > Computer Use > \
+                 iPhone Use."
             }
             Refusal::UnknownPhone => {
                 "That is not a phone id. Use an id from ip_list_phones (sim:<udid> or dev:<udid>)."
