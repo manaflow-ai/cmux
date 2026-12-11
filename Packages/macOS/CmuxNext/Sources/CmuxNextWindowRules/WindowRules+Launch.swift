@@ -129,7 +129,7 @@ extension WindowRules {
         if let reply = call("window_launch_fresh_landing", facts, as: Reply.self) { return reply.kind }
         if ensureInFlight { return .waitForHome }
         if !facts.emptyTree { return facts.noSavedWindowOpen ? .newTab : .saved }
-        return facts.classicHome || !facts.homeEnsured ? .newTab : .home
+        return facts.classicHome || !(facts.homeEnsured || facts.homeListed) ? .newTab : .home
     }
 
     private static let launchLog = Logger(subsystem: "com.cmuxterm.app.next", category: "window-rules")

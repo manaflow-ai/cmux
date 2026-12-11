@@ -1,0 +1,21 @@
+# The rule suites behind the main-thread ratchet (main-thread-ratchet.toml): a refused and a passing snippet per rule
+# through the ratchet's own check, and guardrails.py's cases for the session-scale rules. They run when the rules, the
+# ratchet or the tests change, not on every Swift change (the ratchet step itself does that).
+[step.main-thread-ratchet-tests]
+job = "linux"
+timeout = 600
+title = "Main-thread ratchet rule tests"
+about = "tests/test_cmux_next_main_thread_ratchet.py and tests/test_cmux_next_guardrails_perf_classes.py: each session-scale rule refuses its snippet and passes the right pattern, and the ratchet only shrinks"
+inputs = [
+  "scripts/cmux-next/main-thread-ratchet.py",
+  "scripts/cmux-next/main-thread-ratchet.tsv",
+  "scripts/cmux-next/guardrails.py",
+  "scripts/cmux-next/swift_scope.py",
+  "tests/test_cmux_next_main_thread_ratchet.py",
+  "tests/test_cmux_next_guardrails_perf_classes.py",
+  "tests/test_cmux_next_guardrails.py",
+]
+run = '''
+python3 -I tests/test_cmux_next_main_thread_ratchet.py
+python3 -I tests/test_cmux_next_guardrails_perf_classes.py
+'''

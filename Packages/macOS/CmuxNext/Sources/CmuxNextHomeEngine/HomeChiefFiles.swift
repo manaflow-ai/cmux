@@ -41,29 +41,12 @@ public nonisolated struct HomeChiefSnapshot: Sendable {
     /// This snapshot with `report`'s offered models and efforts and its effective engine, and the
     /// brain's own classifier fields and computer when it answered. Rust's `chief_settings.snapshotOffering`.
     func offering(_ report: ChiefEngineReport) -> HomeChiefSnapshot {
-        let request = OfferingRequest(snapshot: HomeChiefSnapshotWire(self),
-                                      report: .init(engine: report.engine, choice: report.choice,
-                                                    offered: .init(models: report.offered.models, efforts: report.offered.efforts,
-                                                                   speeds: report.offered.speeds)))
+        let offered = HomeRules.ChiefEngineOffered(models: report.offered.models, efforts: report.offered.efforts,
+                                                   speeds: report.offered.speeds)
+        let request = HomeRules.ChiefSnapshotOfferingRequest(
+            snapshot: HomeChiefSnapshotWire(self), report: .init(engine: report.engine, choice: report.choice, offered: offered))
         let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.snapshotOffering", request)
         return wire?.snapshot(turns: turns) ?? self
-    }
-
-    private nonisolated struct OfferingRequest: Encodable {
-        var snapshot: HomeChiefSnapshotWire
-        var report: Report
-
-        nonisolated struct Report: Encodable {
-            var engine: ChiefEngineReport.Engine
-            var choice: ChiefEngineReport.Engine
-            var offered: Offered
-        }
-
-        nonisolated struct Offered: Encodable {
-            var models: [ChiefEngineReport.Model]
-            var efforts: [String]
-            var speeds: [String]
-        }
     }
 }
 
@@ -91,58 +74,43 @@ public nonisolated struct HomeChiefFiles: Sendable {
         return object
     }
 
-    /// engine.json and profile.json as the card shows them (Rust's `chief_settings.engineChoice`), with
-    /// the trace's last turns.
-    func snapshot() -> HomeChiefSnapshot {
-        let request = ChoiceRequest(choice: json(engineFile), profile: json(profileFile),
-                                    routeConfigured: coderouterRouteConfigured(environment: ProcessInfo.processInfo.environment))
-        let wire: HomeChiefSnapshotWire? = try? HomeRules.call("chief_settings.engineChoice", request)
-        let turns = recentTurns(limit: 5)
-        return wire?.snapshot(turns: turns)
-            ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, routeConfigured: request.routeConfigured, turns: turns)
-    }
-
-    /// A file's JSON as it is, for the rules (`.null` when it cannot be read).
-    private func json(_ file: URL) -> JSONValue {
+    /// engine.json, profile.json and acpmux's config.json (its CodeRouter Claude route, which
+    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the environment overrides) as Rust's
+    /// `chief_settings.filesRead` reads them; nil when the rules cannot be called.
+    private func read() -> HomeRules.ChiefFilesRead? {
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-        guard let data = try? Data(blockingContentsOf: file) else { return .null }
-        return (try? JSONDecoder().decode(JSONValue.self, from: data)) ?? .null
+        let text = { (file: URL) in try? String(blockingContentsOf: file, encoding: .utf8) }
+        let request = HomeRules.ChiefFilesReadRequest(
+            engine: text(engineFile), profile: text(profileFile), acpmuxConfig: text(acpmuxConfigFile),
+            environmentRoute: ProcessInfo.processInfo.environment["ACPMUX_CODEROUTER_CLAUDE_ROUTE"])
+        return try? HomeRules.call("chief_settings.filesRead", request)
     }
 
-    private nonisolated struct ChoiceRequest: Encodable {
-        var choice: JSONValue
-        var profile: JSONValue
-        var routeConfigured: Bool
+    /// engine.json and profile.json as the card shows them, with the trace's last turns.
+    func snapshot() -> HomeChiefSnapshot {
+        let turns = recentTurns(limit: 5)
+        return read()?.snapshot.snapshot(turns: turns) ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: turns)
     }
 
-    /// Whether this Chief's acpmux has a CodeRouter Claude route configured:
-    /// `ACPMUX_CODEROUTER_CLAUDE_ROUTE` in the environment the Chief's acpmux
-    /// inherits, else `coderouterClaudeRoute` in its config.json (acpmux
-    /// `coderouter_claude_route`). Blank values do not count.
-    func coderouterRouteConfigured(environment: [String: String]) -> Bool {
-        let configured = { (value: String?) in !(value ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        if let value = environment["ACPMUX_CODEROUTER_CLAUDE_ROUTE"] { return configured(value) }
-        return configured(object(acpmuxConfigFile)["coderouterClaudeRoute"] as? String)
+    /// The files once `write` answered, with its report. They are read after the write, never before:
+    /// a snapshot read first shows the engine the write replaced.
+    func snapshot(after write: () async throws(HomeChiefEngineError) -> ChiefEngineReport) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+        let report = try await write()
+        return snapshot().offering(report)
     }
 
     /// The avatar value alone (text or a picture's file name).
-    func avatar() -> String? { snapshot().avatar }
+    func avatar() -> String? { read()?.snapshot.avatar }
 
     /// engine.json's harness, the brain's saved choice; nil when it saved none.
-    func engineHarness() -> String? {
-        (object(engineFile)["harness"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-    }
+    func engineHarness() -> String? { read()?.harness }
 
     /// Whether an avatar value names a picture rather than text: a file
     /// name (no path) with an image extension, e.g. `"avatar": "cat.png"`.
     /// The picture files a profile may name are the Chief sheet's PNG, JPEG, GIF and WebP, and HEIC.
     /// Rust's `chief_settings.namesPicture`.
     static func namesPicture(_ avatar: String) -> Bool {
-        (try? HomeRules.call("chief_settings.namesPicture", AvatarRequest(avatar: avatar))) ?? false
-    }
-
-    private nonisolated struct AvatarRequest: Encodable {
-        var avatar: String
+        (try? HomeRules.call("chief_settings.namesPicture", HomeRules.ChiefPictureAvatarRequest(avatar: avatar))) ?? false
     }
     /// What Choose Picture… offers.
     static let pictureTypes: [UTType] = [.png, .jpeg, .heic, .gif, .webP]
@@ -186,7 +154,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
     public func writePicture(_ picture: ChiefAvatarPicture) throws {
         let folder = profileFile.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = (try? HomeRules.call("chief_settings.pictureFileName", MediaRequest(mediaType: picture.mediaType)))
+        let name = (try? HomeRules.call("chief_settings.pictureFileName", HomeRules.ChiefPictureMediaRequest(mediaType: picture.mediaType)))
             ?? (picture.mediaType == "image/gif" ? "avatar.gif" : "avatar.png")
         let partial = folder.appendingPathComponent(name + ".app.tmp")
         try? FileManager.default.removeItem(at: partial)
@@ -199,8 +167,8 @@ public nonisolated struct HomeChiefFiles: Sendable {
     /// The picture file profile.json still names (from before the registry kept pictures), when it
     /// can be read; nil for a text avatar or none.
     func legacyPictureFile() -> URL? {
-        guard let avatar = avatar(), Self.namesPicture(avatar) else { return nil }
-        let file = profileFile.deletingLastPathComponent().appendingPathComponent(avatar)
+        guard case .picture(let name)? = read()?.avatar else { return nil }
+        let file = profileFile.deletingLastPathComponent().appendingPathComponent(name)
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
         return FileManager.default.isReadableFile(atPath: file.path) ? file : nil
     }
@@ -217,52 +185,31 @@ public nonisolated struct HomeChiefFiles: Sendable {
     /// the picture it names (beside profile.json). A picture that cannot be
     /// read gives neither, so its file name never shows as text.
     public func headerAvatar() -> (text: String?, picture: Data?) {
-        guard let avatar = (object(profileFile)["avatar"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) else { return (nil, nil) }
-        guard Self.namesPicture(avatar) else { return (avatar, nil) }
+        switch read()?.avatar {
+        case .text(let text)?: return (text, nil)
         // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-        return (nil, try? Data(contentsOf: profileFile.deletingLastPathComponent().appendingPathComponent(avatar)))
+        case .picture(let file)?: return (nil, try? Data(contentsOf: profileFile.deletingLastPathComponent().appendingPathComponent(file)))
+        case .none?, nil: return (nil, nil)
+        }
     }
 
     /// The Chief tile's avatar from one profile read: the picture's file
     /// (beside profile.json, squared), else the text; nil when it sets none or its
     /// picture cannot be read, which the tile shows as the bundled cat.
     public func tileAvatar() -> HomeChiefAvatar? {
-        guard let avatar = (object(profileFile)["avatar"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) else { return nil }
-        guard Self.namesPicture(avatar) else { return .text(avatar) }
-        let file = profileFile.deletingLastPathComponent().appendingPathComponent(avatar)
-        // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-        guard FileManager.default.isReadableFile(atPath: file.path) else { return nil }
-        return .picture(Self.squared(file) ?? file)
-    }
-
-    private nonisolated struct MediaRequest: Encodable {
-        var mediaType: String
-    }
-
-    private nonisolated struct SquareRequest: Encodable {
-        var width: Int
-        var height: Int
-    }
-
-    private nonisolated struct CacheNameRequest: Encodable {
-        var path: String
-        var stamp: Int
-    }
-
-    private static func squareCrop(width: Int, height: Int) -> Square? {
-        do {
-            let crop: Square? = try HomeRules.call("chief_settings.squareCrop", SquareRequest(width: width, height: height))
-            return crop
-        } catch {
-            return nil
+        switch read()?.avatar {
+        case .text(let text)?: return .text(text)
+        case .picture(let name)?:
+            let file = profileFile.deletingLastPathComponent().appendingPathComponent(name)
+            // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
+            guard FileManager.default.isReadableFile(atPath: file.path) else { return nil }
+            return .picture(Self.squared(file) ?? file)
+        case .none?, nil: return nil
         }
     }
 
-    private nonisolated struct Square: Decodable {
-        var x: Double
-        var y: Double
-        var width: Double
-        var height: Double
+    private static func squareCrop(width: Int, height: Int) -> HomeRules.ChiefPictureRect? {
+        try? HomeRules.call("chief_settings.squareCrop", HomeRules.ChiefPictureSizeRequest(width: width, height: height)) as HomeRules.ChiefPictureRect?
     }
 
     /// A copy of a non-square picture cropped to its centred square, as the
@@ -284,7 +231,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
         // Keyed by the picture's full path too: every Chief's file is `avatar.png`, so name and
         // time alone gave two Chiefs saved in the same second one tile.
         // Rust's `chief_settings.squaredCacheName`.
-        guard let name: String = try? HomeRules.call("chief_settings.squaredCacheName", CacheNameRequest(path: file.path, stamp: stamp))
+        guard let name: String = try? HomeRules.call("chief_settings.squaredCacheName", HomeRules.ChiefPicturePathRequest(path: file.path, stamp: stamp))
         else { return nil }
         let copy = directory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: copy.path) { return copy }
@@ -317,19 +264,13 @@ public nonisolated struct HomeChiefFiles: Sendable {
 
     /// The trace's last `turn.end`s, newest first (today's file, then yesterday's).
     func recentTurns(limit: Int) -> [HomeEngineTurn] {
-        var found: [HomeEngineTurn] = []
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
-        for offset in [0, -1] {
+        let texts = [0, -1].map { offset -> String? in
             let day = formatter.string(from: Date().addingTimeInterval(Double(offset) * 86_400))
-            let file = traceDirectory.appendingPathComponent("\(day).jsonl")
             // concurrency-allow: HomeChiefFiles runs only inside Task.detached, never on the main actor
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            for line in text.split(separator: "\n").reversed() where line.contains("\"turn.end\"") {
-                if let turn = HomeEngineTurn(line: String(line)) { found.append(turn) }
-                if found.count >= limit { return found }
-            }
+            return try? String(blockingContentsOf: traceDirectory.appendingPathComponent("\(day).jsonl"), encoding: .utf8)
         }
-        return found
+        return HomeEngineTurn.turns(fromTraces: texts, limit: limit)
     }
 }

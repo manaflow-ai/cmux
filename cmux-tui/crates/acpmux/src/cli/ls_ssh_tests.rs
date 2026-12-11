@@ -71,6 +71,50 @@ fn ssh_listing_shares_one_read_across_callers_then_expires_it() {
 }
 
 #[test]
+fn a_peer_that_keeps_failing_is_redialed_less_often_and_at_once_after_it_answers() {
+    assert_eq!(fresh_for_ms(0), 10_000);
+    assert_eq!(fresh_for_ms(1), 1_000);
+    assert_eq!(fresh_for_ms(2), 2_000);
+    assert_eq!(fresh_for_ms(5), 16_000);
+    assert_eq!(fresh_for_ms(8), 120_000);
+    assert_eq!(fresh_for_ms(u32::MAX), 120_000);
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("cache").join("down");
+    let deadline = Instant::now() + LS_DEADLINE;
+    // The first read makes the private cache file; the rest overwrite its contents.
+    assert_eq!(cached_read(&path, deadline, || Err("first".into())), Err("first".into()));
+    let now = crate::store::now_ms();
+    // Four failures in a row, the last read 5 s ago: still fresh (8 s), so no new login.
+    let failing = (now - 5_000, Err::<Vec<Value>, _>("refused".to_owned()), 4_u32);
+    std::fs::write(&path, serde_json::to_vec(&failing).unwrap()).unwrap();
+    assert_eq!(
+        cached_read(&path, deadline, || panic!("redialed a backed-off peer")),
+        Err("refused".into())
+    );
+    // Expired: one read, and the count goes on to 5.
+    let failing = (now - 9_000, Err::<Vec<Value>, _>("refused".to_owned()), 4_u32);
+    std::fs::write(&path, serde_json::to_vec(&failing).unwrap()).unwrap();
+    assert_eq!(
+        cached_read(&path, deadline, || Err("still refused".into())),
+        Err("still refused".into())
+    );
+    let (_, _, failures): (u64, Result<Vec<Value>, String>, u32) =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(failures, 5);
+    // An answer resets it.
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&(0_u64, Err::<Vec<Value>, _>("x".to_owned()), 5_u32)).unwrap(),
+    )
+    .unwrap();
+    assert!(cached_read(&path, deadline, || Ok(vec![json!({"sessionId":"back"})])).is_ok());
+    let (_, _, failures): (u64, Result<Vec<Value>, String>, u32) =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(failures, 0);
+}
+
+#[test]
 fn a_far_row_is_named_on_its_host_and_replaces_the_stale_ones() {
     let far = parse(br#"{"sessions": [{"sessionId": "s1", "name": "lane"}, {"name": "no id"}]}"#)
         .unwrap();

@@ -1,5 +1,6 @@
-//! The ops of two sidebar edits planned on the document as the app shows
-//! it (the app's `SidebarDocSubgroupPlan` and `SidebarDocHostGroupPlan`).
+//! The ops of three sidebar edits planned on the document as the app shows
+//! it (the app's `SidebarDocSubgroupPlan`, `SidebarDocHostGroupPlan` and
+//! `SidebarDocStore.drop`).
 //!
 //! - New Subgroup (remote-groups-DESIGN.md slice 3): one `group.create`
 //!   inside a group, in its section. A group at the deepest level
@@ -9,6 +10,8 @@
 //!   {host_group}` on its section, or `section.add` of that section, already
 //!   a remote group, when the document has none yet. Unmarking leaves the
 //!   section and its rows.
+//! - A drag's drop ([`super::drop_plan`]): one `move`, or the ops that leave
+//!   an archived group archived when rows are dropped on or inside it.
 
 use std::collections::HashSet;
 
@@ -18,7 +21,7 @@ use serde_json::json;
 use super::doc::Doc;
 use super::model::*;
 
-/// One plan request (`{"plan": "subgroup" | "host_group", ...}`).
+/// One plan request (`{"plan": "subgroup" | "host_group" | "drop", ...}`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "plan", rename_all = "snake_case")]
 pub enum PlanRequest {
@@ -42,6 +45,8 @@ pub enum PlanRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
     },
+    /// A drag's drop of `items` at `to`, the target a `move` takes.
+    Drop { items: Vec<ItemId>, to: Target },
 }
 
 /// The name of a new group made without one (the app's `sidebar.group.newName`
@@ -56,6 +61,10 @@ pub enum PlanRefusal {
     UnknownGroup,
     /// `parent` is already at the deepest level a group may have.
     TooDeep,
+    /// A dropped row is pinned and the drop is into an archived group, where
+    /// it would be archived or dimmed: a drag never unpins. The code is
+    /// [`Refusal::Pinned`]'s, so the app shows that refusal's words.
+    Pinned,
 }
 
 /// The ops of `request` on `doc`; empty when there is nothing to change.
@@ -67,6 +76,7 @@ pub fn plan(doc: &Doc, request: &PlanRequest) -> Result<Vec<Op>, PlanRefusal> {
         PlanRequest::HostGroup { session, on, title } => {
             Ok(host_group(doc, session, on.unwrap_or(true), title.as_deref()))
         }
+        PlanRequest::Drop { items, to } => super::drop_plan::drop(doc, items, to),
     }
 }
 

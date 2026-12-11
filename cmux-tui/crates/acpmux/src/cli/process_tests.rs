@@ -367,6 +367,10 @@ fn process_start_answers_with_the_id_and_how_to_read_it() {
     assert!(text.contains("background task t7"), "{text}");
     assert!(text.contains("keeps running while this chat's agent hibernates"), "{text}");
     assert!(text.contains(r#"cmux.acpmux_bg_output({"id":"t7"})"#), "{text}");
+    // The CLI that every agent's shell has, whatever tools its chat lists: a Chief subagent
+    // with no `bg_stop` tool could not stop the CI waiters it started (2026-12-03).
+    assert!(text.contains("`acpmux bg output t7`"), "{text}");
+    assert!(text.contains("`acpmux bg stop t7`"), "{text}");
     assert!(!text.contains("# fg-ok"), "{text}");
     let text = started_text(&start(Some("a follow that never ends on its own")), &view);
     assert!(text.contains("This is a follow that never ends on its own"), "{text}");

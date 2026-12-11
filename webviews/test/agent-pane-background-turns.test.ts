@@ -446,8 +446,13 @@ test("a subagent done after the next user prompt stays folded with its owner bac
   expect(closed.some((item) => item.id === "prompt-2")).toBe(true);
   expect(closed.some((item) => item.id === "answer-2")).toBe(true);
 
+  // A finished subagent's done line is work of the stretch it lands in, folded under that turn's
+  // "Worked for" (turns.ts `harnessIntoStretches`; Leo, 2026-11-24: "we can indeed treat them as tool
+  // calls, even though they're bursted at the end/start of turns"). With that fold open, the original
+  // line still decides: closed, it hides its done line.
+  expect(drawn([...tray], ["worked-prompt-2"]).some((item) => item.id === done.id)).toBe(false);
   // Disclosure of the original background line reveals the late completion in chronology order.
-  const opened = drawn([...tray], [owner]);
+  const opened = drawn([...tray], [owner, "worked-prompt-2"]);
   expect(opened.some((item) => item.id === done.id)).toBe(true);
   expect(opened.indexOf(opened.find((item) => item.id === done.id)!)).toBeGreaterThan(
     opened.findIndex((item) => item.id === "prompt-2"),
@@ -557,14 +562,17 @@ test("a late subagent done line follows its line's toggles across reused turn vi
   const shows = (view: { rows: AcpmuxRow[] }) => view.rows.some((item) => item.id === done.id);
   const now = 1_000;
 
-  const closedSet = new Set<string>();
+  // The done line folds under the later turn's "Worked for" (`harnessIntoStretches`): that fold stays open
+  // throughout, and only the original line toggles.
+  const work = "worked-prompt-2";
+  const closedSet = new Set<string>([work]);
   const closed = turnViewFrom(tray, closedSet, { now });
   expect(shows(closed)).toBe(false);
   // Open the original line: the later turn holding the done line draws it.
-  const opened = turnViewFrom(tray, new Set([owner]), { now }, closed);
+  const opened = turnViewFrom(tray, new Set([owner, work]), { now }, closed);
   expect(shows(opened)).toBe(true);
   // Close it again from the open view: hidden again, not a stale open row.
-  const closedAgain = turnViewFrom(tray, new Set<string>(), { now }, opened);
+  const closedAgain = turnViewFrom(tray, new Set<string>([work]), { now }, opened);
   expect(shows(closedAgain)).toBe(false);
 
   // A row streamed into the last turn reuses the earlier turns and keeps the done line hidden.
@@ -574,7 +582,7 @@ test("a late subagent done line follows its line's toggles across reused turn vi
   expect(shows(next)).toBe(false);
   expect(next.rows.some((item) => item.id === "answer-3b")).toBe(true);
   // ... and shows it while the line is open.
-  const openSet = new Set([owner]);
+  const openSet = new Set([owner, work]);
   const openBase = turnViewFrom(tray, openSet, { now });
   const openNext = turnViewFrom(streamed, openSet, { now }, openBase);
   expect(openNext.reusedRows).toBeGreaterThan(0);

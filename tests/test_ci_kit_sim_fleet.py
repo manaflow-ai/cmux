@@ -16,6 +16,8 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/kit_sim_fleet.sh"
@@ -201,7 +203,14 @@ class Pool(unittest.TestCase):
         self.assertEqual(self.skips()[-1], "CmuxMobileAuthTests")
 
     def test_on_with_every_bundle_on_the_mac_submits_nothing(self):
-        done, out = self.pool(0, self.fake.result(3), CMUX_IOS_SIM_LINUX="on")
+        # Every bundle of the real kit listed, not scripts/ci/ios-sim-mac-bundles.txt: that list shrinks as bundles
+        # pass their shadow streak, and a kit test target added without a list entry made this read "pass".
+        import re
+        package = ROOT / "cmux-next-ios/CmuxMobileKit/Package.swift"
+        text = package.read_text().split("\n#if os(Linux)", 1)[0]
+        stays = self.fake.dir / "stays.txt"
+        stays.write_text("".join(f"{name}\n" for name in re.findall(r'\.testTarget\(\s*name:\s*"([A-Za-z0-9_]+)"', text)))
+        done, out = self.pool(0, self.fake.result(3), CMUX_IOS_SIM_LINUX="on", CMUX_IOS_SIM_MAC_BUNDLES=str(stays))
         self.assertEqual((done.returncode, out["verdict"]), (0, "none"), done.stderr)
         self.assertFalse((self.fake.dir / "run.args").exists())
         self.assertIn("stays on the Mac", (self.fake.dir / "summary").read_text())

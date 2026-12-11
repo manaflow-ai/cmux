@@ -3,28 +3,23 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextHomeModel
+package import CmuxNextSettings
 import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 
-/// The Chief's settings: the Details, Settings and Computer tabs of the Chief's profile, in the popover
-/// the Messages page's name pill opens (`HomeChiefProfileView`, ``showSection(_:)``). Leo 2026-10-19 ("kinda
-/// yikes"): it was a right sidebar with no surface of its own that ran under
-/// the header, a raw avatar text field, stacked pickers that all read
-/// "Default", and the trace stats in the body. Now it is one settings card:
+/// The Chief's settings: the V3 Minimal Control Card (`316px`) inside the Chief settings popover
+/// (`HomeChiefProfileView`, ``showSection(_:)``):
 ///
-/// - Identity: the avatar, a menu to change it, and the name beside it.
-/// - Agent: Harness, Model, Effort and (where the harness has a fast tier) Speed rows; "Default"
-///   names what it runs. The Model menu groups by family (``HomeChiefModelMenu``) and Effort offers
-///   only the levels the shown model takes.
-/// - Vault: the names of the credentials the Chief and its agents use (``HomeChiefVaultSection``).
-/// - Connections: Gmail and Google Calendar, connect and disconnect (``HomeChiefConnectionsSection``).
-/// - Reactions: whether a tapback wakes the Chief, and the classifier that decides (``HomeChiefReactionRows``).
-/// - Automations: what the Chief runs on a schedule or an event, with Pause, Resume and Delete
-///   (``HomeChiefAutomationRows``), for a brain that keeps them.
-/// - Appearance: rows other features add (`addAppearanceRow`), hidden while empty.
-/// - Diagnostics: the last turns, where the brain runs, traces and memory,
-///   behind a closed disclosure.
+/// Laid out as macOS 26 lays out Messages' info panel:
+/// - Header: centered large avatar (click to change picture, drag-drop photo), the bold name (a click
+///   edits it inline; a pill and pencil show on hover), and quiet host subtitle (`Runs on this Mac`
+///   / `Runs in the cloud` + optional host switch).
+/// - Controls: rounded cards with inset hairlines: Harness, Model, Effort and (when supported) Speed;
+///   then (for Cloud Chiefs) Primary Chief; then Connections and Automations.
+/// - Computer: hidden `computerRow` backing `attachedMachine` while `HomeChiefProfileView` renders the
+///   Computer tab's live screen / gate card / control bar.
+/// - Footer: a `More settings…` card row opening full Settings > Chief (`onAllSettings`).
 ///
 /// The pickers read and write the engine of the brain that answers this
 /// Chief (`HomeChiefEngineSource`): this Mac's `<mux home>/optchat/engine.json`,
@@ -33,17 +28,21 @@ import UniformTypeIdentifiers
 /// so a change applies from the next turn.
 @MainActor
 public final class HomeChiefSettingsView: NSView {
-    /// The card's width; its height follows its content (`fittingSize`).
-    public static let width: CGFloat = 320
-    static let inset: CGFloat = 16
+    /// The V3 minimal control card's width; its height follows its content (`fittingSize`).
+    public static let width: CGFloat = 316
+    static let inset: CGFloat = 10
     /// The width of a grouped row's text (``HomeChiefFormGroup``): the card's column less the group's padding.
     static let groupWidth: CGFloat = width - 2 * inset - 2 * HomeChiefFormGroup.padding
-    static let avatarSize: CGFloat = 52
+    static let avatarSize: CGFloat = 56
+    /// The space between two of the popover's cards (Messages' info panel).
+    static let cardGap: CGFloat = 12
     static let pickerWidth: CGFloat = 188
     /// The shown Chief's mux home (its avatar, traces, the brain line); `use` moves it.
     var muxHome: URL
     let avatarButton = HomeChiefAvatarButton(size: avatarSize)
     let nameField = ThemedTextField(string: "")
+    let nameFieldDelegate = HomeChiefNameFieldDelegate()
+    let nameControl: HomeChiefNameControl
     /// The Chief's newest name: the one the Home last gave (``setName(_:)``) or this card sent.
     var shownName = ""
     /// The text this card last put in the field. Only a text the person changed from it renames:
@@ -52,20 +51,19 @@ public final class HomeChiefSettingsView: NSView {
     var fieldName = ""
     /// Where the brain runs, under the name: this Mac or the paired server.
     let place = ThemedLabel(labelWithString: "")
-    /// "Switch to …": the same Chief on its other host (Lawrence 2026-10-19 replaced the floating
-    /// "Chief | Chief (Mac mini)" segmented control with this quiet link under where it runs).
-    let hostSwitch = NSButton(title: "", target: nil, action: nil)
+    let hostSeparator = ThemedLabel(labelWithString: "·")
+    /// "Switch to …": the same Chief on its other host.
+    let hostSwitch = HomeChiefLinkButton(title: "", action: #selector(switchHost))
+    /// The centered V3 header (`avatarButton`, `nameControl`, quiet host line).
+    let headerView = NSStackView()
     /// The place line the app set (``setHost(place:switchTo:)``); nil keeps the engine's own line.
     var hostPlace: String?
-    let harness = ThemedPopUpButton(frame: .zero, pullsDown: false)
-    let model = ThemedPopUpButton(frame: .zero, pullsDown: false)
-    let effort = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    let harness = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let model = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    let effort = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
     /// Default or Fast; its row shows only where the turns' harness runs Fast (``HomeChiefEngineTitles/offersFast``).
-    let speed = ThemedPopUpButton(frame: .zero, pullsDown: false)
-    /// The models picked per harness, the Model menu's Recent section; the app passes its defaults.
-    public var recents = HomeChiefModelRecents()
-    /// The names of the credentials the Chief and its agents use (cmux issue 34263); the app sets
-    /// ``HomeChiefVaultSection/names``. Hidden until it does.
+    let speed = HomeChiefQuietPopUpButton(frame: .zero, pullsDown: false)
+    /// Kept for backward-compatible wiring by `CmuxNextApp`; Vault is cut from the V3 popover.
     public let vault = HomeChiefVaultSection()
     /// Gmail and Google Calendar (cmux issue 34263); the app sets ``HomeChiefConnectionsSection/source``.
     public let connections = HomeChiefConnectionsSection()
@@ -74,13 +72,19 @@ public final class HomeChiefSettingsView: NSView {
     let harnessHint = ThemedLabel(wrappingLabelWithString: "")
     /// Why the engine could not be read or set, or a picture could not be used.
     let failure = ThemedLabel(wrappingLabelWithString: "")
-    /// Whether a tapback can wake this Chief, and the classifier that decides (``HomeChiefReactionRows``).
+    /// Kept unmounted (cut from the V3 popover; full Reactions / Classifier live in Settings > Chief).
     let reactionRows = HomeChiefReactionRows(width: HomeChiefSettingsView.groupWidth)
     /// The Chief's automations (issue 25573): hidden for a brain that keeps none (a hosted cloud Chief).
-    let automationsHeader = ThemedLabel(labelWithString: HomeEngineStrings.automationsSection)
+    let automationsHeader = HomeChiefMicroHeader(HomeEngineStrings.automationsSection)
     let automationRows = HomeChiefAutomationRows(width: HomeChiefSettingsView.width - 2 * HomeChiefSettingsView.inset)
     let appearanceHeader = ThemedLabel(labelWithString: HomeEngineStrings.appearanceSection)
     let appearanceRows = HomeChiefFormGroup()
+    /// The engine's card: Harness, Model, Effort and Speed.
+    let engineCard = HomeChiefFormGroup(list: true)
+    /// The quick controls' card under the engine's: (Cloud) `Primary Chief`.
+    let quickRows = HomeChiefFormGroup(list: true)
+    let connectionsDivider = HomeChiefHairlineView()
+    let automationsDivider = HomeChiefHairlineView()
     let diagnosticsToggle = NSButton()
     let diagnostics = NSStackView()
     let stats = ThemedLabel(wrappingLabelWithString: "")
@@ -88,31 +92,41 @@ public final class HomeChiefSettingsView: NSView {
     /// The full mux home path and the brain's tools (this Mac's brain only).
     let brain = ThemedLabel(wrappingLabelWithString: "")
     let links = NSStackView()
-    /// This Mac's brain only (its mux home, traces, memory): hidden for a
-    /// Chief whose brain runs on a paired server.
+    /// This Mac's brain only: kept for `use(_:)` compatibility.
     var localViews: [NSView] = []
     let stack = NSStackView()
+    var stackTopConstraint: NSLayoutConstraint?
+    var stackBottomConstraint: NSLayoutConstraint?
     /// The profile's tabs' parts of the card (``showSection(_:)``); `addFullWidth` adds to ``filling``'s.
     let sections = HomeChiefSettingsSections()
     var filling: HomeChiefProfileTab?
-    lazy var editChief = Self.footerButton(HomeEngineStrings.editChief, target: self, action: #selector(openAllSettings))
+    lazy var moreSettingsButton: HomeChiefFooterButton = {
+        let button = HomeChiefFooterButton(title: HomeEngineStrings.moreSettings, target: self, action: #selector(openAllSettings), card: true)
+        button.setAccessibilityIdentifier("cmux.home.chief.allSettings")
+        return button
+    }()
+    lazy var footerBar: NSView = HomeChiefFooterButton.bar(moreSettingsButton)
+    lazy var editChief: NSButton = moreSettingsButton
     var source: any HomeChiefEngineSource
     /// The engine the pickers last showed (the brain's answer), which a refused pick shows again.
     var shownEngine: HomeChiefSnapshot?
     /// The note says why the person's own change did not take (a pick, a picture): it stays
     /// through refreshes until their next change or another Chief.
     var changeFailed = false
-    /// The harness whose backend check is running (`pickHarness`); nil when none is.
-    var checkingHarness: String?
-    /// Runs harness `id`'s backend check on this Mac's acpmux (`_acpmux/harness/doctor`, one real
-    /// hello turn); true when it passed. The app sets it; unset, every harness passes.
-    public var checkHarness: @MainActor (String) async -> Bool = { _ in true }
-    /// The ids of this Mac's acpmux harnesses (`_acpmux/harnesses`), which the Harness picker
-    /// offers after the official engines for a Chief whose brain runs on this Mac. The app sets
-    /// it; unset, the picker offers only the official engines.
-    public var listHarnesses: @MainActor () async -> [String] = { [] }
+    /// This Mac's `_acpmux/harnesses` answer, which the Harness picker lists as Settings > Chief's
+    /// Backend menu does (``HomeChiefBackendList``) for a Chief whose brain runs on this Mac. The app
+    /// sets it; nil (unset, or no answer) offers the official engines.
+    package var listHarnesses: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
     /// What ``listHarnesses`` last returned.
-    var listedHarnesses: [String] = []
+    var listedAnswer: CmuxNextSettings.JSONValue?
+    /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
+    var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
+    /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
+    package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
+    var catalog: CmuxNextDaemon.JSONValue?
+    /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
+    public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's
     /// `chief.update` for a cloud Chief. Nil when the name was saved, else why it was not.
     public var onRename: @MainActor (String) async -> HomeChiefRenameFailure? = { _ in nil }
@@ -120,10 +134,9 @@ public final class HomeChiefSettingsView: NSView {
     /// is primary now, else why not. The app sets it for a cloud Chief.
     public var onMakePrimary: @MainActor () async -> String? = { nil }
     /// The Primary Chief switch (what it means is its tooltip); hidden for a Chief with no account record (``setPrimary(_:)``).
-    /// A switch, as the card's other on/off rows (Leo: "a toggle is nicer than a checkbox").
     let primaryBox = NSSwitch()
     /// The Primary Chief row: its title at the leading edge, ``primaryBox`` at the trailing edge.
-    lazy var primaryRowView: NSView = Self.row(HomeEngineStrings.primaryRow, primaryBox)
+    lazy var primaryRowView: NSView = HomeChiefQuietRowView.card(title: HomeEngineStrings.primaryRow, control: primaryBox)
     /// Computer: where a Chief of this Mac does computer use, this Mac or a Cloud machine
     /// (``addComputerRow()``, cmux issue 36047); hidden for a Chief whose brain runs elsewhere.
     let computerRow = NSStackView()
@@ -149,16 +162,15 @@ public final class HomeChiefSettingsView: NSView {
     public var pictureStore: (avatars: HomeChiefAvatars, chief: String)?
     /// The Chief's avatar changed on disk (its picture): read it again.
     public var onAvatar: () -> Void = {}
-    /// Show Memory: runs "Chief: Open Memory Inspector".
+    /// Kept for backward-compatible wiring by `CmuxNextApp`; Memory is removed from the V3 popover.
     public var onShowMemory: () -> Void = {}
-    /// All Chief Settings…: the app opens Settings > Chief (this card is the quick version).
+    /// More settings ↗: the app opens Settings > Chief (this popover is the minimal control card).
     public var onAllSettings: () -> Void = {}
     /// "Switch to …" under where the Chief runs: the app moves the Chief tab to the other host.
     public var onSwitchHost: () -> Void = {}
     /// The brain took a pick (harness, model or effort): the Home list reads the Chiefs' engines again.
     public var onEngineChanged: () -> Void = {}
-    /// The content's height changed (the disclosure, a failure note, new stats):
-    /// the popover resizes to `fittingSize`.
+    /// The content's height changed: the popover resizes to `fittingSize`.
     public var onResize: () -> Void = {}
     /// Choose Picture… runs its open panel over this window (the popover's
     /// parent), since the popover closes when the panel takes the keys.
@@ -172,125 +184,74 @@ public final class HomeChiefSettingsView: NSView {
     public init(muxHome: URL, source: any HomeChiefEngineSource) {
         self.muxHome = muxHome
         self.source = source
+        nameControl = HomeChiefNameControl(field: nameField, action: #selector(editNameClicked))
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 0))
+        nameControl.displayButton.target = self
+        hostSwitch.target = self
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityRole(.group)
         setAccessibilityLabel(HomeEngineStrings.title)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = Metrics.space2
+        stack.spacing = Metrics.space1
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        let topConstraint = stack.topAnchor.constraint(equalTo: topAnchor)
+        let bottomConstraint = stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        stackTopConstraint = topConstraint
+        stackBottomConstraint = bottomConstraint
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: Self.width),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.inset),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.inset),
+            topConstraint,
+            bottomConstraint,
         ])
-        // The note says why a change did not take, above whichever tab shows.
+        buildHeader()
+        addFullWidth(headerView)
         failure.font = Typography.caption
         failure.ink = .danger
+        failure.preferredMaxLayoutWidth = Self.width - 2 * Self.inset - 16
         failure.isHidden = true
-        addFullWidth(failure)
+        let failureWrap = HomeChiefQuietRowView.inset(failure, horizontal: 8, top: 2, bottom: 4)
+        failureContainer = failureWrap
+        addFullWidth(failureWrap)
         for tab in HomeChiefProfileTab.allCases {
             let section = sections[tab]
             section.orientation = .vertical
             section.alignment = .leading
-            section.spacing = Metrics.space3
+            section.spacing = 2
             section.setAccessibilityIdentifier("cmux.home.chief.section.\(tab.rawValue)")
             addFullWidth(section)
-            gap(after: section)
         }
-        // Details: who the Chief is and what it may reach (``HomeChiefProfileTab``), in grouped rows with no
-        // explanations (Lawrence 2026-11-23: "we have to drastically improve these UIs").
-        filling = .details
-        let who = HomeChiefFormGroup()
-        who.add(identityRow())
-        addPrimaryRow(to: who)
-        addFullWidth(who)
-        gap(after: who)
-        // The Chief's vault and the accounts it acts through (cmux issue 34263): each shows only with something in it.
-        connections.onResize = { [weak self] in self?.onResize() }
-        addFullWidth(connections)
-        gap(after: connections)
-        vault.onResize = { [weak self] in self?.onResize() }
-        addFullWidth(vault)
-        gap(after: vault)
-        // The disclosure and what it opens are one group: the gap after it holds open or closed.
-        let diagnosticsGroup = NSStackView()
-        diagnosticsGroup.orientation = .vertical
-        diagnosticsGroup.alignment = .leading
-        diagnosticsGroup.spacing = Metrics.space3
-        addFullWidth(diagnosticsGroup)
-        gap(after: diagnosticsGroup)
-        buildDiagnostics()
-        for view in [diagnosticsRow(), diagnostics] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            diagnosticsGroup.addArrangedSubview(view)
-            view.widthAnchor.constraint(equalTo: diagnosticsGroup.widthAnchor).isActive = true
-        }
-        editChief.setAccessibilityIdentifier("cmux.home.chief.editChief")
-        sections[.details].addArrangedSubview(editChief)
-        // Settings: how the Chief works and looks, one group per kind; the rest is in All Chief Settings….
+        sections[.details].isHidden = true
         filling = .settings
-        addFullWidth(Self.sectionHeader(HomeEngineStrings.agentSection))
-        let agent = HomeChiefFormGroup()
-        for (button, label) in [(harness, HomeEngineStrings.harness), (model, HomeEngineStrings.model), (effort, HomeEngineStrings.effort),
-                                (speed, HomeEngineStrings.speed)] {
-            button.target = self
-            button.action = #selector(picked(_:))
-            button.font = Typography.body
-            button.setAccessibilityLabel(label)
-            agent.add(Self.row(label, button))
-            if button === harness {
-                harnessHint.font = Typography.caption
-                harnessHint.ink = .secondary
-                harnessHint.isHidden = true
-                harnessHint.setAccessibilityIdentifier("cmux.home.chief.harnessHint")
-                harnessHint.preferredMaxLayoutWidth = Self.groupWidth
-                agent.add(harnessHint)
-            }
+        addEngineCard()
+        addPrimaryRow(to: quickRows)
+        addFullWidth(quickRows)
+        sections[.settings].setCustomSpacing(Self.cardGap, after: quickRows)
+        addFullWidth(connectionsDivider)
+        connections.onResize = { [weak self] in
+            self?.syncDividers()
+            self?.onResize()
         }
-        speed.superview?.isHidden = true
-        addFullWidth(agent)
-        gap(after: agent)
-        // Reactions: whether a tapback wakes this Chief, and the classifier that decides (a416).
-        addFullWidth(Self.sectionHeader(HomeEngineStrings.reactionsSection))
-        reactionRows.onPick = { [weak self] fields in self?.pick(fields) }
-        reactionRows.onResize = { [weak self] in self?.onResize() }
-        let reactions = HomeChiefFormGroup()
-        reactions.add(reactionRows)
-        addFullWidth(reactions)
-        gap(after: reactions)
-        // Automations: what the Chief runs on a schedule or an event; pause, resume and delete here. Shown only
-        // while it has one.
-        automationsHeader.font = Typography.header
-        automationsHeader.ink = .secondary
+        addFullWidth(connections)
+        addFullWidth(automationsDivider)
         addFullWidth(automationsHeader)
         automationRows.onAction = { [weak self] id, action in self?.changeAutomation(id, action) }
         addFullWidth(automationRows)
-        gap(after: automationRows)
         showsAutomations = false
-        // Appearance: rows other features add; the section shows once it has one.
-        appearanceHeader.font = Typography.header
-        appearanceHeader.ink = .secondary
-        addFullWidth(appearanceHeader)
-        addFullWidth(appearanceRows)
-        gap(after: appearanceRows)
-        appearanceHeader.isHidden = true
-        appearanceRows.isHidden = true
-        // The rest of the Chief's settings (every Chief, the Feed in the chat) live in Settings.
-        let allSettings = Self.footerButton(HomeEngineStrings.allChiefSettings, target: self, action: #selector(openAllSettings))
-        allSettings.setAccessibilityIdentifier("cmux.home.chief.allSettings")
-        sections[.settings].addArrangedSubview(allSettings)
-        // Computer: where a Chief of this Mac does computer use.
         filling = .computer
         addComputerRow()
         filling = nil
+        addFullWidth(footerBar)
+        syncDividers()
         showHarnessRow()
         refresh()
     }
+
+    var failureContainer: NSView?
+    var harnessHintContainer: NSView?
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
@@ -306,7 +267,6 @@ public final class HomeChiefSettingsView: NSView {
         self.source = source
         shownEngine = nil
         changeFailed = false
-        checkingHarness = nil
         // A named Chief's panel keeps its own files (cx-327wl), never the default's.
         let files = (source as? HomeChiefLocalEngine)?.files ?? (source as? HomeChiefRemoteEngine)?.files ?? (source as? HomeChiefHostedEngine)?.files
         if let files, files.muxHome != muxHome {
@@ -328,20 +288,12 @@ public final class HomeChiefSettingsView: NSView {
     public func setHost(place: String?, switchTo: String?) {
         hostPlace = place
         if let place { self.place.stringValue = place }
-        hostSwitch.title = switchTo.map { String(format: HomeEngineStrings.switchHostFormat, $0) } ?? ""
-        hostSwitch.setAccessibilityLabel(hostSwitch.title)
+        hostSwitch.linkTitle = switchTo.map { String(format: HomeEngineStrings.switchHostFormat, $0) } ?? ""
+        hostSwitch.setAccessibilityLabel(hostSwitch.linkTitle)
         let hidden = switchTo == nil
+        hostSeparator.isHidden = hidden
         guard hostSwitch.isHidden != hidden else { return }
         hostSwitch.isHidden = hidden
-        onResize()
-    }
-
-    /// The Harness row only for a brain whose harness the owner picks (not a hosted cloud Chief's).
-    func showHarnessRow() {
-        let hidden = !source.choosesHarness
-        guard let row = harness.superview, row.isHidden != hidden else { return }
-        row.isHidden = hidden
-        if hidden { harnessHint.isHidden = true }
         onResize()
     }
 
@@ -349,16 +301,21 @@ public final class HomeChiefSettingsView: NSView {
         onSwitchHost()
     }
 
-    /// The conversation's title, shown in the name field.
+    @objc func editNameClicked() {
+        _ = beginEditingName()
+    }
+
+    /// The conversation's title, shown in the name pill and edit field.
     public func setName(_ name: String) {
         shownName = name
         if nameField.currentEditor() == nil { show(name) }
     }
 
-    /// Puts `name` in the field as the card's own text (``fieldName``).
-    private func show(_ name: String) {
+    /// Puts `name` in the field and display pill as the card's own text (``fieldName``).
+    func show(_ name: String) {
         nameField.stringValue = name
         fieldName = name
+        nameControl.setTitle(name)
     }
 
     /// The avatar the header shows: its picture, else its text (one or two characters).
@@ -366,22 +323,28 @@ public final class HomeChiefSettingsView: NSView {
         avatarButton.show(picture: picture, text: text)
     }
 
-    /// Puts the keyboard in the name field, as a click on it does; false when the card is not on
-    /// screen. `debug.home.drive {action: "chief_name"}` uses it, so a capture can edit the name.
+    /// Puts the keyboard in the name field, as a click on the name pill does; false when the card is
+    /// not on screen. `debug.home.drive {action: "chief_name"}` uses it, so a capture can edit the name.
     @discardableResult
     public func beginEditingName() -> Bool {
-        window?.makeFirstResponder(nameField) ?? false
+        nameControl.setEditing(true)
+        let became = window?.makeFirstResponder(nameField) ?? false
+        if !became { nameControl.setEditing(false) }
+        return became
     }
 
-    /// Ends an edit in progress (the name), so a close keeps it.
+    /// Ends an edit in progress (the name), so a close keeps it and returns to the pill state.
     public func commitEditing() {
-        guard nameField.currentEditor() != nil else { return }
-        window?.makeFirstResponder(nil)
+        if nameField.currentEditor() != nil {
+            window?.makeFirstResponder(nil)
+        }
+        nameControl.setEditing(false)
     }
 
     /// Return, or the end of an edit: a new, non-empty name renames the Chief.
     @objc func renamed() {
         commitName()
+        nameControl.setEditing(false)
     }
 
     /// Renames the Chief to the field's new, non-empty name; nil when the name is no change. A

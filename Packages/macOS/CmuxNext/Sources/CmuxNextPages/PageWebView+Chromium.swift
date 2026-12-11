@@ -14,7 +14,7 @@ import os
 extension PageWebView {
     var chromiumZoomScript: String {
         PageChromiumDocumentScripts.pageZoomScript(
-            backingScale: Double(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1))
+            backingScale: Double(window?.backingScaleFactor ?? WindowlessScale.current ?? 1))
     }
 
     /// Re-syncs every Chromium page in a view subtree with its AppKit state.
@@ -41,7 +41,7 @@ extension PageWebView {
         // Health times only a page whose document can beat: it hears each change of what Chromium was told.
         let wasHidden = session.toldHidden
         defer { if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) } }
-        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return session.setVisible(false) }
+        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return tellChromium(session, visible: false) }
         let ancestors = sequence(first: self as NSView, next: \.superview).dropFirst()
         let clear = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
         let outside = liesOutsideWindowContent
@@ -50,9 +50,19 @@ extension PageWebView {
         // workspace, `addPrewarmedSubview`). A page outside the window with no clear ancestor (a column
         // scrolled out of the viewport) keeps its visibility: nothing lays it out again when it scrolls back.
         let away = shown && (inOffscreenParking || (outside && clear))
-        session.setVisible(away ? drawsAway : shown)
+        tellChromium(session, visible: away ? drawsAway : shown)
         if away, drawsAway { drawAwayIfNeeded(); boundUnpaintedAwayDrawing() }
         if !away, shown { awayDrawing.resetUnpaintedBound() }
+    }
+
+    /// Tells the Chromium page whether it shows. A change for a page that waits in an off-screen parking is counted
+    /// there with its main-thread time (``PageOffscreenParking/Counts/visibilityFlips``): each "shown" unhides the
+    /// page's view and child window for a page nobody sees.
+    private func tellChromium(_ session: PageChromiumSession, visible: Bool) {
+        guard visible != session.shows, let parking = offscreenParking else { return session.setVisible(visible) }
+        let start = ContinuousClock.now
+        session.setVisible(visible)
+        parking.noteVisibilityFlip(visible: visible, since: start)
     }
     public var chromiumShows: Bool { chromiumSession?.shows == true } // what ``setChromiumVisibility(_:)`` told the Chromium page last; false on WebKit
 
@@ -88,9 +98,13 @@ extension PageWebView {
     ///   - descriptor: The page.
     ///   - options: Its engine options.
     ///   - hosting: The Chromium host (the app's ``chromiumHosting`` by default).
+    ///   - devServer: The launch's dev server (``PageDevServer/current``, `CMUX_NEXT_PAGES_DEV_URL`;
+    ///     nil in Release). Only ``PageSchemeHandler`` serves it, so a page shows on WebKit while it
+    ///     is set: on Chromium a tagged DEV build's page kept its bundled files and never hot reloaded.
     /// - Returns: Chromium, or WebKit and why.
     public static func engineDecision(for descriptor: PageDescriptor, options: PageEngineOptions,
-                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting) -> PageEngineDecision {
+                                      hosting: (any PageChromiumHosting)? = PageWebView.chromiumHosting,
+                                      devServer: PageDevServer? = PageDevServer.current) -> PageEngineDecision {
         guard let hosting else {
             // No Chromium host (a build or test without one): a page that could not run there keeps
             // its own reason, any other one is on WebKit because Chromium is missing.
@@ -105,11 +119,12 @@ extension PageWebView {
         return PageEnginePolicy(preference: hosting.preference, chromiumAvailable: hosting.isAvailable,
                                 chromiumServes: hosting.serves(descriptor),
                                 // A projection window still serves through WebKit (``WebProjection``).
-                                liveWebOverride: (live && !chromiumLive) || WebProjection.shared.isActive).decide(for: descriptor, options: options)
+                                liveWebOverride: (live && !chromiumLive) || devServer != nil || WebProjection.shared.isActive)
+            .decide(for: descriptor, options: options)
     }
 
     /// The view that takes the keyboard when the page is focused: Chromium's view or the WebKit view.
-    public var focusView: NSView { chromiumSession?.page.contentView ?? webView }
+    public var focusView: NSView { chromiumSession?.page.contentView ?? webViewIfLoaded ?? self }
 
     /// The Chromium page that shows the page now; nil on WebKit.
     public var chromiumPage: (any PageChromiumPage)? { chromiumSession?.page }
@@ -134,7 +149,7 @@ extension PageWebView {
         if let chromiumSession {
             chromiumSession.questionKeys?.invalidate()
             navigateChromium(chromiumSession) { $0.load(url) }
-        } else {
+        } else if let webView = webViewIfLoaded {
             // The host loaded a document itself: the crash notice's pending WebKit load is moot.
             webKitLoadsOnReload = false
             webView.load(URLRequest(url: url))
@@ -149,7 +164,7 @@ extension PageWebView {
         // crash this reload answers, or the old document's silence, as a page to repair.
         documentStarted()
         chromiumSession?.questionKeys?.invalidate()
-        if let chromiumSession { navigateChromium(chromiumSession) { $0.reload() } } else { webView.reload() }
+        if let chromiumSession { navigateChromium(chromiumSession) { $0.reload() } } else if let webView = webViewIfLoaded { webView.reload() }
     }
 
     /// Starts a navigation of the Chromium page (`navigate` loads or reloads it) through the bridge,
@@ -171,9 +186,8 @@ extension PageWebView {
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.chromiumStart)
         #endif
-        webView.isHidden = true
+        webViewIfLoaded?.isHidden = true
         chromiumFocusHost = hosting
-        let scripts = PageChromiumDocumentScripts(controller: webView.configuration.userContentController)
         let descriptor = descriptor
         #if DEBUG || CMUX_BENCH_HOOKS
         let traced = ChatOpenTrace.shared.isTraced(page: self)
@@ -198,11 +212,11 @@ extension PageWebView {
             #if DEBUG || CMUX_BENCH_HOOKS
             traceMark(.browserCreated)
             #endif
-            await self.attachChromium(page, scripts: scripts)
+            await self.attachChromium(page)
         }
     }
 
-    private func attachChromium(_ page: any PageChromiumPage, scripts: PageChromiumDocumentScripts) async {
+    private func attachChromium(_ page: any PageChromiumPage) async {
         let handlers = Self.chromiumFireAndForget + chromiumMessageHandlers.keys.sorted()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: handlers)
         let session = PageChromiumSession(page: page, bridge: bridge, clock: chromiumClock)
@@ -238,7 +252,7 @@ extension PageWebView {
         var questionKeys: ChromiumQuestionKeyChannel?
         var documentGuard: (@MainActor () async throws -> Void)?
         do {
-            awaitSetUp = try bridge.startSetUp(documentScripts: scripts.sources)
+            awaitSetUp = try bridge.startSetUp(documentScripts: currentChromiumDocumentScripts().sources)
         } catch {
             session.end()
             guard chromiumStart?.isCancelled == false else { return }
@@ -248,7 +262,7 @@ extension PageWebView {
         if descriptor.isAgentPage {
             let descriptor = descriptor
             let channel = ChromiumQuestionKeyChannel(page: page, owns: descriptor.owns)
-            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelInvalidated?() }
+            channel.onInvalidated = { [weak self] in self?.onQuestionKeyChannelChanged?() }
             documentGuard = channel.startDocumentGuard()
             questionKeys = channel
         }
@@ -267,12 +281,12 @@ extension PageWebView {
         scriptTarget.bridge = bridge
         bridge.evaluate(chromiumZoomScript + DesignSettings.shared.interfaceScaleScript(pageZoom: pageZoom))
         page.setZoom(pageZoom)
-        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
-        page.setSeeThrough(true)
         page.setAnswersFileChooser(onFilesChosen != nil)
         page.contentView.frame = bounds
         page.contentView.autoresizingMask = [.width, .height]
         addSubview(page.contentView)
+        // The WebKit page draws no background (`drawsBackground` off): the Chromium page neither.
+        page.setSeeThrough(true)
         applyNativeRects()
         setChromiumVisibility(true)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -289,7 +303,11 @@ extension PageWebView {
         // The keys belong to the Chromium page now. A pane with a focus model re-applies it, so its
         // record of the focused page and the window's first responder follow (a grant here alone left
         // the hidden WebKit view first responder and the model's page unrecorded: W1, W4).
-        if chromiumFocusHost?.focusViewChanged(self) != true, shouldFocusOnAttach == false, window?.firstResponder === webView { focusPage() }
+        if chromiumFocusHost?.focusViewChanged(self) != true, shouldFocusOnAttach == false,
+           let firstResponder = window?.firstResponder,
+           firstResponder === self || firstResponder === webViewIfLoaded {
+            focusPage()
+        }
         do {
             try await awaitSetUp()
             try await documentGuard?()
@@ -300,7 +318,13 @@ extension PageWebView {
             return
         }
         guard chromiumStart?.isCancelled == false, chromiumSession === session else { return }
-        if let questionKeys { session.questionKeys = questionKeys }
+        if let questionKeys {
+            session.questionKeys = questionKeys
+            // The owner may have tried to bind while the setup ran (a page built again with a question
+            // already waiting) and found no channel; no later question change tells it to try again,
+            // so Return in the typed answer reached the page as a plain key and was refused.
+            onQuestionKeyChannelChanged?()
+        }
         chatLaunchMark("setup_done")
         #if DEBUG || CMUX_BENCH_HOOKS
         traceMark(.setupDone)
@@ -328,7 +352,8 @@ extension PageWebView {
         chromiumDropConfirmed = nil
         inputReadiness.editor = nil
         inputReadiness.stateReader = nil
-        scriptTarget.bridge = bridge
+        let webView = ensureWebView()
+        scriptTarget.bridge = ensureWebKitBridge()
         engineDecision = .webKit(reason)
         webView.isHidden = false
         router.reset()
@@ -497,7 +522,7 @@ extension PageWebView {
     /// says nothing of its drop, so the relay's native confirmation never comes. Before, such a drop
     /// reported nothing, the chat never learned the files' paths, and the composer streamed every
     /// byte of them through the page (a 188 MB Finder recording took 128 s; Leo, 2026-11-22: "IT
-    /// IS LITERALLY COMING FROM FUCKING DISK ... WHAT THE FUCK ARE WE LOADING IT TO!?"). It is
+    /// is literally coming from disk ... What are we loading it to!?"). It is
     /// taken as that drag's drop when the drag is over natively (``chromiumDragFinished``: the
     /// mouse is up and the drag pasteboard, which page script cannot write, still holds those
     /// files) within ``chromiumDropWindow`` of its entry. It carries no event, so the host records
@@ -555,7 +580,7 @@ extension PageWebView {
             // document never mixes two builds' files.
             return await PageSchemeHandler.liveChromiumResponse(to: url, range: range, page: descriptor,
                                                                 root: Self.servedRoot(for: descriptor), dynamicSource: dynamicResources,
-                                                                pinnedIn: webView)
+                                                                pinnedIn: webViewIfLoaded)
         }
         if let ranged = dynamicResources as? any PageRangedResourceSource {
             return await PageSchemeHandler.rangedResponse(to: request, range: range, source: ranged)
@@ -576,6 +601,9 @@ extension PageWebView {
     /// `bundledOnly` keeps imports beside a document served directly by the shim, outside the live loop.
     public static func liveChromiumResource(_ url: URL, range: String?, page: PageDescriptor, root: URL,
                                            bundledOnly: Bool = false) async -> PageChromiumResponse {
+        if PageArtifactFrame.parentIDs.contains(page.id.lowercased()), PageArtifactFrame.isFrame(url) {
+            return PageSchemeHandler.chromiumResponse(PageSchemeHandler.artifactReply(url: url))
+        }
         guard PageSchemeHandler.dynamicRequest(for: url, page: page) == nil else { return .notFound }
         if bundledOnly {
             guard let file = PageSchemeHandler.fileURL(for: url, page: page, root: root),
@@ -596,6 +624,7 @@ extension PageWebView {
     /// - Returns: The returned value as Foundation JSON (`String`, `NSNumber`, arrays, dictionaries).
     public func callPageFunction(_ body: String, arguments: [String: Any] = [:], timeout: Duration = .seconds(5)) async -> Any? {
         guard let page = chromiumSession?.page else {
+            guard let webView = webViewIfLoaded else { return nil }
             return try? await webView.callAsyncJavaScript(body, arguments: arguments, contentWorld: .page)
         }
         let names = arguments.keys.sorted()

@@ -103,6 +103,33 @@ describe("CI_SESSION_TRUST rows", () => {
   })
 })
 
+describe("CI_SESSION_TRUST workflows lists", () => {
+  const { workflowRef: _one, ...LIST } = ROW
+  it("takes one row for several files of its repository at its ref, and refuses a mixed, empty or path-like list", () => {
+    expect(parseCiSessionTrust(JSON.stringify([{ ...LIST, workflows: ["a.yml", "b.yaml"] }])).ok).toBe(true)
+    for (const bad of [
+      { ...ROW, workflows: ["a.yml"] },
+      LIST,
+      { ...LIST, workflows: [] },
+      { ...LIST, workflows: ["a.yml", "a.yml"] },
+      { ...LIST, workflows: ["../x.yml"] },
+      { ...LIST, workflows: ["other/repo/.github/workflows/a.yml@refs/heads/main"] },
+      { ...LIST, workflows: ["a.txt"] }
+    ]) expect(parseCiSessionTrust(JSON.stringify([bad])).ok, JSON.stringify(bad)).toBe(false)
+  })
+
+  it("matches a listed file's own job only", async () => {
+    const rows = parseCiSessionTrust(JSON.stringify([{ ...LIST, workflows: ["a.yml", "cloud-journey-prod.yml"] }])).rows
+    expect(await matchCiSessionToken(await token(), rows, getKey)).toMatchObject({ ok: true, workflow: WORKFLOW })
+    const a = "manaflow-ai/cmux/.github/workflows/a.yml@refs/heads/main"
+    expect(await matchCiSessionToken(await token({ workflow_ref: a, job_workflow_ref: a }), rows, getKey)).toMatchObject({ ok: true, workflow: a })
+    // A listed file calling another listed file's reusable job is not that file's own job.
+    expect(await matchCiSessionToken(await token({ workflow_ref: a, job_workflow_ref: WORKFLOW }), rows, getKey)).toMatchObject({ ok: false })
+    const other = "manaflow-ai/cmux/.github/workflows/b.yml@refs/heads/main"
+    expect(await matchCiSessionToken(await token({ workflow_ref: other, job_workflow_ref: other }), rows, getKey)).toMatchObject({ ok: false })
+  })
+})
+
 describe("matching a GitHub Actions token", () => {
   it("matches main's own cloud-journey-prod.yml run", async () => {
     const m = await matchCiSessionToken(await token(), [ROW], getKey)
@@ -334,25 +361,31 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
 
   // Every other hq main workflow that signs in as the capture account has its own row, so no capture job reads the stored
   // password (a rotation broke them all on 11-29; Leo 2026-12-01: use the stub sign-in already designed).
+  // Rows group files that share every other field (one row per events set), so the var stays under Cloudflare's
+  // 5.1 kB text-binding cap; each file keeps its own events.
   const HQ_FILES: ReadonlyArray<[string, string, ReadonlyArray<string>]> = [
-    ["ci-hq-apns-env-measure", "apns-env-measure.yml", ["push", "workflow_dispatch"]],
-    ["ci-hq-cloud-api-perf", "cloud-api-perf.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-capture-reaper", "cloud-capture-reaper.yml", ["schedule", "workflow_dispatch"]],
-    ["ci-hq-cloud-create-latency", "cloud-create-latency.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-idle-wake-e2e", "cloud-idle-wake-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-platform-probe", "cloud-platform-probe.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-round-trip-e2e", "cloud-round-trip-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-team-invite-readback", "cloud-team-invite-readback.yml", ["workflow_dispatch"]],
-    ["ci-hq-cloud-workload-bench", "cloud-workload-bench.yml", ["workflow_dispatch"]],
-    ["ci-hq-screen-share-stage-submit", "fleet-reconciler-screen-share-stage-submit.yml", ["schedule", "workflow_dispatch"]],
-    ["ci-hq-pairing-invite-e2e", "pairing-invite-e2e.yml", ["workflow_dispatch"]],
-    ["ci-hq-pr-capture-cloud", "pr-capture-cloud.yml", ["workflow_dispatch"]],
-    ["ci-hq-secrets-probes", "secrets-probes.yml", ["schedule", "workflow_dispatch"]]
+    ["ci-hq-capture-push", "apns-env-measure.yml", ["push", "workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-api-perf.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-scheduled", "cloud-capture-reaper.yml", ["schedule", "workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-create-latency.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-idle-wake-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-platform-probe.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-round-trip-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-team-invite-readback.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "cloud-workload-bench.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-scheduled", "fleet-reconciler-screen-share-stage-submit.yml", ["schedule", "workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "pairing-invite-e2e.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-dispatch", "pr-capture-cloud.yml", ["workflow_dispatch"]],
+    ["ci-hq-capture-scheduled", "secrets-probes.yml", ["schedule", "workflow_dispatch"]]
   ]
   const hqRef = (file: string) => `manaflow-ai/cmuxterm-hq/.github/workflows/${file}@refs/heads/main`
 
-  it("holds one capture-account row per other hq capture workflow, each its own file and events", () => {
-    expect(parsed.rows.slice(2)).toEqual(HQ_FILES.map(([id, file, events]) => ({ ...CHAOS_ROW, id, workflowRef: hqRef(file), events })))
+  it("holds the other hq capture workflows in rows by events set, each file once", () => {
+    const { workflowRef: _one, ...shared } = CHAOS_ROW
+    const ids = [...new Set(HQ_FILES.map(([id]) => id))]
+    expect(parsed.rows.slice(2)).toEqual(
+      ids.map((id) => ({ ...shared, id, workflows: HQ_FILES.filter(([i]) => i === id).map(([, file]) => file), events: HQ_FILES.find(([i]) => i === id)![2] }))
+    )
   })
 
   it("matches each hq capture workflow to its own row only, and refuses its pull_request or branch runs", async () => {
@@ -395,5 +428,15 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
     }
     // A token minted for production's audience does not sign in on staging.
     expect(await matchCiSessionToken(await token(HQ_CLAIMS), parsed.rows, getKey)).toMatchObject({ ok: false })
+  })
+})
+
+// Cloudflare refuses a deploy whose text binding is over 5.1 kB (code 10054; staging run 46579421157, CI_SESSION_TRUST
+// at 6.7 kB). Every deployed Worker's every var stays under it, with room.
+describe("wrangler.jsonc vars", () => {
+  const all = (JSON.parse(stripComments(wranglerText as string)) as { vars?: Record<string, string>; env: Record<string, { vars?: Record<string, string> }> })
+  const sets: Array<[string, Record<string, string>]> = [["top", all.vars ?? {}], ...Object.entries(all.env).map(([n, e]) => [n, e.vars ?? {}] as [string, Record<string, string>])]
+  it.each(sets)("%s: every var is under Cloudflare's 5.1 kB text-binding cap", (_name, vars) => {
+    for (const [k, v] of Object.entries(vars)) expect(new TextEncoder().encode(typeof v === "string" ? v : JSON.stringify(v)).length, k).toBeLessThan(4800)
   })
 })

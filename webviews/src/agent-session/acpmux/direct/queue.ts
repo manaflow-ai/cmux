@@ -10,6 +10,7 @@ import type {
   PromptDeliveryHop,
 } from "../model";
 import {
+  attachmentBlocks,
   attachmentSource,
   promptBlocks,
   promptText,
@@ -156,7 +157,10 @@ function listedHold(entry: any, had: QueuedPrompt | undefined): Hold {
 export function queuedMessage(msg: any, context?: IncomingContext, preview = false): IncomingMessage | undefined {
   const text = String(msg?.text ?? "");
   const incoming = incomingPrompt(text, msg, context, preview);
-  if (incoming?.kind === "message") return incoming.message;
+  // acpmux's own prompt (a surge digest, a turn cap: `tooling`) draws as acpmux's line once it runs,
+  // but queued it is no other agent's message: it stays acpmux's own row (`system`, withSystem),
+  // out of the person's steer rows and the received cards.
+  if (incoming?.kind === "message") return incoming.message.tooling ? undefined : incoming.message;
   // The list's `fromAgent` is the name acpmux shows the agent, an unverified one with its suffix
   // (conversation/senderIdentity.ts): the line names it bare and marks it.
   const sender = bareSender(typeof msg?.fromAgent === "string" ? msg.fromAgent : "");
@@ -214,6 +218,42 @@ export function recordImages(msg: any): QueuedPromptImage[] {
     ...image,
     src: `data:${image.mimeType};base64,${blocks[index].data}`,
   }));
+}
+
+/// The inline parts of a prompt queued by this pane before acpmux echoes its `queued` record:
+/// inline-placed prompts already have `inlineParts`, and strip-mode prompts still carry their
+/// non-image attachments (linked images, files, PDFs, audio, videos) so the queued row draws them
+/// instead of a blank strip.
+export function queuedInlineParts(
+  attachments: readonly ComposerAttachment[],
+  inlineParts?: PromptContentPart[],
+): PromptContentPart[] | undefined {
+  if (inlineParts?.length) return inlineParts;
+  if (!attachments.length) return undefined;
+  const parts: PromptContentPart[] = [];
+  for (const attachment of attachments) {
+    if (attachment.kind === "image" || attachment.kind === "pasted") continue;
+    const kind = attachment.kind === "link" || attachment.kind === "text" ? "file" : attachment.kind;
+    const text = attachment.kind === "text" ? promptText("", [attachment]) : undefined;
+    const blocks = text ? [{ type: "text" as const, text }] : attachmentBlocks(attachment);
+    const first = blocks[0];
+    if (!first) continue;
+    parts.push({
+      kind,
+      attachmentId: attachment.id,
+      name: attachment.name,
+      ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+      ...(attachment.size > 0 ? { size: attachment.size } : {}),
+      ...(text ? { text } : {}),
+      ...(attachment.pageCount ? { pageCount: attachment.pageCount } : {}),
+      ...("uri" in first ? { uri: first.uri } : {}),
+      ...(attachment.video
+        ? { video: attachment.video, width: attachment.video.width, height: attachment.video.height }
+        : {}),
+      ...(attachment.source ? { source: attachment.source } : {}),
+    } as PromptContentPart);
+  }
+  return parts.length ? parts : undefined;
 }
 
 /// The images of a prompt this pane sends, from the composer's attachments: its queue row shows
@@ -376,7 +416,13 @@ export function mergeQueue(
       // field is absent. Preserve that parsed agent message; only an explicit null says that the
       // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
       // user prompt until it left the queue, so its received card (and reply actions) disappeared.
-      const message = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
+      // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
+      // message; it is a system row (`system`, below), not an agent's message card.
+      const message =
+        readMessage === listedMessage && !edited?.has(id) && systemKindOf({ _meta: { provenance: listedProvenance } })
+          ? undefined
+          : readMessage;
       // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
       // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
       // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat

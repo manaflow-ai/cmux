@@ -198,7 +198,7 @@ async function deriveSize(name: VmImageSizeName, startBudgetMs?: number): Promis
         // Last guest step before the snapshot; see devboxSettleBeforeSnapshotCommand.
         const settled = await sh(vm, devboxSettleBeforeSnapshotCommand(), 60_000);
         if (settled.code !== 0) throw new Error(`${name}: pre-snapshot settle failed: ${settled.out.slice(-300)}`);
-        const snap = await vm.snapshot({ displayName: `cmux devbox ${slug} (${size.cpu} vCPU · ${size.memoryMb} MiB · ${size.storageMb} MiB)` });
+        const snap = await retryFreestyleOverload(`${name} snapshot`, () => vm.snapshot({ displayName: `cmux devbox ${slug} (${size.cpu} vCPU · ${size.memoryMb} MiB · ${size.storageMb} MiB)` }), 5 * 60_000, 15_000, isFreestyleTransient);
         if (!snap.snapshotId) throw new Error(`${name}: snapshot response carried no id`);
         imageId = snap.snapshotId;
       } finally {

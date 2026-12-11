@@ -88,7 +88,9 @@ mod sys {
     use std::ffi::CString;
     use std::io;
 
+    const KEY_SPEC_SESSION_KEYRING: libc::c_long = -3;
     const KEY_SPEC_USER_KEYRING: libc::c_long = -4;
+    const KEYCTL_LINK: libc::c_long = 8;
     const KEYCTL_SETPERM: libc::c_long = 5;
     const KEYCTL_UNLINK: libc::c_long = 9;
     const KEYCTL_SEARCH: libc::c_long = 10;
@@ -106,6 +108,33 @@ mod sys {
         if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n) }
     }
 
+    /// Links the user keyring into this process's session keyring, once, so this daemon
+    /// possesses the keys it adds there. A daemon a service manager started (a systemd scope or
+    /// unit with a private session keyring) does not otherwise: `add_key` makes the key with the
+    /// default possessor-only permissions, and the `KEYCTL_SETPERM` that would let the user read
+    /// it is refused (EACCES), as is the `KEYCTL_INVALIDATE` after it. That key then stays,
+    /// view-only and with no timeout, and every later `add_key` of the chat (an update of it)
+    /// is refused too: the credential is never kept, and each delivery says so again.
+    /// Possessing it, this daemon also repairs such a key at its next keep.
+    fn possess() {
+        static LINKED: std::sync::Once = std::sync::Once::new();
+        LINKED.call_once(|| {
+            // SAFETY: `keyctl(KEYCTL_LINK, key, ring)` with two special keyring ids.
+            let linked = unsafe {
+                libc::syscall(
+                    libc::SYS_keyctl,
+                    KEYCTL_LINK,
+                    KEY_SPEC_USER_KEYRING,
+                    KEY_SPEC_SESSION_KEYRING,
+                )
+            };
+            if linked < 0 {
+                let e = io::Error::last_os_error();
+                tracing::info!(error = %e, "the user keyring could not be linked into the session keyring: kept credentials may be refused");
+            }
+        });
+    }
+
     fn search(desc: &CString) -> io::Result<libc::c_long> {
         // SAFETY: `keyctl(KEYCTL_SEARCH, ring, type, desc, dest)` with NUL-terminated strings.
         ok(unsafe {
@@ -121,6 +150,7 @@ mod sys {
     }
 
     pub(super) fn add(desc: &str, payload: &[u8]) -> io::Result<()> {
+        possess();
         let desc = CString::new(desc).map_err(io::Error::other)?;
         // SAFETY: `add_key(type, desc, payload, len, ring)`; the payload outlives the call.
         let key = ok(unsafe {
@@ -155,6 +185,7 @@ mod sys {
     }
 
     pub(super) fn read(desc: &str) -> io::Result<Option<Vec<u8>>> {
+        possess();
         let desc = CString::new(desc).map_err(io::Error::other)?;
         let key = match search(&desc) {
             Ok(key) => key,
@@ -188,6 +219,7 @@ mod sys {
     }
 
     pub(super) fn forget(desc: &str) {
+        possess();
         let Ok(desc) = CString::new(desc) else { return };
         while let Ok(key) = search(&desc) {
             // SAFETY: `keyctl(KEYCTL_INVALIDATE, key)`, else unlinked from the user keyring.

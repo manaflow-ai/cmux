@@ -56,6 +56,11 @@ public final class DaemonService {
     /// (the app starts it for `machines.local`; CMUX-570).
     @ObservationIgnored public private(set) lazy var languagePacks = LanguagePackService(daemon: self)
     public private(set) var connection: DaemonConnection?
+    /// The local daemon's socket before its first connection: the one the last launch used
+    /// (`DaemonSocketMemory`, already checked to be this HOME's owner folder), nil when none was kept. The
+    /// iPhone host starts on it while the daemon still starts or restores (T16, the cold Mac app), and
+    /// checks it against ``endpoint()`` once connected.
+    public private(set) var expectedSocket: String?
     /// The connection for Cloud API calls off the main actor (no `cmux cloud api` child per call); set at connect.
     public nonisolated let cloudAPILink = CloudAPIDaemonLink()
     /// The app's `client-hello` proof, as the control connection sends it: a side connection that
@@ -71,10 +76,7 @@ public final class DaemonService {
     /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
-    /// The current (or last) daemon's identity. The store owns it and
-    /// replaces it on every handshake, so capabilities follow a daemon that
-    /// restarted or was handed off to a newer build after the first connect.
-    public var identity: DaemonIdentity? { store.identity }
+    @ObservationIgnored var compatibilityMemo = DaemonCompatibilityMemo() // `compatibility(notNeeded:)`
     /// The generation of the local daemon the launch check is replacing with the bundled build (an
     /// older build's, after an update): the app attaches to it while the bundled build premigrates,
     /// then hands it off. Its server-update toast is not shown, since the app restarts it already.
@@ -245,6 +247,7 @@ public final class DaemonService {
         if let socket = launcher.configuration.rememberedSocket {
             retryWake.watch(file: socket, companions: [socket + ".websocket.json"])
         }
+        expectedSocket = launcher.configuration.rememberedSocket
         pageListenerHandOff = { await launcher.handOffForCapability(DaemonCapability.wsListen.rawValue, identity: $1, using: $0) }
         updateHandOff = { await launcher.handOffForUpdate(identity: $1, using: $0) }
         launchSnapshotSession = launcher.configuration.session
@@ -402,7 +405,7 @@ public final class DaemonService {
         guard runTask == nil, !policyBlock.isBlocked else { return }
         if let handshake { startupDeadline = max(startupDeadline, handshake) }
         let streamEndpoint = stream ?? endpoint
-        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint()) }
+        remoteEndpoint = { DaemonEndpoint(socketPath: try await streamEndpoint(), isRemote: true) }
         let store = store
         if let onEnd { store.onDisconnected = onEnd }
         let machineID = machineID
@@ -442,7 +445,7 @@ public final class DaemonService {
                     DaemonConnection(configuration: configuration) {
                         // Each attempt, first or reconnect, consumes the explicit reconnects made before it.
                         requests.consume()
-                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge)
+                        return DaemonEndpoint(socketPath: try await endpoint(), bridge: bridge, isRemote: true)
                     }
                 } onFailure: { error in
                     logger.error("\(machineID, privacy: .public): daemon unavailable: \(error.description, privacy: .public)")

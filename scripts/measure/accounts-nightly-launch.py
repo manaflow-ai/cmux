@@ -73,10 +73,37 @@ def pick_feed(xml, requested_build="", requested_url=""):
     return max(choices, key=lambda row: int(row["build"]))
 
 
-def probe_command(app, pid, socket, evidence, cu_host=None):
-    return [sys.executable, str(ROOT / "scripts/measure/accounts-nightly-probe.py"),
+def probe_command(app, pid, socket, evidence, cu_host=None, phase=None):
+    """The GitHub connection probe, or with PHASE (first, relaunch) the cmux sign-in walk (flow=cmux-sign-in)."""
+    script = "accounts-cmux-signin-probe.py" if phase else "accounts-nightly-probe.py"
+    return [sys.executable, str(ROOT / "scripts/measure" / script),
             "--app", str(app), "--pid", str(pid), "--socket", socket, "--out", str(evidence)] + (
-                ["--cu-host", cu_host] if cu_host else [])
+                ["--cu-host", cu_host] if cu_host else []) + (["--phase", phase] if phase else [])
+
+
+def launch_app(app, values, env, cli_env):
+    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
+    socket names this exact bundle, within 90 seconds."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    command += [str(app), "--args", "--cloud-backend", "prod"]
+    launcher = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cli = str(app / "Contents/Resources/bin/cmux")
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if launcher.poll() is not None:
+            raise RuntimeError("NIGHTLY exited before its private socket was ready")
+        reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
+                               capture_output=True, text=True, timeout=10)
+        try:
+            identity = json.loads(reply.stdout)
+        except ValueError:
+            identity = {}
+        if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
+            return launcher, identity["pid"]
+        time.sleep(1)
+    return launcher, None
 
 
 def main():
@@ -87,19 +114,22 @@ def main():
     status, launcher, owned_pid, mounted, selected = 1, None, None, False, {}
     cli_env, app = None, None
     try:
-        required = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD",
-                    "CMUX_GITHUB_TEST_LOGIN", "CMUX_GITHUB_TEST_PASSWORD",
-                    "CMUX_GITHUB_TEST_TOTP_SEED")
-        if any(not os.environ.get(key) for key in required):
-            raise RuntimeError("dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required")
         requested = {}
         for arg in sys.argv[1:]:
             key, sep, value = arg.partition("=")
-            if key not in ("build", "dmg", "cu_host") or not sep:
-                raise RuntimeError("arguments are build=NUMBER, dmg=FEED_URL or cu_host=nightly")
+            if key not in ("build", "dmg", "cu_host", "flow") or not sep:
+                raise RuntimeError("arguments are build=NUMBER, dmg=FEED_URL, cu_host=nightly or flow=cmux-sign-in")
             if key == "cu_host" and value != "nightly":
                 raise RuntimeError("cu_host must be nightly")
+            if key == "flow" and value not in ("github", "cmux-sign-in"):
+                raise RuntimeError("flow must be github or cmux-sign-in")
             requested[key] = value
+        # cmux-sign-in launches signed out (no credentials file) and signs in through the hosted page instead.
+        sign_in_flow = requested.get("flow") == "cmux-sign-in"
+        required = ("CMUX_UITEST_STACK_EMAIL", "CMUX_UITEST_STACK_PASSWORD") + (() if sign_in_flow else (
+                    "CMUX_GITHUB_TEST_LOGIN", "CMUX_GITHUB_TEST_PASSWORD", "CMUX_GITHUB_TEST_TOTP_SEED"))
+        if any(not os.environ.get(key) for key in required):
+            raise RuntimeError("dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required")
         run(["curl", "-fsSL", "--max-time", "60", "-o", str(work / "feed.xml"), FEED])
         selected = pick_feed((work / "feed.xml").read_bytes(), requested.get("build", ""), requested.get("dmg", ""))
         download(selected["url"], work / "nightly.dmg")
@@ -125,13 +155,14 @@ def main():
         run(["codesign", "--verify", "--deep", "--strict", str(app)])
         run(["spctl", "-a", "--type", "execute", str(app)])
         credentials = work / "credentials.env"
-        fd = os.open(credentials, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        with os.fdopen(fd, "w") as handle:
-            for key in required[:2]:
-                value = os.environ[key]
-                if "\n" in value or "\r" in value:
-                    raise RuntimeError("credential file values cannot contain newlines")
-                handle.write(f"{key}={value}\n")
+        if not sign_in_flow:
+            fd = os.open(credentials, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w") as handle:
+                for key in required[:2]:
+                    value = os.environ[key]
+                    if "\n" in value or "\r" in value:
+                        raise RuntimeError("credential file values cannot contain newlines")
+                    handle.write(f"{key}={value}\n")
         state = work / "state"
         state.mkdir()
         socket = str(work / "control.sock")
@@ -143,35 +174,33 @@ def main():
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
         values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
                   "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_AUTH_CREDENTIALS_FILE": str(credentials),
-                  "CMUX_DEV_AUTH_PROFILE": "agent"}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in values.items():
-            command += ["--env", f"{key}={value}"]
-        command += [str(app), "--args", "--cloud-backend", "prod"]
-        launcher = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        cli = str(app / "Contents/Resources/bin/cmux")
+                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DEV_AUTH_PROFILE": "agent"}
+        if not sign_in_flow:
+            values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline:
-            if launcher.poll() is not None:
-                raise RuntimeError("NIGHTLY exited before its private socket was ready")
-            reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
-                                   capture_output=True, text=True, timeout=10)
-            try:
-                identity = json.loads(reply.stdout)
-            except ValueError:
-                identity = {}
-            if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
-                owned_pid = identity["pid"]
-                break
-            time.sleep(1)
+        launcher, owned_pid = launch_app(app, values, env, cli_env)
         if owned_pid is None:
             raise RuntimeError("NIGHTLY did not identify its exact private app path within 90 seconds")
+        phases = ("first", "relaunch") if sign_in_flow else (None,)
         with (evidence / "run.log").open("w") as log:
-            result = subprocess.run(probe_command(app, owned_pid, socket, evidence, requested.get("cu_host")),
-                                    stdout=log, stderr=subprocess.STDOUT, timeout=900)
-            status = result.returncode
+            for phase in phases:
+                if phase == "relaunch":
+                    # Step 5: quit the app we launched and open it again on the same state root.
+                    os.kill(owned_pid, signal.SIGTERM)
+                    try:
+                        launcher.wait(timeout=60)
+                    except subprocess.TimeoutExpired:
+                        # owned_pid stays set, so the finally block below stops the app and its open -W helper.
+                        raise RuntimeError("NIGHTLY did not quit within 60 seconds of SIGTERM before the relaunch")
+                    owned_pid = None
+                    launcher, owned_pid = launch_app(app, values, env, cli_env)
+                    if owned_pid is None:
+                        raise RuntimeError("NIGHTLY did not come back within 90 seconds of the relaunch")
+                result = subprocess.run(probe_command(app, owned_pid, socket, evidence, requested.get("cu_host"), phase),
+                                        stdout=log, stderr=subprocess.STDOUT, timeout=900)
+                status = result.returncode
+                if status:
+                    break
     except Exception as error:
         # RuntimeErrors here contain only our static diagnostics, never command output or credentials.
         reason = str(error) if type(error) is RuntimeError else type(error).__name__
@@ -179,8 +208,8 @@ def main():
         print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
     finally:
         cleanup_ok = True
+        owned_now = False
         if owned_pid:
-            owned_now = False
             try:
                 if cli_env and app:
                     check = subprocess.run([str(app / "Contents/Resources/bin/cmux"), "app", "identify", "--json"],
@@ -203,7 +232,16 @@ def main():
                 stopped = True
             except subprocess.TimeoutExpired:
                 cleanup_ok = False
-                launcher.terminate()  # Only our open -W helper; retain app files when app exit is unknown.
+                if owned_pid and owned_now:
+                    # The app this run launched (identity checked above) ignored SIGTERM: stop it outright.
+                    try:
+                        os.kill(owned_pid, signal.SIGKILL)
+                        launcher.wait(timeout=10)
+                        stopped = True
+                    except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
+                        pass
+                if not stopped:
+                    launcher.terminate()  # Only our open -W helper; retain app files when app exit is unknown.
         if mounted:
             try:
                 detached = subprocess.run(["hdiutil", "detach", str(work / "mount")], capture_output=True, timeout=30)

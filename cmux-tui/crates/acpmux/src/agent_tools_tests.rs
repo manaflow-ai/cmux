@@ -250,10 +250,10 @@ fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     assert_eq!(env["ACPMUX_SESSION_ID"], "own-chat");
     assert_eq!(env[crate::cloud_repo_mcp::SESSION_ENV], "own-chat");
     assert_eq!(
-        env[crate::hub::person::CALLER_TOKEN_ENV],
-        crate::hub::person::caller_token("own-chat")
+        env[crate::person_tokens::CALLER_TOKEN_ENV],
+        crate::person_tokens::caller_token("own-chat")
     );
-    assert_eq!(env[crate::hub::person::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
+    assert_eq!(env[crate::person_tokens::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
     assert_eq!(env["CMUX_BIN"], "/bin/cmux");
 }
 
@@ -487,6 +487,40 @@ fn a_skill_for_a_server_the_chat_lacks_is_not_listed() {
     assert!(
         !fit.join("skills/cmux-chat").exists() && !fit.join("skills/cmux-computer-use").exists()
     );
+}
+
+/// The composer's Cloud options choose a chat's hosted MCP servers (`hosted_mcp_select.rs`):
+/// the choice reaches the `cmux-hosted` server's env, and choosing none takes the server out.
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn a_chats_chosen_hosted_mcp_servers_reach_its_hosted_server_or_take_it_out() {
+    let root = std::env::temp_dir().join(format!("acpmux-hosted-pick-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&root).unwrap();
+    let inputs = super::Inputs {
+        acpmux: Some(crate::self_command::SelfCommand::new(
+            std::path::PathBuf::from("/usr/local/bin/acpmux"),
+            vec![],
+        )),
+        hosted: true,
+        hosted_cloud: true,
+        ..memory_inputs(&root, None)
+    };
+    let name = crate::hosted_mcp::SERVER_NAME;
+    let key = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+    let env = |v: &str| std::collections::BTreeMap::from([(key.to_owned(), v.to_owned())]);
+    // Unset: as before.
+    let all = resolve(&inputs).scoped(&Default::default()).for_session("s1");
+    let server = all.servers.iter().find(|s| s.name == name).expect("the hosted server");
+    assert!(server.env.is_empty(), "{:?}", server.env);
+    // A choice: the server filters by it.
+    let some = resolve(&inputs).scoped(&env("cmux-hosted,linear")).for_session("s1");
+    let server = some.servers.iter().find(|s| s.name == name).expect("the hosted server");
+    assert_eq!(server.env, [(key.to_owned(), "cmux-hosted,linear".to_owned())]);
+    // None chosen: no hosted server at all; the other servers stay.
+    let none = resolve(&inputs).scoped(&env("")).for_session("s1");
+    assert!(none.servers.iter().all(|s| s.name != name), "{:?}", none.servers);
+    assert!(!none.servers.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// cmux's hosted MCP server (`hosted_mcp.rs`) reaches a session only while it is on (the
@@ -917,7 +951,10 @@ fn the_cmux_server_goes_unless_the_person_turned_it_off() {
     for json in [Some(r#"{"agents": {"cmuxMcp": "off"}}"#), Some(r#"{"agents.cmuxMcp": "off"}"#)] {
         let names = names(json, &none);
         assert!(!names.contains(&"cmux".to_owned()), "{json:?}: {names:?}");
-        assert!(names.contains(&crate::acpmux_mcp::SERVER_NAME.to_owned()), "{json:?}: {names:?}");
+        assert!(
+            names.contains(&crate::acpmux_mcp_names::SERVER_NAME.to_owned()),
+            "{json:?}: {names:?}"
+        );
         let chief = std::collections::BTreeMap::from([(
             super::MCP_TOOLS_ENV.to_owned(),
             super::CHIEF_TURN_TOOLS.to_owned(),
@@ -995,7 +1032,7 @@ fn a_codex_chat_beside_an_http_cmux_entry_gets_no_cmux_server() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1086,7 +1123,7 @@ fn a_codex_session_start_or_fork_beside_an_http_cmux_entry_sends_no_cmux() {
         env: vec![],
     };
     let tools = super::AgentTools {
-        servers: vec![server("cmux"), server(crate::acpmux_mcp::SERVER_NAME)],
+        servers: vec![server("cmux"), server(crate::acpmux_mcp_names::SERVER_NAME)],
         cmux_for_agents: true,
         ..Default::default()
     };
@@ -1274,6 +1311,48 @@ fn codex_is_asked_once_per_launch_and_again_by_the_next() {
     let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: Some(&next) };
     assert!(super::persons_cmux_entry(launch, &env).is_http(), "the next launch asks again");
     assert_eq!(calls(), 2);
+}
+
+/// An ACP adapter launch (not `codex app-server`) is answered by the codex it runs: the profile's
+/// `CODEX_PATH` (a Chief turn's preset names the Chief's own codex there), not only a `codex` on
+/// PATH or the managed one. With no other codex on the machine the launch had no answer, so a
+/// Chief turn on the adapter lost its `cmux` server (base red `a_chief_turn_gets_cmux_and_folded_
+/// acpmux_tools`, 2026-12-06).
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn an_adapter_launch_asks_the_codex_its_profile_names() {
+    use crate::codex_cmux_entry::CmuxEntry;
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let codex = fake_codex(root.path());
+    // Another codex on the launch's PATH, which must not be the one asked.
+    let other = root.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let on_path = fake_codex(&other);
+    codex_answers(&other, Some("http"));
+    let path = format!("{}:/usr/bin:/bin", on_path.parent().unwrap().display());
+    // A stand-in adapter, as a profile names one.
+    let argv = vec!["python3".to_owned(), "adapter.py".to_owned()];
+    let mut env = std::collections::BTreeMap::from([
+        ("CODEX_PATH".to_owned(), codex.to_string_lossy().into_owned()),
+        ("PATH".to_owned(), path),
+    ]);
+    // No `Default` for `&Path`; each field is the case under test.
+    let launch = super::CodexLaunch { cwd: &work, argv: &argv, answer: None }; // struct-literal-ok
+    let entry = super::persons_cmux_entry_under(false, launch, &env);
+    assert_eq!(entry, CmuxEntry::None, "the profile's codex answered: no `cmux` of its own");
+    assert!(!entry.skips(), "a sure answer keeps cmux's server");
+    let calls = std::fs::read_to_string(root.path().join("calls")).unwrap_or_default();
+    assert_eq!(calls.trim(), "mcp get cmux --json", "asked with no options: {calls}");
+    assert!(!other.join("calls").exists(), "the codex on PATH was not asked");
+    codex_answers(root.path(), Some("http"));
+    assert!(super::persons_cmux_entry_under(false, launch, &env).is_http());
+    // Without `CODEX_PATH` the `codex` on the launch's PATH answers, as before.
+    env.remove("CODEX_PATH");
+    codex_answers(root.path(), Some("/opt/x"));
+    assert!(super::persons_cmux_entry_under(false, launch, &env).is_http());
+    assert!(other.join("calls").exists());
 }
 
 /// One start asks Codex once, off the runtime (`warm_codex_answer`), and everything the start

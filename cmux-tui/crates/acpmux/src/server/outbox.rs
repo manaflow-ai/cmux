@@ -38,7 +38,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::hub::no_session::NO_SESSION_PREFIX;
-use crate::hub::outbox::{Delivery, RETRY_DELAYS_SECS, RETRY_FOR_MS, State};
+use crate::hub::outbox::{Delivery, RETRY_DELAYS_SECS, RETRY_FOR_MS, RETRY_TAIL_CAP_SECS, State};
 
 /// What an attempt that did not deliver leaves the delivery as.
 #[derive(Debug, PartialEq)]
@@ -134,6 +134,10 @@ pub(super) async fn queue(
     // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
     let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
+    // One text from a script to the whole fleet is refused before any of it leaves.
+    if !hop_in {
+        super::script_fanout::check(hub, conn, &request, &target)?;
+    }
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
     // validation before posting them.
@@ -1373,10 +1377,11 @@ fn expired(delivery: &Delivery, now: u64) -> bool {
 }
 
 /// The wait before the next attempt of `delivery`: the next of [`RETRY_DELAYS_SECS`], then
-/// twice the wait before (`tail`, the last one used) until [`RETRY_FOR_MS`] after the message was
-/// handed over: a message whose target never answers costs about log2 of its day in attempts,
-/// not one every 15 minutes (`retry_sleep` cuts the last wait at the end of its day). A
-/// projection intent keeps the bounded schedule alone. None: it fails.
+/// twice the wait before (`tail`, the last one used), never more than [`RETRY_TAIL_CAP_SECS`],
+/// until [`RETRY_FOR_MS`] after the message was handed over: a message whose target never
+/// answers costs about one attempt per half hour of its day, and one queued in an outage is
+/// tried again within half an hour of its end (`retry_sleep` cuts the last wait at the end of
+/// its day). A projection intent keeps the bounded schedule alone. None: it fails.
 fn retry_delay(
     delays: &mut std::slice::Iter<'_, u64>,
     tail: &mut u64,
@@ -1392,7 +1397,7 @@ fn retry_delay(
         return None;
     }
     let last = RETRY_DELAYS_SECS.last().copied().unwrap_or(1);
-    *tail = (*tail).max(last).saturating_mul(2);
+    *tail = (*tail).max(last).saturating_mul(2).min(RETRY_TAIL_CAP_SECS.max(last));
     Some(*tail)
 }
 

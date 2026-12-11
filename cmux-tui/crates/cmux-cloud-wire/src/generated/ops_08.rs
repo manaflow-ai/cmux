@@ -496,6 +496,8 @@ pub struct IntegrationPolicySetParamsGithub {
     pub repo_allowlist: Option<Option<Vec<RepoPattern>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow_workflows: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow_personal_login_proxy: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

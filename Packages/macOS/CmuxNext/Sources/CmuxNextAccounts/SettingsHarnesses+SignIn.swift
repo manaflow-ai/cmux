@@ -3,6 +3,7 @@ import CmuxNextAgentPane
 import CmuxAgentBrands
 public import CmuxNextOnboarding
 import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextWakeups
 import Foundation
 
@@ -10,16 +11,18 @@ import Foundation
 /// (`_acpmux/harnesses`) with the `auth` their health check reports (`_acpmux/harness/health`),
 /// and its Sign In gesture. No credential is read; acpmux reports only the state.
 extension SettingsHarnesses: AgentSignInSource {
-    /// The harnesses a person can sign in to: listed, not a terminal profile, with no launch
-    /// problem, and found on this Mac by the health check (a path or a version; a check that
-    /// answered with no row for it did not find it). A daemon that answered no health lists them
-    /// all, their sign-in unknown. Named by the profile's display name, else the name cmux lists
-    /// for the id ("Claude Code"), else the id. A harness the check did not find that cmux can
-    /// install (Claude Code, Codex) is listed as not installed, for the step's Install; one with no
-    /// row only when the daemon answered the list.
+    /// The harnesses a person can sign in to: listed, not a terminal profile, not cmux's Cloud bridge,
+    /// with no launch problem, an agent of its own (``OnboardingAgent/listsAsAgent(_:among:)``), and found
+    /// on this Mac by the health check (a path or a version; a check that answered with no row for it did
+    /// not find it). A daemon that answered no health lists them all, their sign-in unknown. Named by the
+    /// profile's display name, else the name cmux lists for the id ("Claude Code"), else the id. A harness
+    /// the check did not find that cmux can install (Claude Code, Codex) is listed as not installed, for
+    /// the step's Install; one with no row only when the daemon answered the list.
     var signInRows: [OnboardingAgent] {
+        let ids = Set(rows.filter { $0.kind != "terminal" && !$0.isCloudBridge }.map { $0.id.lowercased() })
         let listed: [OnboardingAgent] = rows.compactMap { row in
-            guard row.kind != "terminal", row.problem == nil else { return nil }
+            guard row.kind != "terminal", !row.isCloudBridge, row.problem == nil,
+                  OnboardingAgent.listsAsAgent(row.id, among: ids) else { return nil }
             let health = health[row.id]
             // Missing only by a current answer: rows and health kept from before a failed read prove nothing now.
             let missing = listAnswered && healthAnswered && health?["path"]?.stringValue == nil && health?["version"]?.stringValue == nil
@@ -32,12 +35,20 @@ extension SettingsHarnesses: AgentSignInSource {
         }
         // acpmux lists Claude Code or Codex only once it finds them: one its answer has no row for is not
         // here, and the step offers to install it. With no answer, nothing is known to be missing.
-        guard listAnswered else { return listed }
-        let absent = OnboardingAgent.installPages.keys.sorted().filter { id in !rows.contains { $0.id == id } }.map { id in
+        guard listAnswered else { return OnboardingAgent.claudeAndCodexFirst(listed) { $0.id } }
+        let installs = OnboardingAgent.claudeAndCodexFirst(OnboardingAgent.installPages.keys.sorted()) { $0 }
+        let absent = installs.filter { id in !rows.contains { $0.id.lowercased() == id } }.map { id in
             OnboardingAgent(id: id, name: AgentBrandCatalog.agents.first { $0.id == id }?.name ?? id,
                             brand: AgentBrandCatalog.brand(for: id)?.rawValue, auth: .unknown, installed: false)
         }
-        return listed + absent
+        // Claude Code and Codex first, then the rest as listed.
+        return OnboardingAgent.claudeAndCodexFirst(listed + absent) { $0.id }
+    }
+
+    /// What is wrong with `row`, as the list or its health check says (nil for nothing): the one text Settings and
+    /// onboarding both show for it.
+    nonisolated static func problem(_ row: AcpmuxHarnessRow, _ health: JSONValue?) -> String? {
+        row.problem ?? health?["problem"]?.stringValue
     }
 
     /// Reads the harnesses and their health again (`recheck`: the daemon checks again instead of
@@ -45,6 +56,13 @@ extension SettingsHarnesses: AgentSignInSource {
     public func agentSignIns(recheck: Bool) async -> [OnboardingAgent] {
         await refresh(recheck: recheck, plans: false)
         return signInRows
+    }
+
+    /// acpmux reads its profiles and looks on PATH again (`_acpmux/reload_config`), as its own install does: the
+    /// daemon lists a CLI installed outside cmux only after this. A failed reload leaves the list as it was.
+    public func reloadAgents() async {
+        guard let environment = environment() else { return }
+        _ = try? await environment.harness(.reload)
     }
 
     /// Sign In: the Settings page's own `signIn` gesture, which types

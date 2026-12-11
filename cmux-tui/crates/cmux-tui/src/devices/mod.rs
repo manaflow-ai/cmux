@@ -48,7 +48,7 @@ const USAGE: &str = "usage: (every verb takes --json, --jsonl or --quiet)
                                                address; else the machine catalog, `cmux machine ls`)
        cmux device SELECTOR show --catalog     (the machine catalog only)
        cmux device revoke|rotate ID|NAME       (a machine that joined with a pasted line)
-       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can)
+       cmux device doctor [MACHINE] [--fix]    (check an SSH machine and fix what it can; no MACHINE: this one, on a Mac with its iPhone path too; cmux phone doctor: the iPhone path only)
 
   cmux device add HOST (no --yes) opens Add Device in the cmux app. With --yes it adds HOST as a
   direct ssh peer, which copies this cmux. With --yes --hub, signed in to cmux, it joins HOST
@@ -325,7 +325,7 @@ pub(crate) const CREDENTIAL_ENV: &[&str] = &[
     "CMUX_PANE_APP_CREDENTIAL",
     "WEFT_ADMIN_TOKEN",
     "WEFT_TICKET_SEED",
-    // Cloud VM providers' credentials (cmux-vm-pool gce.rs, freestyle.rs): `cmux vm` reads them in
+    // Cloud VM providers' credentials (the private pool tool's): `cmux vm` reads them in
     // its own process; no child this module starts makes a VM.
     "CLOUDSDK_AUTH_ACCESS_TOKEN",
     "GOOGLE_OAUTH_ACCESS_TOKEN",

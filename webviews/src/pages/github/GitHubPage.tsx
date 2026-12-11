@@ -25,7 +25,6 @@ import {
 import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
 import { Icon } from "../../agent-session/acpmux/icons/Icon";
 // Imported, not `new URL(...)`: the page's CSP allows `img-src data:` only, and bundle.mjs inlines it.
-import mascotMoon from "../../agent-session/acpmux/mascots/ChiefMascotMoon.png";
 import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
 import type { Strings } from "../shared/i18n";
 import { ChecksDashboard } from "./ChecksDashboard";
@@ -172,10 +171,7 @@ export function GitHubPage({
   const more = useCallback(() => store.openOnGitHub(), [store]);
   // Once per answer: a file toggled or a merge clicked keeps the dashboard's jobs as they were.
   const rollup = pr?.checkList;
-  const checksShown = useMemo(
-    () => (dashboard ? withRollup(dashboard, rollup ?? []) : null),
-    [dashboard, rollup],
-  );
+  const checksShown = useMemo(() => (dashboard ? withRollup(dashboard, rollup ?? []) : null), [dashboard, rollup]);
   // Once the frame that draws this pull request (or its loading state) is on screen, the host hears of it.
   useEffect(() => {
     if (!target) return;
@@ -191,7 +187,6 @@ export function GitHubPage({
       <main className="gh">
         <IllustratedEmpty
           className="gh-empty"
-          art={mascotMoon}
           line={t("github.noPullRequest")}
           action={{ label: t("github.empty.openPullRequests"), onClick: () => store.openOnGitHub(PULLS_URL) }}
         />
@@ -219,14 +214,7 @@ export function GitHubPage({
   const checks =
     pr &&
     (checksShown ? (
-      <ChecksDashboard
-        checks={checksShown}
-        rerun={rerun}
-        store={store}
-        strings={strings}
-        now={now}
-        open={open}
-      />
+      <ChecksDashboard checks={checksShown} rerun={rerun} store={store} strings={strings} now={now} open={open} />
     ) : (
       <Checks pr={pr} strings={strings} open={open} />
     ));
