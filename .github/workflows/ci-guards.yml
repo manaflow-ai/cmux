@@ -526,6 +526,17 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_cli_lane_in_admission.py
 
+      # Main-only guards. The ci-infra/stable overlay lays its own scripts/ci/workloads/ci-guard.sh (written
+      # for feat-cmux-next, where neither test exists) over scripts/ci, so the profile step below cannot be
+      # what runs them on main. These steps are their only runner; ci-guard.sh does not name them.
+      - name: Validate every workflow main dispatches by file name resolves on main
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dispatch_targets_on_main.py
+
+      - name: Validate no macOS job reaches Blacksmith past CI_BLACKSMITH_MACOS
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_blacksmith_macos_switch.py
+
       - name: Run canonical CMUX CI guard profile
         if: ${{ matrix.group == 'ci' }}
         run: |
@@ -995,6 +1006,10 @@ jobs:
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 tests/test_ci_release_helper_archs.py
 
+      - name: Validate the RC Intel dry run moves no ref (rc_dry=intel dispatch on feat-cmux-next)
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 tests/test_rc_intel_dry_run_moves_no_ref.py
+
       - name: Validate Classic Release compile script with isolated stubs
         if: ${{ matrix.group == 'release-tooling' }}
         run: python3 tests/test_classic_release_compile_script.py
@@ -1289,10 +1304,6 @@ jobs:
       - name: Validate the nightly artifact wait stops at its deadline
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
-
-      - name: Validate the RC Intel dry run's ref-move token may write workflows
-        if: ${{ matrix.group == 'ci' }}
-        run: python3 tests/test_rc_intel_move_token_can_write_workflows.py
 
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
