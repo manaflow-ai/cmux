@@ -28,7 +28,6 @@ pub mod files;
 pub mod handlers_agentmisc;
 pub mod handlers_verbs;
 pub mod history;
-pub mod keybind_page;
 pub mod keybind_route;
 pub mod launch;
 pub mod launch_recovery;
