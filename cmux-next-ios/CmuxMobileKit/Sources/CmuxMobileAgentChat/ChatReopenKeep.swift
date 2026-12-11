@@ -90,6 +90,14 @@ public final class ChatReopenKeep {
         }
     }
 
+    /// Lets the kept page go now (the open bench, to read what it held). True when one was kept.
+    @discardableResult
+    public func release() -> Bool {
+        let had = page != nil
+        drop("asked")
+        return had
+    }
+
     private func drop(_ why: String) {
         guard page != nil || face != nil else { return }
         if page != nil { counts["dropped." + why, default: 0] += 1 }

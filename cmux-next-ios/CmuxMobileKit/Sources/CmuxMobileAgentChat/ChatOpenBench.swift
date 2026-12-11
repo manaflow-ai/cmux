@@ -135,6 +135,17 @@ public final class ChatOpenBench: NSObject {
             await measure(seconds: 1.2) { self.close() }
             report("close", base, before)
         }
+        if ChatReopenKeep.isOn {
+            // What the kept page holds: the app's footprint before and after it is let go.
+            _ = await quiet()
+            let before = ChatOpenWarmUp.footprintMB
+            let had = ChatReopenKeep.shared.release()
+            try? await Task.sleep(for: .seconds(2))
+            let after = ChatOpenWarmUp.footprintMB
+            let held: [String: Any] = ["had": had, "beforeMB": Self.round(before), "afterMB": Self.round(after),
+                                       "heldMB": Self.round(before - after), "counts": ChatReopenKeep.shared.counts]
+            emit("keep " + Self.line(held))
+        }
         if straight {
             // What the warm-up did after a launch that went straight into a chat.
             let waitStart = CACurrentMediaTime()
