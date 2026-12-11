@@ -64,7 +64,7 @@ FLAGS = ("active", "lowPower", "charging")
 # are read from the JSONL files.
 NUMBER_GROUPS = ("ledger", "holds")
 SCREEN = re.compile(r"^[a-z]{1,16}$")
-CAUSE, STACK = 160, 1400
+CAUSE, STACK = 160, 2400
 
 
 def number(value):

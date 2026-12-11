@@ -161,7 +161,7 @@ class PerfDashboardCollector(unittest.TestCase):
         self.assertEqual((stall["ms"], stall["cpuMs"], stall["stacks"], stall["tracking"], stall["screen"]), (120.3, 118.0, 28, True, "chat"))
         self.assertEqual(sorted(stall), ["cpuMs", "ms", "parts", "roots", "screen", "stacks", "t", "tracking"], "only the known fields")
         self.assertEqual(sorted(stall["parts"][0]), ["c", "ms", "stack"])
-        self.assertEqual(len(stall["parts"][0]["stack"]), 1400, "a stack is cut to its bound")
+        self.assertEqual(len(stall["parts"][0]["stack"]), 2400, "a stack is cut to its bound")
         self.assertNotIn("screen", after, "a screen is one of the app's fixed words, never free text")
         # The file a script reads later has them too, and the page's export still works.
         with open(os.path.join(self.directory, os.listdir(self.directory)[0]), encoding="utf-8") as handle:

@@ -34,8 +34,11 @@
 //   "causes"  the same time by the app's innermost function on the stack, "roots" by its outermost
 //   "stalls"  the second's longest holds of `PerfDashboardCore.stallBar` or more, each with its stacks
 //   "screen"  chat | workspaces | chief | other
-// One launch: CMUX_MOBILE_PERF_DASHBOARD_STALLS=0 leaves the stall sampler off (to measure its cost),
-// and CMUX_MOBILE_PERF_INDUCE holds the main thread on request (`PerfInduce`).
+// The stall sampler signals the main thread while it is held. To send samples without it (to measure
+// its cost, or should it ever disturb the app): the switch `perf.dashboard.stalls` at `off`
+// (`cmux-dev://switch?name=perf.dashboard.stalls&value=off`; any other value, or none, is on), or for
+// one launch CMUX_MOBILE_PERF_DASHBOARD_STALLS=0. CMUX_MOBILE_PERF_INDUCE holds the main thread on
+// request (`PerfInduce`).
 #if os(iOS) && DEBUG
 import CmuxEgress
 import CmuxMobileDesign
@@ -69,8 +72,16 @@ public final class PerfDashboardSampler {
     private var screen = PerfScreenProbe()
     private var screenNow = PerfScreenProbe.other
     private var holdToken: Int?
-    /// `CMUX_MOBILE_PERF_DASHBOARD_STALLS=0` in the launch environment: no stall sampler (its cost, measured).
+    /// `CMUX_MOBILE_PERF_DASHBOARD_STALLS=0` in the launch environment, or the switch
+    /// `perf.dashboard.stalls` at `off`: samples go out without the stall sampler.
     static let stallsVariable = "CMUX_MOBILE_PERF_DASHBOARD_STALLS"
+    static let stallsSwitch = "perf.dashboard.stalls"
+    private var stallsOn = true
+
+    static func stallsWanted(in defaults: UserDefaults = .standard,
+                             environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment[stallsVariable] != "0" && defaults.string(forKey: DevSwitches.key(stallsSwitch)) != "off"
+    }
 
     private init() {}
 
@@ -121,9 +132,11 @@ public final class PerfDashboardSampler {
 
     private func reconfigure() {
         let wanted = Self.ingestURL()
-        guard wanted != endpoint else { return }
+        let stalls = Self.stallsWanted()
+        guard wanted != endpoint || (wanted != nil && stalls != stallsOn) else { return }
         stop()
         endpoint = wanted
+        stallsOn = stalls
         if let wanted { start(wanted) }
     }
 
@@ -150,7 +163,7 @@ public final class PerfDashboardSampler {
         }
         // What the main thread was running each time it was held (`PerfStallSampler`), beside the
         // monitor's own reading of the same holds when Settings > Developer > Performance is on.
-        if ProcessInfo.processInfo.environment[Self.stallsVariable] != "0" {
+        if stallsOn {
             holdToken = PerfStallSampler.shared.listen { [weak self] hold in
                 core.hold(hold, tracking: RunLoop.current.currentMode == .tracking, screen: self?.screenNow ?? PerfScreenProbe.other)
             }
@@ -381,10 +394,11 @@ final class PerfDashboardCore: Sendable {
     /// A hold this long goes to the collector whole, with its stacks: a frame and a half at 60 Hz.
     static let stallBar: Double = 25
     /// Holds kept whole from one second (the longest), the causes of one (the largest), and the
-    /// length of one stack as text: a second's stalls stay near 10 KB at the most.
+    /// length of one stack as text (its innermost frames, then the app's own up to the one that
+    /// began the work): a second's stalls stay near 20 KB at the most.
     static let stallsKept = 4
     static let partsKept = 2
-    static let stackLength = 1400
+    static let stackLength = 2400
     static let causesKept = 8
     static let rootsKept = 4
     static let causeNames = 48
@@ -668,30 +682,47 @@ final class PerfDashboardCore: Sendable {
                 "n25": Double(holds.over25), "n50": Double(holds.over50), "n100": Double(holds.over100), "n250": Double(holds.over250),
                 "noStack": Double(holds.noStack),
             ] as [String: Double]
-            sample["causes"] = holds.causes.sorted { ($0.value.ms, $1.key) > ($1.value.ms, $0.key) }.prefix(Self.causesKept).map { cause -> [String: Any] in
-                ["c": String(cause.key.prefix(160)), "ms": round2(cause.value.ms), "n": cause.value.count]
+            var causes: [[String: Any]] = []
+            let byTime = holds.causes.sorted { first, second in
+                first.value.ms != second.value.ms ? first.value.ms > second.value.ms : first.key < second.key
             }
-            sample["roots"] = holds.roots.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(Self.rootsKept).map { root -> [String: Any] in
-                ["c": String(root.key.prefix(160)), "ms": round2(root.value)]
+            for cause in byTime.prefix(Self.causesKept) {
+                causes.append(["c": String(cause.key.prefix(160)), "ms": round2(cause.value.ms), "n": cause.value.count])
             }
+            sample["causes"] = causes
+            var roots: [[String: Any]] = []
+            let rootsByTime = holds.roots.sorted { first, second in
+                first.value != second.value ? first.value > second.value : first.key < second.key
+            }
+            for root in rootsByTime.prefix(Self.rootsKept) {
+                roots.append(["c": String(root.key.prefix(160)), "ms": round2(root.value)])
+            }
+            sample["roots"] = roots
         }
         if !window.stalls.isEmpty {
-            sample["stalls"] = window.stalls.sorted { $0.hold.endedAt < $1.hold.endedAt }.map { stall -> [String: Any] in
-                [
-                    "t": (stall.hold.endedAt * 1000).rounded() / 1000,
-                    "ms": round2(stall.hold.ms),
-                    "cpuMs": round2(stall.hold.cpuMs),
-                    "stacks": stall.hold.stacks,
-                    "tracking": stall.tracking,
-                    "screen": stall.screen,
-                    "parts": stall.hold.parts.prefix(Self.partsKept).map { part -> [String: Any] in
-                        ["c": String(part.cause.prefix(160)), "ms": round2(part.ms), "stack": String(part.stack.prefix(Self.stackLength))]
-                    },
-                    "roots": stall.hold.roots.prefix(Self.partsKept).map { part -> [String: Any] in
-                        ["c": String(part.cause.prefix(160)), "ms": round2(part.ms)]
-                    },
-                ]
+            var stalls: [[String: Any]] = []
+            for stall in window.stalls.sorted(by: { $0.hold.endedAt < $1.hold.endedAt }) {
+                var parts: [[String: Any]] = []
+                for part in stall.hold.parts.prefix(Self.partsKept) {
+                    let stack = String(part.stack.prefix(Self.stackLength))
+                    parts.append(["c": String(part.cause.prefix(160)), "ms": round2(part.ms), "stack": stack])
+                }
+                var roots: [[String: Any]] = []
+                for part in stall.hold.roots.prefix(Self.partsKept) {
+                    roots.append(["c": String(part.cause.prefix(160)), "ms": round2(part.ms)])
+                }
+                var one: [String: Any] = [:]
+                one["t"] = (stall.hold.endedAt * 1000).rounded() / 1000
+                one["ms"] = round2(stall.hold.ms)
+                one["cpuMs"] = round2(stall.hold.cpuMs)
+                one["stacks"] = stall.hold.stacks
+                one["tracking"] = stall.tracking
+                one["screen"] = stall.screen
+                one["parts"] = parts
+                one["roots"] = roots
+                stalls.append(one)
             }
+            sample["stalls"] = stalls
         }
         if !window.gauges.isEmpty { sample["gauges"] = window.gauges.mapValues(round2) }
         if !window.counts.isEmpty { sample["counts"] = window.counts.mapValues(round2) }
