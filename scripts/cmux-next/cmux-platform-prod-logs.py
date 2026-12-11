@@ -261,6 +261,11 @@ PLATFORM_MSGS = frozenset({
     "cloud.submit.cut_off",
     "cloud.usage.report_failed",
     "cloud.usage.reported",
+    # A Cloud v2 wake's split (cmux-platform#3676): the platform's ownerResume (CloudV2Platform.ts, the carrier's read,
+    # join, call and wait to running) and the cloud-v2 driver's (platform.ts PlatformDriver.resume: the call, the exec
+    # wait, the install exec). Production 2026-12-10 had wakes with 5 s and 1.9 s that no trace held.
+    "cloud.v2.owner_resume",
+    "cloud.v2.resume",
     "cloud.verify.slow",
     "cloud.wake_echo.note_failed",
     "cloud.wake_served.note_failed",
@@ -639,7 +644,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
                  "driver_ms": INT, "find_ms": INT, "exec_ms": INT, "calls": INT, "reused": INT, "own_ms": INT,
                  "rate_ms": INT, "read_ms": INT, "connect_ms": INT, "upstream_ms": INT,
                  # cloud.guest.up (cmux-platform GuestReach.ts): the came-up probe's tries until the guest answered.
-                 "tries": INT}
+                 "tries": INT,
+                 # cloud.v2.owner_resume and cloud.v2.resume (cmux-platform#3676): a wake's steps, each in ms.
+                 "call_ms": INT, "join_ms": INT, "bind_ms": INT, "vm_api_ms": INT, "provider_ms": INT}
 # Booleans a kept line may keep, only as true or false (cloud.spare.gateway_read, cmux-platform#1629: what a spare
 # claim's gateway check read: the shared route, a gateway host here, and whether the team's creates lack a rule;
 # cloud.machine.start_overdue and power_overdue: whether the machine's create or call was still running).
@@ -647,7 +654,9 @@ PUBLIC_FIELDS = {"team": ID, "teamId": ID, "machine": ID, "machineId": ID, "vm":
 # refresh schedule (rechecked every 5 min for 2 h) or was forgotten.
 # cloud.pause.watchdog_hold `rehold` (a retry's second hold); cloud.guest.up `resumed` and `answered`.
 PUBLIC_BOOLS = ("lacks", "shared", "host", "create_running", "call_running", "recycled", "found", "ok", "kept",
-                "rehold", "resumed", "answered")
+                "rehold", "resumed", "answered",
+                # cloud.v2.resume: the wake was asked again after a draw of credits.
+                "credits")
 # inference.gateway_token_stale's route (InferenceGatewayRoute.ts staleTokenRetry); any other word reads `other`.
 STALE_TOKEN_ROUTES = frozenset({"gateway", "provider", "router"})
 

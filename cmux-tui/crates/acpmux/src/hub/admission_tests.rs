@@ -498,6 +498,18 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
 }
 
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let held = saturated_refusal(32, "a claude session costs 3.00 cores", "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["cost"], json!("a claude session costs 3.00 cores"));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
+}
+
 /// The refusal names the host, why it is saturated, what the session costs against the room and
 /// where to start instead; no cap.
 #[test]
