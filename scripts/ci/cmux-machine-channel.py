@@ -182,6 +182,9 @@ MAC_LIVE_FROM_MAX = 400
 # The full Mac app build `cmux app try` installs in place (try_cmd, reload-build.yml publish-mac-app).
 MAC_APP_PURPOSE = "cmux-mac-app-build"
 MAC_APP_ZIP = "mac-app-release.zip"
+# A pull request head's DEV (Debug) try build, made for every push with no request (pr-try-publish.yml); `cmux app
+# try N` reads its mac-app-dev.json before mac-app.json. Same purpose and keys, configuration "debug".
+MAC_APP_DEV_ZIP = "mac-app-dev.zip"
 # The top-level key of the signed Screen Sharing helper (try_cmd/helper.rs KEY).
 MAC_LIVE_HELPER_KEY = "screen_sharing_helper"
 
@@ -321,20 +324,23 @@ def screen_sharing_helper(args):
 
 
 def mac_app(args):
-    """The Mac app build payload of --zip: reload-build's app.zip, published at the commit's own URL."""
+    """The Mac app build payload of --zip: reload-build's app.zip (or with --purpose mac-app-dev, a PR head's DEV try
+    build), published at the commit's own URL."""
+    dev = args.purpose == "mac-app-dev"
     if not (args.zip and args.url and args.run_id):
-        fail("--purpose mac-app needs --zip, --url and --run-id")
+        fail(f"--purpose {args.purpose} needs --zip, --url and --run-id")
     if (args.manifest or args.binaries_dir or args.live_from or args.screen_sharing_helper or args.machine_path
             or args.channel or args.cargo_version or args.min_sequence or args.tree_key):
-        fail("--purpose mac-app takes --commit, --zip, --url, --run-id and --out only")
+        fail(f"--purpose {args.purpose} takes --commit, --zip, --url, --run-id and --out only")
     if not re.fullmatch(r"[0-9]{1,20}", args.run_id):
         fail(f"bad run id {args.run_id!r}")
-    url = f"{FILES}/{args.commit}/{MAC_APP_ZIP}"
+    url = f"{FILES}/{args.commit}/{MAC_APP_DEV_ZIP if dev else MAC_APP_ZIP}"
     if args.url != url:
         fail(f"--url must be {url}")
     if not os.path.isfile(args.zip):
         fail(f"{args.zip} is not a file")
-    return {"schema": SCHEMA, "purpose": MAC_APP_PURPOSE, "commit": args.commit, "configuration": "release",
+    return {"schema": SCHEMA, "purpose": MAC_APP_PURPOSE, "commit": args.commit,
+            "configuration": "debug" if dev else "release",
             "arch": "arm64", "app": {"url": url, "sha256": sha256_file(args.zip), "size": os.path.getsize(args.zip)},
             "run_id": args.run_id}
 
@@ -342,12 +348,12 @@ def mac_app(args):
 def payload(args):
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         fail(f"bad commit {args.commit!r}")
-    if args.purpose == "mac-app":
+    if args.purpose in ("mac-app", "mac-app-dev"):
         with open(args.out, "wb") as out:
             out.write(json.dumps(mac_app(args), sort_keys=True, separators=(",", ":")).encode())
         return
     if args.zip or args.url or args.run_id:
-        fail("--zip, --url and --run-id are for --purpose mac-app")
+        fail("--zip, --url and --run-id are for --purpose mac-app or mac-app-dev")
     if not (args.manifest or args.binaries_dir) or not args.committed_at or not args.download_dir:
         fail("payload needs --manifest or --binaries-dir, --committed-at and --download-dir")
     if args.purpose == "mac-live":
@@ -738,7 +744,7 @@ def main(argv):
         p.add_argument(name, required=True)
     for name in ("--committed-at", "--download-dir"):
         p.add_argument(name, help="every purpose but mac-app")
-    p.add_argument("--purpose", choices=("cloud-machine", "linux-release", "mac-live", "mac-app"), default="cloud-machine")
+    p.add_argument("--purpose", choices=("cloud-machine", "linux-release", "mac-live", "mac-app", "mac-app-dev"), default="cloud-machine")
     p.add_argument("--zip", help="--purpose mac-app: reload-build's app.zip")
     p.add_argument("--url", help="--purpose mac-app: where the zip is published")
     p.add_argument("--run-id", help="--purpose mac-app: the GitHub run that built it")

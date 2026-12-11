@@ -1,6 +1,7 @@
 import { acpmuxPerf } from "./perf";
 import { useSameRows, useStableProps } from "./stableProps";
-import { authChipText, authLoginText, authText, canSessionLogin } from "./sessionAuth";
+import { authBlocksSend, authChipText, authLoginText, authParty, authText, canSessionLogin } from "./sessionAuth";
+import { isHarnessUnsigned, useSignIn } from "./signIn";
 import { installedFirst } from "./railOrder";
 import {
   useCallback,
@@ -721,6 +722,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const quick = reasoningMenu ? undefined : props.quick;
   const layoutEffort = reasoningMenu ? props.quick?.effort : undefined;
   acpmuxPerf.render("composer:model");
+  const signInCtx = useSignIn();
   const cloudSetup = useContext(CloudServedContext);
   const cloudServed = cloudSetup?.served;
   const linkedClaude = cloudSetup?.linkedClaude;
@@ -1451,7 +1453,9 @@ export function ModelPicker(given: ModelPickerProps) {
         const effort = landedEffort(model, typed, index.offersMode(at, typed));
         const fast = landedFast(model, typed);
         // Placed as the index places the harness (ModelSearchIndex.find), by the words the matches were found by.
-        const tier = index.tier(at, words === typed.words ? typed : { ...typed, words }) + (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
+        const tier =
+          index.tier(at, words === typed.words ? typed : { ...typed, words }) +
+          (index.holdsWords(at, text) ? 0 : FUZZY_TIER);
         // The menu heads each harness's matches with its name; one a pick signs in first says so.
         const setup = signInNoteFor(entry);
         const hint = [model.provider, effort, fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
@@ -2001,6 +2005,46 @@ export function ModelPicker(given: ModelPickerProps) {
   const chipTitle = rowChip?.title ?? chipLabel;
   const sessionAuthText = authText(props.sessionAuth, t);
   const sessionAuthChip = authChipText(props.sessionAuth, t);
+  const activeChipHarness = held?.harness ?? current?.acpmuxHarness ?? current?.id ?? harness;
+  const activeChipFamily =
+    heldEntry?.family ?? current?.family ?? (activeChipHarness ? agentKey(activeChipHarness) : undefined);
+  const activeChipAccountName = (heldEntry ?? current)?.accountName;
+  const chipHasActiveRoute = Boolean(
+    (activeChipFamily && signInCtx?.activeFamilyRoutes?.has(activeChipFamily)) ||
+    (activeChipHarness && signInCtx?.activeFamilyRoutes?.has(activeChipHarness)),
+  );
+  const sessionAuthMatchesChip =
+    !props.sessionAuth?.harness ||
+    !activeChipHarness ||
+    props.sessionAuth.harness === activeChipHarness ||
+    (!!activeChipFamily && props.sessionAuth.harness === activeChipFamily);
+  const chipSessionAuthBlocked = sessionAuthMatchesChip && authBlocksSend(props.sessionAuth);
+  const chipHealthUnsigned =
+    !cloudServed &&
+    !switchingTo &&
+    !activeChipAccountName &&
+    isHarnessUnsigned(
+      activeChipHarness,
+      sessionAuthMatchesChip ? props.sessionAuth : undefined,
+      signInCtx?.harnessAuth,
+      {
+        ...(activeChipFamily ? { accountFamily: activeChipFamily } : {}),
+        hasSignIn: Boolean(quick?.signIn),
+        hasActiveRoute: chipHasActiveRoute,
+        pending: signInCtx?.authPending,
+        local: true,
+      },
+    );
+  const authBlockedChip = chipSessionAuthBlocked || chipHealthUnsigned;
+  const authChipLabel = (() => {
+    if (chipSessionAuthBlocked && props.sessionAuth) {
+      return authParty(props.sessionAuth, t).kind === "login"
+        ? t("harnesses.signIn")
+        : (sessionAuthChip ?? t("harnesses.signIn"));
+    }
+    if (chipHealthUnsigned) return t("harnesses.signIn");
+    return sessionAuthMatchesChip ? sessionAuthChip : undefined;
+  })();
   const enableProfile = (entry: HarnessChoice) => {
     if (entry.folder?.state !== "needs-enable" || entry.ids.includes(harness ?? "")) return false;
     onHarnessEnable?.(entry.folder.folder, entry.id);
@@ -2043,7 +2087,7 @@ export function ModelPicker(given: ModelPickerProps) {
   // With its logo hidden, the chip's shortest name also stands in for the row's icon step
   // (composerRowFit.ts `modelMark`), so a narrow row never shows an empty chip.
   const asIcon = showChipIcon ? "" : " icon";
-  const effortFace = detail && (
+  const effortFace = !authBlockedChip && detail && (
     <>
       <span
         className="acpmux-model-detail"
@@ -2070,11 +2114,6 @@ export function ModelPicker(given: ModelPickerProps) {
           for Codex and GPT, each harness's own mark, in its brand colors as the model menu draws it.
           The chip's right-click hides it (modelChipIcon.ts). */}
       {showChipIcon && <AgentMark agent={chipHarness} size={16} />}
-      {sessionAuthChip && (
-        <span className="acpmux-model-detail" aria-label={sessionAuthText}>
-          {sessionAuthChip}
-        </span>
-      )}
       <span
         className="acpmux-model-name"
         {...(chipShort
@@ -2099,6 +2138,15 @@ export function ModelPicker(given: ModelPickerProps) {
           data-fit-forms={`family${asIcon}`}
           data-label={chipFamily}
         />
+      )}
+      {authChipLabel && (
+        <span
+          className="acpmux-model-detail"
+          data-auth-warn={authBlockedChip ? "" : undefined}
+          aria-label={sessionAuthText}
+        >
+          {authChipLabel}
+        </span>
       )}
       {/* Fast mode on: a bolt right beside the model, for every harness, Claude included (Leo
           2026-10-23: "even on, I think Claude mode, you just want the lightning bolt to be right
@@ -2698,7 +2746,11 @@ export function ModelPicker(given: ModelPickerProps) {
                           combo={
                             searching && (parsed.effort || parsed.mode || parsed.fast)
                               ? [
-                                  landedEffort(model, parsed, !!owner && harnessModes(owner).includes(parsed.mode ?? "")),
+                                  landedEffort(
+                                    model,
+                                    parsed,
+                                    !!owner && harnessModes(owner).includes(parsed.mode ?? ""),
+                                  ),
                                   landedFast(model, parsed) ? fastText : undefined,
                                 ]
                                   .filter(Boolean)

@@ -88,10 +88,10 @@ fn send_handoff(fd: RawFd, listeners: &[RawFd], proxy: u16, api: Option<u16>) ->
     };
     let mut iov =
         libc::iovec { iov_base: payload.as_ptr() as *mut libc::c_void, iov_len: payload.len() };
-    let fd_bytes = std::mem::size_of_val(listeners);
+    let fd_bytes = size_of_val(listeners);
     let control_len = unsafe { libc::CMSG_SPACE(fd_bytes as u32) as usize };
     // usize storage provides cmsghdr alignment as well as enough space.
-    let mut control = vec![0usize; control_len.div_ceil(std::mem::size_of::<usize>())];
+    let mut control = vec![0usize; control_len.div_ceil(size_of::<usize>())];
     // SAFETY: control is aligned, CMSG_SPACE-sized and lives through sendmsg.
     unsafe {
         let header = control.as_mut_ptr().cast::<libc::cmsghdr>();

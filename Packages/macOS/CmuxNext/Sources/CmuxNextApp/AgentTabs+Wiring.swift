@@ -2,7 +2,6 @@ import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextAppCore
-import CmuxNextChiefPetWiring
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -75,7 +74,7 @@ extension AgentTabStore {
         // then made a plain chat: it becomes the page now, unless it already has a session.
         if let view = views[scoped], let page = newTabPages[scoped]?.page {
             view.becomeNewTab(page)
-            if view.model.newTab == nil { newTabPages[scoped] = nil }
+            if view.model.newTab == nil { newTabPages[scoped] = nil; newTabOmnibars.release(scoped) }
         }
         track(key, in: daemon.store, machine: daemon.machineID)
         return response.surface
@@ -127,12 +126,11 @@ extension AgentTabStore {
             return await services.imessage.respond(action, view: view)
         }
         tabs.launchImages = services.launchImages; services.launchImages.localMachine = { [weak services] in services?.daemon.machineID }; services.launchImages.pictures = AgentLaunchPictures { [weak services, weak tabs] in if let services, let tabs { await AgentQuitFiles.saveImages(tabs) { AgentQuitFiles.isIncognito($0, in: services) } } }
-        tabs.agentAvatars = AgentAvatars(uploads: services.chiefAvatarUploads, openPanel: services.openPanel)
+        tabs.agentAvatars = AgentAvatars(uploads: services.avatarUploads, openPanel: services.openPanel)
         tabs.chiefFace = { [weak services, weak tabs] chief in
             guard let services, let avatars = tabs?.agentAvatars else { return [:] }
             return await services.home.agentPageFace(of: chief, avatars: avatars)
         }
-        tabs.mini = services.chiefPetMini
         let state = services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent()
         tabs.unsentDrafts = AgentUnsentDrafts(directory: state, files: services.agentPaneStateFiles) { [weak services] in services?.daemon.machineID }
         tabs.unsentDrafts.windowOfTab = { [weak services, weak tabs] key, machine in
@@ -558,8 +556,6 @@ extension AgentTabStore {
             self?.agentAvatarChanged(session)
         }
         model.onChiefFace = { [weak self] chief in await self?.chiefFace?(chief) ?? [:] }
-        model.onMiniSubject = { [weak self] in self?.mini?.subject.chat?.session }
-        model.onShowInMini = { [weak self, weak model] session in if let model, let registry = self?.actionRegistry { self?.mini?.show(session: session, of: model, registry: registry) } }
     }
 
     /// Every agent page (tabs and standalone chats) asks for session `session`'s avatar again: a

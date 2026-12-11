@@ -154,18 +154,18 @@ enum DebugAgentPaneClick {
     /// `debug.agent_pane {action: "hover", x, y}`: the page's pointer moves to window point `x`,`y`
     /// (top-left origin, as `debug.mouse`): the page gets the pointer events a real move there
     /// fires (untrusted, and no CSS `:hover`). WebKit takes no mouse moves in a window that is not
-    /// key, and a capture slot's never is: recordings of the page's tooltips and hints there. `modifiers` (`option`, `command`, `control`, `shift`) ride on the events, so a capture can hold Option.
+    /// key, and a capture slot's never is: recordings of the page's tooltips and hints there. `modifiers` (`option`, `command`, `control`, `shift`) ride on the events, so a capture can hold Option. `selector` or `text` in place of `x`,`y`: that element's center.
     static func hover(_ params: [String: JSONValue], pane: String, view: AgentPaneView) async -> JSONValue {
-        guard let window = view.window, let x = params["x"]?.doubleValue, let y = params["y"]?.doubleValue else {
-            return .object(["pane": .string(pane), "error": .string("pass x and y; the pane must be in a window")])
+        let found: [String: Any] = await (params["x"] == nil && (params["selector"] ?? params["text"]) != nil ? locate(params, view: view) : [:])
+        let (x, y) = (params["x"]?.doubleValue ?? found["x"] as? Double, params["y"]?.doubleValue ?? found["y"] as? Double)
+        guard let window = view.window, let x, let y else {
+            return .object(["pane": .string(pane), "error": .string(found["error"] as? String ?? "pass x and y, or selector or text; the pane must be in a window")])
         }
-        // The view that shows the chat: the page host's (WebKit or Chromium) or the pane's own.
-        let shown = view.focusTarget
-        let height = window.contentView?.bounds.height ?? window.frame.height
-        let local = shown.convert(NSPoint(x: x, y: height - y), from: nil)
-        let scale = max(view.debugPageZoom, 0.01)
-        let cssX = local.x / scale
-        let cssY = (shown.isFlipped ? local.y : shown.bounds.height - local.y) / scale
+        // The view that shows the chat: the page host's (WebKit or Chromium) or the pane's own. A located element is in CSS pixels.
+        let shown = view.focusTarget, height = window.contentView?.bounds.height ?? window.frame.height
+        let local = shown.convert(NSPoint(x: x, y: height - y), from: nil), scale = max(view.debugPageZoom, 0.01)
+        let cssX = found.isEmpty ? local.x / scale : x
+        let cssY = found.isEmpty ? (shown.isFlipped ? local.y : shown.bounds.height - local.y) / scale : y
         do {
             let hit = try await view.callPageScript(hoverScript, arguments: ["x": Double(cssX), "y": Double(cssY), "mods": (params["modifiers"]?.arrayValue ?? []).compactMap { $0.stringValue?.lowercased() }]) as? String
             return .object(["pane": .string(pane), "x": .number(x), "y": .number(y), "element": .string(hit ?? "")])

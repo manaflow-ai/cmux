@@ -26,9 +26,15 @@ final class PaletteContentView: NSView {
     private let rail = PaletteRailView(frame: .zero)
     /// The list's insets above the first row and below the last (tests: the rows' gap to the panel).
     var listContentInsets: NSEdgeInsets { list.contentInsets }
+    /// How far the list runs up under the field: the field's height over the list.
+    private(set) var listUnderField: CGFloat = 0
+    /// The list's scroller insets (tests: the thumb's track starts where the rows do).
+    var listScrollerInsets: NSEdgeInsets { list.scrollerInsets }
     /// Hosts the results and fades them out at the top or bottom while more
     /// are hidden there.
     private lazy var listHost = ScrollEdgeFadeView(scrollView: list)
+    /// The blur under the field while rows scroll up under it (`PaletteFieldBlurView`).
+    private let fieldBlur = PaletteFieldBlurView()
     private let emptyTitle = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     /// The page's line under the field (`PaletteModel.fieldHint`).
     private let fieldHint = PaletteText.label(Typography.caption, tone: .tertiary)
@@ -49,7 +55,7 @@ final class PaletteContentView: NSView {
     private var appliedPage = -1
     private var appliedSize = CGSize.zero
     private var appliedTextSizes = PaletteLayout.textSizes
-    private var menuHeight: CGFloat = 0
+    private var menuHeight: CGFloat = 0; private var renderTracking: CancellableTracking.Held? // the armed tracking of render()
     private var actionsMenuFadingOut = false; private var actionsMenuGeneration = 0
 
     init(model: PaletteModel) {
@@ -62,7 +68,9 @@ final class PaletteContentView: NSView {
         emptyTitle.stringValue = PaletteStrings.noResults
         emptyTitle.alignment = .center
         fieldHint.isHidden = true
-        [searchBar, fieldHint, listHost, emptyTitle, footer].forEach(body.addSubview)
+        // The field and its hint stand above the list, which runs up under them.
+        [listHost, fieldBlur, searchBar, fieldHint, emptyTitle, footer].forEach(body.addSubview)
+        listHost.onEdgesChange = { [weak self] edges in self?.fieldBlur.show(edges.contains(.top)) }
         scopeBar.isHidden = true
         body.addSubview(scopeBar)
         rail.isHidden = true
@@ -115,7 +123,8 @@ final class PaletteContentView: NSView {
         list.onHover = { model.hover($0) }
         list.isCovered = { [weak self] point in
             guard let self else { return false }
-            return [actionsMenuView, recorderView].contains { panel in
+            // The list runs up under the field; its rows there are faded and the field takes the pointer.
+            return [actionsMenuView, recorderView, searchBar, scopeBar, fieldHint].contains { panel in
                 !panel.isHidden && panel.bounds.contains(panel.convert(point, from: nil))
             }
         }
@@ -129,16 +138,20 @@ final class PaletteContentView: NSView {
         footer.onClose = { model.handle(.closeItem) }
         actionsMenuView.onRun = { model.runActionsMenuCommand(at: $0) }
         actionsMenuView.onHover = { model.hoverActionsMenuCommand(at: $0) }
+        actionsMenuView.onFocusFilter = { [weak self] in
+            guard let self, searchBar.field.currentEditor() == nil else { return }
+            focusField()  // a click in the actions panel's filter: the field takes the keys, as on open
+        }
     }
 
     // MARK: Rendering
 
     private func observe() {
-        withObservationTracking {
+        renderTracking = CancellableTracking.track {
             render()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
-        }
+        }.registration.held
     }
 
     func render() {
@@ -256,6 +269,7 @@ final class PaletteContentView: NSView {
     }
 
     private func updateMenu(_ state: PaletteActionsMenuState?) {
+        if let editor = searchBar.field.currentEditor() as? NSTextView { applyEditorColors(editor) }
         guard let state else {
             if !actionsMenuView.isHidden, !actionsMenuFadingOut { animateActionsMenu(appearing: false) }
             return
@@ -293,10 +307,23 @@ final class PaletteContentView: NSView {
         // No line between the field and its rows, nor above the foot (Yab: "No line between the field and its rows").
         // [rail: railWidth][list: listWidth][preview]; with no rail and no preview the list is the whole width.
         let listFrame = NSRect(x: PaletteLayout.railWidth(model.experiments), y: y, width: PaletteLayout.listWidth, height: PaletteLayout.listHeight - fieldHintHeight)
-        listHost.frame = listFrame
+        // The list runs up under the field (Raycast's, Lucas 2026-12-08): a scrolled row fades by Raycast's measured
+        // curve from the card's top (PaletteFieldBlurView.rowFade) and blurs under the field, and the field stays above
+        // it, live for typing. At rest the top inset keeps every row below the field and nothing fades.
+        let underField = listFrame.minY
+        listHost.frame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
+        listHost.topClip = 0
+        listHost.topCurve = PaletteFieldBlurView.rowFade
+        listUnderField = underField
+        // No scroller inset of its own: AppKit already starts the thumb's track at the content inset (the field plus the
+        // list's inset), so a thumb at the top of the list sits level with the first header. An inset here counted the
+        // field twice and put the thumb a field's height lower (Lucas 2026-12-08: "it should be on the same line as the
+        // Recent").
+        list.scrollerInsets = NSEdgeInsets()
+        fieldBlur.frame = NSRect(x: 0, y: 0, width: width, height: PaletteFieldBlurView.reach)
         rail.frame = NSRect(x: 0, y: listFrame.minY, width: PaletteLayout.railWidth(model.experiments), height: listFrame.height)
         previewPane.frame = NSRect(x: listFrame.maxX, y: listFrame.minY, width: PaletteLayout.previewWidth(model.experiments), height: listFrame.height)
-        list.contentInsets = NSEdgeInsets(top: PaletteLayout.listInset, left: 0, bottom: PaletteLayout.listInset, right: 0)
+        list.contentInsets = NSEdgeInsets(top: underField + PaletteLayout.listInset, left: 0, bottom: PaletteLayout.listInset, right: 0)
         let titleHeight = PaletteText.height(emptyTitle)
         let emptyTop = listFrame.midY - titleHeight / 2
         emptyTitle.frame = body.pixelAligned(NSRect(x: listFrame.minX, y: emptyTop, width: listFrame.width, height: titleHeight))
@@ -341,11 +368,13 @@ final class PaletteContentView: NSView {
         if let editor = searchBar.field.currentEditor() as? NSTextView { applyEditorColors(editor) }
     }
 
-    /// Gray selection and caret; the system accent never shows.
+    /// Gray selection and caret; the system accent never shows. While the Actions panel is up the caret is the
+    /// panel filter's, so the field's own is clear: one caret on screen.
     private func applyEditorColors(_ editor: NSTextView) {
         performWithTheme {
             editor.selectedTextAttributes = [.backgroundColor: Palette.selectionFill]
-            editor.insertionPointColor = Palette.caret
+            let caret = model.actionsMenu == nil ? Palette.caret : .clear
+            if editor.insertionPointColor != caret { editor.insertionPointColor = caret }
         }
     }
 
@@ -389,20 +418,27 @@ final class PaletteContentView: NSView {
         return Motion.scale(scale, about: panelCenter, in: layer)
     }
 
-    /// Shows or hides the Cmd-K Actions menu. The palette itself keeps its
-    /// deliberate entrance motion, while this nested menu opens in one frame
-    /// and fades out at full size (opacity only, no scale).
+    /// Shows or hides the Cmd-K Actions menu. It opens as Raycast's Action Panel does: it grows out of its bottom
+    /// trailing corner, over the foot's pill, from `Motion.panelOpenScale` on the `appear` spring while it fades in
+    /// (`fadeIn`). A reopen during the close fades in from what is on screen. Reduce Motion drops the scale; with
+    /// motion off it shows in one frame. It closes with a fade at full size.
     func animateActionsMenu(appearing: Bool) {
         actionsMenuGeneration += 1; let gen = actionsMenuGeneration
         let view = actionsMenuView
         if appearing {
+            let onScreen = actionsMenuFadingOut ? view.layer?.presentation()?.opacity : nil
             actionsMenuFadingOut = false
             view.isHidden = false
             Motion.overlays.transaction(nil) {
                 view.layer?.removeAnimation(forKey: "sublayerTransform"); view.layer?.removeAnimation(forKey: "opacity")
                 view.layer?.sublayerTransform = CATransform3DIdentity
+                view.alphaValue = 1
             }
-            view.alphaValue = 1
+            guard let layer = view.layer, Motion.overlays.canAnimate(in: view) else { return }
+            Motion.overlays.set(layer, "opacity", to: NSNumber(value: Float(1)), fade: .fadeIn,
+                                from: NSNumber(value: onScreen ?? 0))
+            Motion.overlays.set(layer, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DIdentity),
+                                spring: .appear, from: NSValue(caTransform3D: view.scaled(Motion.panelOpenScale)))
             return
         }
         actionsMenuFadingOut = true

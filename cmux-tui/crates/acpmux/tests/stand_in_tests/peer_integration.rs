@@ -1,7 +1,6 @@
 //! Two hubs: B serves WebSocket, A mirrors B as a peer. Everything for B's
 //! sessions is driven through A's protocol handler.
 
-use crate::daemon_env;
 #[path = "../peer_integration/lying_peer_pendings.rs"]
 mod lying_peer_pendings;
 // This process runs stand-in agents (the fake agents under tests/).
@@ -2036,13 +2035,21 @@ async fn explicit_peer_trust_rejects_a_known_disconnected_peer_without_local_wri
 }
 
 #[tokio::test]
-async fn explicit_peer_trust_refuses_a_connected_peer_without_the_trust_protocol() {
+async fn peer_trust_checks_reachability_before_protocol_support() {
     let a = hub(config(PermissionPolicy::Ask)).await;
-    let port = lying_peer(Lying { answers: json!({"level": "trusted"}), ..Lying::default() }).await;
+    let session_id = "old-chat-1";
+    let port = lying_peer(Lying {
+        sessions: vec![json!({"sessionId": session_id, "name": "old-chat"})],
+        answers: json!({"level": "trusted"}),
+        ..Lying::default()
+    })
+    .await;
     a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
         .await
         .unwrap();
-    assert!(a.peer_by_name("old").unwrap().connected.load(std::sync::atomic::Ordering::SeqCst));
+    let peer = a.peer_by_name("old").unwrap();
+    assert!(peer.ready());
+    assert!(a.resolve_remote(session_id).is_some());
     let mut local = client(a.clone()).await;
     let (tx, input) = mpsc::channel(64);
     let (output, rx) = mpsc::channel(4096);
@@ -2064,7 +2071,21 @@ async fn explicit_peer_trust_refuses_a_connected_peer_without_the_trust_protocol
             assert_eq!(reply["error"]["data"]["reason"], "trust.peer_unsupported", "{reply}");
         }
     }
-    a.peer_by_name("old").unwrap().stop();
+    for (ready, reason) in [(true, "trust.peer_unsupported"), (false, "peer_unreachable")] {
+        // Simulate losing the link while this daemon still has the listed chat.
+        peer.connected.store(ready, std::sync::atomic::Ordering::SeqCst);
+        for method in [method::ACP_TRUST_GET, method::ACP_TRUST_SET] {
+            for mut params in
+                [json!({"peer": "old", "sessionId": session_id}), json!({"sessionId": session_id})]
+            {
+                params["cwd"] = json!(std::env::temp_dir());
+                params["level"] = json!("trusted");
+                let reply = app.raw(method, params).await;
+                assert_eq!(reply["error"]["data"]["reason"], reason, "{reply}");
+            }
+        }
+    }
+    peer.stop();
 }
 
 /// A connection that never proves the person key: what an agent, the CLI or
@@ -2076,6 +2097,41 @@ async fn plain(h: Arc<Hub>) -> C {
     let mut c = C { tx: in_tx, rx: out_rx, next: 0 };
     c.call(method::INITIALIZE, json!({"protocolVersion": 1})).await.unwrap();
     c
+}
+
+#[tokio::test]
+async fn new_chat_on_peer_checks_reachability_before_trust_support() {
+    let a = hub(config(PermissionPolicy::Ask)).await;
+    let says = Lying { created: json!({"sessionId": "would-start"}), ..Lying::default() };
+    let port = lying_peer(says).await;
+    a.add_peer("old", &format!("ws://127.0.0.1:{port}"), Some("tok".into()), None, true)
+        .await
+        .unwrap();
+    let peer = a.peer_by_name("old").unwrap();
+    assert!(peer.ready());
+    assert!(!peer.supports_trust_gate());
+
+    let (tx, input) = mpsc::channel(64);
+    let (output, rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_with(
+        a,
+        input,
+        output,
+        acpmux::server::Origin::LocalApp,
+    ));
+    let mut app = C { tx, rx, next: 0 };
+    let params = json!({
+        "cwd": std::env::temp_dir(),
+        "mcpServers": [],
+        "_meta": {"acpmux": {"peer": "old"}},
+    });
+    let reply = app.raw(method::SESSION_NEW, params.clone()).await;
+    assert_eq!(reply["error"]["data"]["reason"], "trust.peer_unsupported", "{reply}");
+
+    peer.connected.store(false, std::sync::atomic::Ordering::SeqCst);
+    let reply = app.raw(method::SESSION_NEW, params).await;
+    assert_eq!(reply["error"]["data"]["reason"], "peer_unreachable", "{reply}");
+    peer.stop();
 }
 
 /// cx-0q7o slice 2a: an allow for a peer's prompt, sent to this daemon (A),

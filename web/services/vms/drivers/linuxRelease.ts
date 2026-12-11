@@ -153,12 +153,10 @@ function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-/** The payload bytes, when a `keys` signature covers them (cmux-signed-envelope `open`). */
-export function openLinuxReleaseEnvelope(
-  body: string | Uint8Array,
-  keys: readonly LinuxReleaseKey[],
-  partners: readonly LinuxReleasePqPartner[] = linuxReleaseTrustedPqPartners(),
-): Buffer {
+type EnvelopeEntry = { keyId: string; alg: unknown; sig: string };
+
+/** The envelope's payload bytes and signature entries, checked for shape (not yet for any signature). */
+function readLinuxReleaseEnvelope(body: string | Uint8Array): { payload: Buffer; entries: EnvelopeEntry[] } {
   const length = typeof body === "string" ? Buffer.byteLength(body) : body.length;
   if (length > LINUX_RELEASE_MAX_BYTES) throw new Error(`the release file is ${length} bytes, over the limit`);
   const text = typeof body === "string" ? body : Buffer.from(body).toString("utf8");
@@ -177,10 +175,13 @@ export function openLinuxReleaseEnvelope(
   }
   const payload = strictBase64Decode(envelope.payload);
   if (!payload) throw new Error("the release payload is not canonical base64");
+  return { payload, entries: envelopeEntries(envelope.signatures) };
+}
 
-  const entries: { keyId: string; alg: unknown; sig: string }[] = [];
+function envelopeEntries(signatures: readonly unknown[]): EnvelopeEntry[] {
+  const entries: EnvelopeEntry[] = [];
   const seenKeyIds = new Set<string>();
-  for (const rawEntry of envelope.signatures) {
+  for (const rawEntry of signatures) {
     const signature = record(rawEntry);
     if (!signature || typeof signature.key_id !== "string" || typeof signature.sig !== "string") {
       throw new Error("the release envelope contains a malformed signature entry");
@@ -191,11 +192,19 @@ export function openLinuxReleaseEnvelope(
     seenKeyIds.add(signature.key_id);
     entries.push({ keyId: signature.key_id, alg: signature.alg, sig: signature.sig });
   }
+  return entries;
+}
 
-  // Filter partners to those belonging to this call's trusted keyring.
-  const activePartners = partners.filter((partner) => keys.some((k) => ctEq(k.id, partner.classicalId)));
+/**
+ * Every present ML-DSA-87 signature matching an active partner must verify (fail closed, no fall-through). Returns
+ * the classical key ids whose partner signature verified.
+ */
+function verifyPqPartnerEntries(
+  entries: readonly EnvelopeEntry[],
+  payload: Buffer,
+  activePartners: readonly LinuxReleasePqPartner[],
+): Set<string> {
   const verifiedPqClassical = new Set<string>();
-  // Upfront pass: every present ML-DSA-87 signature matching any active partner must verify (fail closed, no fall-through).
   for (const entry of entries) {
     const partner = activePartners.find((candidate) => ctEq(candidate.id, entry.keyId));
     if (!partner) continue;
@@ -217,7 +226,15 @@ export function openLinuxReleaseEnvelope(
     }
     verifiedPqClassical.add(partner.classicalId);
   }
+  return verifiedPqClassical;
+}
 
+/** The trusted classical key ids whose Ed25519 signature verifies; a bad entry is skipped, not fatal. */
+function verifyClassicalEntries(
+  entries: readonly EnvelopeEntry[],
+  payload: Buffer,
+  keys: readonly LinuxReleaseKey[],
+): string[] {
   const verifiedClassical: string[] = [];
   for (const entry of entries) {
     if (entry.alg !== undefined && entry.alg !== null) continue;
@@ -233,6 +250,20 @@ export function openLinuxReleaseEnvelope(
       // Verification failure; keep checking remaining entries.
     }
   }
+  return verifiedClassical;
+}
+
+/** The payload bytes, when a `keys` signature covers them (cmux-signed-envelope `open`). */
+export function openLinuxReleaseEnvelope(
+  body: string | Uint8Array,
+  keys: readonly LinuxReleaseKey[],
+  partners: readonly LinuxReleasePqPartner[] = linuxReleaseTrustedPqPartners(),
+): Buffer {
+  const { payload, entries } = readLinuxReleaseEnvelope(body);
+  // Filter partners to those belonging to this call's trusted keyring.
+  const activePartners = partners.filter((partner) => keys.some((k) => ctEq(k.id, partner.classicalId)));
+  const verifiedPqClassical = verifyPqPartnerEntries(entries, payload, activePartners);
+  const verifiedClassical = verifyClassicalEntries(entries, payload, keys);
   if (verifiedClassical.length === 0) throw new Error("no valid signature by a trusted key");
 
   // Trust-domain-wide requirement: if any partner in this keyring is required, no classical-only key may open the file.

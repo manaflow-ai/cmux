@@ -8,7 +8,6 @@
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in CLIs (shell scripts) for the version, sign-in
 // and update checks, which launch-deny would skip.
 
@@ -160,6 +159,13 @@ fn hub_for(root: &Path, user: &Path, home: &Path) -> Arc<Hub> {
         ..Settings::default()
     });
     hub
+}
+
+/// A native Claude Code install's newest version, answered where acpmux reads it: the native
+/// installer's release bucket (`<claude>/latest`, or `<claude>/stable` when this machine's
+/// Claude settings pick the stable channel), never npm's `latest` (#77481).
+fn claude_native_latest(version: Value) -> Vec<(&'static str, Value)> {
+    vec![("/claude/latest", version.clone()), ("/claude/stable", version)]
 }
 
 /// The path this machine's Antigravity release manifest is read from under the loopback server.
@@ -346,7 +352,9 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
         ("/npm/opencode-ai/latest", json!({"version": "0.15.0"})),
         ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/brew/formula/gemini-cli.json", json!({"versions": {"stable": "0.10.1"}})),
         (antigravity_manifest(), json!({"version": "1.5.24", "url": "https://x.test/agy.tar.gz"})),
     ]);
@@ -370,6 +378,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
@@ -504,10 +513,16 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let first = asked.lock().unwrap().clone();
     assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
-    assert!(
-        std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
-        "no saved copy"
-    );
+    // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
+    let saved = async {
+        loop {
+            match std::fs::read_to_string(&cache) {
+                Ok(text) if text.contains("@zed-industries/codex-acp") => break,
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), saved).await.expect("no saved copy in 10 s");
 
     // After an update, `refresh` reads the new version; the newest-version
     // answers are fresh, so no source is asked again.
@@ -726,7 +741,9 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     profile(&user, "codex", &format!("command = \"{}\"\n", codex.display()));
 
     let (port, _asked) = latest_server(vec![
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/npm/opencode-ai/latest", json!({"version": "0.16.0"})),
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
     ]);
@@ -747,6 +764,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,
         home: home.clone(),
@@ -864,7 +882,9 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
     profile(&user, "opencode", &format!("command = \"{}\"\n", opencode.display()));
 
     let (port, _asked) = latest_server(vec![
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/npm/opencode-ai/latest", json!({"version": "0.16.0"})),
     ]);
     let hub = hub_for(&root, &user, &home);
@@ -877,6 +897,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,
         home: home.clone(),
@@ -1055,6 +1076,22 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
             bin.display()
         ),
     );
+    // A harness that runs `codex` itself (`codex app-server`) is asked, not the `codex` first on
+    // its PATH: a signed-out npm Codex beside python3 in /usr/local/bin read the agent pane's
+    // signed-in Codex as signed out on Freestyle runners (2026-11-24).
+    let own = root.join("bin-codex-own");
+    codex_login(&own, 0, "Logged in using ChatGPT");
+    let other = root.join("bin-codex-other");
+    codex_login(&other, 1, "Not logged in");
+    profile(
+        &user,
+        "codex-own",
+        &format!(
+            "command = \"{}\"\nargs = [\"app-server\"]\n[env]\nPATH = \"{}:/usr/bin:/bin\"\n",
+            own.join("codex").display(),
+            other.display()
+        ),
+    );
     let claude = home.join(".local/bin/claude");
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
     let signed = root.join("claude-signed");
@@ -1109,6 +1146,7 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     assert_eq!(auth("codex-back").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("codex-elsewhere").as_deref(), Some("unknown"), "{reply}");
     assert_eq!(auth("codex-remote").as_deref(), Some("unknown"), "{reply}");
+    assert_eq!(auth("codex-own").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("claude-in").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("claude-none").as_deref(), Some("unknown"), "{reply}");
     // A provider of its own decides, over `codex login status` and an older

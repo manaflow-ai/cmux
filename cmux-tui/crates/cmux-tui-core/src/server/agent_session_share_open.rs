@@ -124,9 +124,11 @@ pub(super) fn invite_chat(
     shares: &LinkShares,
     directory: Option<&Path>,
     p: InviteChat,
+    by: Option<String>,
 ) -> Result<Value, &'static str> {
     let account = normal_account(&p.account)?;
     let role = p.role.unwrap_or(Role::Talk);
+    let grant = (role, by.as_deref());
     let terms = terms(p.ttl_secs.unwrap_or(MAX_TTL_SECS), 1, p.create_id, None, None)?;
     let session = chat(mux, p.surface, p.session.as_deref())?;
     let ids = NewIds::draw()?;
@@ -171,9 +173,9 @@ pub(super) fn invite_chat(
             .map(|s| s.share_id.clone())
             .collect();
         let (mut answer, mut changed) =
-            invite_in(all, &share_id, account.clone(), role, now, &connected)?;
+            invite_in(all, &share_id, account.clone(), grant, now, &connected)?;
         for other in others {
-            changed |= invite_in(all, &other, account.clone(), role, now, &connected)?.1;
+            changed |= invite_in(all, &other, account.clone(), grant, now, &connected)?.1;
         }
         answer.set("created_share", json!(fresh));
         let expires_at = find(all, &share_id)?.expires_at;
@@ -244,16 +246,18 @@ pub(super) fn push(
         "signed_in_role": signed_in_role}))
 }
 
-/// Invites `account` to share `share_id` of `shares` (see [`LinkShares::invite`]); answers the
-/// invite and whether anything changed.
+/// Invites `account` to share `share_id` of `shares` as `role`, `by` a phone's lane or the person
+/// (see [`LinkShares::invite_by`]); answers the invite and whether anything changed. Only a Drive
+/// role keeps who granted it, and the person's own grant stands over a phone's.
 pub(super) fn invite_in(
     shares: &mut Vec<LinkShare>,
     share_id: &str,
     account: String,
-    role: Role,
+    (role, by): (Role, Option<&str>),
     now: u64,
     connected: Connected<'_>,
 ) -> Result<(Value, bool), &'static str> {
+    let by = by.filter(|_| role == Role::Drive).map(str::to_owned);
     let share = find(shares, share_id)?;
     if share.state != ShareState::Provisioning {
         share.live()?;
@@ -265,13 +269,16 @@ pub(super) fn invite_in(
     if let Some(invitee) = share.invitees.iter_mut().find(|i| i.account == account) {
         if invitee.state == InviteState::Invited {
             if invitee.role == role {
-                return Ok((answer, false));
+                let by = invitee.granted_by.clone().and(by);
+                let changed = by != invitee.granted_by;
+                invitee.granted_by = by;
+                return Ok((answer, changed));
             }
             // Another role: the invite keeps its place (the account never loses access on the
             // way), and the guests it joined as take the new role. Their connections close at
             // the next `settle` (`LinkShares::note_ended`), so each binds again with an author
             // of that role; none keeps one its role no longer matches.
-            invitee.role = role;
+            (invitee.role, invitee.granted_by) = (role, by);
             for guest in share.guests.iter_mut() {
                 if guest.invited() && guest.account.as_ref() == Some(&account) {
                     guest.role = Some(role);
@@ -284,6 +291,7 @@ pub(super) fn invite_in(
             role,
             invited_at: now,
             state: InviteState::Invited,
+            granted_by: by,
         };
         retire_link_guests(share, &account, role);
         return Ok((answer, true));
@@ -296,7 +304,8 @@ pub(super) fn invite_in(
     if share.invitees.len() >= MAX_INVITEES {
         return Err("share.limit");
     }
-    share.invitees.push(Invitee { account, role, invited_at: now, state: InviteState::Invited });
+    let state = InviteState::Invited;
+    share.invitees.push(Invitee { account, role, invited_at: now, state, granted_by: by });
     if !fits_or_prune(shares, now, connected) {
         return Err("share.limit");
     }

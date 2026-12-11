@@ -421,3 +421,25 @@ test("a recovered mark lands as soon as the later turn's answer streams in, not 
   const next = turnViewFrom([...base, answer("a2", 240_000)], folds, { now: 300_000, working: true }, first);
   expect(next.rows.find((row) => row.id === "s1")!.recovered).toBe(true);
 });
+
+// The continuation thinks before it writes: acpmux ends the wait then (tap.rs `from_the_model`), so
+// no red card takes the wait's place. It stays gone when that turn fails too and folds the thought.
+test("capacity: no red card once the continuation thinks, before it writes", async () => {
+  const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
+  const thought = { kind: "thought" as const, text: "Reading the README headings", startedAt: 40_000, endedAt: 40_000 };
+  const resume = prompt("p1~resume-1", 35_000, { incoming: { kind: "hidden" } });
+  const thinking: AcpmuxRow = { id: "act-2", version: 1, at: 40_000, kind: "activity", items: [thought] };
+  const rows = [prompt("p1", 1_000), summary("s1", 2_000), resume, thinking];
+  const [failed] = footers(rows);
+  expect(failed!.recovered).toBe(true);
+  await act(async () => root.render(<TurnFooter row={failed!} />));
+  expect(host.querySelector(".cv-turn-error")).toBeNull();
+  const folds = new Set<string>();
+  const failedAgain = [...rows, summary("s2", 50_000), prompt("p3", 60_000)];
+  const ended = turnViewFrom(failedAgain, folds, { now: 300_000, working: true });
+  expect(ended.rows.some((row) => row.kind === "activity")).toBe(false);
+  // A later turn reuses the drawn prefix: the marker comes with it.
+  const later = turnViewFrom([...failedAgain, summary("s3", 70_000)], folds, { now: 300_000, working: true }, ended);
+  const marks = later.rows.filter((row) => row.kind === "turnSummary").map((row) => row.recovered);
+  expect(marks).toEqual([true, undefined, undefined]);
+});

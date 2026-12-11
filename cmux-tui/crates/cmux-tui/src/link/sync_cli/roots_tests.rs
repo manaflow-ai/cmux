@@ -86,3 +86,40 @@ fn a_pair_id_is_stable_opaque_and_one_per_folder_pair() {
     assert!(!id.contains("someone"));
     assert_eq!(id, base::key(local, "/home/cmux/work/app"));
 }
+
+#[test]
+fn keep_alive_registers_a_pair_the_store_holds_once_a_day() {
+    let day = KEEP_ALIVE_EVERY;
+    // Never kept alive before, and a day or more since: register.
+    assert_eq!(keep_alive_plan(true, true, true, None, 10 * day), None);
+    assert_eq!(keep_alive_plan(true, true, true, Some(9 * day), 10 * day), None);
+    // Inside the day: the store is not asked again.
+    assert_eq!(
+        keep_alive_plan(true, true, true, Some(10 * day - 1), 10 * day),
+        Some(KeptAlive::Fresh)
+    );
+    // A stamp from the future (the clock went back) does not hold it off.
+    assert_eq!(keep_alive_plan(true, true, true, Some(11 * day), 10 * day), None);
+}
+
+#[test]
+fn keep_alive_registers_nothing_the_store_does_not_hold() {
+    assert_eq!(keep_alive_plan(false, true, true, None, 1), Some(KeptAlive::NoStore));
+    // No push sent the pair through the store: it holds none of its blobs.
+    assert_eq!(keep_alive_plan(true, false, true, None, 1), Some(KeptAlive::NotInStore));
+    // No base kept: nothing to name the tree from.
+    assert_eq!(keep_alive_plan(true, true, false, None, 1), Some(KeptAlive::NotInStore));
+}
+
+#[test]
+fn a_kept_alive_tree_is_the_tree_the_last_push_registered() {
+    // keep_alive registers from the kept base with no new pieces: the same blobs a push that
+    // left that base named, pieces included.
+    let next = manifest(&[("a.txt", sha(1)), ("big.bin", sha(2))]);
+    let files = files_named(&next, &[]);
+    let pushed: Chunks = [(sha(2), vec![sha(3), sha(4)])].into_iter().collect();
+    let at_push = blobs_needed(&files, &chunks_kept(Chunks::new(), &pushed, &files));
+    let again = blobs_needed(&files, &chunks_kept(pushed.clone(), &Chunks::new(), &files));
+    assert_eq!(tree(&again), tree(&at_push));
+    assert_eq!(at_push, [sha(1), sha(3), sha(4)].into_iter().collect());
+}

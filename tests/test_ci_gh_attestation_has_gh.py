@@ -16,7 +16,6 @@ import os
 import re
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -91,46 +90,88 @@ echo verified
 """
 
 
-def run_wrapper(refusals: int, reset_in: int, budget: int, *args: str) -> tuple[subprocess.CompletedProcess, int]:
+FAKE_DATE = """#!/usr/bin/env bash
+cat "$TEST_CLOCK"
+"""
+
+FAKE_SLEEP = """#!/usr/bin/env bash
+set -euo pipefail
+now=$(cat "$TEST_CLOCK")
+echo "$1" >> "$TEST_WAITS"
+echo "$((now + $1))" > "$TEST_CLOCK"
+"""
+
+
+def run_wrapper(
+    refusals: int, reset_in: int, budget: int, *args: str,
+) -> tuple[subprocess.CompletedProcess, int, list[int]]:
     with tempfile.TemporaryDirectory() as tmp:
-        fake = Path(tmp) / "gh"
-        fake.write_text(FAKE_GH)
-        fake.chmod(0o755)
-        env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "COUNT": f"{tmp}/count",
-               "REFUSALS": str(refusals), "RESET_AT": str(int(time.time()) + reset_in),
-               "CMUX_GH_RATE_LIMIT_WAIT_S": str(budget), "RUNNER_TEMP": tmp}
+        root = Path(tmp)
+        for name, stub in {"gh": FAKE_GH, "date": FAKE_DATE, "sleep": FAKE_SLEEP}.items():
+            fake = root / name
+            fake.write_text(stub)
+            fake.chmod(0o755)
+        count = root / "count"
+        waits = root / "waits"
+        # Startup delays on a busy runner must never consume the fake reset window.
+        clock = root / "clock"
+        now = 1_700_000_000
+        clock.write_text(f"{now}\n")
+        env = {
+            **os.environ,
+            "PATH": f"{root}:{os.environ['PATH']}",
+            "COUNT": str(count),
+            "TEST_GH": str(root / "gh"),
+            "REFUSALS": str(refusals),
+            "RESET_AT": str(now + reset_in),
+            "TEST_CLOCK": str(clock),
+            "TEST_WAITS": str(waits),
+            "CMUX_GH_RATE_LIMIT_WAIT_S": str(budget),  # short knob: the case's rate-limit wait budget against its RESET_AT; TEST_CLOCK and TEST_WAITS stand in for the clock and the sleep
+            "RUNNER_TEMP": tmp,
+        }
         env.pop("GITHUB_PATH", None)
-        script = (f"set -euo pipefail; source {ROOT}/scripts/ci/ensure-gh-attestation.sh; "
-                  "gh_waiting_out_rate_limit \"$@\"")
+        env.pop("JOB_END_EPOCH", None)
+        env.pop("GH_HTTP_DEADLINE_AT", None)
+        # Bind the stub even on runners that export a gh shell function.
+        script = ('set -euo pipefail; gh() { "$TEST_GH" "$@"; }; '
+                  f"source {ROOT}/scripts/ci/ensure-gh-attestation.sh; "
+                  'gh_waiting_out_rate_limit "$@"')
         done = subprocess.run(["bash", "-c", script, "_", *args], env=env, capture_output=True, text=True,
                               timeout=60)
-        calls = int((Path(tmp) / "count").read_text()) if (Path(tmp) / "count").exists() else 0
-        return done, calls
+        calls = int(count.read_text()) if count.exists() else 0
+        delays = [int(wait) for wait in waits.read_text().splitlines()] if waits.exists() else []
+        return done, calls, delays
 
 
 class WaitsOutRateLimit(unittest.TestCase):
     """Runs 45682713296 and 45683201692: the installer job's verify was refused for the shared token budget."""
 
     def test_a_refused_verify_runs_again_after_the_reset(self) -> None:
-        done, calls = run_wrapper(1, 1, 120, "attestation", "verify", "x")
+        done, calls, delays = run_wrapper(1, 1, 120, "attestation", "verify", "x")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout, "verified\n", "only the successful attempt's stdout")
         self.assertEqual(calls, 2)
+        self.assertEqual(delays, [6])
         self.assertIn("rate limit", done.stderr)
 
+    def test_a_stale_reset_uses_the_fallback_delay(self) -> None:
+        done, calls, delays = run_wrapper(1, 0, 120, "attestation", "verify", "x")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(calls, 2)
+        self.assertEqual(delays, [60])
+
     def test_a_reset_past_the_budget_fails_without_waiting(self) -> None:
-        started = time.monotonic()
-        done, calls = run_wrapper(5, 3600, 60, "attestation", "verify", "x")
+        done, calls, delays = run_wrapper(5, 3600, 60, "attestation", "verify", "x")
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(calls, 1)
-        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(delays, [])
         self.assertIn("CMUX_GH_RATE_LIMIT_WAIT_S", done.stderr)
 
     def test_another_error_is_not_retried(self) -> None:
-        done, calls = run_wrapper(0, 0, 120, "broken")
+        done, calls, delays = run_wrapper(0, 0, 120, "broken")
         self.assertNotEqual(done.returncode, 0)
         self.assertEqual(calls, 1)
-
+        self.assertEqual(delays, [])
 
 if __name__ == "__main__":
     unittest.main()

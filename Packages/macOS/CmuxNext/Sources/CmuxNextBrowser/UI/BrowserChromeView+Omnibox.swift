@@ -12,6 +12,34 @@ extension BrowserChromeView {
         return state.url
     }
 
+    /// Ends the omnibar's edit before the pane shows another tab (`AddressBarView.endEditingForTabSwitch`).
+    ///
+    /// A tab with no address (a blank tab, or the New Tab page) that CLOSED with its card of recent pages open, onto
+    /// another such tab of this chrome, keeps that
+    /// card on screen (`OmnibarKeptCard`): the next tab's bar takes the keyboard and asks for the same kind of rows a
+    /// few frames later, and they replace the old ones in place. Before, the card left with the closed tab and a new
+    /// one faded in, on every such close. Any other switch takes the card away at once, as before.
+    ///
+    /// - Parameter next: The tab the pane shows next when the tab that leaves closed; nil for a plain switch.
+    /// - Returns: Whether the card stays.
+    @discardableResult
+    public func endOmnibarEditing(closingOnto next: BrowserEntry? = nil) -> Bool {
+        let bar = addressBar, leaving = bar.state
+        let open = bar.keptCard.isKept || (leaving.isPopupOpen && leaving.isZeroPrefix && leaving.keyword == nil)
+        let keeps = open && bar.panel.isVisible && leaving.permanentText.isEmpty && !isOmnibarHidden && next.map { restsBlank($0) } == true
+        if keeps { bar.keptCard.begin(focused: leaving.hasFocus) } else { bar.keptCard.drop() }
+        bar.endEditingForTabSwitch()
+        return keeps
+    }
+
+    /// Whether `next`'s omnibar shows here with no address (a blank tab, or the New Tab page) and no typed text: what
+    /// `bind(_:state:)` restores for it.
+    private func restsBlank(_ next: BrowserEntry) -> Bool {
+        let resting = next.state.omnibar ?? OmnibarState(pageURL: next.effectiveURL)
+        return resting.permanentText.isEmpty && resting.retainedText == nil && !next.state.isOmnibarHidden
+            && (next.state.chrome == nil || next.state.chrome === self)
+    }
+
     /// What an omnibar boundary loads: a commit loads here, another
     /// disposition opens elsewhere, Enter in a keyword session gives the
     /// extension the text.

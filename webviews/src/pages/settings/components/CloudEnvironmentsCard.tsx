@@ -1,7 +1,7 @@
-// Settings > Projects & Setup: the account's Cloud environments and the picked one's whole setup, drawn by
-// EnvironmentsSetup. The page is its own Settings category (page-layout.json `projects`); the composer's ⚙
-// Environment variables panel opens it on the chat's environment (`<scheme>://settings/projects/<environment id>`,
-// the route's focus).
+// Settings > Environments: the account's Cloud environments and local projects, drilling into each
+// project's full setup subpage via EnvironmentsSetup. The page is its own Settings category
+// (page-layout.json `projects`, titled "Environments"); the composer's Cloud options rows deep-link
+// directly into a project's subpage and exact section (`<scheme>://settings/projects/<envId>-<part>`).
 import { t } from "../strings";
 import { EnvironmentsSetup } from "./EnvironmentsSetup";
 

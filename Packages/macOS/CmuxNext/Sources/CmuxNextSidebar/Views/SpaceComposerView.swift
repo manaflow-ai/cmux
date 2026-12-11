@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextDesign
 
 /// The Create a Space page (Lucas 2026-12-07, after Arc's): shown in the sidebar over a space that was just made,
-/// it names the space and picks its icon, browser profile, theme and color. Create Space keeps the space with
+/// it names the space and picks its icon, browser profile, theme, background and color. Create Space keeps the space with
 /// those choices; Cancel (or Escape) removes it. The App owns the space and runs every choice
 /// (`SidebarView.spaceComposer`); this view draws the page and reports the person's input.
 public final class SpaceComposerView: NSView, NSTextFieldDelegate {
@@ -17,6 +17,8 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     public var onPickTheme: ((NSView) -> Void)?
     /// The browser profiles the Browser Profile row offers (the App builds it from its profiles).
     public var browserProfileMenu: (() -> NSMenu?)?
+    /// The Background row was pressed: the App opens the Set Space Background step (``SpaceComposerBackgroundStep``).
+    public var onPickBackground: ((NSView) -> Void)?
 
     /// The space's icon; nil shows the dashed "+".
     public var icon: NSImage? { didSet { applyIcon() } }
@@ -24,6 +26,10 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     /// The space's theme by name; nil is the app's own ("Same as App").
     public var themeTitle: String? {
         didSet { themeValue.stringValue = themeTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
+    }
+    /// The space's own background by name; nil follows the app's ("Same as App").
+    public var backgroundTitle: String? {
+        didSet { backgroundValue.stringValue = backgroundTitle ?? Strings.spaceComposerSameAsApp; needsLayout = true }
     }
     public var color: GroupColor? {
         didSet { art.color = color }
@@ -47,6 +53,11 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
     private let themeLabel = ChromeLabel(labelWithString: Strings.spaceComposerTheme)
     private let themeValue = ChromeLabel(labelWithString: "")
     private let themeChevron = NSImageView()
+    private let backgroundRow = SpaceComposerRow()
+    private let backgroundGlyph = NSImageView()
+    private let backgroundLabel = ChromeLabel(labelWithString: Strings.spaceComposerBackground)
+    private let backgroundValue = ChromeLabel(labelWithString: Strings.spaceComposerSameAsApp)
+    private let backgroundChevron = NSImageView()
     private let createButton = SpaceComposerButton(style: .primary, title: Strings.spaceComposerCreate)
     private let cancelButton = SpaceComposerButton(style: .quiet, title: Strings.spaceComposerCancel)
 
@@ -62,7 +73,7 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         titleLabel.alignment = .center
         subtitleLabel.alignment = .center
         subtitleLabel.maximumNumberOfLines = 3
-        for view in [art, titleLabel, subtitleLabel, nameRow, profileRow, themeRow, createButton, cancelButton] as [NSView] {
+        for view in [art, titleLabel, subtitleLabel, nameRow, profileRow, themeRow, backgroundRow, createButton, cancelButton] as [NSView] {
             addSubview(view)
         }
 
@@ -98,8 +109,15 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         themeRow.setAccessibilityRole(.button)
         themeRow.setAccessibilityLabel(Strings.spaceComposerTheme)
         for view in [themeGlyph, themeLabel, themeValue, themeChevron] as [NSView] { themeRow.addSubview(view) }
+        backgroundRow.onPress = { [weak self] row in self?.onPickBackground?(row) }
+        backgroundRow.setAccessibilityElement(true)
+        backgroundRow.setAccessibilityRole(.button)
+        backgroundRow.setAccessibilityLabel(Strings.spaceComposerBackground)
+        for view in [backgroundGlyph, backgroundLabel, backgroundValue, backgroundChevron] as [NSView] { backgroundRow.addSubview(view) }
         profileGlyph.image = Self.symbol("globe")
         themeGlyph.image = Self.symbol("paintbrush.pointed")
+        backgroundGlyph.image = Self.symbol("photo")
+        backgroundChevron.image = Self.symbol("chevron.right", size: 10)
         profileChevron.image = Self.symbol("chevron.up.chevron.down", size: 10)
         themeChevron.image = Self.symbol("chevron.right", size: 10)
 
@@ -143,13 +161,14 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
         y = subtitleLabel.frame.maxY + 20
 
         let rowGap: CGFloat = 6
-        for row in [nameRow, profileRow, themeRow] {
+        for row in [nameRow, profileRow, themeRow, backgroundRow] {
             row.frame = NSRect(x: inset, y: y, width: width, height: Self.rowHeight)
             y = row.frame.maxY + rowGap
         }
         layoutNameRow()
         layoutValueRow(profileRow, glyph: profileGlyph, label: profileLabel, value: profileValue, chevron: profileChevron)
         layoutValueRow(themeRow, glyph: themeGlyph, label: themeLabel, value: themeValue, chevron: themeChevron)
+        layoutValueRow(backgroundRow, glyph: backgroundGlyph, label: backgroundLabel, value: backgroundValue, chevron: backgroundChevron)
 
         let bottomInset: CGFloat = 12
         cancelButton.frame = NSRect(x: inset, y: bounds.height - bottomInset - 28, width: width, height: 28)
@@ -197,9 +216,11 @@ public final class SpaceComposerView: NSView, NSTextFieldDelegate {
                 .foregroundColor: Palette.textTertiary, .font: NSFont.systemFont(ofSize: TypeScale.body, weight: .medium),
             ])
             iconDash.strokeColor = (icon == nil ? Palette.textTertiary : .clear).cgColor
-            for label in [profileLabel, themeLabel] { label.textColor = Palette.textPrimary }
-            for value in [profileValue, themeValue] { value.textColor = Palette.textSecondary }
-            for glyph in [profileGlyph, themeGlyph, profileChevron, themeChevron, iconImage] { glyph.contentTintColor = Palette.textSecondary }
+            for label in [profileLabel, themeLabel, backgroundLabel] { label.textColor = Palette.textPrimary }
+            for value in [profileValue, themeValue, backgroundValue] { value.textColor = Palette.textSecondary }
+            for glyph in [profileGlyph, themeGlyph, backgroundGlyph, profileChevron, themeChevron, backgroundChevron, iconImage] {
+                glyph.contentTintColor = Palette.textSecondary
+            }
         }
     }
 

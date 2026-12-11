@@ -11,18 +11,30 @@ pinned group is in the Pinned band, shows its pin, and its menu reads Unpin Grou
 
 1. **One action per pinnable object.** The right-click menu, Cmd-Shift-P, the `cmux` CLI and MCP run
    the same catalog action (`PinningSurfacesTests`). Its title reads Pin … or Unpin … for the target.
-2. **Pinned first, in the person's order.** A pin goes last among the pins of its container. Pins
-   keep their order until the person moves them.
-3. **A workspace pinned from a group goes to the Pinned band, like every other pin** (Leo
-   2026-11-23, ask-b5d3e0efb6, on members pinned inside their group: "these aren't pinned. they're
-   in a ... group."). It goes last in the band and remembers its group and the member it followed.
-   Before this, it stayed in its group, first among its members (`extra.pinned`); a member an older
-   daemon pinned that way still reads pinned and unpins in place.
-4. **A group keeps its older in-group pins first.** A move cannot put an unpinned member above a
-   member flagged `extra.pinned`, or that member below an unpinned one. A flagged member dragged out
-   of its group is no longer pinned.
+2. **Pinned first, in the person's order.** A pin goes last among the pins of its container (the
+   Pinned band, or its group). Pins keep their order until the person moves them. A sorted group
+   (Name, Recent) sorts its pinned members first, then the rest. A member pinned in its group never
+   draws behind a fold (Done, Settled, Automatic) or behind "Show N more"; archiving it unpins it.
+3. **A workspace that is a member of a group is pinned inside its group** (2026-12-07). Pin leaves it
+   a member, marks it (`extra.pinned`) and puts it last among the group's pinned members, which the
+   group lists first; its row draws the pin mark, its menu reads Unpin Workspace and
+   `workspace list --pinned` lists it with its group. This holds in a machine section, in a pinned
+   group and in a nested group. Every other item (a loose row, a group, a link, tab or app in a
+   group) pins to the end of the Pinned band. This replaces the rule of 2026-11-23 (ask-b5d3e0efb6),
+   under which Pin took a member out of its group to the Pinned band; a row that rule moved is a
+   band row and stays one. No stored format changed: the mark is the one the document has carried
+   since the first version of this design, and the daemon no longer clears it when it opens.
+4. **A move keeps a row's pin, and each run keeps to its side.** A move cannot put an unpinned
+   member above a pinned one, or a pinned member below an unpinned one: the place asked for is
+   brought to the nearest place on the row's own side. A pinned member moved into another group is
+   pinned there. A workspace moved from the top level of the Pinned band into a group is a pinned
+   member of it, and a pinned member moved to the band's top level is a band row; with no place
+   named, each goes last among the pins. A row moved to the top level of a list is not pinned there
+   (a drag there is refused by the drop rules; a move asked by a command is taken as asked). A group
+   moved into a group has no pin of its own there, and its members keep theirs. A new workspace
+   placed in a pinned group is an unpinned member.
 5. **Unpin goes to a sensible place.**
-   - A member flagged pinned in its group (an older pin): right under the group's other pinned
+   - A member pinned in its group: it stays a member, right under the group's other pinned
      members (the top of the unpinned members).
    - A workspace in the Pinned band: to the top of its own machine section (preserving selection
      order for a batch), rather than returning to its original position and shifting the sidebar
@@ -33,10 +45,16 @@ pinned group is in the Pinned band, shows its pin, and its menu reads Unpin Grou
      the item. The same placement rules validate moves and remembered destinations: a changed
      machine, descendant cycle, or excessive group depth falls back to the top of its machine
      section (Chief's default, 2026-10-20: as Move to Top). The old rule was the end of the section.
-6. **Nested groups (a283, remote groups slice 1).** A top-level group pins and unpins with its whole
-   tree. A nested group, or a workspace in one, pins to the Pinned band (with its subtree) and unpins
-   back into its own parent. A member of a pinned tree is not pinned itself: Unpin leaves it there,
-   while Pin moves it to the top level of the Pinned band and remembers its parent for Unpin.
+6. **Groups, and a group that goes (a283, remote groups slice 1).** A top-level group pins and unpins
+   with its whole tree, and each member keeps its own pin through Pin Group and Unpin Group. A
+   nested group pins to the Pinned band (with its subtree) and unpins back into its own parent; a
+   workspace in a nested group is pinned inside that group (rule 3). A member of a pinned tree is
+   not pinned by that: Pin pins it inside its group, and Unpin on an unpinned member leaves it.
+   Ungroup keeps a pinned member pinned: in the parent group when there is one, as a band row when
+   the group sat in the Pinned band, and at the end of the Pinned band when the group sat at the
+   top level of a list (its other members stay where the group was). Closing a pinned member, alone
+   or with its group, is closing a member: its row goes in a machine section and stays (closed,
+   still pinned) in a pinned group.
    Pinned keeps closed workspaces and the groups that hold them. When Unpin moves
    a tree back into its machine section, the daemon closes the workspaces that are not open, and the
    groups that this empties go, as when the last workspace closes there.
@@ -49,7 +67,9 @@ pinned group is in the Pinned band, shows its pin, and its menu reads Unpin Grou
 
 The reducer (`cmux-layout-reducer/src/sidebar_doc/reduce.rs`: `pin`, `unpin`, `place`) is the only
 judge. The app's mirror runs the same reducer, so the row the app draws at once is the row the daemon
-stores. Tests: `sidebar_doc::pin_tests` (Rust), `SidebarDocPinInGroupTests` (the client reads the mark).
+stores. Tests: `sidebar_doc::pin_in_group_tests` and `sidebar_doc::pin_tests` (Rust; the daemon's
+`state::workspace_pin_tests` for the CLI's reads and for a relaunch), `SidebarDocPinInGroupTests` (the client
+reads the mark).
 
 ### Not pinnable
 
@@ -89,6 +109,15 @@ tests. Nothing in this matrix was tried in the running app.
 - The TUI and iOS read the legacy `pinned` flag. The app now sets it on the workspace's own daemon with
   every pin (`WorkspacePinFlags`), so they show a pin made in the app; they do not know a pin inside a
   group from one in the Pinned band. A legacy pin of a grouped workspace now pins inside the group.
+- The iPhone app lists a member pinned in its group in its group, in the document's order (pinned members
+  first), and draws no pin mark on it yet.
+- The terminal UI's pin key and menu read the document: a row of Pinned and a member pinned in its group read
+  pinned (Unpin), a plain member of a pinned group reads unpinned (Pin). Its rail lists pinned members first and
+  draws no pin mark.
+- Cmd-1 to Cmd-9 follow the order the sidebar lists, so a pin inside a group moves the numbers of that
+  group's rows only.
+- Group by Status dissolves groups: a pin inside a group has no place to show there, and the rows list
+  under their states in the document's order.
 - Group, tab-group and screen pins cannot take a shortcut yet. They were left unchanged to keep this
   change small.
 - Pin/Unpin Workspace reads the confirmed document. Between a click and the daemon's echo (one round
