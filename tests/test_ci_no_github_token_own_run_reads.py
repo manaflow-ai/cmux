@@ -54,6 +54,11 @@ SCRIPT_TOKEN = re.compile(r"GH_TOKEN|GITHUB_TOKEN")
 
 BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download exact outer recovery artifact",
+    # qcow2-grant and qcow2 run side by side (#80524): qcow2 publishes a one-time public key, qcow2-grant waits for it
+    # and answers with encrypted presigned URLs, while both jobs still run, so neither needs nor an artifact download
+    # (which sees only finished jobs) can carry it; both waits are bounded (120 tries).
+    "cloud-vm-image-qcow2.yml: Encrypt the URLs to the qcow2 job's one-time public key",
+    "cloud-vm-image-qcow2.yml: Receive the presigned URLs from qcow2-grant",
     "auto-resume-nightly-notarization.yml: Download exact stapled-app recovery artifact",
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
