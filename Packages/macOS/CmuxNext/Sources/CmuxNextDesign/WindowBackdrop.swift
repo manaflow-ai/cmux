@@ -1,3 +1,4 @@
+import Foundation
 public import CoreGraphics
 public import CmuxNextDesignTokens
 
@@ -67,7 +68,8 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// 2026-12-11: "the tinting on the background is a bit uncomfy and too intense"). Dark keeps its own.
     public func cardFill(_ tokens: ThemeTokens) -> ThemeRGB {
         guard selection != nil, !isOpaque, !tokens.isDark else { return tokens.cardFill }
-        return tokens.surfaceBackground.withAlpha(Self.lightCardLift)
+        let lift = UserDefaults.standard.object(forKey: "variantLightCardLift") as? Double ?? Self.lightCardLift
+        return lift <= 0 ? tokens.cardFill : tokens.surfaceBackground.withAlpha(lift)
     }
 
     /// How much of the theme background a card lays over a picture in a light theme

@@ -121,6 +121,7 @@ public struct ThemeTokens: Hashable, Sendable {
     public var wallpaperTintOpacity: Double {
         let contrastHeadroom = min(max((textPrimary.contrast(with: windowBackground) - Self.minimumTextContrast) / 8, 0), 1)
         let luminanceBias = min(max((windowBackground.relativeLuminance - 0.18) * 0.12, -0.03), 0.08)
+        if !isDark, let pinned = UserDefaults.standard.object(forKey: "variantLightTint") as? Double { return pinned }
         let themeFloor = isDark ? 0.62 : Self.lightWallpaperTintFloor
         return min(max(themeFloor + (1 - contrastHeadroom) * 0.10 + luminanceBias, 0.52), 0.76)
     }
