@@ -1858,11 +1858,13 @@ pub struct Config {
     /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
     /// entry a fleet tool wrote) also takes the hub carrier to the machine the hub lists under
     /// the same name, relay first, its `ssh://` URL kept as the fallback that idles once the
-    /// hub path is alive (docs/design/autocloud-hub.md). Off unless `true`: a new default for
-    /// the person's links, so it stays behind this switch until tested on their Mac and phone.
-    /// Set with `acpmux config --set hub_by_name=true|false`; peers take it at the daemon's start.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub hub_by_name: bool,
+    /// hub path is alive (docs/design/autocloud-hub.md). On unless `false`: a Mac then holds
+    /// one hub link instead of one ssh master per machine. A name the hub does not list keeps
+    /// ssh. Only a joined daemon has a hub path, so an unjoined one is unchanged.
+    /// Set with `acpmux config --set hub_by_name=true|false|none`; peers take it at the
+    /// daemon's start. See [`Self::hub_by_name_on`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hub_by_name: Option<bool>,
     /// `sendRelay`: `{"argv": [...]}`, the command `acpmux send` hands a message to when its
     /// target names no session here and no peer lists it (`cli/send_relay.rs`). Unset (the
     /// default): such a send is refused as before.

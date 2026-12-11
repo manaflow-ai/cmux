@@ -1190,13 +1190,13 @@ impl HubCarrierSlot {
             .mesh_relay
             .as_ref()
             .is_some_and(|relay| relay.credential.as_deref() == Some("join"));
-        Self(Arc::default(), joined, config.hub_by_name)
+        Self(Arc::default(), joined, config.hub_by_name_on())
     }
 
     /// `hubByName`: a saved peer whose config names no hub `daemonId` takes the hub path to
     /// the machine the hub lists under the same name ([`HubCarrier::lent_machine`]), with its
     /// configured `ssh://` URL kept as the fallback (docs/design/autocloud-hub.md, "Peer
-    /// entries"). Off by default until tested on the person's Mac and phone.
+    /// entries"). On unless the config sets it `false`.
     pub fn by_name(&self) -> bool {
         self.2
     }
