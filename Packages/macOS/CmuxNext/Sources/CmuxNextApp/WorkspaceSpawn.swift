@@ -67,7 +67,7 @@ struct WorkspaceSpawner {
         let named = renamed(name)
         if let windowID, let name {
             let opensPage = WorkspaceCreation.opensPage(spawn, on: daemon, tabs: services.agentTabs)
-            SidebarNewRowTimer.shared.began(key.rawValue)
+            SidebarModel.personBegan(creating: key.rawValue, in: windows.controller(for: windowID)?.sidebar.model) // its row is the person's own
             PendingWorkspaceRows.shared.add(creating: key.rawValue, window: windowID, machine: machine, name: name, opensPage: opensPage, slot: spawn.slot, byDefault: row)
         }
         WorkspaceLanes.shared.prune(windowID ?? "") { services.workspace(id: $0) != nil }

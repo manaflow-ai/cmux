@@ -18,13 +18,20 @@ public extension SidebarModel {
         return userIntentClock() - userIntentAt <= Self.userIntentWindow
     }
 
-    /// This app's user asked for workspace `id` (Cmd-N, before the daemon lists it): its row is theirs, and shows whole
-    /// whichever path places it (`isPersonsOwnNewRow`), also before the selection reaches it.
+    /// A person's create of workspace `id` (Cmd-N) began in the window whose sidebar is `model` (nil: none yet): its new
+    /// row's timer starts (`SidebarNewRowTimer`) and that sidebar knows the row as the person's own (`noteRequested`).
+    static func personBegan(creating id: String, in model: SidebarModel?) {
+        SidebarNewRowTimer.shared.began(id)
+        model?.noteRequested(WorkspaceID(id))
+    }
+
+    /// Workspace `id` is being made with a row in a window (Cmd-N, before the daemon lists it): while a request of this
+    /// app's user is fresh (`followsUserIntent`), its row is theirs and shows whole whichever path places it
+    /// (`isPersonsOwnNewRow`), also before the selection reaches it.
     func noteRequested(_ id: WorkspaceID) {
         let now = userIntentClock()
         requestedWorkspaces = requestedWorkspaces.filter { now - $0.value <= Self.userIntentWindow }
         requestedWorkspaces[id] = now
-        noteUserIntent()
     }
 
     /// Whether the row of workspace `id`, new now, is the person's own: within a request's window, they asked for it
