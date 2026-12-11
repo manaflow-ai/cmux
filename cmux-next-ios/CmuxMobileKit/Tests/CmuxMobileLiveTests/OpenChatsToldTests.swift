@@ -102,7 +102,7 @@ import Testing
         let store = await open(hub, "s1")
         await settle { mac.told.last == ["s1"] }
         // The chat opened and reads as on a Mac that knows it; the refusal is not shown.
-        #expect(store.turns.first?.promptText == "hi s1" || !store.turns.isEmpty)
+        #expect(!store.turns.isEmpty)
         #expect(hub.isReady)
         #expect(mac.told.last == ["s1"])
         withExtendedLifetime(hub) {}
