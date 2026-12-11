@@ -160,7 +160,7 @@ class PerfDashboardCollector(unittest.TestCase):
             "screen": "chat",
             "ledger": {"frames": 58, "moving": 40, "cpuP50": 3.1, "cpuP99": 41.5, "cpuMax": 118.2, "over16": 2, "late": 1, "lateMs": 103.4, "slow": 0},
             "holds": {"n": 3, "ms": 160.5, "cpuMs": 139.0, "maxMs": 120.3, "n25": 1, "n100": 1},
-            "causes": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "n": 1}, {"c": 7, "ms": 1}, "no"],
+            "causes": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "cpu": 80.1, "n": 1}, {"c": 7, "ms": 1}, "no"],
             "roots": [{"c": "FrameClock.tick(_:)", "ms": 120.3}],
             "stalls": [{"t": now, "ms": 120.3, "cpuMs": 118.0, "stacks": 28, "gapMs": 4.6, "tracking": True, "screen": "chat",
                         "parts": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "stack": "f ← g ← " + "x" * 5000, "more": {"no": 1}}],
@@ -170,7 +170,7 @@ class PerfDashboardCollector(unittest.TestCase):
         self.assertEqual(self.post("/ingest", {"v": 1, "device": {"model": "iPhone17,4"}, "samples": [second, dict(self.sample(now + 1), screen="A chat's title")]}), 200)
         first, after = json.loads(self.get("/samples?since=0"))["samples"]
         self.assertEqual((first["screen"], first["ledger"]["lateMs"], first["holds"]["maxMs"]), ("chat", 103.4, 120.3))
-        self.assertEqual(first["causes"], [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "n": 1}])
+        self.assertEqual(first["causes"], [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "n": 1, "cpu": 80.1}])
         self.assertEqual(len(first["stalls"]), 1, "a stall with no length is dropped")
         stall = first["stalls"][0]
         self.assertEqual((stall["ms"], stall["cpuMs"], stall["stacks"], stall["tracking"], stall["screen"]), (120.3, 118.0, 28, True, "chat"))

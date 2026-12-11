@@ -390,7 +390,8 @@ final class PerfDashboardCore: Sendable {
         /// Holds left out of everything above: the sampler's own thread did not run for `watcherGap`
         /// or longer in them, so the app was suspended (or the system ran neither thread).
         var notRun = 0
-        var causes: [String: (ms: Double, count: Int)] = [:]
+        /// By cause: its time, how much of that the thread ran (the hold's own share, by time), and the holds.
+        var causes: [String: (ms: Double, cpu: Double, count: Int)] = [:]
         var roots: [String: Double] = [:]
     }
 
@@ -531,10 +532,11 @@ final class PerfDashboardCore: Sendable {
             if hold.ms >= 100 { state.holds.over100 += 1 }
             if hold.ms >= 250 { state.holds.over250 += 1 }
             if hold.stacks == 0 { state.holds.noStack += 1 }
+            let ran = hold.ms > 0 ? min(1, hold.cpuMs / hold.ms) : 0
             for part in hold.parts {
                 let key = state.holds.causes[part.cause] != nil || state.holds.causes.count < Self.causeNames ? part.cause : "other causes"
-                let before = state.holds.causes[key] ?? (ms: 0, count: 0)
-                state.holds.causes[key] = (ms: before.ms + part.ms, count: before.count + 1)
+                let before = state.holds.causes[key] ?? (ms: 0, cpu: 0, count: 0)
+                state.holds.causes[key] = (ms: before.ms + part.ms, cpu: before.cpu + part.ms * ran, count: before.count + 1)
             }
             for part in hold.roots {
                 let key = state.holds.roots[part.cause] != nil || state.holds.roots.count < Self.causeNames ? part.cause : "other roots"
@@ -698,7 +700,7 @@ final class PerfDashboardCore: Sendable {
                 first.value.ms != second.value.ms ? first.value.ms > second.value.ms : first.key < second.key
             }
             for cause in byTime.prefix(Self.causesKept) {
-                causes.append(["c": String(cause.key.prefix(160)), "ms": round2(cause.value.ms), "n": cause.value.count])
+                causes.append(["c": String(cause.key.prefix(160)), "ms": round2(cause.value.ms), "cpu": round2(cause.value.cpu), "n": cause.value.count])
             }
             sample["causes"] = causes
             var roots: [[String: Any]] = []

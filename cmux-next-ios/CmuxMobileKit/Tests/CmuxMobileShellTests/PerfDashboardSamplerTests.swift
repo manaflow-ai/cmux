@@ -95,6 +95,13 @@ import Testing
                 if let stalls = sample["stalls"], let text = try? JSONSerialization.data(withJSONObject: stalls) {
                     row["stalls"] = String(decoding: text, as: UTF8.self)
                 }
+                // Each cause's time and how much of it the thread ran, by name.
+                var causes: [String: [Double]] = [:]
+                for cause in (sample["causes"] as? [[String: Any]]) ?? [] {
+                    guard let name = cause["c"] as? String else { continue }
+                    causes[name] = [(cause["ms"] as? NSNumber)?.doubleValue ?? -1, (cause["cpu"] as? NSNumber)?.doubleValue ?? -1]
+                }
+                if !causes.isEmpty { row["causes"] = causes }
                 kept.append(row)
                 for event in (sample["events"] as? [[String: Any]]) ?? [] {
                     if let name = event["name"] as? String { events.append(name) }
@@ -284,6 +291,9 @@ import Testing
         let holds = try #require(sample["holds"] as? [String: Double])
         #expect(holds["n"] == 2 && holds["n25"] == 1 && holds["n100"] == 1 && holds["maxMs"] == 118, "\(holds)")
         #expect(sample["screen"] as? String == "chat")
+        // A cause's time is its holds'; the part of it the thread ran is each hold's own share (114 of 118 ms).
+        let causes = try #require(sample["causes"] as? [String: [Double]])
+        #expect(causes["ChatTranscriptList.reload()"] == [118, 114] && causes["short()"] == [14, 13], "\(causes)")
         let stalls = try #require(sample["stalls"] as? String)
         #expect(stalls.contains("ChatTranscriptList.reload()") && stalls.contains("FrameClock.tick(_:)") && !stalls.contains("short()"),
                 "a hold of 25 ms or more goes whole, a shorter one in the sums only: \(stalls)")

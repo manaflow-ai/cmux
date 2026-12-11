@@ -87,6 +87,8 @@ def clean_parts(raw, limit, with_stack=False, with_count=False):
             item["stack"] = part["stack"][:STACK]
         if with_count and number(part.get("n")) is not None:
             item["n"] = part["n"]
+        if with_count and number(part.get("cpu")) is not None:
+            item["cpu"] = part["cpu"]
         kept.append(item)
     return kept
 

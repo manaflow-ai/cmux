@@ -52,6 +52,15 @@ import Testing
         #expect(PerfStallSampler.line([system("_sigtramp", "libsystem_platform.dylib")]) == "no stack")
     }
 
+    /// A hold longer than the buffer keeps every other stack it has (and is sampled half as often
+    /// from there), so its stacks are of all of it.
+    @Test func aFullBufferKeepsEveryOtherStack() {
+        #expect(PerfStallSampler.thinned(Array(0..<8)) == [0, 2, 4, 6])
+        #expect(PerfStallSampler.thinned(Array(0..<7)) == [0, 2, 4, 6])
+        #expect(PerfStallSampler.thinned(PerfStallSampler.thinned(Array(0..<64))).count == 16)
+        #expect(PerfStallSampler.thinned([Int]()) == [])
+    }
+
     @Test func aNameIsCutToAReadableLength() {
         #expect(PerfStallSampler.short("protocol witness for Foo.bar() in conformance Baz") == "Foo.bar() in conformance Baz")
         #expect(PerfStallSampler.short(String(repeating: "x", count: 400)).count == 140)

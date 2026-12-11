@@ -211,11 +211,23 @@ final class PerfStallSampler: Sendable {
             }
             var woke = sent
             var gap: UInt64 = 0
+            // One stack in this many wakes. A hold longer than the buffer (64 stacks: a quarter of a
+            // second) keeps every other stack it has and goes on half as often, so the stacks are of
+            // the whole hold, not of its first part alone (2026-12-11: an 802 ms hold had stacks of
+            // its first 290 ms, and its time was shared out by those).
+            var every = 1
+            var wakes = 0
             while answered.wait(timeout: .now() + Self.sampleEvery) == .timedOut {
                 let now = DispatchTime.now().uptimeNanoseconds
                 gap = max(gap, now &- woke)
                 woke = now
-                guard stacks.count < Self.samplesKept, let main = Self.mainThread else { continue }
+                wakes += 1
+                guard wakes % every == 0, let main = Self.mainThread else { continue }
+                if stacks.count >= Self.samplesKept {
+                    stacks = Self.thinned(stacks)
+                    every *= 2
+                    guard wakes % every == 0 else { continue }
+                }
                 // A thread waiting in the kernel where no signal reaches it (a read from the disk, a
                 // page coming in) takes the signal when it comes back, before it runs anything else:
                 // that stack, left since the last look, names the wait. Only with none is another sent.
@@ -274,6 +286,11 @@ final class PerfStallSampler: Sendable {
             }
             usleep(Self.gap)
         }
+    }
+
+    /// Every other one, the first kept: a full buffer's stacks at half the rate.
+    static func thinned<T>(_ stacks: [T]) -> [T] {
+        stride(from: 0, to: stacks.count, by: 2).map { stacks[$0] }
     }
 
     /// A hold's time shared among its stacks' causes, each stack an equal part of it; the most
