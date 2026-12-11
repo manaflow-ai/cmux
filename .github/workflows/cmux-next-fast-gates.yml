@@ -412,9 +412,9 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -947,6 +947,8 @@ jobs:
       # The TypeScript workspaces the change reaches (cmux_next_fast_gates.py TS_WORKSPACES), comma-separated.
       ts_workspaces: ${{ steps.route.outputs.ts_workspaces }}
       static: ${{ steps.route.outputs.static }}
+      # The settings schema or cmux-config changed: the settings-schema job runs cmux-config's tests.
+      settings: ${{ steps.route.outputs.settings }}
     steps:
       - name: Checkout the merge ref
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -985,23 +987,25 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
         timeout-minutes: 1
         run: |
           set -euo pipefail
-          swift=false rust=false locks=false tests="" ts="" static=true
+          swift=false rust=false locks=false tests="" ts="" static=true settings=false
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
-            # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
-            grep -qE '^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
+            # The app compile builds CmuxNext and its linked macOS and Shared packages.
+            grep -qE '^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
             # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
             # cargo-locks.py check reads (a manifest reaches other workspaces' locks through path dependencies).
             grep -qE '(^|/)Cargo\.(toml|lock)$|(^|/)rust-toolchain(\.toml)?$|(^|/)\.cargo/' <<<"$changed" && locks=true
+            # The schema cmux-config compiles in, and cmux-config itself (the settings-schema job).
+            grep -qE '^schemas/settings/|^cmux-tui/crates/cmux-config/|^scripts/cmux-next/cmux-config-schema-tests\.sh$' <<<"$changed" && settings=true
             # The macOS packages whose test targets the change reaches (fleet-test-compile.yml's own plan, the
             # package directory names): a plan error compiles CmuxNext's, never nothing.
             printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
@@ -1017,8 +1021,8 @@ jobs:
           else
             echo "no merge commit (the head conflicts with its base): nothing to route"
           fi
-          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static"
-          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; } >> "$GITHUB_OUTPUT"
+          echo "swift=$swift rust=$rust locks=$locks swift_test_packages=${tests:-} ts_workspaces=${ts:-} static=$static settings=$settings"
+          { echo "swift=$swift"; echo "rust=$rust"; echo "locks=$locks"; echo "swift_test_packages=${tests:-}"; echo "ts_workspaces=${ts:-}"; echo "static=$static"; echo "settings=$settings"; } >> "$GITHUB_OUTPUT"
 
   # The checks job's whole-tree guards on the merge (scripts/ci/fast_gate_static_checks.py): cmux-next.yml's checks job
   # runs on a feat-cmux-next pull request only with full-ci, so these first ran after the merge (base tier run
@@ -1374,6 +1378,67 @@ jobs:
               fi
               echo "::warning title=Swift test compile::no fleet verdict ($word${why:+: $why}) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
           esac
+
+  # The daemon parses the settings schema (scripts/cmux-next/cmux-config-schema-tests.sh): cmux-config's tests on the merge,
+  # whenever the change touches schemas/settings/ or cmux-config. Not land-tier: cmux#76900 (2026-12-07) retired a
+  # chromeStyle choice a cmux-config test still wrote and was merged with no ready-to-land label, so its Rust tests
+  # never ran; base autofix's "The daemon parses the regenerated settings schema" was the first red, two days later
+  # (run 48353199152). One small crate (no ghostty, no app); a red the base has too is a warning.
+  # vars.CI_FAST_SETTINGS_SCHEMA=0 turns it off.
+  settings-schema:
+    name: settings schema (cmux-config tests)
+    needs: compile-route
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_SETTINGS_SCHEMA) != '0' && needs.compile-route.result == 'success' && needs.compile-route.outputs.settings == 'true' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the merge ref
+        if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The base (HEAD^1) too: a red is judged against it.
+          fetch-depth: 2
+
+      - name: "Pool mirror: checkout the merge ref"
+        if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
+        timeout-minutes: 5
+        env:
+          SHA: ${{ github.sha }}
+          TOKEN: ${{ github.token }}
+          SPARSE: ""
+        run: *pool-checkout
+
+      - name: Set up cmux-tui Rust
+        timeout-minutes: 10
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
+          cache-bin: false
+          workspaces: cmux-tui -> target
+          shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          save-if: false
+
+      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (compile-rust below).
+      - name: Drop a cmux-tui/target link the cargo cache restored
+        continue-on-error: true
+        run: |
+          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
+
+      - name: The daemon parses the settings schema (cmux-config tests)
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          base=""
+          if git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null; then base="$(git rev-parse HEAD^1)"; fi
+          bash scripts/cmux-next/cmux-config-schema-tests.sh $base
 
   # `cargo clippy --keep-going` on the cmux-tui members the change touches and their dependents, failing on a
   # compile error or on a lint on a line the change adds or edits (cmux-tui-clippy-changed.py --lints-on-changed-lines,

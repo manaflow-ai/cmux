@@ -176,6 +176,9 @@ jobs:
       name: ci-routing-agent
       deployment: false
     timeout-minutes: 10
+    env:
+      # gh_http's bound: post_commit_status.py's rate-limit wait gives up, named, before the job's timeout.
+      GH_HTTP_DEADLINE_S: "540"
     permissions:
       contents: read
     steps:
