@@ -286,6 +286,10 @@ path = "tests/test_clippy_base_seed_due.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_commit_authors.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_compile_string_catalogs.py"
 lane = "linux-guard"
 
@@ -770,6 +774,10 @@ path = "tests/test_localize_changes.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_loop_initial_lease.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_mac_live_delivery.py"
 lane = "linux-guard"
 
@@ -1233,6 +1241,10 @@ path = "tests/test_rfd0135_gates.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rfd0135_gates_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_risk_tier.py"
 lane = "linux-guard"
 
@@ -1559,6 +1571,10 @@ reason = "Run by the lane that changes try-pr.sh or scripts/live-code/patch.py (
 path = "tests/test_two_mac_viewer_bye.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_two_mac_viewer_bye.py"
+
+[[test]]
+path = "tests/test_ui_edit_to_see.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ui_font.py"
