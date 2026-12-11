@@ -14,6 +14,8 @@ on:
       - ".github/workflows/nightly.yml"
       - ".github/workflows/nightly-*.yml"
       - ".github/workflows/nightly-sim.yml"
+      # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
+      - ".github/workflows/cmux-tui-artifacts.yml"
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
@@ -48,6 +50,8 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # HEAD^1 of a pull request's merge commit is its base: the RC dry run chain's baseline, no fetch.
+          fetch-depth: 2
 
       - name: Set up Node (the decide harness)
         timeout-minutes: 3
@@ -76,6 +80,29 @@ jobs:
         # 48714834785) and hit a 5-minute bound with no scenario failing. 10 leaves room for the next few.
         timeout-minutes: 10
         run: python3 scripts/nightly-sim/sim.py -v
+
+      - name: RC dry run chain rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_rc_dry.py
+
+      # Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too". The RC Intel
+      # dry run (main's rc-intel-dry-run.yml) moves rc-dry/intel-check to a feat-cmux-next commit, runs cmux-tui
+      # artifacts and then nightly.yml on it: 15-40 min live to a first signal, and fifteen runs in a row failed on
+      # 12-10/11. rc_dry.py walks that chain from this tree in seconds, the move and dispatch steps run under bash
+      # against GitHub answers recorded from those runs. It fails only on breaks this pull request adds over its base.
+      - name: RC dry run chain (main's rc-intel-dry-run.yml -> cmux-tui artifacts -> nightly.yml on rc-dry/)
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          wf="$RUNNER_TEMP/rc-intel-dry-run.yml"
+          curl -fsSL --retry 3 --max-time 60 -o "$wf" \
+            https://raw.githubusercontent.com/manaflow-ai/cmux/main/.github/workflows/rc-intel-dry-run.yml \
+            || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" "${base[@]}"
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
       # (one-job.sh `paths` reads decide's variants) keep every scenario.

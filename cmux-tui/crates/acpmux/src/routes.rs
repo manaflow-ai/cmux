@@ -803,7 +803,8 @@ pub(crate) fn file_from_edit(
         auth,
         secret: text("secret"),
         claude_token_expires_at: None,
-        cloud_enabled: None,
+        // Unset keeps the provider's old default; the picker's API keys send false.
+        cloud_enabled: params.get("servesCloud").and_then(Value::as_bool),
         headers,
         health_url: text("healthUrl"),
         fallback: strings("fallback"),

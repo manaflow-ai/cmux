@@ -4,9 +4,15 @@
 set -euo pipefail
 
 state="$RUNNER_TEMP/nightly-helper-builds"
+target_dir="$state/fast-cmux-tui-target"
 case "${1:-build}" in
   start)
     # The fast TUI build can use the idle cores while Swift, package setup and web bundles run.
+    mkdir -p "$target_dir"
+    if [[ -n "${GITHUB_ENV:-}" ]]; then
+      echo "CMUX_TUI_FAST_TARGET_DIR=$target_dir" >> "$GITHUB_ENV"
+    fi
+    export CARGO_TARGET_DIR="$target_dir" CMUX_TUI_FAST_TARGET_DIR="$target_dir"
     exec python3 scripts/ci/background_build.py start --state "$state" fast-cmux-tui -- \
       bash "$0" build
     ;;
@@ -23,6 +29,8 @@ case "${1:-build}" in
 esac
 
 cd cmux-tui
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_TARGET_DIR="$target_dir"
 unset CMUX_GHOSTTY_SRC
 CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"
 CMUX_TUI_GHOSTTY_COMMIT="$(git -C ../ghostty-next rev-parse HEAD)"
@@ -41,11 +49,11 @@ cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-dar
 # install-cmux-tui-client.sh installs beside cmux-tui as
 # bin/cmux-agent-screen-detection, the name the daemon runs by default.
 # Optional, like its publication: a failed build bundles none.
-rm -f target/aarch64-apple-darwin/release/cmux-agent-screen-detection
-CARGO_TARGET_DIR="$PWD/target" cargo build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml \
+rm -f "$target_dir/aarch64-apple-darwin/release/cmux-agent-screen-detection"
+CARGO_TARGET_DIR="$target_dir" cargo build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml \
   --release --locked --target aarch64-apple-darwin \
   || echo "::warning title=agent screen detector missing::the fast nightly client bundles no cmux-agent-screen-detection"
-binary="target/aarch64-apple-darwin/release/cmux-tui"
+binary="$target_dir/aarch64-apple-darwin/release/cmux-tui"
 test -x "$binary"
 probe="$($binary remote-probe --json)"
 PROBE="$probe" EXPECTED_COMMIT="$CMUX_TUI_BUILD_COMMIT" python3 - <<'PY'
