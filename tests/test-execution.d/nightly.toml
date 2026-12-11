@@ -73,11 +73,6 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that generate-nightly-deltas checks out only scripts/ of the build ref and that the reel's apt install retries; run python3 tests/test_nightly_deltas_sparse_checkout.py yourself after changing either (about 1 s, no Mac)."
 
 [[test]]
-path = "tests/test_nightly_deltas_yield.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (build-nightly-deltas does not wait for the build loop); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_deltas_yield.py"
-
-[[test]]
 path = "tests/test_nightly_early_webviews.py"
 lane = "linux-guard"
 

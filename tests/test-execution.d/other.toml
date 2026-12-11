@@ -1144,8 +1144,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_push_runs_never_cancelled.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (transcript-replay-perf-report.yml report can cancel a push run); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_push_runs_never_cancelled.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
@@ -1472,8 +1471,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_sparse_checkout_imports.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (cmux-next-ios-gestures.yml:103 sparse checkout leaves out a module its script imports); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_sparse_checkout_imports.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_sparse_checkout_keeps_gitmodules.py"

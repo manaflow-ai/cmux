@@ -125,6 +125,8 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
 
       # The paths this pull request changes, from git rather than the files API (a call per 100 files

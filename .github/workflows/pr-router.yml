@@ -208,6 +208,8 @@ jobs:
             scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -1271,6 +1273,8 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             .gitmodules
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's

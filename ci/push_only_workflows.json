@@ -260,6 +260,10 @@
       "kind": "deploy",
       "why": "Signs a base commit's cmux-tui build; needs signing keys."
     },
+    "cmux-tui-tree-loop.yml": {
+      "kind": "dispatch",
+      "why": "The warm cmux-tui tree builder: each pass reads the newest feat-cmux-next tip and dispatches cmux-tui-artifacts.yml there when its tree is not published; it builds nothing of a change itself."
+    },
     "cmux-tui-tree-request.yml": {
       "kind": "dispatch",
       "why": "Requests a cmux-tui tree build for a commit; runs no check."
