@@ -375,6 +375,13 @@ pub trait AgentPort: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The model `harness` runs while a Chief chooses none: acpmux's catalog
+    /// `defaultModel` for it (Codex: `gpt-6.2-sol`), else None. The engine
+    /// answer names it so the Chief card selects what runs, not its first row.
+    fn default_model(&self, _harness: &str) -> Option<String> {
+        None
+    }
+
     /// The daemon's `_acpmux/harnesses` answer: every profile with its kind,
     /// command and family (`harness_gate::admit` reads it before each Chief
     /// session). A port without one refuses every Chief session.
@@ -704,6 +711,21 @@ impl Acpmux {
         store(&self.ready, ready);
         store(&self.with_args, with_args);
         store(&self.with_prompt, with_prompt);
+    }
+
+    /// `harness`'s entry of this acpmux's `_acpmux/models` answer (Null when it lists none).
+    fn models_entry(&self, harness: &str) -> Result<Value, String> {
+        let catalog = self
+            .client()?
+            .request("_acpmux/models", models_params(harness))
+            .map_err(|e| format!("models: {e}"))?;
+        Ok(catalog["harnesses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|h| h["harness"] == harness)
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     fn client(&self) -> Result<Arc<RpcClient>, String> {
@@ -1793,16 +1815,9 @@ impl AgentPort for Acpmux {
     }
 
     fn offered_models(&self, harness: &str) -> Result<Vec<Value>, String> {
-        let catalog = self
-            .client()?
-            .request("_acpmux/models", models_params(harness))
-            .map_err(|e| format!("models: {e}"))?;
-        Ok(catalog["harnesses"]
+        let entry = self.models_entry(harness)?;
+        Ok(entry["models"]
             .as_array()
-            .into_iter()
-            .flatten()
-            .find(|h| h["harness"] == harness)
-            .and_then(|h| h["models"].as_array())
             .into_iter()
             .flatten()
             .filter_map(|m| {
@@ -1820,6 +1835,11 @@ impl AgentPort for Acpmux {
                 Some(offered)
             })
             .collect())
+    }
+
+    fn default_model(&self, harness: &str) -> Option<String> {
+        let entry = self.models_entry(harness).ok()?;
+        entry["catalog"]["defaultModel"].as_str().filter(|id| !id.is_empty()).map(str::to_owned)
     }
 
     fn harness_catalog(&self) -> Result<Value, String> {

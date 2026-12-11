@@ -1107,6 +1107,9 @@ struct UserBubble: View {
     let attachments: [AgentAttachment]
     /// The transcript's key for Show more (`PromptFold`); nil never folds.
     var foldKey: String?
+    /// The bubble's menu on a hold (the person's own message in a transcript, Aziz 2026-12-10);
+    /// nil: a hold selects its text.
+    var menu: UserBubbleMenu?
     @State private var localOpen = false
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
@@ -1126,7 +1129,7 @@ struct UserBubble: View {
             .padding(.vertical, 11)
             .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
             .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-            .textSelection(.enabled)
+            .modifier(UserBubbleHold(menu: menu))
         }
         .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1161,6 +1164,61 @@ struct UserBubble: View {
     /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would
     /// run a prompt's lines across most of it. The native row measures with the same rule.
     nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.8, 560) }
+}
+
+/// A hold on the bubble: its menu when it has one (the bubble lifts as the preview), else the
+/// system's text selection.
+private struct UserBubbleHold: ViewModifier {
+    let menu: UserBubbleMenu?
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                .contextMenu { UserBubbleMenuItems(menu: menu) }
+        } else {
+            content.textSelection(.enabled)
+        }
+    }
+}
+
+/// The person's message's menu as the SwiftUI bubble shows it (every bubble at accessibility
+/// sizes, one with attachments or a reply's quote): the native row's rows
+/// (`ChatNativeRowActions.messageMenu`). Select Text opens the text in a sheet here; the native
+/// bubble selects it in place.
+struct UserBubbleMenu {
+    let text: String
+    let at: Date
+    /// The prompt's turn (Edit and Resend, Bookmark, Read Aloud); nil for a steered message.
+    var turnID: String?
+    var isLast = false
+    let context: ChatRowContext
+}
+
+private struct UserBubbleMenuItems: View {
+    let menu: UserBubbleMenu
+
+    var body: some View {
+        Section(AgentTurn.menuTimestamp(menu.at)) {
+            Button(PromptMenuText.copy, systemImage: "doc.on.doc") { UIPasteboard.general.string = menu.text }
+            Button(PromptMenuText.selectText, systemImage: "selection.pin.in.out") {
+                SelectableTextView(menu.text, identifier: "chat.selectText.sheet").present()
+            }
+        }
+        Section {
+            if let turnID = menu.turnID {
+                if menu.isLast {
+                    Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editAndResend(turnID: turnID) }
+                } else if menu.context.canEditEarlier(turnID: turnID) {
+                    Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editEarlier(turnID: turnID) }
+                }
+            }
+            Button(PromptMenuText.share, systemImage: "square.and.arrow.up") { ChatShare.present(menu.text) }
+        }
+        if let turnID = menu.turnID {
+            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text) }
+        }
+    }
 }
 
 extension UserBubble {

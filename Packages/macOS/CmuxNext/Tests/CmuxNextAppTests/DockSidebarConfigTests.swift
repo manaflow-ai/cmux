@@ -223,7 +223,7 @@ struct DockSidebarConfigTests {
                                                classicSessionsDirectory: classicSessions, home: "/Users/me",
                                                browsers: true, work: work, log: { logged.append($0) })
         #expect(empty.panes.isEmpty && empty.classicLayout == nil && !empty.broken && !empty.needsFill)
-        #expect(empty.opensComposer)
+        #expect(empty.opensEmptyPage)
         #expect(DockSidebarSeed.firstTerminal(empty) == nil)
 
         // 2. Classic session snapshot dock -> restored when no dock.json exists.
@@ -242,7 +242,7 @@ struct DockSidebarConfigTests {
         #expect(fromSession.panes.isEmpty)
         #expect(fromSession.classicLayout == .pane([.terminal(cwd: "/work/classic"), .browser(url: "http://localhost:3000", engine: nil)]))
         #expect(fromSession.needsFill)
-        #expect(!fromSession.opensComposer)
+        #expect(!fromSession.opensEmptyPage)
         #expect(DockSidebarSeed.firstTerminal(fromSession)?.directory == "/work/classic")
         #expect(DockSidebarSeed.firstTerminal(fromSession)?.command == nil)
 
@@ -253,7 +253,7 @@ struct DockSidebarConfigTests {
                                                            browsers: true, work: work, log: { logged.append($0) })
         #expect(fromClassicConfig.classicLayout == nil)
         #expect(fromClassicConfig.panes.count == 1)
-        #expect(!fromClassicConfig.opensComposer)
+        #expect(!fromClassicConfig.opensEmptyPage)
         #expect(DockSidebarSeed.firstTerminal(fromClassicConfig)?.directory == "/work/repo")
         #expect(DockSidebarSeed.firstTerminal(fromClassicConfig)?.command == DockConfig.startupCommand)
 

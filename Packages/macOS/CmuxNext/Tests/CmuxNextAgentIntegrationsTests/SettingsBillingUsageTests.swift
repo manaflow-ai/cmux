@@ -4,10 +4,6 @@ import CmuxNextSettings
 import Foundation
 import Testing
 
-private enum ThreadProbe {
-    nonisolated static func isMain() -> Bool { Thread.isMainThread }
-}
-
 /// Settings > Accounts > Billing names the plan with the app's one product-name mapping (the app passes
 /// `BillingStrings.planName`), not the CLI's short name, and passes every number through untouched.
 @MainActor struct SettingsBillingUsageTests {
@@ -71,6 +67,6 @@ private enum ThreadProbe {
         } catch let error as PageError {
             #expect(error.code == "cloud.signed_out")
         }
-        #expect(ThreadProbe.isMain())
+        #expect(pthread_main_np() != 0) // Thread.isMainThread is unavailable from async contexts
     }
 }
