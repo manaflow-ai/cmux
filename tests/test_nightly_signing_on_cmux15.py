@@ -75,8 +75,15 @@ def route(name: str, context: dict) -> object:
 
 class SigningOnCmux15Test(unittest.TestCase):
     def test_a_nightly_next_push_takes_the_pick_then_the_signer(self) -> None:
+        # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
+        # keep-published-dsyms off the signer to the one-job JIT VM;
+        # ten again since #63757 added nightly-next-hedge; seven since #78425 moved generate-nightly-deltas,
+        # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
+        # seven (eight less the hedge) since #78479, when the hedge left the signers (signing_runner.SIGNING_JOBS from the cmux-infra pin).
+        # Eight: #79999 returned generate-nightly-deltas and nightly-next-deltas to the signer; #78479 moved nightly-next-hedge off it.
         self.assertEqual(len(JOBS), 8)
         self.assertNotIn(REPUBLISH, JOBS)
+        self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
@@ -215,7 +222,7 @@ class SigningOnCmux15Test(unittest.TestCase):
         # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). The signer
         # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && "
+                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
                          "'mac-std' ||  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
