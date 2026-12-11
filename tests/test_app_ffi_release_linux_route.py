@@ -45,8 +45,16 @@ class FfiReleaseLinuxRoute(unittest.TestCase):
             self.assertEqual(step["env"]["GIT_HTTP_LOW_SPEED_LIMIT"], "1")
             self.assertEqual(step["env"]["GIT_HTTP_LOW_SPEED_TIME"], "60")
 
-    def test_the_compare_only_shadow_stays_off_the_reserved_lane(self) -> None:
-        self.assertNotIn("cmux-need-xl", self.jobs["macos-cross-shadow"]["runs-on"])
+    def test_the_compare_only_shadow_takes_a_label_that_fits_its_ram(self) -> None:
+        # cmux#77790 (Leo, 2026-12-08: "PUT THEM ON LINUX THEN WHY ARE THEY WAITING"): rustc of cmux-app-ffi peaks
+        # past 8 GiB, so an owned light slot (MemoryMax 4 GiB) or the small overflow killed it (job 147579285205).
+        # cmux-need-xl is the owned need label with a 32 GiB floor since #76467, no longer a lane reserved for the
+        # nightly, and the overflow route takes only its large size.
+        runs_on = self.jobs["macos-cross-shadow"]["runs-on"]
+        self.assertIn("'cmux-need-xl'", runs_on)
+        self.assertIn("vars.CI_OVERFLOW_LINUX_L", runs_on)
+        self.assertNotIn("|| vars.CI_OVERFLOW_LINUX ||", runs_on)
+        self.assertNotIn("'cmux-linux'", runs_on)
 
 
 if __name__ == "__main__":
