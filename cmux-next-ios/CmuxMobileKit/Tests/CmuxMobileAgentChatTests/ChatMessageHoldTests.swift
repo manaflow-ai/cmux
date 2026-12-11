@@ -51,6 +51,18 @@ import UIKit
         #expect(standIn.text == Self.prompt)
     }
 
+    /// A cell reused for an agent's row never runs a Select Text left from the message it showed.
+    @Test func selectTextDoesNothingOnAnAgentRow() throws {
+        let (window, cell) = try promptCell(menu: true)
+        cell.prepareForReuse()
+        let layout = try #require(ChatNativeLayout.make(.block(messageID: "m", block: MarkdownBlock(id: 0, kind: .paragraph("Ship it."))),
+                                                        id: "m#0", expanded: false, environment: Self.environment))
+        cell.apply(layout, actions: ChatNativeActions())
+        cell.selectMessageText()
+        #expect(!cell.isSelectingText)
+        #expect(Self.find(InPlaceTextSelection.identifier, in: window) == nil)
+    }
+
     /// An agent's paragraph has no menu: a hold selects its text (`NativeBlockParityTests`).
     @Test func anAgentParagraphHasNoMenu() throws {
         let layout = try #require(ChatNativeLayout.make(.block(messageID: "m", block: MarkdownBlock(id: 0, kind: .paragraph("Ship it."))),

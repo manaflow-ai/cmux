@@ -84,8 +84,8 @@ public final class InPlaceTextSelection: NSObject {
         loupe = nil
         pressing = false
         anchor = nil
-        scroller?.panGestureRecognizer.removeTarget(self, action: #selector(scrolled(_:)))
-        scroller = nil
+        scrollPan?.removeTarget(self, action: #selector(scrolled(_:)))
+        scrollPan = nil
         guard let overlay else { return }
         self.overlay = nil
         overlay.onResign = nil
@@ -138,13 +138,16 @@ public final class InPlaceTextSelection: NSObject {
 
     /// Select Text from a message's menu (a user message, whose hold opens its menu, Aziz 2026-12-10):
     /// all of `label`'s text selected in place, with handles to narrow it and the edit menu over it.
-    /// A tap elsewhere ends it, as a hold's selection; so does the person scrolling the list it is in.
-    public func selectAll(in label: UILabel) {
+    /// A tap elsewhere ends it, as a hold's selection; so does `scrollPan` (the list's scroll) beginning.
+    public func selectAll(in label: UILabel, endingOn scrollPan: UIPanGestureRecognizer?) {
         guard let view = standIn(for: label) else { return }
         view.selectedTextRange = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument)
         UISelectionFeedbackGenerator().selectionChanged()
         UIAccessibility.post(notification: .layoutChanged, argument: view)
-        endsOnScroll()
+        if let scrollPan {
+            scrollPan.addTarget(self, action: #selector(scrolled(_:)))
+            self.scrollPan = scrollPan
+        }
         onChange?(true)
         guard let range = view.selectedTextRange, !range.isEmpty else { return }
         let rect = Self.rect(of: range, in: view)
@@ -171,17 +174,10 @@ public final class InPlaceTextSelection: NSObject {
         return view
     }
 
-    /// The scroll view the selection's host is in: a drag of it ends the selection (Select Text's,
-    /// not a hold's, which stays while the person reads on, as text does in Notes).
-    private weak var scroller: UIScrollView?
-
-    private func endsOnScroll() {
-        var view = host?.superview
-        while let current = view, !(current is UIScrollView) { view = current.superview }
-        guard let scroll = view as? UIScrollView else { return }
-        scroll.panGestureRecognizer.addTarget(self, action: #selector(scrolled(_:)))
-        scroller = scroll
-    }
+    /// The list's scroll pan a Select Text selection ends on (a hold's selection has none: it stays
+    /// while the person reads on, as text does in Notes). The caller names it: the Telegram-style
+    /// list's pan is not on a scroll view above the row.
+    private weak var scrollPan: UIPanGestureRecognizer?
 
     @objc private func scrolled(_ pan: UIPanGestureRecognizer) {
         guard pan.state == .began, overlay != nil else { return }

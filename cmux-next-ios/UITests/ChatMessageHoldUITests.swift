@@ -70,7 +70,8 @@ final class ChatMessageHoldUITests: XCTestCase {
             // The menu's Copy: the one in the menu's column, not an answer's action row's.
             let selectRow = app.buttons["Select Text"].firstMatch.frame
             let copy = app.buttons.matching(NSPredicate(format: "label == 'Copy'")).allElementsBoundByIndex
-                .first { abs($0.frame.midX - selectRow.midX) < 60 && $0.frame.maxY <= selectRow.minY + 1 } ?? app.buttons["Copy"].firstMatch
+                .first { abs($0.frame.midX - selectRow.midX) < 60 && $0.frame.maxY <= selectRow.minY + 1 }
+            guard let copy else { return XCTFail("\(mode): the menu's own Copy, above Select Text\n\(app.debugDescription)") }
             for row in ["Select Text", "Edit and Resend", "Share"] {
                 XCTAssertTrue(app.buttons[row].firstMatch.exists, "\(mode): the menu has \(row)\n\(app.debugDescription)")
             }
@@ -103,9 +104,13 @@ final class ChatMessageHoldUITests: XCTestCase {
             XCTAssertGreaterThan(UIPasteboard.general.changeCount, count, "\(mode): the selection's Copy wrote the pasteboard")
             attach(app, "user-\(mode)-3-copied")
 
-            // A scroll ends it.
+            // A scroll ends it: a drag in the leading edge (the sent bubble sits at the trailing one),
+            // away from the selection and its handles.
             let window = app.windows.firstMatch
-            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            let held = selection.frame
+            let frame = window.frame
+            let y = [held.maxY + 100, held.minY - 100].first { $0 > frame.minY + 160 && $0 < frame.maxY - 220 } ?? frame.midY
+            let start = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 24, dy: y))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)))
             XCTAssertTrue(waitFor { !selection.exists }, "\(mode): a scroll ends Select Text\n\(app.debugDescription)")
             XCTAssertEqual(pasteInComposer(app), Self.prompt, "\(mode): the selection's Copy copied the message")

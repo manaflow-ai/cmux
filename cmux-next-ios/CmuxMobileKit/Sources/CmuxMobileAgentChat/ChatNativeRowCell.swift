@@ -62,6 +62,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
     private var menuShowing = false
     /// A menu row that acts once the menu has gone (Select Text needs the bubble back in place).
     private var afterMenu: (() -> Void)?
+    /// Select Text on a folded message: it opens first, and the selection starts once it is drawn open.
+    private var selectsWhenOpen = false
     /// The copy glyph a running copy morph goes back to.
     private var copiedGlyph: UIImage?
     private let rule = UIView()
@@ -125,6 +127,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         selection.end()
+        // A menu or a Select Text still pending is the previous row's.
+        afterMenu = nil
+        menuShowing = false
+        menuPreview = nil
+        selectsWhenOpen = false
     }
 
     func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions) {
@@ -275,6 +282,10 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // for its readers (`setFindMarked`).
         contentView.accessibilityElements = accessibilityElements
         if selection.isSelecting { exposeSelection(true) }
+        if selectsWhenOpen, actions.contextMenu != nil, !hits.contains(where: \.isDisclosure) {
+            selectsWhenOpen = false
+            DispatchQueue.main.async { [weak self] in self?.selectMessageText() }
+        }
     }
 
     override func layoutSubviews() {
@@ -636,10 +647,16 @@ extension ChatNativeRowCell: UIContextMenuInteractionDelegate {
     }
 
     /// Select Text: the message's text selected in place, all of it, with handles and the edit menu.
+    /// A folded message (`PromptFold`) opens first: its label holds only the lines it shows.
     func selectMessageText() {
-        guard let label = labels.first, !label.isHidden, label.window != nil else { return }
+        guard actions.contextMenu != nil, let label = labels.first, !label.isHidden, label.window != nil else { return }
+        if let fold = hits.first(where: \.isDisclosure) {
+            selectsWhenOpen = true
+            perform(fold.hit)
+            return
+        }
         heldPoint = nil
-        selection.selectAll(in: label)
+        selection.selectAll(in: label, endingOn: enclosingCollectionView()?.panGestureRecognizer ?? enclosingTGList()?.panGestureRecognizer)
     }
 
     #if DEBUG
