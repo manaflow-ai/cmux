@@ -22,9 +22,10 @@ from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved
 import workflow_jobs  # noqa: E402
 from workflow_jobs import environment_spec  # noqa: E402
 
-# The checked-in cmux-infra scripts overlay reads no secret. Keep this set for the
-# older deploy-key exception used by workflow fixtures that still model it.
-READ_ONLY_SECRETS = frozenset({'CI_INFRA_DEPLOY_KEY'})
+# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
+# read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
+# the jobs that hold nothing else stay light jobs and controls.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN', 'CI_INFRA_DEPLOY_KEY'})
 
 
 def secret_names(job):
@@ -91,10 +92,9 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas',
-                      # #78082: cancels older queued nightly-next runs with an actions: write token, on the same JIT
-                      # anchor as admit-nightly-next-source (every manaflow-ai attempt takes RESERVED_LINUX).
-                      'supersede-queued-nightly-next')
+                      'republish-nightly-deltas')
+# supersede-queued-nightly-next (#78082) holds no secret, only its job's actions: write token; it left RESERVED_LINUX
+# for the nightly-only Mac pool after it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-need-secret-nightly first: one-job GCE VMs (no service account, no
@@ -128,6 +128,8 @@ NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
 # route choice, so it stays a hand list; this is the other half of it: job -> why it is not hosted. A new secret job
 # must be named in one of the two (test_every_secret_job_is_hosted_or_named_owned), so none escapes the route check.
 OWNED_SECRET_JOBS = {
+    "retry-nightly-next": "dispatches nightly-next loop retries with CMUX_RELEASE_APP_ID/KEY on the owned nightly-only control pool",
+    "report-nightly-failure": "posts or updates nightly failure incidents with CMUX_BOT_APP_KEY on the owned nightly-only pool",
     "nightly-next-deltas": "signs and uploads post-feed deltas on the owned signing Mac behind its own whole-Mac claim",
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
     'nightly-next-hedge': "nightly-next-one's unsigned compile on the signer Mac the pick did not take (hedge_pin); "
@@ -728,8 +730,6 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
                                                    HOSTED_TAIL_JOBS)
-        # supersede-queued-nightly-next (#78082) holds only an actions: write token, on the same JIT anchor; it is in
-        # test_nightly_owned_minis_only's hosted lists now, so no exception is left here.
         self.assertEqual(set(HOSTED_SECRET_JOBS),
                          set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
                          | set(HOSTED_RESTORE_JOBS))
@@ -801,7 +801,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertIn(
             "github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || "
             "github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && "
-            "(vars.NIGHTLY_NEXT_ONE_JOB != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
+            "((vars.NIGHTLY_NEXT_ONE_JOB || 'on') != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
             "vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || "
             "format('run-{0}', github.run_id))",
             group,
@@ -821,10 +821,9 @@ class NightlyTrustedRouting(unittest.TestCase):
             return gh_expressions.EXPRESSION.sub(lambda match: str(evaluate(parse_expression(match[1]), context)),
                           DOC['concurrency']['group'])
         self.assertEqual(group('main'), 'nightly-build-nightly-shared-full')
-        # Every nightly-next push shares one group: a waiting push run is replaced by a newer one, so only the
-        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the nightlies anyway?").
-        self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-push')
-        self.assertEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
+        # Same-host nightly-next runs use a run-scoped group so a publication tail can finish independently.
+        self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-run-39124573091')
+        self.assertNotEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
         self.assertNotEqual(group('main'), group('nightly-next', '39124573091'))
 
     def test_every_nightly_build_has_its_own_slot(self):
@@ -885,17 +884,18 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_take_the_trusted_signer_under_any_mini(self):
-        # #78425 moved the Sparkle delta generation onto the shared nightly-only Mac pool; #78155 ("ci: pin nightly
-        # deltas to trusted signer") put it back on the trusted signer, on the pin pick-nightly-next-signer chose for
-        # this attempt, else the signer label. CI_NIGHTLY_MINI is not read; forks run on hosted macOS.
-        route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
-        for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
-            for owner in ('manaflow-ai', 'fork'):
-                with self.subTest(owner=owner, mini=mini):
-                    expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
-                    self.assertEqual(evaluate(route, {'github.repository_owner': owner,
-                                                     'vars.CI_NIGHTLY_MINI': mini}), expected)
+    def test_keyed_deltas_take_the_signer_under_any_mini(self):
+        # The jobs that hold the Sparkle private key sign on the trusted signer label alone, never the shared
+        # nightly-only pool (#78425 moved them there; this PR put them back). The keyless BinaryDelta prebuild
+        # (build-nightly-deltas) stays on the pool. Forks take hosted macOS.
+        for job in ('nightly-next-deltas', 'generate-nightly-deltas'):
+            route = parse_expression(DOC['jobs'][job]['runs-on'][3:-2].strip())
+            for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
+                for owner in ('manaflow-ai', 'fork'):
+                    with self.subTest(job=job, owner=owner, mini=mini):
+                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        self.assertEqual(evaluate(route, {'github.repository_owner': owner,
+                                                         'vars.CI_NIGHTLY_MINI': mini}), expected)
 
     def test_only_a_build_replaced_before_it_started_goes_unreported(self):
         script = next(step for step in DOC['jobs']['report-nightly-failure']['steps']
