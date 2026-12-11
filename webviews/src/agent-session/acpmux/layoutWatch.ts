@@ -261,6 +261,29 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
   };
   const seenFrom = firstSeen(frames, start);
   const first = frames.findIndex((frame, index) => index >= seenFrom && shown(frame));
+  // The old rule (before seen_from_ms): elements moved from the first shown frame of the whole watch, covered
+  // frames included. The relaunch bench reports it beside `shifts` so the two rules read side by side.
+  const oldFirst = frames.findIndex(shown);
+  const oldRule = (() => {
+    if (oldFirst < 0) return { first_content_ms: null, shifts: 0, elements: [] as string[] };
+    const was = frames[oldFirst]!;
+    const moved = new Set<string>();
+    for (const frame of frames.slice(oldFirst + 1))
+      for (const [name, box] of frame.boxes) {
+        const from = was.boxes.get(name);
+        if (
+          from &&
+          Math.max(
+            Math.abs(box.x - from.x),
+            Math.abs(box.y - from.y),
+            Math.abs(box.w - from.w),
+            Math.abs(box.h - from.h),
+          ) > tolerance
+        )
+          moved.add(name);
+      }
+    return { first_content_ms: Math.round(was.at), shifts: moved.size, elements: [...moved].slice(0, 16) };
+  })();
   if (first < 0)
     return {
       frames: frames.length,
@@ -270,6 +293,7 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       ...root,
       first_rows: 0,
       new_tab: null,
+      old_rule: oldRule,
       shifts: [],
       appeared: [],
       scroll_jumps: [],
@@ -340,6 +364,7 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     first_content_page_ms: Math.round(start + base.at),
     // The first frame the host showed (`firstSeen`): 0 when the page was on screen from the watch's start.
     seen_from_ms: Math.round(frames[seenFrom]?.at ?? 0),
+    old_rule: oldRule,
     ...root,
     // The transcript rows the first paint drew: 0 when it was the empty chat (or a page still loading its
     // transcript, which reads the same), so a caller that opened a chat with messages can tell them apart.
