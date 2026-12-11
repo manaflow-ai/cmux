@@ -2836,3 +2836,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_sign_cmux_bundle_share_extension.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_sign_cmux_bundle_next_parts.py"
+lane = "linux-guard"
