@@ -10,7 +10,6 @@
 //! A caller that reads the reply (`readsReply`, `acpmux send` that waits) still waits for the
 //! notice's answer, but only while its connection is open: its request ends with its client.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
