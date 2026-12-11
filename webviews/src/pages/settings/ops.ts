@@ -1325,6 +1325,8 @@ export type HarnessesState = {
   harnesses: HarnessRow[];
   /** acpmux's provider accounts; null or absent without `_acpmux/accounts`. */
   accounts?: ProviderAccount[] | null;
+  /** Plan usage read for sign-ins that are no listed account (Antigravity's own login), by connection id. */
+  nativeUsage?: Record<string, AcpmuxUsageLimits | null> | null;
   /** Receipts and terminal observations from the captured update owner. */
   jobs?: Array<{
     machine: string;

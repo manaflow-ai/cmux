@@ -39,6 +39,7 @@ fn a_relative_broker_socket_is_misconfigured() {
 
 fn small() -> Limits {
     Limits {
+        ping_slots: 2,
         cheap_slots: 4,
         bulk_slots: 2,
         caller_cheap_inflight: 4,
@@ -72,11 +73,13 @@ fn a_create_takes_the_reserve_when_routine_calls_hold_every_bulk_slot() {
 
 #[test]
 fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
+    assert_eq!(classify(br#"{"op":"ping","check_push":false}"#).cost, Cost::Ping);
+    assert_eq!(classify(br#"{"op":"ping","lane":"x"}"#).cost, Cost::Ping);
     let cheap = [
-        r#"{"op":"ping","check_push":false}"#,
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
+        r#"{"op":"call","tool":"content_pause","lane":"x"}"#,
         // Control reads that gate creates and key lookups never wait behind bulk calls.
         r#"{"op":"call","tool":"content_pause","repo":"a/b","args":{}}"#,
         r#"{"op":"call","tool":"now_keys","repo":"a/b","args":{}}"#,
@@ -188,6 +191,27 @@ fn cheap_calls_have_slots_bulk_calls_cannot_take() {
     for _ in 0..4 {
         std::mem::forget(budget.admit("m", "l2", Cost::Cheap, now).unwrap());
     }
+}
+
+/// 2026-12-11: every ping the forwards sent got "busy: this lane already has its share
+/// of cheap calls running" while the lane's long reads held its cheap share, so the forward read
+/// the busy owner as down and failed over. A ping has slots of its own: with the lane's (and the
+/// machine's) cheap slots all held, a ping is admitted, and pings in turn never take a read's.
+#[test]
+fn a_ping_is_admitted_while_the_lanes_cheap_share_is_held() {
+    let budget = Budget::new(small());
+    let now = Instant::now();
+    let read = || budget.admit("m", "", Cost::Cheap, now);
+    let reads: Vec<_> = (0..4).map(|_| read().unwrap()).collect();
+    assert_eq!(read().unwrap_err().why, Refused::CallerInflight);
+    let p1 = budget.admit("m", "", Cost::Ping, now).unwrap();
+    let _p2 = budget.admit("m", "other", Cost::Ping, now).unwrap();
+    // A flood of pings is bounded by its own slots, and leaves the reads' alone.
+    assert_eq!(budget.admit("m", "x", Cost::Ping, now).unwrap_err().why, Refused::MachineSlots);
+    drop(reads);
+    assert!(read().is_ok());
+    drop(p1);
+    assert!(budget.admit("m", "x", Cost::Ping, now).is_ok());
 }
 
 #[test]
@@ -370,4 +394,24 @@ mod stream {
         assert!(before >= Duration::from_millis(300), "before {before:?}");
         assert!(after < Duration::from_millis(250), "after {after:?}");
     }
+}
+
+#[test]
+fn default_limits_fit_a_machine_running_dozens_of_lanes() {
+    // 2026-12-10: one Mac's lane-less gh calls and 32 lands shared 8 bulk slots and 3 per lane, so
+    // the create-pause ask queued behind them for good. The broker's own pools stay the authority.
+    let l = Limits::default();
+    assert!(l.bulk_slots >= 32 && l.caller_bulk_inflight >= 12 && l.caller_cheap_inflight >= 48);
+    let budget = Budget::new(l);
+    let now = Instant::now();
+    let held: Vec<_> = (0..12).map(|_| budget.admit("m", "", Cost::Bulk, now).unwrap()).collect();
+    assert_eq!(held.len(), 12);
+    // a pause ask is cheap: full bulk slots never refuse it
+    let ask = classify(br#"{"op":"call","tool":"content_pause"}"#);
+    assert!(budget.admit("m", &ask.lane, ask.cost, now).is_ok());
+}
+
+#[test]
+fn a_stream_hold_is_bounded_above_the_longest_call() {
+    assert!(STREAM_MAX_HOLD.as_secs() > 1805);
 }
