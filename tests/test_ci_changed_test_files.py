@@ -31,7 +31,9 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # The carry CLI is named like a test but defines none. A neighboring unittest still routes.
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_launch_tti_check.py"], ["scripts/ci/test_launch_tti_check.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",
@@ -296,6 +298,28 @@ class CmuxRoutes(unittest.TestCase):
         self.assertEqual(self.route(manual[0])["run"], [manual[0]])
         cmd, _ = ctf.command(manual[0], ctf.ROOT)
         self.assertNotIn("scripts/ci/run_python_test_lane.py", cmd)
+
+    def test_a_script_style_test_runs_as_a_script_not_through_discover(self):
+        # Run 47753758767: tests/test_nightly_next_delta_check.py (top-level expect() calls) passed, then discover
+        # found no TestCase and exited 5 "NO TESTS RAN", failing the changed-tests check.
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "tests").mkdir()
+            cases = {
+                "tests/test_script.py": ("import sys\nassert 1 + 1 == 2\nprint('PASS')\n", True),
+                "tests/test_pytest_style.py": ("def test_one():\n    assert True\n", False),
+                "tests/test_unittest_style.py": ("import unittest\nclass T(unittest.TestCase):\n"
+                                                 "    def test_a(self):\n        pass\n", False),
+            }
+            config = {**ctf.CONFIG, "command_hook": None}
+            for path, (body, direct) in cases.items():
+                (root / path).write_text(body)
+                cmd, _ = ctf.command(path, root, config)
+                self.assertEqual("discover" not in cmd, direct, (path, cmd))
+            ok = subprocess.run(ctf.command("tests/test_script.py", root, config)[0], cwd=root,
+                                capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
 
     def test_a_macos_lane_python_test_is_reported_with_its_reason(self):
         reg = ctf._registry(ctf.disk(ctf.ROOT))
