@@ -885,7 +885,7 @@ jobs:
       - *wipe-owned-credentials
 
   probe-nightly-tag-permission:
-    permissions: &publish-perms
+    permissions:
       contents: write
       attestations: write
       id-token: write
@@ -897,7 +897,10 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-28-refresh-compilation-caches-comments.md
   refresh-compilation-caches:
-    permissions: *publish-perms
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     needs: [runner-preflight, decide]
     # Why: docs/ci/nightly-workflow-notes/2026-11-25-cloud-cache-warmer.md
     if: github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && vars.CI_PR_POOL_OWNED != '1' || github.event_name == 'workflow_dispatch' && inputs.seed_only
@@ -972,7 +975,10 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   build-nightly-ghostty-cli-helper:
-    permissions: *publish-perms
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-ghostty-cli-helper-comments.md
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
@@ -4906,7 +4912,7 @@ jobs:
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-10-macos-matrix-leg-phase-bounds.md
     timeout-minutes: 90
-    permissions: &read-actions-dmg
+    permissions:
       contents: read
       actions: read # this run's jobs and the handed-over DMG
     steps: &macos-matrix-leg-steps
@@ -5015,7 +5021,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions: &read-actions-legs
+    permissions:
       contents: read
       actions: read # the legs' verdicts
     outputs:
@@ -5066,7 +5072,9 @@ jobs:
         include: ${{ fromJSON(needs.macos-matrix-retry-route.outputs.retry) }}
     runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 }}
     timeout-minutes: 380
-    permissions: *read-actions-dmg
+    permissions:
+      contents: read
+      actions: read # this run's jobs and the handed-over DMG
     steps: *macos-matrix-leg-steps
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
@@ -5078,7 +5086,9 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions: *read-actions-legs
+    permissions:
+      contents: read
+      actions: read # the legs' verdicts
     outputs:
       verdict: ${{ steps.matrix.outputs.verdict }}
       checked: ${{ steps.matrix.outputs.checked }}
