@@ -638,6 +638,70 @@ class WriteFeedTests(FeedWriteCase):
             r2.main(["write-feed", "--feed", str(self.path)])
         self.assertEqual(self.calls, [])
 
+    def test_the_cli_refuses_a_new_build_write_that_does_not_account_for_its_packs(self) -> None:
+        # 2026-12-10, build 4848082832201: the feed named a build whose pinned packs were not on the public base.
+        for extra in ([], ["--pack-pins", "pins.json", "--no-pack-pins"]):
+            with self.subTest(extra=extra), self.assertRaises(SystemExit), mock.patch("sys.stderr"):
+                r2.main(["write-feed", "--feed", str(self.path), "--source-sha", "a" * 40, *extra])
+        self.assertEqual(self.calls, [])
+
+    def pins(self) -> list[str]:
+        directory = Path(self.dir.name)
+        (directory / "language-packs.json").write_text(json.dumps({"version": 1, "packs": {
+            "de": {"sha256": "1" * 64, "size": 11, "strings": True, "url": f"{BASE}/language-packs/1/de.tar.zst"}}}))
+        (directory / "tool-packs.json").write_text(json.dumps({"version": 1, "tools": {"cmux-mobile-host": {
+            "file_sha256": "3" * 64, "file_size": 99, "sha256": "2" * 64, "size": 22,
+            "url": f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"}}}))
+        return ["--pack-pins", str(directory / "language-packs.json"), "--pack-pins", str(directory / "tool-packs.json")]
+
+    def write_with_packs(self, served: dict[str, int | None], pins: list[str]) -> tuple[int, list[str]]:
+        asked: list[str] = []
+
+        def length(url: str, attempts: int = 5) -> int | None:
+            asked.append(url)
+            return served.get(url)
+
+        def fake_run(args, *rest, **kwargs):
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 0)
+
+        with mock.patch.object(r2, "public_length", length), mock.patch.object(r2, "read_live", lambda key: None), \
+                mock.patch.object(r2.subprocess, "run", fake_run), mock.patch("sys.stderr"):
+            code = r2.main(["write-feed", "--feed", str(self.path), "--source-sha", "a" * 40,
+                            "--github-output", str(self.output), *pins])
+        return code, sorted(asked)
+
+    def test_a_new_build_is_not_written_while_a_pinned_pack_is_not_public(self) -> None:
+        language, tool = f"{BASE}/language-packs/1/de.tar.zst", f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"
+        for served in ({language: 11}, {language: 11, tool: None}, {language: 11, tool: 21}, {tool: 22}):
+            with self.subTest(served=served):
+                code, asked = self.write_with_packs(served, self.pins())
+                self.assertEqual(code, 1)
+                self.assertEqual(asked, [language, tool])
+                self.assertEqual(self.calls, [], "no feed upload before every pinned pack answers")
+                self.assertFalse(self.output.exists() and "feed_written=true" in self.output.read_text())
+
+    def test_a_new_build_is_written_once_every_pinned_pack_is_public(self) -> None:
+        language, tool = f"{BASE}/language-packs/1/de.tar.zst", f"{BASE}/tool-packs/2/cmux-mobile-host.tar.zst"
+        code, asked = self.write_with_packs({language: 11, tool: 22}, self.pins())
+        self.assertEqual(code, 0)
+        self.assertEqual(asked, [language, tool])
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("feed_written=true", self.output.read_text())
+
+    def test_a_build_that_pins_no_pack_says_so_and_is_written(self) -> None:
+        code, asked = self.write_with_packs({}, ["--no-pack-pins"])
+        self.assertEqual((code, asked, len(self.calls)), (0, [], 1))
+
+    def test_unreadable_or_malformed_pins_refuse_the_write(self) -> None:
+        directory = Path(self.dir.name)
+        (directory / "bad.json").write_text(json.dumps({"tools": {"x": {"url": "http://plain/x", "size": 1}}}))
+        for pin in ("absent.json", "bad.json"):
+            with self.subTest(pin=pin):
+                code, _ = self.write_with_packs({}, ["--pack-pins", str(directory / pin)])
+                self.assertEqual(code, 1)
+                self.assertEqual(self.calls, [])
+
     def test_same_build_delta_preserves_live_source_metadata_on_each_cas_read(self) -> None:
         first, second = "a" * 40, "b" * 40
         lives = [feed((200, "x", 1), source={200: source}).encode() for source in (first, second)]
@@ -818,21 +882,35 @@ class PublicationBoundaryTests(unittest.TestCase):
                 "import json, os, pathlib, sys\n"
                 "args=sys.argv\n"
                 "name=pathlib.Path(args[args.index('--feed')+1]).name\n"
-                "pathlib.Path(args[args.index('--github-output')+1]).write_text(json.loads(os.environ['FEED_RESULTS'])[name])\n")
+                "pathlib.Path(args[args.index('--github-output')+1]).write_text(json.loads(os.environ['FEED_RESULTS'])[name])\n"
+                "open(os.environ['ARGS_LOG'], 'a').write(' '.join(a for a in args if 'pack-pins' in a or a.endswith('.json')) + '\\n')\n")
             accepted = "feed_written=true\nfeed_current=true\n"
             refused = "feed_written=false\npublication_refused=true\n"
             output = directory / "out"
             env = {**os.environ, "PUBLISH_TOOLING": temp, "SOURCE_SHA": "a" * 40,
                    "GITHUB_OUTPUT": str(output), "RELEASE_POKE_URL": "",
-                   "FEED_RESULTS": json.dumps({"accepted.xml": accepted, "refused.xml": refused})}
+                   "FEED_RESULTS": json.dumps({"accepted.xml": accepted, "refused.xml": refused}),
+                   "ARGS_LOG": str(directory / "args.log")}
             for feeds in ("accepted.xml refused.xml", "refused.xml accepted.xml"):
                 with self.subTest(feeds=feeds):
                     output.write_text("")
                     env["NIGHTLY_FEEDS"] = feeds
                     subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
-                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                                   env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                                   cwd=directory)
                     self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
                                      {"feed_written": "true", "feed_current": "false", "publication_refused": "true"})
+            # No pack in this job's workspace: the step says so. With the downloaded pins, it names both.
+            self.assertEqual(set((directory / "args.log").read_text().splitlines()), {"--no-pack-pins"})
+            (directory / "language-packs/tools").mkdir(parents=True)
+            (directory / "language-packs/language-packs.json").write_text("{}")
+            (directory / "language-packs/tools/tool-packs.json").write_text("{}")
+            (directory / "args.log").write_text("")
+            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh")],
+                           env=env, check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=directory)
+            self.assertEqual(set((directory / "args.log").read_text().splitlines()),
+                             {"--pack-pins language-packs/language-packs.json "
+                              "--pack-pins language-packs/tools/tool-packs.json"})
 
     def test_github_writers_require_the_exact_build_on_the_live_feed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

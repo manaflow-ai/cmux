@@ -24,7 +24,13 @@ follow-up job that never holds the feed.
       Points every enclosure <github-prefix><N> in F at <public-base>/<N>.
       --if-public rewrites only names the public base serves at the enclosure's
       length (the delta republish, which may carry older GitHub-only builds).
-  write-feed --feed F [--same-build [--expected-feed SNAPSHOT]]
+  write-feed --feed F (--pack-pins PINS [...] | --no-pack-pins) | --same-build [--expected-feed SNAPSHOT]
+      A new build's feed is written only after every pack its app pins answers
+      on the public base at the pinned size: --pack-pins names the build's
+      language-packs.json and tools/tool-packs.json (the app downloads those
+      packs on first use; 2026-12-10, build 4848082832201 went live with none
+      of them published and no phone could reach a Mac on it). --no-pack-pins
+      says the build pins none. One of the two is required for a new build.
       Replaces <prefix><basename F> only while the live feed's newest build is
       below this feed's newest build, with If-Match on the bytes it read, so two
       runs never move the feed back (a lost race re-reads and decides again).
@@ -122,6 +128,59 @@ def public_length(url: str, attempts: int = 5) -> int | None:
                 return None
             _sleep(2 * (attempt + 1))
     return None
+
+
+class PackPinsError(RuntimeError):
+    """A pin file is unreadable, or a pinned pack is not public: the feed must not name the build."""
+
+
+def pinned_packs(pins: list[Path]) -> list[tuple[str, int]]:
+    """Every (url, size) a pin file names: language-packs.json "packs" and tool-packs.json "tools"."""
+    found: dict[str, int] = {}
+
+    def walk(node: object, where: str) -> None:
+        if isinstance(node, dict):
+            if "url" in node:
+                url, size = node.get("url"), node.get("size")
+                if not isinstance(url, str) or not url.startswith("https://") or type(size) is not int or size <= 0:
+                    raise PackPinsError(f"{where}: a pinned pack needs an https url and a positive size, got {node!r}")
+                if found.setdefault(url, size) != size:
+                    raise PackPinsError(f"{where}: {url} is pinned at two sizes")
+                return
+            for value in node.values():
+                walk(value, where)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value, where)
+
+    for path in pins:
+        try:
+            walk(json.loads(path.read_text(encoding="utf-8")), str(path))
+        except (OSError, ValueError) as error:
+            raise PackPinsError(f"{path}: cannot read the pack pins: {error}") from error
+    return sorted(found.items())
+
+
+def require_published_packs(pins: list[Path]) -> None:
+    """Refuses the feed write unless the public base serves every pinned pack at its pinned size.
+
+    The app's bundle pins each pack by URL and downloads it on first use, so a feed that names a
+    build whose packs are not public hands every updater a build that cannot start those parts.
+    """
+    packs = pinned_packs(pins)
+    if not packs:
+        print("pack pins: none pinned; nothing to check before the feed write")
+        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(packs))) as pool:
+        served = list(pool.map(lambda pack: public_length(pack[0]), packs))
+    missing = [f"{url} (pinned {size} bytes, public base serves {'nothing' if got is None else got})"
+               for (url, size), got in zip(packs, served) if got != size]
+    if missing:
+        raise PackPinsError(
+            f"refusing the feed write: {len(missing)} of {len(packs)} pinned packs are not published. Publish them "
+            "first (scripts/cmux-next/publish-language-packs.sh language-packs), then write the feed:\n  "
+            + "\n  ".join(missing))
+    print(f"pack pins: the public base serves all {len(packs)} pinned packs; the feed may name this build")
 
 
 def file_sha256(path: Path) -> str:
@@ -938,9 +997,13 @@ def read_live(key: str) -> bytes | None:
 
 
 def write_feed(feed: Path, github_output: str | None, same_build: bool = False, attempts: int = 5,
-               source_sha: str | None = None, expected_feed: Path | None = None) -> int:
+               source_sha: str | None = None, expected_feed: Path | None = None,
+               pack_pins: list[Path] | None = None) -> int:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + feed.name
     guard_key(key)
+    if pack_pins is not None and not same_build:
+        # Before any read or write: the feed never names a build whose pinned packs are not public.
+        require_published_packs(pack_pins)
     original = bind_feed_prefixes(feed.read_bytes())
     if source_sha:
         original = add_source(original, source_sha.lower())
@@ -1059,6 +1122,9 @@ def main(argv: list[str]) -> int:
     wf.add_argument("--same-build", action="store_true")
     wf.add_argument("--expected-feed", type=Path, help="snapshot used to prepare a same-build revision")
     wf.add_argument("--source-sha", help="full source commit for this feed's newest item")
+    wf.add_argument("--pack-pins", action="append", type=Path, default=[],
+                    help="the build's language-packs.json or tool-packs.json; every pack must be public first")
+    wf.add_argument("--no-pack-pins", action="store_true", help="this build's app pins no downloadable pack")
     ss = sub.add_parser("superseded", help="exit 0 when every live source is the candidate or a descendant of it")
     ss.add_argument("--live", action="append", required=True)
     ss.add_argument("--source-sha", required=True)
@@ -1092,8 +1158,19 @@ def main(argv: list[str]) -> int:
                      "item's source); a feed item without cmux:sourceCommit strands every commit reader")
     if args.expected_feed is not None and not args.same_build:
         parser.error("--expected-feed requires --same-build")
-    return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha,
-                      expected_feed=args.expected_feed)
+    if args.pack_pins and args.no_pack_pins:
+        parser.error("--pack-pins and --no-pack-pins contradict each other")
+    if not args.same_build and not args.pack_pins and not args.no_pack_pins:
+        parser.error("write-feed for a new build needs --pack-pins FILE (language-packs.json, tools/tool-packs.json: "
+                     "each pinned pack must answer on the public base before the feed names the build) or "
+                     "--no-pack-pins (the app pins none)")
+    try:
+        return write_feed(args.feed, args.github_output, args.same_build, source_sha=args.source_sha,
+                          expected_feed=args.expected_feed,
+                          pack_pins=None if args.same_build else list(args.pack_pins))
+    except PackPinsError as error:
+        print(f"::error title=nightly-next feed::{error}".replace("\n", "%0A"), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

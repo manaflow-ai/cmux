@@ -4,7 +4,7 @@
 set -euo pipefail
 cd nightly-out
 ls -l
-read -ra variants <<< "${NIGHTLY_PUBLISH_VARIANTS:-arm64}"
+read -ra variants < <(printf '%s\n' "${NIGHTLY_PUBLISH_VARIANTS:-arm64}")
 for variant in "${variants[@]}"; do
   [ -f "${CHANNEL_DMG_PREFIX}-${variant}.dmg" ] || { echo "missing ${CHANNEL_DMG_PREFIX}-${variant}.dmg" >&2; exit 1; }
 done
