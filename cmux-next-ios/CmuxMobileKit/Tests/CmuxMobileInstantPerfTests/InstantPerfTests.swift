@@ -259,31 +259,44 @@ struct InstantPerfTests {
 
     @Test("chat_older_page")
     func chatOlderPage() async throws {
-        func older(_ log: AgentChatLog) async throws -> [Double] {
-            try await InstantPerfReport.sample {
+        /// Each run's time, and the bytes of the first older page the Mac sent.
+        func older(_ log: AgentChatLog) async throws -> (runs: [Double], pageBytes: Int, more: Bool) {
+            var pageBytes = 0
+            var more = false
+            let runs = try await InstantPerfReport.sample {
                 let fake = InstantPerfAcpmux(log)
                 let (hub, store) = try await Self.openedChat(fake, link: fake.link())
                 try #require(store.hasEarlierHistory, "the open page reached the chat's start: no older page to read")
                 let before = store.turns.count
+                let sent = fake.eventReplyLog.count
                 let start = ContinuousClock.now
                 store.loadEarlier()
                 let shown = await Self.waitUntil { !store.isLoadingEarlier && store.turns.count > before }
                 let elapsed = start.duration(to: .now)
                 #expect(shown, "the older page never showed")
+                if let page = fake.eventReplyLog.dropFirst(sent).first {
+                    pageBytes = page.bytes
+                    more = (page.records?.lowerBound ?? 0) > 0
+                }
                 await hub.bind(nil)
                 return elapsed
             }
+            return (runs, pageBytes, more)
         }
-        // The ~40-record chat opens whole; the small case is a short chat just over one open page.
-        let small = try await older(AgentChatFixture.smallPaged)
+        // Both chats' first older page is a full one, made of the same kinds of records: the
+        // ratio is the cost of the chat's length, not of a bigger page (`smallFullPage`).
+        let small = try await older(AgentChatFixture.smallFullPage)
         let god = try await older(AgentChatFixture.god)
+        #expect(small.more && god.more, "an older page reached the chat's start: it is not a full page")
+        let pages = Double(small.pageBytes) / Double(max(god.pageBytes, 1))
+        #expect(abs(pages - 1) <= 0.1, "older pages differ in size: small \(small.pageBytes) bytes, god \(god.pageBytes) bytes")
         InstantPerfReport.record(
-            "chat_older_page", target: 50, small: small, god: god,
+            "chat_older_page", target: 50, small: small.runs, god: god.runs,
             // Green since the Mac cuts a page's oversized tool output (`toolOutputMaxBytes`,
             // OlderPageToolOutputTests): god's first older page carried a 2 MB log whole, about
             // 6 ms more on the wire and in the parse. Scrolling never waits for this read
             // (`chat_scroll_fill`: it runs four screens ahead).
-            note: "small: \(AgentChatFixture.smallPaged.count)-record chat (one page over the open); god: \(AgentChatFixture.god.count) records")
+            note: "small: \(AgentChatFixture.smallFullPage.count)-record chat, older page \(small.pageBytes) bytes; god: \(AgentChatFixture.god.count) records, older page \(god.pageBytes) bytes")
     }
 
     // MARK: Scrolling up (chat_scroll_fill)

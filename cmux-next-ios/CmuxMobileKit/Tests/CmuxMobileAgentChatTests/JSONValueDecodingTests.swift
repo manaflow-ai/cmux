@@ -74,4 +74,34 @@ struct JSONValueDecodingTests {
         #expect(parsed["t"] == .bool(true) && parsed["one"] == .number(1))
         #expect(JSONValue(jsonData: Data("{".utf8)) == nil)
     }
+
+    /// The walk `JSONValue(jsonData:)` takes on Apple platforms (`fromFoundation`, no dynamic casts,
+    /// bytes copied straight to UTF-8) gives what `init(foundation:)` gives, every string native:
+    /// ASCII, accents, emoji, escapes, empty text, keys, a long tool output.
+    @Test func foundationWalkMatchesTheCastingOne() throws {
+        let long = String(repeating: "line of tool output 0123456789\\n", count: 4_000)
+        let json = #"{"ascii":"plain","accent":"caf\u00e9 \u2014 \u201cq\u201d","emoji":"\ud83d\ude00\ud83c\udff3\ufe0f","empty":"","t":true,"f":false,"one":1,"zero":0,"half":1.5,"n":null,"k\u00e9y":[1,"x",[],{},null,false],"long":"\#(long)","o":{"deep":{"k":[true,null,"\u00fc"]}}}"#
+        let data = Data(json.utf8)
+        let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        let casting = try #require(JSONValue(foundation: object))
+        let parsed = try #require(JSONValue(jsonData: data))
+        #expect(parsed == casting)
+        #expect(parsed["t"] == .bool(true) && parsed["one"] == .number(1) && parsed["zero"] == .number(0))
+        var strings = 0
+        func allNative(_ value: JSONValue) -> Bool {
+            switch value {
+            case .string(let text):
+                strings += 1
+                return text.utf8.withContiguousStorageIfAvailable { _ in true } ?? false
+            case .array(let values): return values.allSatisfy(allNative)
+            case .object(let values):
+                return values.keys.allSatisfy { $0.utf8.withContiguousStorageIfAvailable { _ in true } ?? false } && values.values.allSatisfy(allNative)
+            default: return true
+            }
+        }
+        #expect(allNative(parsed))
+        #expect(strings == 7)
+        #expect(JSONValue(jsonData: Data(#""top""#.utf8)) == .string("top"))
+        #expect(JSONValue(jsonData: Data("7".utf8)) == .number(7))
+    }
 }
