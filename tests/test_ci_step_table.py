@@ -120,6 +120,7 @@ class ControllerLandGatesTest(unittest.TestCase):
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
 
+
 class LandGateStepsInThePrTierTest(unittest.TestCase):
     """A land_gate step runs whenever pr-pipeline's linux job runs a pull request's route, whatever its tier.
 
@@ -3881,6 +3882,14 @@ class CrateResults(unittest.TestCase):
     }
     ARGS = ["-p", "a", "-p", "b", "--lib", "--test", "ta", "--test", "tb"]
 
+    def setUp(self):
+        # ci_steps.audited runs AUDIT_PERCENT of hits anyway, rolled on the key. A crate key carries ci/steps.toml's
+        # step fields, so an unrelated edit there moves it, and one key in twenty lands in the audit and runs. The
+        # reuse tests pin no audit; test_an_audited_hit_runs_and_posts_as_an_audit patches its own on top.
+        patcher = mock.patch.object(crate_results.ci_steps, "audited", lambda key, env: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def repo(self, changes: dict[str, str] | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
@@ -3930,7 +3939,9 @@ class CrateResults(unittest.TestCase):
 
     def test_a_crate_whose_key_passed_before_does_not_run(self):
         keys = self.keys()
-        runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
+        # The ordinary cache-hit contract is independent of the production audit sample.
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
         self.assertEqual(runs, ["-p", "b", "--lib", "--test", "tb"])
         self.assertIn("a reused", out)
         store = CrateStore()
@@ -3939,7 +3950,9 @@ class CrateResults(unittest.TestCase):
 
     def test_every_crate_reused_runs_nothing(self):
         keys = self.keys()
-        runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
+        # The ordinary cache-hit contract is independent of the production audit sample.
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
         self.assertEqual(runs, [])
         store = CrateStore()
         crate_results.post(state, {}, store=store)
