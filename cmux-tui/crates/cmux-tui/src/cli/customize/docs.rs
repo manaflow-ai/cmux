@@ -53,6 +53,14 @@ const PROMPTS: &[(&str, &str)] = &[
         include_str!("../../../../../../skills/cmux-extension-author/prompts/clone-app-flow.md"),
     ),
     (
+        "linear-pane",
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/linear-pane.md"),
+    ),
+    (
+        "figma-pane",
+        include_str!("../../../../../../skills/cmux-extension-author/prompts/figma-pane.md"),
+    ),
+    (
         "add-animation",
         include_str!("../../../../../../skills/cmux-extension-author/prompts/add-animation.md"),
     ),
