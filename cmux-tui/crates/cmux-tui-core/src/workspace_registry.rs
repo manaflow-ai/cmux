@@ -2454,7 +2454,7 @@ fn ensure_no_registry_at(root: &Path, pepper_path: &Path, schema_floor: i64) -> 
     Ok(())
 }
 
-fn session_storage_component(session: &str) -> String {
+pub(crate) fn session_storage_component(session: &str) -> String {
     let mut readable = String::new();
     let mut hash = 0xcbf29ce484222325u64;
     for byte in session.bytes() {
