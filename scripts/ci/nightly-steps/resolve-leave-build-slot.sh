@@ -72,11 +72,19 @@ leave() {
 }
 # Another run can publish while this job waits for the signer. Recheck the resolved
 # source before starting the build. A running sibling cannot prove publication.
+# --or-ancestor: a source the feed already passed (an ancestor of every feed's published source) leaves too. The
+# feed write refuses it at the end ("live source ... is newer than candidate source"), so building it only holds a
+# signer for a whole build: 2026-12-10, run 48543677294 held one 69 min and attempt 2 of 48542727643 started at
+# 13:33 for 6062c241e, 11 commits behind the live 7543f5568 since 12:49. No proof (a read failure) builds as before.
 if [[ -n "${IN_SLOT:-}" && -n "${BUILD_SHA:-}" ]] &&
-    bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$BUILD_SHA"; then
+    why="$(bash "$here/../timeout.sh" 30 python3 "$here/../nightly_next_same_sha.py" --or-ancestor "$BUILD_SHA")"; then
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
-  echo "::notice title=Nightly already published::the required feeds already contain $BUILD_SHA; leaving the signer slot"
+  if [[ "$why" == ancestor ]]; then
+    echo "::notice title=Nightly already passed::the published source is newer than $BUILD_SHA (an ancestor of it); leaving the signer slot"
+  else
+    echo "::notice title=Nightly already published::the required feeds already contain $BUILD_SHA; leaving the signer slot"
+  fi
   exit 0
 fi
 current="$(next_head)"

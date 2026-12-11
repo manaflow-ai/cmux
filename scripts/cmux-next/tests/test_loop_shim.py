@@ -42,7 +42,7 @@ class ShimRefreshedOnPush(unittest.TestCase):
         self.shim.write_text(f"#!/bin/bash\nreal=/usr/bin/xcodebuild\ncas={OLD_SHARED}\nexec \"$real\" \"$@\"\n")
         self.shim.chmod(0o755)
         names = ("CAS_ROOT", "run", "git", "changed_files", "sync_submodules", "resolve_daemons", "remake_side",
-                 "wait_healthy", "host_idle")
+                 "wait_healthy", "host_idle", "run_marked")
         self.saved = {k: getattr(loop, k) for k in names}
         loop.CAS_ROOT = self.home / "cas"
         self.seen_at_build: list[str] = []
@@ -59,10 +59,13 @@ class ShimRefreshedOnPush(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         loop.run = fake_run
+        # The build runs through run_marked (Popen, build.out timeline), not run(): record it the same way.
+        loop.run_marked = lambda argv, out_path, cwd=None, env=None, timeout=None: (
+            fake_run(argv, env=env, cwd=cwd, timeout=timeout), [])
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: [("M", "Sources/App.swift")]
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"  # #79933: overlap=CARGO_OVERLAP
         loop.remake_side = lambda *a, **k: None
         loop.wait_healthy = lambda *a, **k: {"ok": True}
         loop.host_idle = lambda state: False
