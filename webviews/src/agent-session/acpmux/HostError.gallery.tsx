@@ -18,7 +18,7 @@ import type { ComposerStatus } from "./composerStatusModel";
 const PULSE: ComposerStatus = {
   items: [],
   facts: [
-    { kind: "machine", text: "cmux31", live: false },
+    { kind: "machine", text: "studio", live: false },
     { kind: "folder", text: "cmux/webviews", live: false },
     { kind: "branch", text: "lane/composer-footer-host-status", live: false },
     { kind: "harness", text: "Claude Code", live: false },
