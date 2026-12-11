@@ -79,6 +79,26 @@ jobs:
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
 
+      - name: Step-graph invariant rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_stepgraph.py
+
+      # Leo, 2026-12-11: "we should keep investigating these/be able to rapidly simulate and test correctness for
+      # these. in fact, almost all of our ci should continue to pursue these". A change to step order or the
+      # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
+      # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
+      # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
+      # adds over its base fail.
+      - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
+        timeout-minutes: 3
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          python3 scripts/nightly-sim/stepgraph.py check "${base[@]}"
+
       - name: RC dry run chain rules
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_rc_dry.py
