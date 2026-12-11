@@ -132,6 +132,8 @@ final class ShellModel {
     var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The tab bar's badges, at most one change a second (``TabBadges``).
+    @ObservationIgnored let tabBadges: TabBadges
     /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
     @ObservationIgnored let navigator = ShellNavigator()
 
@@ -169,6 +171,19 @@ final class ShellModel {
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
+    /// The Mac's folder trust question for a start it refused, up as an alert
+    /// (ShellModel+FolderTrust.swift). One dropped or replaced unanswered is Not Now.
+    var folderTrust: PendingFolderTrust? {
+        didSet {
+            if let oldValue, oldValue !== folderTrust { oldValue.answer(.notNow) }
+            updateTerminalsCovered()
+        }
+    }
+    /// Questions waiting for the one up to be answered.
+    @ObservationIgnored var folderTrustQueue: [PendingFolderTrust] = []
+    /// Bumped when the question up moves on to its next step (a home folder's Use Home Folder, then
+    /// its trust question), so its window shows that step in a fresh alert.
+    var folderTrustStep = 0
     var isFetchingInvite = false
     var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
     /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
@@ -190,7 +205,7 @@ final class ShellModel {
     /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
     private func updateTerminalsCovered() {
         terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
-            || cloudChats != nil || machineInviteShown
+            || cloudChats != nil || machineInviteShown || folderTrust != nil
     }
 
     struct CloudChatsPresentation: Identifiable {
@@ -226,6 +241,7 @@ final class ShellModel {
         self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
+        tabBadges = TabBadges(store: store)
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
         ChiefSources.shared.stackProjectID = auth.stackProjectID
@@ -285,6 +301,12 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
+        // `-cmux-mobile-mock-trust-pending`: the Mac's acpmux has no folder trusted yet, so an agent
+        // chat's start asks the folder trust question (FolderTrustUITests).
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-pending") { mock.refusesUntrustedFolders = true }
+        // `-cmux-mobile-mock-trust-home`: and every agent start goes to the Mac's home folder, which
+        // asks to start there first.
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-home") { mock.startsInHomeFolder = true }
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -362,9 +384,14 @@ final class ShellModel {
         #if DEBUG
         // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
         // captures and memory checks with thousands of drafts; at most a window of them in memory).
-        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+        // `CMUX_MOBILE_MOCK_TASK_DRAFTS=NAME`: sample data's drafts on disk too, in a folder of their
+        // own (a UI test relaunches the app while a task waits on its folder trust question).
+        let draftEnvironment = ProcessInfo.processInfo.environment
+        let sampleDrafts: URL? = draftEnvironment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
             .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
-            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
+        let mockDrafts: URL? = draftEnvironment["CMUX_MOBILE_MOCK_TASK_DRAFTS"].flatMap { Self.taskDraftsFolder(account: "mock-\($0)") }
+        let accountDrafts: URL? = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
+        let draftsFolder = sampleDrafts ?? mockDrafts ?? accountDrafts
         #else
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
@@ -418,6 +445,9 @@ final class ShellModel {
         #endif
         creator.onFailure = { [weak self] placeholder, message in
             self?.workspaceCreationFailed(placeholder, message: message)
+        }
+        creator.askTrust = { [weak self] ask in
+            await self?.askFolderTrust(ask) ?? .notAsked
         }
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)

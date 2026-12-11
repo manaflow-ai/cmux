@@ -14,6 +14,7 @@ This guard refuses:
   (a new job, or one the codemod missed): run cmux-infra `cmux/artifact_overlay_steps.py CMUX_ROOT`;
 - a lay step in a job that does not need ci-infra-overlay, directly or through its needs (outside a workflow only
   ever called): it could run before the upload;
+- an overlay outside the nested checkout where a step runs scripts/ci;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
 - CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay;
@@ -56,8 +57,10 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there.
 # app-pointer-shadow.yml has no overlay job, and adding one would hand the overlay token to one more workflow: its
 # pointer job runs cmux's own copy, as it did before this guard saw it.
+# nightly-sim.yml simulates nightly.yml with the pull request's own scripts/ci (its paths start it on a scripts/ci
+# change, and nightly_timing.py came in with #80330): laying ci-stable over it would check cmux-infra's copy instead.
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
-          "app-pointer-shadow.yml"}
+          "app-pointer-shadow.yml", "nightly-sim.yml"}
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
@@ -73,12 +76,25 @@ def readers() -> set[str]:
     return {"scripts/ci"} | tests
 
 
+def scheduled(doc: dict) -> bool:
+    on = doc.get("on", doc.get(True)) or {}
+    return isinstance(on, dict) and "schedule" in on
+
+
 def only_called(doc: dict) -> bool:
     on = doc.get("on", doc.get(True)) or {}
     if not isinstance(on, dict) or "workflow_call" not in on:
         return False
     call = on.get("workflow_call") or {}
     return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
+
+
+def own_copy(step: dict) -> bool:
+    """A sparse checkout of a few files into its own nested path (the CI pool mint, #80357, which runs the base's copy
+    on purpose): it leaves the job's tree, and the scripts/ci laid over it, as they were."""
+    w = step.get("with") if isinstance(step.get("with"), dict) else {}
+    return (str(w.get("path", ".")).rstrip("/") not in ("", ".") and bool(w.get("sparse-checkout"))
+            and "github.event.pull_request.base.sha" in str(w.get("ref", "")))
 
 
 def cmux_tree(step: dict) -> bool:
@@ -113,22 +129,46 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if job_name == JOB:
             if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
-            elif job.get("if") != overlay_if(doc):
+            elif job.get("if") != overlay_if(doc) and not scheduled(doc) and not stand_in(doc):
                 out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
+        checkout_paths, destinations, own_paths = set(), set(), set()
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
+            if step.get("name") != LAY and staged_overlay(step):
+                laid = True
+                continue
             if step.get("name") == LAY:
                 laid = True
+                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            if own_copy(step):
+                own_paths.add(str(step["with"]["path"]).rstrip("/") + "/")
+                continue
             if cmux_tree(step):
                 tree, laid = True, False
+                checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
+                if checkout not in ("", "."):
+                    checkout_paths.add(checkout)
+                destinations.discard(checkout + "/scripts/ci")
                 continue
-            if tree and not laid and any(r in str(step) for r in reads):
+            cwd = (step.get("working-directory") or
+                   ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
+                   ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
+            if (tree and laid and any(p in cwd for p in checkout_paths) and
+                    re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
+                    cwd.rstrip("/") + "/scripts/ci" not in destinations):
+                out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
+                           f"but lays it at {sorted(destinations)!r}")
+                break
+            text = str(step)
+            for own in own_paths:  # a read of the base's own copy (own_copy) is not a read of the tree
+                text = re.sub(re.escape(own) + r"[^\s'\"]*", "", text)
+            if tree and not laid and any(r in text for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -142,6 +182,26 @@ NOT_EVENT_ONLY = re.compile(r"\b(always|cancelled|failure|success)\s*\(|\b(needs
 def _needs(job: dict) -> list[str]:
     needs = job.get("needs") or []
     return [needs] if isinstance(needs, str) else list(needs)
+
+
+def staged_overlay(step: dict) -> bool:
+    """A step that downloads the ci-infra-overlay-* artifact somewhere other than scripts/ci (a later step copies
+    it in, as compile preflight's live-base reset does, #80221): it lays the overlay, it does not read scripts/ci."""
+    return ("download-artifact" in str(step.get("uses", ""))
+            and str((step.get("with") or {}).get("pattern", "")).startswith("ci-infra-overlay-"))
+
+
+def stand_in(doc: dict) -> bool:
+    """Another job of the workflow uploads the ci-infra-overlay-* artifact itself (cmux-next.yml's path_route on a
+    feat-cmux-next pull request, #80028), so the overlay job's own `if` is that design's, not overlay_if()."""
+    for name, job in (doc.get("jobs") or {}).items():
+        if name == JOB or not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if (isinstance(step, dict) and "upload-artifact" in str(step.get("uses", ""))
+                    and str((step.get("with") or {}).get("name", "")).startswith("ci-infra-overlay-")):
+                return True
+    return False
 
 
 def overlay_if(doc: dict) -> str | None:
@@ -176,12 +236,15 @@ def write_overlay_ifs() -> list[str]:
         doc = yaml.safe_load(text)
         job = (doc.get("jobs") or {}).get(JOB) if isinstance(doc, dict) else None
         m = head.search(text)
-        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc):
+        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc) or scheduled(doc) or stand_in(doc):
             continue
         want = overlay_if(doc)
-        body = re.sub(r"\A    if: .*\n", "", text[m.end():])
+        # comment lines above the job's `if` (a Why: line) stay above the written one
+        lead = re.match(r"(?:    #.*\n)*", text[m.end():]).group(0)
+        body = re.sub(r"\A    if: .*\n", "", text[m.end() + len(lead):])
         if want is not None:
             body = f"    if: {json.dumps(want)}\n" + body
+        body = lead + body
         new = text[:m.end()] + body
         if (yaml.safe_load(new).get("jobs") or {}).get(JOB, {}).get("if") != want:
             raise SystemExit(f"{p.name}: the written if does not read back")
@@ -228,6 +291,79 @@ jobs:
                      "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
 
+    def test_the_guard_sees_an_overlay_outside_the_readers_checkout(self) -> None:
+        for cwd in ("nested", "${{ startsWith(runner.name, 'pool-') && '.' || 'nested' }}"):
+            with self.subTest(cwd=cwd):
+                wf = f"""on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          path: nested
+      - name: "{LAY}"
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - working-directory: {cwd}
+        run: python3 scripts/ci/check.py
+"""
+                self.assertIn("but lays it at", findings("w.yml", wf, {"scripts/ci"})[0])
+                corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
+                self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
+
+
+    def test_a_scheduled_file_keeps_its_unconditional_overlay_but_still_needs_the_lay(self) -> None:
+        # A schedule runs main's copy of the file, so an overlay `if` written here never gates a scheduled run
+        # (cmux#79799 took the overlay out of main's copy). The overlay job stays unconditional; the lay rule holds.
+        reader = """
+  j:
+    needs: ci-infra-overlay
+    if: github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@v6
+%s      - run: python3 scripts/ci/x.py
+"""
+        lay = "      - name: Lay ci-stable scripts/ci (RFD 0284)\n        uses: actions/download-artifact@v7\n"
+        head = "on:\n  schedule:\n    - cron: '0 * * * *'\njobs:\n  ci-infra-overlay:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+        self.assertEqual(findings("w.yml", head + reader % lay, {"scripts/ci"}), [])
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", head + reader % "", {"scripts/ci"})))
+        # the same overlay job in an unscheduled file must still carry overlay_if()
+        unscheduled = head.replace("schedule:\n    - cron: '0 * * * *'", "push:")
+        self.assertTrue(any("overlay_if" in f for f in findings("w.yml", unscheduled + reader % lay, {"scripts/ci"})))
+
+    def test_a_sparse_mint_checkout_keeps_the_lay_but_a_full_one_does_not(self) -> None:
+        # The CI pool mint (#80357) checks out the base's ci_pool_tokens.py alone into .ci-pool-mint and runs it there:
+        # the job's own tree and its laid scripts/ci are unchanged, so no second lay is due. A full checkout is.
+        wf = """on: push
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  j:
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          path: .ci-pool-mint
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+      - run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@v7
+      - run: python3 scripts/ci/x.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        full = wf.replace("          sparse-checkout: |\n            /scripts/ci/ci_pool_tokens.py\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", full, {"scripts/ci"})))
+        unlaid = wf.replace("      - name: Lay ci-stable scripts/ci (RFD 0284)\n        uses: actions/download-artifact@v7\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", unlaid, {"scripts/ci"})))
+        here = wf.replace("          path: .ci-pool-mint\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", here, {"scripts/ci"})))
+        head = wf.replace("          ref: ${{ github.event.pull_request.base.sha || github.sha }}\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", head, {"scripts/ci"})))
 
     def test_the_overlay_runs_only_when_a_dependent_can(self) -> None:
         wf = """on: pull_request
@@ -248,6 +384,25 @@ jobs:
         for odd in ("    if: ${{ !cancelled() }}", "    if: needs.x.outputs.y == '1'", ""):
             text = wf.replace("    if: github.event_name == 'push'", odd)
             self.assertIsNone(overlay_if(yaml.safe_load(text)), odd)
+
+    def test_a_job_that_uploads_the_overlay_itself_keeps_the_overlay_if(self) -> None:
+        wf = """on: pull_request
+jobs:
+  ci-infra-overlay:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  route:
+    steps:
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-infra-overlay-w
+  a:
+    needs: ci-infra-overlay
+    if: github.event_name == 'push'
+"""
+        self.assertTrue(stand_in(yaml.safe_load(wf)))
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        self.assertFalse(stand_in(yaml.safe_load(wf.replace("ci-infra-overlay-w", "other"))))
 
 
 if __name__ == "__main__":

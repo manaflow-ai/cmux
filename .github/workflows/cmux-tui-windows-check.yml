@@ -199,6 +199,7 @@ on:
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
       - "scripts/ci/**"
+      - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
 
 concurrency:

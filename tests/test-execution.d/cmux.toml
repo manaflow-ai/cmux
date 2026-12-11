@@ -427,6 +427,10 @@ path = "tests/test_cmux_next_tab_switch_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_pr_swift_suites.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_tip_swift_suite.py"
 lane = "linux-guard"
 
