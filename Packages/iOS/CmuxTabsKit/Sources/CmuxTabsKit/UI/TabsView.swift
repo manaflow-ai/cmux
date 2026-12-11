@@ -203,6 +203,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
+    /// The open drawer's bar, when the source names it.
+    @State private var drawerBar: [TabsKitMenuItem]?
     /// The capsule a page's own row opened the page menu from (`TabsKitContentContext.openPageMenu`):
     /// the menu grows up from it. Nil: the bar's capsule.
     @State private var menuAnchor: CGRect?
@@ -353,8 +355,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onSwipeCancelled: swipeCancelled,
                         strip: showsStrip ? ToolbarStrip(entries: stripEntries, activeID: stripShownID, liveID: activeID,
                                                          newTabIsPage: newTabIsPage,
-                                                         newTabMenu: newTabMenuOpen ? source.newTabOptions : nil,
+                                                         newTabMenu: newTabMenuOpen && !source.newTabOptions.isEmpty ? source.newTabOptions : nil,
                                                          onNewTabPick: pickFromNewTabMenu, onNewTabMenuDismiss: dismissNewTabMenu,
+                                                         onNewTabUnavailable: refuseNewTabIfUnavailable,
                                                          restToken: stripRestToken, drawerToken: stripDrawerToken,
                                                          onMove: stripMoved, onRelease: { stripReleased($0) }, quick: quickSlideContext,
                                                          follow: stripFollow) : nil)
@@ -400,7 +403,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
 
             // The tab's drawer, out of its chip in the top bar.
             if let drawerChip, !overviewVisible {
-                TabDrawer(tab: activeTab, groups: menuGroups, chip: drawerChip, screen: size,
+                TabDrawer(tab: activeTab, groups: menuGroups, bar: drawerBar, chip: drawerChip, screen: size,
                           bottomLimit: size.height - max(keyboard, safeBottom) - 8,
                           expanded: menuExpanded, contentVisible: menuContent,
                           onDismiss: { closeDrawer() }, onSelect: { item in
@@ -613,6 +616,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab is being made from the grid: the new page puts its keyboard up as it opens.
         .onChange(of: keyboard) { _, height in
             if height > 0, zoomState.headingToOverview, pendingNewTab == nil { PageKeyboard.end() }
+        }
+        .onChange(of: source.newTabOptions.isEmpty) { _, empty in
+            // The link went while the New Tab menu was open: the menu goes and the row rests on
+            // the tab again; the chip stays, and its tap says why.
+            guard empty, parkedOnNewTab else { return }
+            leaveNewTabPage()
+            stripRestToken += 1
         }
         .onChange(of: tabs.isEmpty, initial: true) { _, empty in
             // Closing the last tab opens a fresh one, as Safari does.
@@ -984,6 +994,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // The drawer lists a submenu's rows inline.
         menuGroups = activeTab.map { TabsKitMenuItem.flattened(source.pageMenu(for: $0, from: .tabDrawer)) } ?? []
         guard !menuGroups.isEmpty else { return }
+        drawerBar = activeTab.flatMap { source.drawerBar(for: $0) }
         menuExpanded = false
         menuContent = false
         drawerChip = chip
@@ -1292,15 +1303,22 @@ struct TabsScreen<Source: TabsDataSource>: View {
         theme.metrics.toolbarStyle == .pagedTabs && theme.metrics.barEdge == .top && activeTab != nil
     }
 
-    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab when the
-    /// source can make one. A chip of another pane is a page like any other: a swipe crosses from
-    /// one pane into the next, and landing on it opens that tab.
+    /// The strip's pages: every pane's tabs (`TabsDataSource.stripTabs`), then New Tab. A chip of
+    /// another pane is a page like any other: a swipe crosses from one pane into the next, and
+    /// landing on it opens that tab. New Tab is there whether or not the source can make a tab now
+    /// (Aziz, 2026-12-09: the + "often disappears when the connection isn't active"): with no
+    /// options, a tap on it says why (`TabsDataSource.newTabUnavailable`).
     private var stripEntries: [StripEntry] {
         guard let id = activeID else { return [] }
-        var entries = source.stripTabs(for: id).map(StripEntry.tab)
-        if !entries.contains(where: { $0.id == id }), let tab = activeTab { entries = [.tab(tab)] }
-        if !source.newTabOptions.isEmpty { entries.append(.newTab) }
-        return entries
+        return StripEntry.row(source.stripTabs(for: id), activeID: id, activeTab: activeTab)
+    }
+
+    /// Asked at the tap, never from a render (the source's options can change unobserved): with
+    /// no option, the source says why and the tap does nothing else.
+    private func refuseNewTabIfUnavailable() -> Bool {
+        guard source.newTabOptions.isEmpty else { return false }
+        source.newTabUnavailable()
+        return true
     }
 
     private var stripActiveIndex: Int { stripEntries.firstIndex { $0.id == activeID } ?? 0 }
@@ -1449,7 +1467,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 newTabMenuOpen = true
             }
         case .newTab:
-            guard let option = source.newTabOptions.first else { return }
+            guard let option = source.newTabOptions.first else {
+                stripRestToken += 1
+                return source.newTabUnavailable()
+            }
             Task {
                 let id = await source.createTab(option)
                 if id == nil { stripRestToken += 1 }
@@ -1563,7 +1584,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if parkedOnNewTab, !newTabMenuOpen { leaveNewTabPage() }
         // The page never follows the strip past the last tab: rolling onto the New Tab chip
         // leaves the tab on screen where it is.
-        let page = newTabIsPage ? min(position, CGFloat(stripLastTabIndex)) : position
+        // Nor with nothing to make: the chip's tap says why, and no blank page slides in for it.
+        let page = newTabIsPage || source.newTabOptions.isEmpty ? min(position, CGFloat(stripLastTabIndex)) : position
         chrome.swipeOffset = (CGFloat(stripActiveIndex) - page) * size.width
         if !chrome.swiping { chrome.swiping = true }
         if !stripDragging { stripDragging = true }
@@ -1585,6 +1607,14 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard let index = StripRelease.entry(index, count: entries.count,
                                              active: entries.firstIndex(where: { $0.id == activeID })) else {
             return endStripSwipe()
+        }
+        // New Tab with nothing to make: the row and the page go back to the tab, and the source
+        // says why. Nothing slides toward a page that never comes.
+        if entries[index].isNewTab, source.newTabOptions.isEmpty {
+            endStripSwipe()
+            stripRestToken += 1
+            source.newTabUnavailable()
+            return
         }
         let active = stripActiveIndex
         StripProbe.note { log, now in log.released(at: now) }
@@ -1623,7 +1653,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 newTabMenuOpen = true
             case .newTab:
                 StripProbe.note { log, now in log.landedOnNewTab(at: now) }
-                guard let option = source.newTabOptions.first else { return endStripSwipe() }
+                // The link went during the spring: the row goes back to the tab and the tap says why.
+                guard let option = source.newTabOptions.first else {
+                    endStripSwipe()
+                    stripRestToken += 1
+                    return source.newTabUnavailable()
+                }
                 Task {
                     let id = await source.createTab(option)
                     endStripSwipe()
@@ -1652,7 +1687,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let pages = Set([Int(position.rounded(.down)), Int(position.rounded(.up))] + (stripTapTarget.map { [$0] } ?? []))
             // Live pages (`livePageTabs`) draw themselves; with the menu the page never heads to New Tab.
             .filter { entries.indices.contains($0) && $0 != stripActiveIndex
-                && !(livePagesOn && !entries[$0].isNewTab) && !(newTabIsPage && entries[$0].isNewTab) }
+                && !(livePagesOn && !entries[$0].isNewTab)
+                && !((newTabIsPage || source.newTabOptions.isEmpty) && entries[$0].isNewTab) }
             .sorted()
         ZStack(alignment: .topLeading) {
             theme.colors.pageBackground

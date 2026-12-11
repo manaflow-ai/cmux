@@ -44,8 +44,8 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 
 /// Below this many REST calls left the wait slows to [`LOW_WATER_INTERVAL`].
 pub const LOW_WATER: u64 = 200;
