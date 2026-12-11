@@ -41,7 +41,12 @@ extension PageWebView {
         // Health times only a page whose document can beat: it hears each change of what Chromium was told.
         let wasHidden = session.toldHidden
         defer { if session.toldHidden != wasHidden { healthFeed?.pageVisibilityChanged(self) } }
-        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else { return tellChromium(session, visible: false) }
+        guard requested, window != nil, !isHiddenOrHasHiddenAncestor else {
+            // Hidden where it showed: it draws again out of sight before it reports hidden there, and a move back into a
+            // pane waits for its next frame (``hiddenSinceDrawn``).
+            if session.shows, hasPainted { awayDrawing.hiddenSinceDrawn = true; awayDrawing.drawnSize = nil }
+            return tellChromium(session, visible: false)
+        }
         let ancestors = sequence(first: self as NSView, next: \.superview).dropFirst()
         let clear = ancestors.contains { $0.alphaValue <= 0.001 && !($0 is PageOffscreenParking) }
         let outside = liesOutsideWindowContent

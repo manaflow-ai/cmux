@@ -201,6 +201,7 @@ extension PageWebView {
         Task { @MainActor [weak self] in
             guard let self else { return body() }
             _ = await self.callPageFunction(wait)
+            self.frameWaitEnded()
             defer { if heldAway { self.releaseAwayDrawing() } }
             guard self.chromiumSession == nil, let webView = self.webViewIfLoaded else { return body() }
             Self.afterPresentationUpdate(of: webView, body)
@@ -246,6 +247,7 @@ extension PageWebView {
         Task { @MainActor [weak self] in
             guard let self else { return body() }
             _ = await self.callPageFunction(wait, arguments: ["width": Double(size.width) / zoom, "height": Double(size.height) / zoom])
+            self.frameWaitEnded()
             defer { if heldAway { self.releaseAwayDrawing() } }
             guard self.chromiumSession == nil, let webView = self.webViewIfLoaded else { return body() }
             Self.afterPresentationUpdate(of: webView, body)

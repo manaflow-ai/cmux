@@ -27,6 +27,9 @@ final class PageAwayDrawing {
     var holds = 0
     /// The size the page drew a frame at while out of sight; nil when it has not since its document painted.
     var drawnSize: CGSize?
+    /// The page showed and was then told hidden in place (its pane hid it, or it left its window), and has drawn no
+    /// frame since (``PageWebView/hiddenSinceDrawn``).
+    var hiddenSinceDrawn = false
     /// The size a frame wait of its own runs for now (``PageWebView/drawAwayIfNeeded()``).
     var drawing: CGSize?
     /// How long a page that has not painted draws out of sight (a first paint takes well under 1 s; a cold page
@@ -75,6 +78,17 @@ extension PageWebView {
         if drawsWhileAway || awayDrawing.holds > 0 { return true }
         guard hasPainted else { return !awayDrawing.unpaintedExpired }
         return awayDrawing.drawnSize != bounds.size
+    }
+
+    /// The painted page was told hidden where it showed (its pane hid it: a closed tab, a tab behind another), and has
+    /// drawn no frame since: Chromium need not keep the frame of a hidden page, so shown again it may have nothing to
+    /// show until it draws (Undo of a Cmd-W showed the kept chat without its transcript for 3 to 4 refreshes). A move
+    /// back into a pane waits for its frame (``AgentPaneView/placeMovedChromiumPage(requiringFrame:keepsDrawnFrame:moved:)``).
+    public var hiddenSinceDrawn: Bool { awayDrawing.hiddenSinceDrawn }
+
+    /// A frame wait ended while Chromium was told the page shows: it drew since it was hidden.
+    func frameWaitEnded() {
+        if chromiumSession?.shows == true { awayDrawing.hiddenSinceDrawn = false }
     }
 
     /// A page out of sight that draws before it painted: past ``PageAwayDrawing/unpaintedBound`` it reports hidden.

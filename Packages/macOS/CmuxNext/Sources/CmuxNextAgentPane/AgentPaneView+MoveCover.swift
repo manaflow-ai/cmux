@@ -132,7 +132,8 @@ extension AgentPaneView {
         }
         guard let move = chromiumMove, window != nil, frame.width > 0, frame.height > 0, page?.showsChromium == true else { return }
         chromiumMove = nil
-        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
+        // A page hidden where it showed and not drawn since (a kept closed chat Undo takes back) waits for its frame too.
+        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1) && page?.hiddenSinceDrawn != true
         guard !(drawn && landed) else {
             if holdsPageAway { pageContent.frame = frame; holdsPageAway = false; applyNativeRects() }
             pageContent.layoutSubtreeIfNeeded(); move.moved(); return movedPageShown()
@@ -156,7 +157,8 @@ extension AgentPaneView {
         guard let move = chromiumMove, page?.showsChromium == true, !bounds.isEmpty else { return false }
         let frame = topBar.pageFrame(in: bounds)
         let rest = restingFrame(of: frame)
-        return move.requiresFrame || !Self.near(rest.size, move.parkedSize, within: 1) || !Self.near(frame.size, rest.size, within: 0.5)
+        return move.requiresFrame || page?.hiddenSinceDrawn == true || !Self.near(rest.size, move.parkedSize, within: 1)
+            || !Self.near(frame.size, rest.size, within: 0.5)
     }
 
     /// Runs `body` once the Chromium page moved here shows in place (``placeChromiumMove(at:)``); false when no move
