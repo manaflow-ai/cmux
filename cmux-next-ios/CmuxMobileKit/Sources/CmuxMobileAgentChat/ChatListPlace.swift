@@ -199,6 +199,15 @@ extension ChatTranscriptList {
         show(rowsFrom: scrolled)
     }
 
+    /// The offset `landPlace` will show the list at once a seek's page is in, by the rows as the
+    /// layout holds them now (nil: no page lands on a place asked for).
+    func placeLanding() -> CGFloat? {
+        guard placeSeeks, let wanted = wantedPlace, let geometry = placeGeometry(), geometry.row > 0 else { return nil }
+        let scrolled = wanted * geometry.range - geometry.row * CGFloat(geometry.before)
+        let (lowest, highest) = placeOffsets
+        return min(max(scrolled + lowest + layout.room.before, lowest), highest)
+    }
+
     /// The list is where the indicator sent it (the bench waits for this before it reads the place).
     var placeSettled: Bool { !placeSeeks && !placePursues && (wantedPlace == nil || placeReached) }
 

@@ -2050,7 +2050,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// frame that shows them: at the end of each reload, once it has placed the reader, and at each
     /// scroll step while any row waits. Rows above the viewport keep their heights, so the first
     /// row on screen stays where it is.
-    private func measureSeen() {
+    private func measureSeen(landing lands: Bool = false) {
         guard Self.measuresSeen, let steady, loaded, !lateInList.isEmpty, !measuringSeen else { return }
         let cellWidth = layout.columnWidth
         guard cellWidth > 0, lookup.layouts.environment != nil else { return }
@@ -2058,9 +2058,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         defer { measuringSeen = false }
         let start = CACurrentMediaTime()
         var measured = 0
-        // A row measured taller pushes others out of the viewport; one measured shorter pulls others in.
-        for _ in 0..<3 {
-            let view = collectionView.bounds
+        // A landing (a seek's page, before its rows are applied): rows measured taller or shorter move
+        // the place it lands on, and other rows come into it.
+        for _ in 0..<(lands ? 3 : 1) {
+            var view = collectionView.bounds
+            if lands {
+                guard let landing = placeLanding() else { break }
+                view.origin.y = landing
+            }
             let firstLine = view.minY + collectionView.adjustedContentInset.top
             var landed: [String: ChatTranscriptLayout.Item] = [:]
             // Rows that start above the reader's first line: they take their heights upward.
@@ -2095,15 +2100,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 if let item = landed[items[at].id] { items[at] = item }
             }
             layout.setItems(items)
-            layout.invalidateLayout()
-            if !above.isEmpty, !surface.following {
-                let grew = above.reduce(CGFloat(0)) { $0 + (layout.height(of: $1) ?? 0) } - aboveWas
-                if abs(grew) > 0.25 { UIView.performWithoutAnimation { collectionView.contentOffset.y += grew } }
-            }
+            // As a row its cell measures does (`invalidationContext(forPreferredLayoutAttributes:)`): the
+            // rows under it stay where they are, under a finger too.
+            let grew = lands || surface.following ? 0 : above.reduce(CGFloat(0)) { $0 + (layout.height(of: $1) ?? 0) } - aboveWas
+            let context = (type(of: layout).invalidationContextClass as? UICollectionViewLayoutInvalidationContext.Type)?.init()
+                ?? UICollectionViewLayoutInvalidationContext()
+            if abs(grew) > 0.25 { context.contentOffsetAdjustment = CGPoint(x: 0, y: grew) }
+            layout.invalidateLayout(with: context)
         }
         if measured > 0 {
             ChatPerfSignal.count("chat.seenRows", Double(measured))
             ChatPerfSignal.count("chat.seenMs", (CACurrentMediaTime() - start) * 1000)
+            if lands { ChatPerfSignal.count("chat.seenLanding", Double(measured)) }
         }
     }
 
@@ -2796,8 +2804,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #endif
         // `chat.followSteps`: the content's end holds while a turn streams under a reader who follows it.
-        layout.keepsEnd = loaded && surface.following && Self.holdsStreamEnd
-        layout.holdsEnd = layout.keepsEnd && runningTurn != nil
+        // Room held stays while giving it back would move the reader: they follow, or the content's end
+        // is on their screen (they went up a few points). Farther up, it goes unseen.
+        let endSeen = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+            > layout.contentHeight - layout.endRoom - 0.5
+        layout.keepsEnd = loaded && Self.holdsStreamEnd && (surface.following || endSeen)
+        layout.holdsEnd = layout.keepsEnd && surface.following && runningTurn != nil
         layout.setItems(items)
         #if DEBUG
         var before: (id: String, top: CGFloat, wasTop: CGFloat)?
@@ -2822,6 +2834,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #endif
         keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
         keepEdgeBlocks(older: waitingAbove > 0, newer: waitingBelow > 0, anchors: steadyAnchors, offset: offsetBefore)
+        // `chat.seenRows`: a seek's page lands at a place inside it (`landPlace`, after the rows are
+        // applied). The rows that place shows take their heights before their cells are made: a cell
+        // made at an estimate measured itself in the same pass and moved the rows under it.
+        if seekLands, !store.isSeeking, !lateInList.isEmpty { measureSeen(landing: true) }
         // A row whose cell type changes (native and SwiftUI) is reloaded; reconfiguring one
         // must dequeue the same cell type.
         var reconfigure: [String] = []
