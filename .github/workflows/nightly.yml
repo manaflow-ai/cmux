@@ -6339,7 +6339,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-2.md
       - &forget-kept-sparse-mode
         name: Forget the kept clone's sparse-checkout mode
