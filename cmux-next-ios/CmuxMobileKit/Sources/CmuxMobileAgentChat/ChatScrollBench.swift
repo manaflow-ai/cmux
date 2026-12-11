@@ -390,6 +390,7 @@ final class ChatScrollBench: NSObject {
     private var primaryChanges = 0
     private var stepStart: CFTimeInterval = 0
     private var stepFrames = 0
+    private static let busy = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_BUSY"] == "1"
     private static let plant: (step: String, points: CGFloat)? = {
         guard let parts = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PLANT"]?.split(separator: ":"),
               parts.count == 2, let points = Double(parts[1]) else { return nil }
@@ -630,6 +631,8 @@ final class ChatScrollBench: NSObject {
         for (index, name) in passes.enumerated() {
             func quiet(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds, quiet: true) }
             let toNewest = [quiet("toBottom", .jump(toTop: false), 8), quiet("settle", .rest, 1)]
+            // CMUX_MOBILE_CHAT_BENCH_BUSY=1: every pass runs beside a turn that streams (a busy main thread).
+            if Self.busy, name != "stream" { steps.append(quiet("busyStreamOn", .stream(on: true), 20)) }
             if name == "laterows" {
                 // The rows a reload leaves at estimated heights (past the list's measure bound), where a
                 // reader can see them: as the chat opens, a few screens above, at the chat's first turns
@@ -1836,6 +1839,7 @@ final class ChatScrollBench: NSObject {
         start["streamTail"] = ChatTranscriptList.tailsAhead ? "ahead" : "now"
         start["streamEnd"] = ChatTranscriptList.streamEndsAhead ? "ahead" : "now"
         if let plant = Self.plant { start["plant"] = "\(plant.step):\(Int(plant.points))" }
+        start["busy"] = Self.busy
         results.append(start)
         emit(Self.line(start))
         stepIndex = 0
