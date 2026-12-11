@@ -140,6 +140,8 @@ OWNED_SECRET_JOBS = {
                              "its GH_TOKEN_SPARES gh steps only",
     'sign-live-code-variant': "signs, notarizes and publishes nightly-next-one's live code variant on the same signer label",
     'decide': 'reads the routing App key (ci-routing-agent) to place early controls; a credentialed control',
+    # #80293: the failure report files and closes its issue as the cmux bot App, on the tail control route.
+    'report-nightly-failure': "mints the cmux bot App token (CMUX_BOT_APP_KEY) for the nightly failure issue; no signing secret",
     'pick-nightly-build-runner': 'reads the routing App key (ci-routing-agent) to pick the build mini; a credentialed control',
     'find-nightly-next-recovery': 'reads the routing App key (ci-routing-agent) to pick the recovery signer; a credentialed control',
     'route-visual-gate-nightly': 'reads the routing App key (ci-routing-agent) to pick the visual gate mini; a credentialed control',
@@ -1327,6 +1329,8 @@ CONTROL_ROUTE_EXEMPT = {
 RESERVED_LINUX_CONTROLS: dict[str, str] = {
     # republish-nightly-deltas moved to HOSTED_SECRET_JOBS (#76134 lists it in HOSTED_TAIL_JOBS): every attempt
     # resolves to RESERVED_LINUX there (hosted_route).
+    # #80259: retry-nightly-next mints the release App token on the reserved Linux control route, never a shared mini.
+    'retry-nightly-next': 'dispatches the nightly-next retry with CMUX_RELEASE_APP_ID/KEY on the reserved Linux control pool',
 }
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
