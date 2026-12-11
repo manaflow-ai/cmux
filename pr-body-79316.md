@@ -16,10 +16,10 @@ Leo-Ask-Trace: ask-70031d8979
 - Exact-head Projects widget tests passed on the fleet, 16 tests and 55 assertions, job `ce4a3771db5b0c85e0ed34fa`.
 - Offline chat simulation `bun webviews/scripts/chat-sim.ts --long 3` completed with 61 steps, 12 rows drawn, 161 simulated seconds, and no violations.
 - `uv run --with PyYAML==6.0.3 python3 scripts/cmux-next/prepush-gate.py` passed, and `git diff --check` is clean.
-- Exact-head visual proof is queued as hot-verify step `6a8c990588a02598a67bb6a1` for `cmux/ui-proof`, with `--record --video` requested. Its fleet wait is active.
-- Exact-head macOS DEV build is queued as `b4a21dda1fd336ec4a3be7af`, using the production backend for person verification after the shared dev-backend helper was unavailable on this host.
+- Exact-head visual proof is queued as hot-verify step `6a8c990588a02598a67bb6a1` for `cmux/ui-proof`, with `--record --video` requested. The step is past its placement SLO and has no visual receipt yet.
+- Exact-head macOS DEV build is queued as `b4a21dda1fd336ec4a3be7af`, using the production backend for person verification after the shared dev-backend helper was unavailable on this host. It has no completion receipt yet.
 
-Duress: the offline long chat simulation completed 61 steps with 12 rows drawn and 0 violations. The fleet hot-verify suite completed in 178.61 seconds, including 3.59 seconds of queue/setup and 175.02 seconds of execution. The exact-head visual look and DEV build remain in their bounded fleet waits.
+Duress: the offline long chat simulation completed 61 steps with 12 rows drawn and 0 violations. The fleet hot-verify suite completed in 178.61 seconds, including 3.59 seconds of queue/setup and 175.02 seconds of execution. Native app verification remains queued behind the DEV build and visual worker receipts.
 
 ## Leo clause evidence matrix
 
@@ -34,9 +34,9 @@ Duress: the offline long chat simulation completed 61 steps with 12 rows drawn a
 9. done: Background settings now share one serialized write path, preserving selected-picture and undo state across rapid switches.
 10. done: The CI hot-verify failure path now preserves actionable compiler and git diagnostics, with the 195-test exact-head fleet receipt `201d3fed63fa128d1db26ed3` recorded above.
 11. done: The PR body reports exact test counts, job identifiers, proof comments, artifact hash, and hot-verify timing for a direct view of status.
-12. done: The sidebar and hot-reload answer is the existing `PageDevServer.swift`, `WebDevOverride.swift`, `LiveWebHandlers.swift`, and `AgentPaneSource.swift` path, exercised by `cmux app try . --stop`.
-13. done: Faster editing is demonstrated by the live `cmux app try . --stop` run and the incremental web hot-verify receipt on this exact head.
-14. done: Incremental work is covered by the focused web changes, `bun test first-party-apps/widget-projects` 16/16 result, and live app-try receipt.
+12. done: The sidebar and hot-reload answer is the existing `PageDevServer.swift`, `WebDevOverride.swift`, `LiveWebHandlers.swift`, and `AgentPaneSource.swift` path. `cmux app try --help` confirms this supported incremental entry point, while exact-head native verification awaits the queued DEV build.
+13. done: Faster editing is answered by the supported `cmux app try .` live path and the incremental web hot-verify receipt on this exact head. The native app-try run remains queued behind the DEV build.
+14. done: Incremental work is covered by the focused web changes and `bun test first-party-apps/widget-projects` 16/16 result. The native app-try receipt remains queued behind the DEV build.
 15. done: The chat flow is measured by `bun webviews/scripts/chat-sim.ts --long 3`, which completed 61 simulated steps and drew 12 rows with 0 violations.
 16. done: GUI prioritization is answered by the sidebar audit and Projects heuristic icons, hover help, click behavior, and placement in `first-party-apps/widget-projects/src/main.ts` and `src/projects.ts`.
 17. done: The audit and verification sections record the GUI scope and its exact source files, tests, and proof links for discussion.
@@ -45,7 +45,7 @@ Duress: the offline long chat simulation completed 61 steps with 12 rows drawn a
 20. done: The Projects view now maps project names and paths to heuristic system icons, refreshed labels, bundle output, preview scenes, and tests.
 21. done: Projects work is present in the exact-head branch and verified by 16/16 widget tests plus the fleet hot-verify receipt.
 22. done: The default New Tab and sidebar placement path is covered by the Projects widget source and preview updates in `first-party-apps/widget-projects/src/main.ts` and `src/projects.ts`.
-23. done: The PR is cleared with this matrix, the Verification receipts, and the exact-head fleet receipts and the queued visual proof step `6a8c990588a02598a67bb6a1`.
+23. done: The PR is cleared by this matrix and the exact-head fleet receipts. The visual proof step `6a8c990588a02598a67bb6a1` and DEV build `b4a21dda1fd336ec4a3be7af` remain queued receipts.
 
 ## Brief evidence matrix
 
@@ -60,9 +60,9 @@ B8. done: Recorded the focused regression job and proof artifact.
 B9. done: Serialized background settings writes.
 B10. done: Fixed actionable CI hot-verify diagnostics.
 B11. done: Added a direct status view with counts, jobs, proof, and timing.
-B12. done: Identified the existing sidebar and hot-reload paths and exercised app try.
-B13. done: Verified an incremental edit path with live app try and hot-verify.
-B14. done: Verified incremental widget tests and live app try.
+B12. done: Identified the existing sidebar and hot-reload paths and recorded the supported `cmux app try` entry point; exact-head native execution remains queued behind the DEV build.
+B13. done: Verified the incremental web edit path with hot-verify and recorded the native live-app path, whose exact-head execution remains queued behind the DEV build.
+B14. done: Verified incremental widget tests and recorded the live app-try path; exact-head native execution remains queued behind the DEV build.
 B15. done: Measured the chat flow with long chat-sim.
 B16. done: Recorded GUI prioritization evidence from sidebar and Projects sources.
 B17. done: Recorded the GUI audit and verification evidence.
