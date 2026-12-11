@@ -267,6 +267,20 @@
       "note": "A pair-e2e run (scripts/ci/cmux_next_pair_e2e.py reconnect leg): the tagged Mac app and its cmux-mobile-host are frozen (SIGSTOP) for each drop, then resumed; the phone's own marks and the Mac's connected phones decide, and simctl records the screen (reconnect-after-drop.mp4 in the evidence zip)."
     },
     {
+      "id": "terminal-e2e",
+      "title": "On a paired iPhone the live terminal echoes, takes a 5000-line burst, enters and leaves less, ctrl-c ends a sleep, and replays output written while the app was killed",
+      "source": ["base-red:iOS E2E / mac-ios-e2e"],
+      "kit": [],
+      "ui": [],
+      "pair_e2e": ["terminal"],
+      "paths": [
+        "scripts/ci/cmux_next_pair_e2e.py",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
+        ".github/workflows/ios-e2e.yml"
+      ],
+      "note": "The pair-e2e terminal leg (scripts/ci/cmux_next_pair_e2e.py terminal_leg), which iOS E2E / mac-ios-e2e also runs: each check reads the phone's screen rows (-cmux-mobile-terminal-text-probe) for a computed value the typed line does not contain."
+    },
+    {
       "id": "tagged-simulator-isolation",
       "title": "Local simulator checks use one simulator per tag, addressed by UDID, deleted at the end",
       "source": ["aziz:ios-dogfood#parallel-simulators"],

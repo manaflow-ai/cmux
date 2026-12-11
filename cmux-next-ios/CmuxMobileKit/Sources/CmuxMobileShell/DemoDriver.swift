@@ -877,6 +877,11 @@ struct DemoDriver {
         await until(30) { model.connectionState.isAttached }
         await until(20) { model.debugState != "-" && !model.debugState.contains("draws=0 ") }
         await pause(1.5)
+        // The pair-e2e terminal leg (`-cmux-mobile-terminal-e2e`) types its own lines and reads them back,
+        // across a relaunch: the color print's `clear` would wipe the screen it checks.
+        guard !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-terminal-e2e") else {
+            return step("live-terminal shown, state \(model.debugState)")
+        }
         model.composerText = #"clear; for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
             + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[10${i}m   "; done; printf "\e[0m\n"; "#
             + #"printf "\e[31mred \e[32mgreen \e[33myellow \e[34mblue \e[35mmagenta \e[36mcyan \e[1;37mbold\e[0m \e[2mfaint\e[0m\n""#
