@@ -243,32 +243,65 @@ pub(super) fn spawn_side_loop(
     Ok(received)
 }
 
+/// The side socket's name beside the session socket: `.t<pid in hex>`, at most
+/// 8 bytes for any pid a kernel hands out (Linux's largest, 4194304, is
+/// `.t400000`; macOS stops below 100000), no longer than `mux.sock`, so the
+/// side socket fits `sun_path` whenever the session socket does. The old
+/// owner sends only to its own socket's directory, so the side socket
+/// cannot move to a shorter one. The name before (`.takeover-<pid>.sock`)
+/// did not fit beside a session socket near the limit (104 bytes on macOS):
+/// the bind failed before the request went out, the new owner waited 30 s
+/// for an old owner it never asked to stop, and the restart kept the old
+/// owner.
+fn side_socket_name(pid: u32) -> String {
+    format!(".t{pid:x}")
+}
+
+/// Bind the private side socket at `path`, removed when the guard drops.
+fn bind_side(path: &Path) -> std::io::Result<(UnixListener, RemoveOnDrop)> {
+    let _ = std::fs::remove_file(path);
+    let listener = UnixListener::bind(path)?;
+    let remove = RemoveOnDrop(path.to_owned());
+    crate::platform::restrict_file(path)?;
+    listener.set_nonblocking(true)?;
+    Ok((listener, remove))
+}
+
 /// Ask the owner `from` to hand its listener at `path` to this process.
-/// `Ok(None)` when it shut down without handing it (an older owner): the
-/// caller binds the socket itself once that owner is gone.
+/// `Ok(None)` when it shut down without handing it (an older owner, or a
+/// side socket that could not be bound here: then the request is the plain
+/// fenced restart and the old owner exits as before): the caller binds the
+/// socket itself once that owner is gone.
 pub(super) fn receive_listener(
     path: &Path,
     is_derived: bool,
     from: &TakeOver,
 ) -> anyhow::Result<Option<(transport::Listener, UnixStream)>> {
     let dir = path.parent().ok_or_else(|| anyhow::anyhow!("socket path has no directory"))?;
-    let side_path = dir.join(format!(".takeover-{}.sock", std::process::id()));
-    let _ = std::fs::remove_file(&side_path);
-    let side_listener = UnixListener::bind(&side_path)?;
-    let _remove = RemoveOnDrop(side_path.clone());
-    crate::platform::restrict_file(&side_path)?;
-    side_listener.set_nonblocking(true)?;
+    let side_path = dir.join(side_socket_name(std::process::id()));
+    let side = match bind_side(&side_path) {
+        Ok(side) => Some(side),
+        Err(error) => {
+            eprintln!(
+                "cmux-tui: takeover: no side socket at {} ({error}); restarting cold",
+                side_path.display()
+            );
+            None
+        }
+    };
 
     let mut control = super::connect_session_socket(path, is_derived)?;
     control.set_read_timeout(Some(Duration::from_secs(30)))?;
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "id": 1,
         "cmd": "shutdown-daemon",
         "pid": from.pid,
         "generation": from.generation,
         "restart": true,
-        "hand_listener_to": side_path,
     });
+    if side.is_some() {
+        request["hand_listener_to"] = serde_json::json!(side_path);
+    }
     let mut line = serde_json::to_vec(&request)?;
     line.push(b'\n');
     control.write_all(&line)?;
@@ -284,6 +317,7 @@ pub(super) fn receive_listener(
         );
     }
 
+    let Some((side_listener, _remove)) = side else { return Ok(None) };
     let deadline = Instant::now() + SIDE_WITHIN;
     let side = loop {
         match side_listener.accept() {

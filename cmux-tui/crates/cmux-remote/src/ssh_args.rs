@@ -102,6 +102,55 @@ fn normalized_caller_arguments(extra_args: &[String], forwarding_off: bool) -> (
     (normalized, false)
 }
 
+/// The caller's options for a run through cmux's control master, whose options carry
+/// `ProxyCommand=false` (`ssh_control`): OpenSSH refuses `-J` after a ProxyCommand ("Cannot
+/// specify -J with ProxyCommand"), so a `-J HOST` becomes `-o ProxyJump=HOST`, which the earlier
+/// ProxyCommand wins over. The master already made the jump; a run through it makes none.
+pub(crate) fn jump_flag_as_option(extra_args: &[String]) -> Vec<String> {
+    let mut converted = Vec::with_capacity(extra_args.len());
+    let mut arguments = extra_args.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            converted.push(argument.clone());
+            converted.extend(arguments.cloned());
+            break;
+        }
+        let Some(flags) = argument.strip_prefix('-').filter(|flags| !flags.is_empty()) else {
+            converted.push(argument.clone());
+            continue;
+        };
+        let mut kept = String::from("-");
+        for (index, flag) in flags.char_indices() {
+            if !u8::try_from(flag).is_ok_and(|flag| FLAGS_WITH_VALUE.contains(&flag)) {
+                kept.push(flag);
+                continue;
+            }
+            let attached =
+                flags.get(index..).and_then(|rest| rest.strip_prefix(flag)).unwrap_or_default();
+            let value = if attached.is_empty() {
+                arguments.next().cloned()
+            } else {
+                Some(attached.to_owned())
+            };
+            if kept.len() > 1 {
+                converted.push(std::mem::replace(&mut kept, String::from("-")));
+            }
+            match (flag, value) {
+                ('J', Some(value)) => {
+                    converted.extend(["-o".to_owned(), format!("ProxyJump={value}")]);
+                }
+                (flag, Some(value)) => converted.extend([format!("-{flag}"), value]),
+                (flag, None) => converted.push(format!("-{flag}")),
+            }
+            break;
+        }
+        if kept.len() > 1 {
+            converted.push(kept);
+        }
+    }
+    converted
+}
+
 /// Forwarding overrides for a run with the caller's `extra_args`.
 ///
 /// Unless the caller pins `ControlMaster=no`, the run can become the shared
@@ -218,4 +267,50 @@ fn option_keyword_and_value(option: &str) -> Option<(&str, &str)> {
     let rest = rest.trim_start();
     let value = rest.strip_prefix('=').unwrap_or(rest).split_ascii_whitespace().next()?;
     Some((keyword, value.trim_matches('"')))
+}
+
+/// The ConnectTimeout the caller's ssh arguments set (`-oConnectTimeout=N`
+/// or `-o ConnectTimeout=N`), the first one, as ssh reads it.
+pub(crate) fn caller_connect_timeout(extra_args: &[String]) -> Option<u64> {
+    let mut arguments = extra_args.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            return None;
+        }
+        let option = match argument.strip_prefix("-o") {
+            Some("") => arguments.next().map(String::as_str),
+            Some(attached) => Some(attached),
+            None => None,
+        };
+        let Some((key, value)) = option.and_then(|option| option.split_once(['=', ' '])) else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("ConnectTimeout") {
+            return value.trim().parse().ok();
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::jump_flag_as_option;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_jump_flag_becomes_an_option_and_nothing_else_changes() {
+        assert_eq!(
+            jump_flag_as_option(&words("-J bastion -p 2222")),
+            words("-o ProxyJump=bastion -p 2222")
+        );
+        assert_eq!(jump_flag_as_option(&words("-AJbastion")), words("-A -o ProxyJump=bastion"));
+        assert_eq!(
+            jump_flag_as_option(&words("-o ProxyJump=b -i key")),
+            words("-o ProxyJump=b -i key")
+        );
+        assert_eq!(jump_flag_as_option(&words("-- -J x")), words("-- -J x"));
+    }
 }

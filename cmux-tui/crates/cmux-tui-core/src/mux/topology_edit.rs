@@ -335,6 +335,7 @@ impl Mux {
         name: String,
     ) -> bool {
         let Some(selectors) = self.ordinary_tab_selectors(target) else { return false };
+        let shown = (!name.is_empty()).then(|| name.clone());
         if self
             .commit_ordinary_topology_operation_by(
                 actor,
@@ -345,6 +346,28 @@ impl Mux {
             .is_err()
         {
             return false;
+        }
+        // A restored tab whose runtime is still on its way shows its restored
+        // name until then: it shows the new one instead. Under the state lock,
+        // as an adoption takes the name from the map: a runtime that arrived
+        // since the commit took the old name, so it gets the new one here.
+        {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut restored =
+                self.restored_tab_names.lock().unwrap_or_else(PoisonError::into_inner);
+            match (restored.get_mut(&target), shown) {
+                (Some(restored_name), Some(name)) => *restored_name = name,
+                (Some(_), None) => {
+                    restored.remove(&target);
+                }
+                (None, shown) => {
+                    if let Some(surface) = state.surfaces.get(&target)
+                        && surface.name() != shown
+                    {
+                        surface.set_name(shown);
+                    }
+                }
+            }
         }
         // A kept tab (keep-layout) has no surface after a restart; its tree
         // entry still carries the renamed tab.

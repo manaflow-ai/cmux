@@ -201,8 +201,7 @@ fn connect(runtime: &tokio::runtime::Runtime, connect: &[String]) -> Result<Link
     }
     let made = (|| {
         let connected = start_connected(parse_connect_flags(connect)?)?;
-        let client =
-            runtime.block_on(WorkspaceClient::connect(connected.runtime.multiplexer().clone()))?;
+        let client = runtime.block_on(WorkspaceClient::connect(connected.runtime.multiplexer()))?;
         anyhow::Ok(Link { name: place_name(connect), client, carried: Carried::Route(connected) })
     })();
     made.map_err(NoLink::Route)

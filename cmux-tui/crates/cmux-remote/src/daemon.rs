@@ -63,7 +63,10 @@ const MAX_DIRECT_HTTP_CONNECTIONS: usize = 512;
 const MAX_UNIX_CONNECTIONS: usize = 64;
 const DIRECT_HTTP_UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
 const TERMINAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(2 * 60);
+/// How long a session whose client went away is held for it: hours, so a long cut (a laptop
+/// closed overnight) resumes with nothing lost. What held sessions keep is bounded by the replay
+/// budget and the held-session count ([`held`]), not by this clock.
+pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(8 * 60 * 60);
 pub const MAX_RESUME_LEASE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest one replay exchange of a held session's reconnect may take.
 const HELD_REPLAY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -131,12 +134,16 @@ impl fmt::Debug for InboundLink {
     }
 }
 
+mod held;
+pub use held::MAX_HELD_SESSIONS;
+
 #[derive(Debug, Clone, Copy)]
 pub struct DaemonSessionPolicy {
     /// How long a disconnected logical session retains replay state while it
     /// waits for an authenticated reconnect. Zero ([`Self::held`]) is no lease:
     /// the session waits until its client comes back, the client's device
-    /// starts another session, or the daemon ends.
+    /// starts another session, or the daemon ends. Either way the count of held
+    /// sessions is bounded ([`MAX_HELD_SESSIONS`]).
     pub resume_lease: Duration,
 }
 
@@ -316,6 +323,9 @@ struct ServerDiagnostics {
     generation: u64,
     state: ConnectionState,
     resume_deadline: Option<Instant>,
+    /// When the session became held (its client went away), while it is: with no lease
+    /// ([`DaemonSessionPolicy::held`]) there is no deadline to tell a held session by.
+    held_since: Option<Instant>,
     lane_bindings: Vec<Vec<Lane>>,
 }
 
@@ -372,6 +382,7 @@ impl ServerConnection {
                 generation: initial_generation,
                 state: ConnectionState::Connected,
                 resume_deadline: None,
+                held_since: None,
                 lane_bindings,
             }),
             lane_sends: std::array::from_fn(|_| Mutex::new(())),
@@ -582,6 +593,7 @@ impl ServerConnection {
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             diagnostics.state = ConnectionState::Reconnecting;
             diagnostics.resume_deadline = deadline;
+            diagnostics.held_since = Some(Instant::now());
         }
         let reconnecting = current.clone();
         // A held session bounds only this one replay exchange, not the wait for it.
@@ -620,6 +632,7 @@ impl ServerConnection {
             diagnostics.generation = generation;
             diagnostics.state = ConnectionState::Connected;
             diagnostics.resume_deadline = None;
+            diagnostics.held_since = None;
             diagnostics.lane_bindings = lifecycle.lane_bindings.clone();
         }
         self.changed.notify_waiters();
@@ -660,10 +673,15 @@ impl ServerConnection {
         let expiry =
             deadline.map(|deadline| owner.schedule_resume_expiry(connection, generation, deadline));
         drop(std::mem::replace(&mut lifecycle.resume_expiry_task, expiry));
-        let mut diagnostics =
-            self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        diagnostics.state = ConnectionState::Reconnecting;
-        diagnostics.resume_deadline = deadline;
+        {
+            let mut diagnostics =
+                self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            diagnostics.state = ConnectionState::Reconnecting;
+            diagnostics.resume_deadline = deadline;
+            diagnostics.held_since = Some(Instant::now());
+        }
+        drop(lifecycle);
+        held::bound_held(&owner).await;
     }
 
     async fn claim_resume_expiry(&self, generation: u64, deadline: Instant) -> bool {
@@ -725,6 +743,7 @@ impl ServerConnection {
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             diagnostics.state = ConnectionState::Closed;
             diagnostics.resume_deadline = None;
+            diagnostics.held_since = None;
         }
         self.changed.notify_waiters();
         true
@@ -1072,7 +1091,13 @@ impl RemoteDaemon {
                 // instead of closing it after it looked connected. The other
                 // links of the same group share the first link's slot.
                 if !joins_pending_group {
-                    let Ok(permit) = self.client_slots.clone().try_acquire_owned() else {
+                    let mut permit = self.client_slots.clone().try_acquire_owned();
+                    // Every slot taken: a held session of a client that went away gives its
+                    // slot to the client that is here.
+                    if permit.is_err() && self.release_oldest_held().await {
+                        permit = self.client_slots.clone().try_acquire_owned();
+                    }
+                    let Ok(permit) = permit else {
                         send_link_rejection(
                             &accepted.link,
                             LinkRejected::too_many_clients(self.client_limit),

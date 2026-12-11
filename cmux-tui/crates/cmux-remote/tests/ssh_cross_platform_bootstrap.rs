@@ -780,6 +780,28 @@ async fn ssh_upload_bootstrap_works_when_the_remote_login_shell_is_not_posix() {
     }
 }
 
+/// An SSH server that reports every command's exit status as 0 (seen on some managed hosts):
+/// a remote binary that is not there shows only as the shell's words on stderr. The probe must
+/// read that as "not installed", whichever shell said it, and not as a probe that answered
+/// nothing.
+#[tokio::test]
+async fn ssh_probe_reads_a_missing_binary_when_the_server_always_exits_0() {
+    for said in [
+        "zsh:1: no such file or directory: /home/u/.local/bin/cmux-tui",
+        "sh: 1: /home/u/.local/bin/cmux-tui: not found",
+        "bash: line 1: /home/u/.local/bin/cmux-tui: command not found",
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("ssh");
+        write_executable(&script, format!("#!/bin/sh\nprintf '%s\\n' '{said}' >&2\nexit 0\n"));
+        let mut config =
+            SshBootstrapConfig::defaults("host", BUILD_IDENTITY, DISTRIBUTION_VERSION, None);
+        config.ssh_binary = script.to_string_lossy().into_owned();
+        let probe = SshBootstrapper::new(config).unwrap().probe().await;
+        assert!(matches!(probe, Ok(None)), "{said:?}: {probe:?}");
+    }
+}
+
 /// A Windows host whose operator placed another build of cmux-tui.exe: the
 /// bootstrap attaches to it (the link protocol matches) and never runs the
 /// POSIX installer there, which a cmd or PowerShell login shell cannot run.

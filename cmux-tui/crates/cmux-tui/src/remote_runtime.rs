@@ -17,7 +17,6 @@ use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use base64::Engine;
 use cmux_remote::admin::{MuxBinding, serve_admin_with_mux_binding};
-use cmux_remote::bridge::serve_mux_bridge;
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
     ReconnectPolicy,
@@ -38,10 +37,10 @@ use cmux_remote::identity::{
 use cmux_remote::observability::ClientConnectionSnapshot;
 use cmux_remote::provider::{
     ConnectRequest, Dialer, DirectWebSocketProvider, IrohPathMode, LinkGroup, ProviderError,
-    RelayClientConfig, RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration,
-    RelayProvider, SshProvider, SshProviderConfig, SupportedClientAuthModes, TailnetCarrierMode,
-    TailnetDialer, TailnetHints, TransportProvider, UnixProvider, sanitized_route,
-    sanitized_route_text, spawn_relay_daemon_registration,
+    ROUTING_SSH_PROBE_INSTALLED, RelayClientConfig, RelayCredentialSource, RelayDaemonConfig,
+    RelayDaemonRegistration, RelayProvider, SshProvider, SshProviderConfig,
+    SupportedClientAuthModes, TailnetCarrierMode, TailnetDialer, TailnetHints, TransportProvider,
+    UnixProvider, sanitized_route, sanitized_route_text, spawn_relay_daemon_registration,
 };
 #[cfg(feature = "iroh-transport")]
 use cmux_remote::provider::{
@@ -60,6 +59,8 @@ use url::Url;
 
 use crate::localization::catalog;
 
+mod link_life;
+pub use link_life::LinkedSession;
 mod link_sidecars;
 pub(crate) use link_sidecars::tunnel_route_record;
 
@@ -690,37 +691,52 @@ impl fmt::Debug for ClientRuntimeInfo {
 
 pub struct ClientRuntimeHandle {
     info: ClientRuntimeInfo,
-    connection: Arc<ClientConnection>,
-    multiplexer: Arc<ServiceMultiplexer>,
+    /// The link's current session: the first connect's, then each relink's (`link_life`).
+    sessions: watch::Receiver<LinkedSession>,
     shutdown: watch::Sender<bool>,
     finished: watch::Receiver<bool>,
     thread: Option<thread::JoinHandle<anyhow::Result<()>>>,
 }
 
 impl ClientRuntimeHandle {
+    /// The first connect's local socket, daemon key and route. The socket and the daemon key
+    /// stay the same across relinks; the current route is [`Self::current_session`]'s.
     pub fn info(&self) -> &ClientRuntimeInfo {
         &self.info
+    }
+
+    /// The link's current session.
+    pub fn current_session(&self) -> LinkedSession {
+        self.sessions.borrow().clone()
+    }
+
+    /// Every session the link links from now on: a relink (the daemon lost the last session)
+    /// sends the new one. A runtime that does not relink sends none.
+    pub fn subscribe_sessions(&self) -> watch::Receiver<LinkedSession> {
+        self.sessions.clone()
     }
 
     /// Whether the daemon offered IK on every link of this connection, to keep for the next cold
     /// connect ([`ClientRuntimeOptions::daemon_took_ik`]).
     pub fn daemon_takes_ik(&self) -> bool {
-        self.connection.daemon_takes_ik()
+        self.sessions.borrow().connection.daemon_takes_ik()
     }
 
-    pub fn multiplexer(&self) -> &Arc<ServiceMultiplexer> {
-        &self.multiplexer
+    /// The current session's services.
+    pub fn multiplexer(&self) -> Arc<ServiceMultiplexer> {
+        self.sessions.borrow().multiplexer.clone()
     }
 
     pub async fn connection_snapshot(&self) -> ClientConnectionSnapshot {
-        self.connection.snapshot().await
+        let connection = self.sessions.borrow().connection.clone();
+        connection.snapshot().await
     }
 
-    /// Whether the daemon no longer has this client's session (it outlived
-    /// the daemon's resume lease, or was closed there). Permanent: the
-    /// connection stops redialing, and only a new session can continue.
+    /// Whether the daemon no longer has this client's current session (it outlived the
+    /// daemon's resume lease, or was closed there). Permanent for that session: a relinking
+    /// runtime opens a new one, any other runtime ends.
     pub fn session_unavailable(&self) -> bool {
-        self.connection.session_unavailable() || self.multiplexer.session_unavailable()
+        self.sessions.borrow().gone()
     }
 
     pub fn is_finished(&self) -> bool {
@@ -841,8 +857,7 @@ fn start_client_runtime_with(
     };
     Ok(ClientRuntimeHandle {
         info: ready.info,
-        connection: ready.connection,
-        multiplexer: ready.multiplexer,
+        sessions: ready.sessions,
         shutdown: shutdown_tx,
         finished: finished_rx,
         thread: Some(thread),
@@ -859,8 +874,7 @@ fn whole_seconds_up(budget: Duration) -> u64 {
 
 struct ClientReady {
     info: ClientRuntimeInfo,
-    connection: Arc<ClientConnection>,
-    multiplexer: Arc<ServiceMultiplexer>,
+    sessions: watch::Receiver<LinkedSession>,
 }
 
 /// The stderr line a recovering link writes once its `PATH.admin` socket is bound. The app
@@ -869,7 +883,10 @@ struct ClientReady {
 pub(crate) const LINK_SOCKET_READY_LINE: &str = "remote connect: link socket ready";
 
 /// `recovering`: the link outlives a failed first connect, and writes
-/// [`LINK_SOCKET_READY_LINE`] once its socket answers.
+/// [`LINK_SOCKET_READY_LINE`] once its socket answers. Such a link also outlives the session:
+/// when the daemon loses it (a cut longer than its resume lease, a daemon restart or update), it
+/// opens a new session on the same local socket and goes on (`link_life`). Other clients hold the
+/// session's services directly (`exec`, `cp`, `forward`, the interactive TUI) and end with it.
 async fn run_client(
     options: ClientRuntimeOptions,
     mut shutdown: watch::Receiver<bool>,
@@ -881,14 +898,21 @@ async fn run_client(
             Some(path) => path,
             None => default_client_socket(&options.state_dir, options.session)?,
         };
-        let sidecars = link_sidecars::PendingSidecars::start(&local_socket).await;
+        let sidecars = link_sidecars::PendingSidecars::start(
+            &local_socket,
+            options.ssh.connection_share.reachability(),
+        )
+        .await;
+        // A redial round's later dials stop riding a master opened before a network change.
+        options.ssh.connection_share.follow_network(sidecars.network());
         if recovering && sidecars.answers() {
             // The owner forwards a person's wait as soon as the link's socket answers, before
             // any dial reports (a stalled first dial says only that it is still connecting).
             eprintln!("{LINK_SOCKET_READY_LINE}");
         }
+        let link = link_life::Link::connecting();
         let (connection, route) =
-            dial_first_connection(&options, shutdown.clone(), sidecars.cell(), sidecars.network())
+            dial_first_connection(&options, shutdown.clone(), sidecars.cell(), sidecars.wakes())
                 .await?;
         if *shutdown.borrow() {
             let _ = connection.close().await;
@@ -902,22 +926,14 @@ async fn run_client(
         }
         let daemon_public_key = connection.daemon_public_key();
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
-        let socket = socket_preparation.bind()?;
+        // One socket for every session of the link: bound once, unlinked when the link ends.
+        let socket = Arc::new(socket_preparation.bind()?);
         // The SSH route behind this socket, so a CLI at a version-skew dead
         // end can name the exact upgrade command (cli/skew.rs, cx-ytw1).
-        let route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
-        let _sidecars = sidecars.attach(&connection, &multiplexer);
-        let (bridge_shutdown_tx, bridge_shutdown_rx) = tokio::sync::oneshot::channel();
-        let bridge_multiplexer = multiplexer.clone();
-        let mut bridge = tokio::spawn(async move {
-            let mut socket = socket;
-            serve_mux_bridge(bridge_multiplexer, socket.listener(), bridge_shutdown_rx).await;
-            let _ = socket.unlink();
-            if let Some(record) = route_record {
-                let _ = fs::remove_file(record);
-            }
-        });
-        let mut fatal = multiplexer.subscribe_fatal();
+        let mut route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
+        let mut sidecars = sidecars.attach(&connection, &multiplexer);
+        let (mut link, sessions) =
+            link.linked(LinkedSession { connection, multiplexer, route: route.clone() });
         ready
             .send(Ok(ClientReady {
                 info: ClientRuntimeInfo {
@@ -925,26 +941,113 @@ async fn run_client(
                     daemon_public_key,
                     route,
                 },
-                connection: connection.clone(),
-                multiplexer,
+                sessions,
             }))
             .map_err(|_| anyhow!("remote client owner stopped during startup"))?;
 
-        let outcome = tokio::select! {
-            _ = wait_for_shutdown(&mut shutdown) => Ok(()),
-            message = wait_for_fatal(&mut fatal) => Err(anyhow!(
-                "remote connection terminated: {message}"
-            )),
-            result = &mut bridge => Err(match result {
-                Ok(()) => anyhow!("local remote-control bridge stopped unexpectedly"),
-                Err(error) => anyhow!("local remote-control bridge failed: {error}"),
-            }),
+        let mut linked_at = std::time::Instant::now();
+        let mut pacing = link_life::RelinkPacing::default();
+        let outcome = loop {
+            let session = link.session().clone();
+            let message = match link_life::serve_session(&session, &socket, &mut shutdown).await {
+                link_life::Served::Shutdown => {
+                    let _ = session.connection.close().await;
+                    break Ok(());
+                }
+                link_life::Served::BridgeStopped(error) => {
+                    let _ = session.connection.close().await;
+                    break Err(error);
+                }
+                link_life::Served::Ended(message) => message,
+            };
+            if !recovering || !session.gone() {
+                let _ = session.connection.close().await;
+                break Err(anyhow!("remote connection terminated: {message}"));
+            }
+            let lost = link.lost(message);
+            let backoff = pacing.wait(linked_at.elapsed());
+            eprintln!(
+                "{}: {}; opening a new session to the same terminals",
+                link_life::RELINKING_LINE,
+                lost.reason()
+            );
+            let relink = link_life::relink_options(&options, lost.session());
+            let lost_connection = lost.session().connection.clone();
+            let (relinking, closing) = lost.relink();
+            let mut backoff_shutdown = shutdown.clone();
+            let dial = async {
+                if !backoff.is_zero() {
+                    // A bounded, intentional wait (a daemon that keeps losing new sessions), not
+                    // synchronization: the owner's stop ends it at once.
+                    let stopped = tokio::select! {
+                        () = tokio::time::sleep(backoff) => false,
+                        () = wait_for_shutdown(&mut backoff_shutdown) => true,
+                    };
+                    if stopped {
+                        return None;
+                    }
+                }
+                Some(
+                    dial_first_connection(
+                        &relink,
+                        shutdown.clone(),
+                        sidecars.cell(),
+                        sidecars.wakes(),
+                    )
+                    .await,
+                )
+            };
+            // The lost session closes beside the dial (polled first, so its close has begun
+            // before the dial runs), not before it.
+            let dialed = {
+                tokio::pin!(closing);
+                tokio::pin!(dial);
+                let mut closed = false;
+                let dialed = loop {
+                    tokio::select! {
+                        biased;
+                        () = &mut closing, if !closed => closed = true,
+                        dialed = &mut dial => break dialed,
+                    }
+                };
+                // A close that has not begun yet (its connection's state is not Closed) is
+                // finished here; one under way goes on in the connection's own cleanup task.
+                if !closed
+                    && *lost_connection.subscribe_state().borrow()
+                        != cmux_remote::observability::ConnectionState::Closed
+                {
+                    closing.await;
+                }
+                dialed
+            };
+            let Some(dialed) = dialed else { break Ok(()) };
+            match dialed {
+                Ok((connection, route)) => {
+                    // The record names the route the link is on now: a relink may land on
+                    // another route of the list, or on one that is not SSH (no record then).
+                    if let Some(record) = route_record.take() {
+                        let _ = fs::remove_file(record);
+                    }
+                    route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
+                    let multiplexer =
+                        ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
+                    sidecars.relink(&connection, &multiplexer).await;
+                    link = relinking.linked(LinkedSession { connection, multiplexer, route });
+                    linked_at = std::time::Instant::now();
+                }
+                // The owner stopped the link while the relink dialed: that is a clean stop,
+                // not a failed relink.
+                Err(_) if *shutdown.borrow() => break Ok(()),
+                Err(error) => {
+                    break Err(
+                        error.context("the host lost this session and a new one did not open")
+                    );
+                }
+            }
         };
-        let _ = bridge_shutdown_tx.send(());
-        if !bridge.is_finished() {
-            let _ = bridge.await;
+        if let Some(record) = route_record {
+            let _ = fs::remove_file(record);
         }
-        let _ = connection.close().await;
         outcome
     }
     .await;
@@ -1016,8 +1119,7 @@ async fn dial_first_connection(
     let last_good = LastGoodRoute::open(Some(&options.state_dir), options.expected_daemon);
     let last_good = last_good.as_ref();
     let dial = cell.dial(options.reconnect, network, || {
-        let attempt =
-            RuntimeInitialRouteAttempt { options, shutdown: attempt_shutdown.clone(), last_good };
+        let attempt = RuntimeInitialRouteAttempt::new(options, attempt_shutdown.clone(), last_good);
         // Read each round: a remembered route that failed last round is forgotten by now.
         let first = last_good
             .and_then(|memory| memory.first(&options.routes, options.ssh_bootstrap.upgrade));
@@ -1224,6 +1326,9 @@ struct RuntimeInitialRouteAttempt<'a> {
     shutdown: watch::Receiver<bool>,
     /// The daemon's last-known-good route: told which route connected, and which failed.
     last_good: Option<&'a LastGoodRoute>,
+    /// SSH routes of this round whose bootstrap folds its probe into the link's first open
+    /// ([`fold_initial_ssh_probe`]), by endpoint: the routing value their connect carries.
+    folded: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 #[async_trait]
@@ -1233,28 +1338,24 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         endpoint: &Url,
         upgrade: bool,
     ) -> Result<(), InitialRouteAttemptError> {
-        bootstrap_initial_ssh_route(
-            endpoint,
-            &self.options.ssh,
-            self.options.ssh_bootstrap,
-            upgrade,
-            Some(self.shutdown.clone()),
-        )
-        .await
-        .map_err(|error| {
-            // A cancel says nothing about the route: keep its memory, as `connect` does.
-            if error.is::<SshBootstrapInterrupted>() {
-                return InitialRouteAttemptError::Fatal(error);
+        let shutdown = Some(self.shutdown.clone());
+        let options = self.options.ssh_bootstrap;
+        let ssh = &self.options.ssh;
+        let bootstrapped = async {
+            // One remote exec instead of two: the probe runs in the link's (the matrix's slow
+            // host spent 0.23 s of a 1.1 s offline start in the separate probe's exec).
+            if let Some(rule) =
+                fold_initial_ssh_probe(endpoint, ssh, options, upgrade, shutdown.clone()).await?
+            {
+                self.folded
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(endpoint.as_str().to_owned(), rule);
+                return Ok(());
             }
-            if let Some(memory) = self.last_good {
-                memory.failed(endpoint);
-                memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
-            }
-            InitialRouteAttemptError::Route {
-                retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
-                error,
-            }
-        })
+            bootstrap_initial_ssh_route(endpoint, ssh, options, upgrade, shutdown).await
+        };
+        bootstrapped.await.map_err(|error| self.bootstrap_failed(endpoint, upgrade, error))
     }
 
     async fn connect(
@@ -1266,7 +1367,7 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         let started = tokio::time::Instant::now();
         // A dial the race drops (another route won first) counts as outrun.
         let mut leg = LegOutcome { memory: self.last_good, endpoint: &endpoint, outcome: None };
-        let result = self.connect_route(index, request).await;
+        let result = self.connect_folded(index, request).await;
         if let Some(memory) = self.last_good {
             match &result {
                 Ok(_) => {
@@ -1301,7 +1402,71 @@ impl Drop for LegOutcome<'_> {
     }
 }
 
-impl RuntimeInitialRouteAttempt<'_> {
+impl<'a> RuntimeInitialRouteAttempt<'a> {
+    fn new(
+        options: &'a ClientRuntimeOptions,
+        shutdown: watch::Receiver<bool>,
+        last_good: Option<&'a LastGoodRoute>,
+    ) -> Self {
+        Self { options, shutdown, last_good, folded: std::sync::Mutex::default() }
+    }
+
+    /// A failed bootstrap of SSH route `endpoint`, as the route's dial reports it.
+    fn bootstrap_failed(
+        &self,
+        endpoint: &Url,
+        upgrade: bool,
+        error: anyhow::Error,
+    ) -> InitialRouteAttemptError {
+        // A cancel says nothing about the route: keep its memory, as `connect` does.
+        if error.is::<SshBootstrapInterrupted>() {
+            return InitialRouteAttemptError::Fatal(error);
+        }
+        if let Some(memory) = self.last_good {
+            memory.failed(endpoint);
+            memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
+        }
+        bootstrap_failure(upgrade, error)
+    }
+
+    /// [`Self::connect_route`], with the probe folded into the link when this round's
+    /// bootstrap of the route folded it ([`fold_initial_ssh_probe`]). A probe that found
+    /// another build than the installed one ends that open; the bootstrap then runs as it did
+    /// before the fold (it may install) and the route connects again without the fold.
+    async fn connect_folded(
+        &self,
+        index: usize,
+        request: ConnectRequest,
+    ) -> Result<(Arc<ClientConnection>, String), InitialRouteAttemptError> {
+        let rule = self
+            .folded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(request.endpoint.as_str());
+        let Some(rule) = rule else { return self.connect_route(index, request).await };
+        let mut folded = request.clone();
+        folded.routing.insert(ROUTING_SSH_PROBE_INSTALLED.into(), rule);
+        match self.connect_route(index, folded).await {
+            Err(InitialRouteAttemptError::Fatal(error))
+                if error.is::<FoldedProbeWantsBootstrap>() =>
+            {
+                let endpoint = &request.endpoint;
+                bootstrap_initial_ssh_route(
+                    endpoint,
+                    &self.options.ssh,
+                    self.options.ssh_bootstrap,
+                    false,
+                    Some(self.shutdown.clone()),
+                )
+                .await
+                // Counted in the route's memory once, by `connect`, which reports this dial.
+                .map_err(|error| bootstrap_failure(false, error.context("SSH bootstrap failed")))?;
+                self.connect_route(index, request).await
+            }
+            other => other,
+        }
+    }
+
     async fn connect_route(
         &self,
         index: usize,
@@ -1397,6 +1562,10 @@ impl RuntimeInitialRouteAttempt<'_> {
                 standby_groups.start_standby();
                 Ok((connection, route))
             }
+            Err(_) if group.folded_probe_wants_bootstrap() => {
+                close_failed_initial_group(&group).await;
+                Err(InitialRouteAttemptError::Fatal(FoldedProbeWantsBootstrap.into()))
+            }
             Err(error) if error.refusal().is_some() => {
                 close_failed_initial_group(&group).await;
                 Err(InitialRouteAttemptError::Fatal(error.into()))
@@ -1452,30 +1621,8 @@ async fn bootstrap_initial_ssh_route(
         // asks, so a `remote-probe` here would open a link and fail to parse.
         return Ok(());
     }
-    let (destination, port) = ssh_bootstrap_destination(endpoint)?;
-    let mut config = SshBootstrapConfig::defaults(
-        destination,
-        crate::build_identity::identity(),
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
-    );
-    config.ssh_binary = ssh.ssh_binary.clone();
-    config.port = port;
-    config.remote_binary = ssh.remote_binary.clone();
-    config.extra_args = ssh.extra_args.clone();
-    config.auto_install = options.auto_install;
-    config.timeout = options.attempt_timeout;
-    config.required_capabilities = ssh.required_remote_capabilities();
-    config.connection_share = ssh.connection_share.clone();
-    let bootstrap = SshBootstrapper::new(config)?;
-    // Authenticate once, before the attempt budget starts: a person may be
-    // typing a password, and every later step reuses this connection.
-    tokio::select! {
-        result = bootstrap.connect() => result?,
-        () = wait_for_shutdown_request(shutdown.clone()) => {
-            return Err(SshBootstrapInterrupted.into());
-        }
-    }
+    let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
+    authenticate_initial_ssh_route(&bootstrap, shutdown.clone()).await?;
     tokio::select! {
         result = tokio::time::timeout(options.attempt_timeout, async {
             if upgrade {
@@ -1493,6 +1640,103 @@ async fn bootstrap_initial_ssh_route(
         }
         () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
     }
+}
+
+/// The bootstrap of a first connect's SSH route: the build this client installs and the rule
+/// it takes as installed ([`InstalledRule`]).
+fn initial_ssh_bootstrapper(
+    endpoint: &Url,
+    ssh: &SshProviderConfig,
+    options: SshBootstrapOptions,
+) -> anyhow::Result<SshBootstrapper> {
+    let (destination, port) = ssh_bootstrap_destination(endpoint)?;
+    let mut config = SshBootstrapConfig::defaults(
+        destination,
+        crate::build_identity::identity(),
+        crate::distribution::DISTRIBUTION_VERSION,
+        crate::distribution::NPM_BOOTSTRAP_VERSION,
+    );
+    config.ssh_binary = ssh.ssh_binary.clone();
+    config.port = port;
+    config.remote_binary = ssh.remote_binary.clone();
+    config.extra_args = ssh.extra_args.clone();
+    config.auto_install = options.auto_install;
+    config.timeout = options.attempt_timeout;
+    config.required_capabilities = ssh.required_remote_capabilities();
+    config.connection_share = ssh.connection_share.clone();
+    Ok(SshBootstrapper::new(config)?)
+}
+
+/// Authenticate once, before the attempt budget starts: a person may be typing a password, and
+/// every later step (the probe, an install, the link) reuses this connection.
+async fn authenticate_initial_ssh_route(
+    bootstrap: &SshBootstrapper,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> anyhow::Result<()> {
+    tokio::select! {
+        result = bootstrap.connect() => Ok(result?),
+        () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
+    }
+}
+
+/// A first connect's SSH route that skips its separate probe: it authenticates as the
+/// bootstrap does, and the link's first open runs the probe in the same remote exec, checked
+/// with the bootstrap's install rule ([`ROUTING_SSH_PROBE_INSTALLED`]). Returns that rule as
+/// the routing value; when the probe finds another build, the caller runs the bootstrap after
+/// all ([`FoldedProbeWantsBootstrap`]). `None`: this route bootstraps as before (`--upgrade`
+/// installs first; a key's forced command runs the link whatever the client asks; with no
+/// shared connection nothing authenticates before the link, whose ssh would then ask a person
+/// for a password inside the attempt budget).
+async fn fold_initial_ssh_probe(
+    endpoint: &Url,
+    ssh: &SshProviderConfig,
+    options: SshBootstrapOptions,
+    upgrade: bool,
+    shutdown: Option<watch::Receiver<bool>>,
+) -> anyhow::Result<Option<String>> {
+    if upgrade || options.forced_command || ssh.connection_share.auth_clock().is_none() {
+        return Ok(None);
+    }
+    let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
+    authenticate_initial_ssh_route(&bootstrap, shutdown).await?;
+    Ok(Some(serde_json::to_string(&bootstrap.installed_rule())?))
+}
+
+/// How a failed SSH bootstrap ends its route's dial: a cancel ends the start, any other failure
+/// is the route's (retried when the carrier failed, never for an upgrade).
+fn bootstrap_failure(upgrade: bool, error: anyhow::Error) -> InitialRouteAttemptError {
+    if error.is::<SshBootstrapInterrupted>() {
+        return InitialRouteAttemptError::Fatal(error);
+    }
+    InitialRouteAttemptError::Route {
+        retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
+        error,
+    }
+}
+
+/// A first connect's folded probe found a build its bootstrap does not take as installed: the
+/// bootstrap runs (it may install) and the route connects again.
+#[derive(Debug)]
+struct FoldedProbeWantsBootstrap;
+
+impl fmt::Display for FoldedProbeWantsBootstrap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the remote binary is not the installed build this connect expects")
+    }
+}
+
+impl std::error::Error for FoldedProbeWantsBootstrap {}
+
+/// The route's SSH runs may dial on their own beside the shared connection
+/// (`SshConnectionShare::fresh_dials`).
+fn ssh_fresh_dials(endpoint: &Url, ssh: &SshProviderConfig) -> bool {
+    let Ok((destination, port)) = ssh_bootstrap_destination(endpoint) else { return false };
+    ssh.connection_share.fresh_dials(&cmux_remote::ssh_control::SshTarget {
+        ssh_binary: ssh.ssh_binary.clone(),
+        destination,
+        port,
+        extra_args: ssh.extra_args.clone(),
+    })
 }
 
 /// Opens (or reuses) the route's shared SSH connection: the same target the
@@ -1516,34 +1760,20 @@ fn ssh_bootstrap_failure_is_retryable(error: &anyhow::Error) -> bool {
     })
 }
 
-/// What ssh prints when it reached the host and was refused: a failed authentication or a host
-/// key it will not accept. ssh exits 255 for these as for an unreachable host, but no redial can
-/// fix them, so a link that outlives a failed first connect must not redial them. Matched without
-/// regard to case. The app names the same lines as an authentication or host key failure
-/// (`SSHFailure.hostKeyNeedles` and `authNeedles`), so every one of those is here too.
-const SSH_PERMANENT_REFUSALS: &[&str] = &[
-    // Authentication: ssh's own last word once every method failed. Per-key lines
-    // (`sign_and_send_pubkey: ...`, `no mutual signature algorithm`) are left out: ssh goes on to
-    // the next key, so a later transport failure after one is still worth redialing.
-    "Permission denied",
-    "Too many authentication failures",
-    "No more authentication methods",
-    "Authentication failed",
-    // Host keys: only the lines that end the connection. Warnings (`Permanently added the ...
-    // host key for IP address ...`, the `REMOTE HOST IDENTIFICATION HAS CHANGED` banner, `host
-    // key is known for ...`) can precede a connection that goes on, so no bare prefix matches.
-    "Host key verification failed",
-    "has changed and you have requested strict checking",
-    "No matching host key type",
-];
-
+/// ssh reached the host and was refused: a failed authentication or a host key it will not
+/// accept (`cmux_remote::ssh_control::SSH_PERMANENT_REFUSALS`). ssh exits 255 for these as for an
+/// unreachable host, but no redial can fix them, so a link that outlives a failed first connect
+/// must not redial them. The shared connection's own ssh (`BootstrapError::Connection`) is read
+/// the same way: its stderr is captured and passed on, so an offline start and a refused login
+/// are told apart there too.
 fn ssh_refused_permanently(error: &BootstrapError) -> bool {
-    let (BootstrapError::Remote { stderr, .. } | BootstrapError::Install { stderr, .. }) = error
-    else {
-        return false;
-    };
-    let stderr = stderr.to_lowercase();
-    SSH_PERMANENT_REFUSALS.iter().any(|refusal| stderr.contains(&refusal.to_lowercase()))
+    match error {
+        BootstrapError::Remote { stderr, .. } | BootstrapError::Install { stderr, .. } => {
+            cmux_remote::ssh_control::ssh_refused_permanently(stderr)
+        }
+        BootstrapError::Connection(error) => error.refused_permanently(),
+        _ => false,
+    }
 }
 
 /// Returns when the owner asks the runtime to stop or a termination signal
@@ -1791,6 +2021,26 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
+    /// Every route this client can authenticate on is SSH, and a redial may dial the host anew
+    /// (`SshConnectionShare::fresh_dials`): a new group's open dials through a new master unless
+    /// the one it finds is known to reach the host now, so a redial races fresh dials of its
+    /// route. A link with one route too: the route race between routes (`self.race`, two routes
+    /// or more) is not needed for that.
+    fn redials_afresh(&self) -> bool {
+        let auth = followup_auth_kind(&self.options.auth);
+        let mut routes = self
+            .options
+            .routes
+            .iter()
+            .filter(|candidate| candidate.supports_client_auth(auth))
+            .peekable();
+        routes.peek().is_some()
+            && routes.all(|candidate| {
+                candidate.endpoint.scheme() == "ssh"
+                    && ssh_fresh_dials(&candidate.endpoint, &self.options.ssh)
+            })
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
@@ -2021,10 +2271,12 @@ impl ReconnectRouteAttempt<Arc<dyn LinkGroup>> for RuntimeReconnectRouteAttempt<
             })?;
             self.prepared_ssh[index].store(true, Ordering::Release);
         }
-        if endpoint.scheme() == "ssh" {
-            // A master lost with the network authenticates again here, out of
-            // the attempt budget: a person may be typing a password, and a
-            // 15 s cut would kill ssh and prompt again each attempt.
+        // A master lost with the network authenticates again here, out of the attempt budget:
+        // a person may be typing a password, and a 15 s cut would kill ssh and prompt again each
+        // attempt. A redial whose runs cannot prompt opens its master in the group's open instead
+        // (`SshConnectionShare::fresh_dials`): that open is the share's one dial for the host,
+        // which every racer of the round waits on and no racer's end cancels.
+        if endpoint.scheme() == "ssh" && !ssh_fresh_dials(&endpoint, &self.options.ssh) {
             tokio::select! {
                 result = open_shared_ssh_connection(&endpoint, &self.options.ssh) => {
                     result.map_err(|error| ProviderError::Transport(format!(

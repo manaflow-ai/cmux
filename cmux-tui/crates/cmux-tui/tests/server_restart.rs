@@ -37,6 +37,22 @@ impl Fixture {
         Self { socket: dir.join("mux.sock"), session: session.into(), dir }
     }
 
+    /// A fixture whose session socket is as long as this system allows (one byte under
+    /// `sun_path`'s size), in a folder of the fixture's own.
+    fn with_longest_socket(session: &str) -> Self {
+        let mut fixture = Self::new(session);
+        // SAFETY: a zeroed sockaddr_un is a valid value; only its field's size is read.
+        let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }.sun_path.len();
+        let base = fixture.dir.as_os_str().len() + "/".len() + "/mux.sock".len();
+        let padding = "p".repeat(capacity - 1 - base);
+        let folder = fixture.dir.join(padding);
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        fixture.socket = folder.join("mux.sock");
+        assert_eq!(fixture.socket.as_os_str().len(), capacity - 1);
+        fixture
+    }
+
     fn command(&self, action: &str, extra: &[&str]) -> Command {
         self.command_as(action, extra, true)
     }
@@ -217,6 +233,24 @@ fn a_restart_by_socket_alone_keeps_the_named_session() {
     let resolved = fixture.request(json!({"cmd": "resolve-terminal", "terminal_id": terminal}));
     assert_eq!(resolved["lifecycle"], "running", "{resolved}");
     assert_eq!(resolved["terminal_incarnation"], incarnation, "{resolved}");
+}
+
+/// A session socket as long as the system allows: the new owner's side socket for the warm
+/// takeover sits beside it and must fit too. Its name was `.takeover-<pid>.sock`, longer than
+/// `mux.sock`: there the bind failed before the takeover request went out, the new owner waited
+/// 30 s for an old owner it never asked to stop, and the restart kept the old owner (found on
+/// macOS, whose `sun_path` is 104 bytes, with a session folder under a long home path).
+#[test]
+fn a_restart_beside_a_socket_path_at_the_limit_swaps_the_owner() {
+    let fixture = Fixture::with_longest_socket("restart-long");
+    let old = pid_of(&fixture.server("ensure", &[]));
+    let began = Instant::now();
+    let restarted = fixture.server("restart", &[]);
+    let took = began.elapsed();
+    let new = pid_of(&restarted);
+    assert_ne!(new, old, "restart kept the old owner: {restarted}");
+    assert!(!running(old), "the old owner {old} still runs after restart");
+    assert!(took < Duration::from_secs(10), "the restart took {took:?}");
 }
 
 #[test]

@@ -44,7 +44,8 @@ fn a_route_query_does_not_wake_the_watch() {
     let mut woke = 0;
     loop {
         match imp::read(&socket, &ended, &mut buf, Some(Duration::from_millis(500))) {
-            Read::Message(_) => woke += 1,
+            // macOS opens no wake clock, so no Wake comes; one would count as a wake.
+            Read::Message(_) | Read::Wake => woke += 1,
             Read::Quiet => break,
             Read::Ended | Read::Failed => panic!("the watch's socket failed"),
         }

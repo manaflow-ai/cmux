@@ -1,6 +1,17 @@
-//! The redial budget's token bucket (moved out of `connection.rs` unchanged).
+//! The redial budget's token bucket (moved out of `connection.rs`).
 
 use super::RedialBudget;
+
+/// Why a redial spends a token. A timed redial (a burst's next try, a park that ran out, a
+/// suspected link) leaves the bucket's last token for a woken one (a network change or a
+/// person's act): after a long outage whose dials fail at once, the act that finds the network
+/// back dials at once instead of waiting out the refill (`RedialBudget`'s "one for the network
+/// change or action that ends the outage").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Spend {
+    Timed,
+    Woken,
+}
 
 /// The redial budget's state. Tokio's clock, so a paused test clock drives it.
 #[derive(Debug)]
@@ -34,11 +45,20 @@ impl TokenBucket {
         };
     }
 
-    /// Spend a token, or say when the next one arrives.
-    pub(crate) fn take(&mut self, now: tokio::time::Instant) -> Result<(), tokio::time::Instant> {
+    /// Spend a token for `spend`, or say when one it may spend arrives. A timed spend needs two
+    /// tokens in the bucket (one when the bucket holds only one).
+    pub(crate) fn take(
+        &mut self,
+        now: tokio::time::Instant,
+        spend: Spend,
+    ) -> Result<(), tokio::time::Instant> {
         self.refill(now);
-        if self.tokens == 0 {
-            return Err(self.refilled_at + self.budget.refill_interval);
+        let needed = match spend {
+            Spend::Timed => self.budget.capacity.min(2),
+            Spend::Woken => 1,
+        };
+        if self.tokens < needed {
+            return Err(self.refilled_at + self.budget.refill_interval * (needed - self.tokens));
         }
         self.tokens -= 1;
         Ok(())

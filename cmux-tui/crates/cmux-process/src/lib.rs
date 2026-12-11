@@ -71,7 +71,7 @@ mod spawn_apple;
 mod stdio;
 
 pub use child::{Child, DROP_GRACE};
-pub use command::{Command, OUTPUT_DRAIN};
+pub use command::{Command, OUTPUT_DRAIN, has_controlling_terminal};
 #[cfg(unix)]
 pub use exec::exec_replace;
 pub use group::{ChildGroup, GRACE, GroupTether, OwnedChild};

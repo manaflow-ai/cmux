@@ -135,6 +135,76 @@ impl SshBootstrapConfig {
     }
 }
 
+/// What a bootstrap takes as already installed: the probe answer for which
+/// [`SshBootstrapper::ensure_installed`] installs nothing and attaches. A
+/// first connect that folds its probe into its link exec checks the probe
+/// line with [`Self::serves`]; any other answer goes the bootstrap's own way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstalledRule {
+    package_version: String,
+    package_installable: bool,
+    build_identity: String,
+    auto_install: bool,
+    required_capabilities: Vec<String>,
+}
+
+impl InstalledRule {
+    pub fn of(config: &SshBootstrapConfig) -> Self {
+        Self {
+            package_version: config.package_version.clone(),
+            package_installable: config.package_installable,
+            build_identity: config.build_identity.clone(),
+            auto_install: config.auto_install,
+            required_capabilities: config.required_capabilities.clone(),
+        }
+    }
+
+    /// Ok exactly when `ensure_installed` answers `AlreadyInstalled` for
+    /// `probe`: the same build, or, where this client does not install (no
+    /// install rights, a Windows host), any build that serves the link.
+    pub fn serves(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
+        match self.same_build(probe) {
+            Ok(()) => Ok(()),
+            Err(_) if !self.auto_install || probe.os == "windows" => {
+                probe.attachable(&self.required_capabilities)
+            }
+            Err(reason) => Err(reason),
+        }
+    }
+
+    /// The install rule: the remote binary is the exact distribution (and,
+    /// for an unpublished build, the exact build) that this client would
+    /// install, so an installing client replaces anything else.
+    fn same_build(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
+        probe.attachable(&self.required_capabilities)?;
+        let installed_distribution =
+            probe.distribution_version.as_deref().unwrap_or(&probe.version);
+        if installed_distribution != self.package_version {
+            return Err(Incompatibility::Distribution {
+                remote: installed_distribution.to_owned(),
+                local: self.package_version.clone(),
+            });
+        }
+        if self.package_installable
+            && probe.npm_bootstrap_version.as_deref() != Some(self.package_version.as_str())
+        {
+            return Err(Incompatibility::Distribution {
+                remote: format!("npm {}", probe.npm_bootstrap_version.as_deref().unwrap_or("none")),
+                local: format!("npm {}", self.package_version),
+            });
+        }
+        if !self.package_installable
+            && probe.build_identity.as_deref() != Some(self.build_identity.as_str())
+        {
+            return Err(Incompatibility::Build {
+                remote: probe.build_identity.clone(),
+                local: self.build_identity.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
 /// `remote-probe` capability: this daemon negotiates each link's CMXR version from the client's
 /// prelude range and frames at it, so any overlap of ranges links.
 pub const REMOTE_NEGOTIATED_FRAMES_CAPABILITY: &str = "remote-negotiated-frames";
@@ -159,6 +229,39 @@ pub struct RemoteProbe {
     /// Absent in builds before `remote-probe` advertised capabilities.
     #[serde(default)]
     pub capabilities: Vec<String>,
+}
+
+impl RemoteProbe {
+    /// The link rule: the binary this probe describes is cmux-tui, frames the link like this
+    /// build, and has every `required` capability. The first connect checks it after its own
+    /// `remote-probe`; a relink checks it in the same remote exec as its link
+    /// (`SshProviderConfig::probe_in_link`).
+    pub fn attachable(&self, required: &[String]) -> Result<(), Incompatibility> {
+        if self.app != "cmux-tui" {
+            return Err(Incompatibility::WrongApp { app: self.app.clone() });
+        }
+        // Graceful skew: a remote of another protocol version still links. One that negotiates
+        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
+        // newest, so each side must decode the other's newest.
+        let remote = ProtocolRange::of_peer(self.remote_protocol, self.remote_protocol_min);
+        let links = if self.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
+            ProtocolRange::ours().common(remote).is_some()
+        } else {
+            ProtocolRange::ours().frames_interoperate(remote)
+        };
+        if !links {
+            return Err(Incompatibility::RemoteProtocol {
+                remote: self.remote_protocol,
+                local: REMOTE_PROTOCOL_VERSION,
+            });
+        }
+        if let Some(missing) =
+            required.iter().find(|capability| !self.capabilities.contains(capability))
+        {
+            return Err(Incompatibility::MissingCapability { capability: missing.clone() });
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,18 +306,23 @@ impl SshBootstrapper {
         if output.status == 127 || output.status == 126 {
             return Ok(None);
         }
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if output.status != 0 {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             if windows_command_shell_error(&stderr) {
                 return Err(BootstrapError::WindowsRequiresWsl);
             }
-            if stderr.contains("not found") || stderr.contains("No such file") {
+            if binary_missing(&stderr) {
                 return Ok(None);
             }
             return Err(BootstrapError::Remote {
                 status: output.status,
                 stderr: sanitize(&stderr),
             });
+        }
+        // Some SSH servers report every command's exit status as 0: a missing binary then
+        // shows only as the shell's words on stderr, with nothing on stdout.
+        if output.stdout.iter().all(u8::is_ascii_whitespace) && binary_missing(&stderr) {
+            return Ok(None);
         }
         let probe = serde_json::from_slice::<RemoteProbe>(&output.stdout)
             .map_err(BootstrapError::ProbeJson)?;
@@ -658,65 +766,17 @@ impl SshBootstrapper {
     /// not install (`--no-install`); the app's `InstallNeed` applies the
     /// same rule before it starts a link.
     fn attachable(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
-        if probe.app != "cmux-tui" {
-            return Err(Incompatibility::WrongApp { app: probe.app.clone() });
-        }
-        // Graceful skew: a remote of another protocol version still links. One that negotiates
-        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
-        // newest, so each side must decode the other's newest.
-        let remote = ProtocolRange::of_peer(probe.remote_protocol, probe.remote_protocol_min);
-        let links = if probe.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
-            ProtocolRange::ours().common(remote).is_some()
-        } else {
-            ProtocolRange::ours().frames_interoperate(remote)
-        };
-        if !links {
-            return Err(Incompatibility::RemoteProtocol {
-                remote: probe.remote_protocol,
-                local: REMOTE_PROTOCOL_VERSION,
-            });
-        }
-        if let Some(missing) = self
-            .config
-            .required_capabilities
-            .iter()
-            .find(|capability| !probe.capabilities.contains(capability))
-        {
-            return Err(Incompatibility::MissingCapability { capability: missing.clone() });
-        }
-        Ok(())
+        probe.attachable(&self.config.required_capabilities)
     }
 
-    /// The install rule: the remote binary is the exact distribution (and,
-    /// for an unpublished build, the exact build) that this client would
-    /// install, so an installing client replaces anything else.
+    /// What this bootstrap takes as already installed.
+    pub fn installed_rule(&self) -> InstalledRule {
+        InstalledRule::of(&self.config)
+    }
+
+    /// The install rule ([`InstalledRule::same_build`]).
     fn same_build(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
-        self.attachable(probe)?;
-        let installed_distribution =
-            probe.distribution_version.as_deref().unwrap_or(&probe.version);
-        if installed_distribution != self.config.package_version {
-            return Err(Incompatibility::Distribution {
-                remote: installed_distribution.to_owned(),
-                local: self.config.package_version.clone(),
-            });
-        }
-        if self.config.package_installable
-            && probe.npm_bootstrap_version.as_deref() != Some(self.config.package_version.as_str())
-        {
-            return Err(Incompatibility::Distribution {
-                remote: format!("npm {}", probe.npm_bootstrap_version.as_deref().unwrap_or("none")),
-                local: format!("npm {}", self.config.package_version),
-            });
-        }
-        if !self.config.package_installable
-            && probe.build_identity.as_deref() != Some(self.config.build_identity.as_str())
-        {
-            return Err(Incompatibility::Build {
-                remote: probe.build_identity.clone(),
-                local: self.config.build_identity.clone(),
-            });
-        }
-        Ok(())
+        InstalledRule::of(&self.config).same_build(probe)
     }
 
     async fn run_remote<const N: usize>(
@@ -742,7 +802,7 @@ impl SshBootstrapper {
         timeout: Duration,
     ) -> Result<RemoteOutput, BootstrapError> {
         let mut command = Command::new(&self.config.ssh_binary);
-        self.configure_ssh_command(&mut command).await?;
+        let _login = self.configure_ssh_command(&mut command).await?;
         for argument in remote_arguments {
             command.arg(argument);
         }
@@ -755,17 +815,28 @@ impl SshBootstrapper {
     /// off); this happens before the command's timeout starts. Otherwise
     /// forwarding stays as configured unless `extra_args` pin
     /// `ControlMaster=no`, since this run can become the shared master that
-    /// interactive sessions reuse.
-    async fn configure_ssh_command(&self, command: &mut Command) -> Result<(), BootstrapError> {
-        let mut extra_args =
-            self.config.connection_share.client_arguments(&self.ssh_target()).await?;
-        extra_args.extend(self.config.extra_args.iter().cloned());
+    /// interactive sessions reuse. A run with no master logs in on its own: the returned slot
+    /// (held for the run) keeps it the host's one login in flight.
+    async fn configure_ssh_command(
+        &self,
+        command: &mut Command,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, BootstrapError> {
+        let target = self.ssh_target();
+        let mut extra_args = self.config.connection_share.client_arguments(&target).await?;
+        let login = if extra_args.is_empty() {
+            extra_args.extend(self.config.extra_args.iter().cloned());
+            self.config.connection_share.login_slot(&target).await
+        } else {
+            // Through the master, whose options forbid a later `-J`.
+            extra_args.extend(crate::ssh_args::jump_flag_as_option(&self.config.extra_args));
+            None
+        };
         command.args(background_ssh_arguments(
             self.config.port,
             &extra_args,
             &self.config.destination,
         ));
-        Ok(())
+        Ok(login)
     }
 
     /// Runs one ssh command. With `compressed_input`, that file is gzipped
@@ -854,7 +925,7 @@ impl SshBootstrapper {
         encoding: UploadEncoding,
     ) -> Result<RemoteOutput, BootstrapError> {
         let mut command = Command::new(&self.config.ssh_binary);
-        self.configure_ssh_command(&mut command).await?;
+        let _login = self.configure_ssh_command(&mut command).await?;
         command.arg(posix_shell_command(remote_command));
         match encoding {
             UploadEncoding::Raw => {
@@ -877,7 +948,7 @@ impl SshBootstrapper {
 /// them inside single quotes), newlines (tcsh rejects them inside quotes) or
 /// `!` (csh history), so every caller builds its script from validated,
 /// shell-safe values on one line.
-fn posix_shell_command(script: &str) -> String {
+pub(crate) fn posix_shell_command(script: &str) -> String {
     debug_assert!(
         !script.contains(['\\', '\n', '!']),
         "remote script is not portable across login shells: {script}"
@@ -1065,6 +1136,13 @@ fn normalize_arch(value: &str) -> String {
 /// or external command"), Windows PowerShell ("... as the name of a cmdlet", category
 /// CommandNotFoundException) or PowerShell 7 ("... as a name of a cmdlet"). PowerShell wraps
 /// its message at the console width, so whitespace runs count as one space.
+/// The remote shell said the probed binary is not there: `sh: 1: X: not found`, bash's
+/// `command not found`, zsh's `no such file or directory: X`.
+fn binary_missing(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    stderr.contains("not found") || stderr.contains("no such file")
+}
+
 fn windows_command_shell_error(stderr: &str) -> bool {
     let text = stderr.to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
     [
@@ -1198,7 +1276,7 @@ impl Incompatibility {
 }
 
 impl BootstrapError {
-    fn incompatible(probe: &RemoteProbe, reason: Incompatibility) -> Self {
+    pub(crate) fn incompatible(probe: &RemoteProbe, reason: Incompatibility) -> Self {
         Self::Incompatible {
             version: probe.version.clone(),
             build_identity: probe.build_identity.clone(),
@@ -1300,6 +1378,10 @@ impl BootstrapError {
                     | std::io::ErrorKind::WouldBlock
                     | std::io::ErrorKind::UnexpectedEof
             ),
+            // The shared connection's ssh failed before it authenticated: retried when it
+            // says the host or the network is not there now, never when the host refused
+            // it (a key, a host key). Its stderr says which (`SshConnectionError::is_transient`).
+            Self::Connection(error) => error.is_transient(),
             Self::PlatformProbe(_)
             | Self::LocalBinaryIncompatible { .. }
             | Self::WindowsRequiresWsl => false,

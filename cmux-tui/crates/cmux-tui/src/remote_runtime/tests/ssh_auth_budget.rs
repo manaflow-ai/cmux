@@ -15,7 +15,7 @@ fn startup_deadline_waits_for_ssh_authentication() {
     write_executable(
         &script,
         format!(
-            "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = ControlMaster=yes ]; then\n    echo master >> '{log}'\n    sleep 3\n    exit 255\n  fi\ndone\necho direct >> '{log}'\nexit 255\n",
+            "#!/bin/sh\nfor argument in \"$@\"; do\n  if [ \"$argument\" = ControlMaster=yes ]; then\n    echo master >> '{log}'\n    sleep 3\n    echo 'person@password-host: Permission denied (password).' >&2\n    exit 255\n  fi\ndone\necho direct >> '{log}'\nexit 255\n",
             log = log.display()
         ),
     );
@@ -123,4 +123,24 @@ fn reconnect_budget_does_not_preallocate_authentication_time() {
     let source = RuntimeReconnectGroups::new(options, 0);
     assert_eq!(source.resolution_timeout(Duration::from_millis(20)), Duration::from_millis(540));
     assert_eq!(source.resolution_time_excluded(), Duration::ZERO);
+}
+
+/// The 60 s cut on one SSH route: a redial dialed one `ssh` at a time, each waiting out its
+/// ConnectTimeout, because fresh dials raced only on a link with two routes or more. A link
+/// with one SSH route whose runs dial on their own redials afresh too.
+#[test]
+fn one_ssh_route_that_dials_on_its_own_redials_afresh() {
+    let mut options = reconnect_test_options(vec![test_route("ssh://only.example")]);
+    options.ssh.connection_share =
+        cmux_remote::ssh_control::SshConnectionShare::new().with_unattended_dials();
+    let source = RuntimeReconnectGroups::new(options.clone(), 0);
+    assert_eq!(
+        source.redials_afresh(),
+        cfg!(unix) && !cmux_remote::ssh_control::ssh_can_prompt(),
+        "a one-route SSH link did not race fresh dials"
+    );
+
+    // Runs through the master (a person may type a password) are one connection: no race.
+    options.ssh.connection_share = cmux_remote::ssh_control::SshConnectionShare::new();
+    assert!(!RuntimeReconnectGroups::new(options, 0).redials_afresh());
 }

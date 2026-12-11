@@ -26,6 +26,10 @@ async fn close_lets_the_remote_command_observe_eof_before_reaping_ssh() {
         child: Mutex::new(Some(child)),
         stderr: None,
         forwarding: None,
+        proof: None,
+        login: StdMutex::new(None),
+        framed: AtomicBool::new(false),
+        answered: Arc::new(AtomicBool::new(false)),
     };
 
     link.close().await.unwrap();
@@ -266,6 +270,105 @@ async fn a_said_ssh_failure_carries_its_exit_before_its_stderr() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// A fake `ssh` for a relink's folded probe: it records its arguments, prints `probe` as the
+/// probe line, then echoes its stdin back as `remote-link` would carry frames.
+#[cfg(unix)]
+fn probing_ssh(directory: &std::path::Path, probe: &RemoteProbe) -> (String, std::path::PathBuf) {
+    let args = directory.join("args");
+    let line = directory.join("probe.json");
+    std::fs::write(&line, format!("{}\n", serde_json::to_string(probe).unwrap())).unwrap();
+    let script = directory.join("ssh");
+    write_executable(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncat '{}'\nexec cat\n",
+            args.display(),
+            line.display()
+        )
+        .as_bytes(),
+    );
+    (script.to_str().unwrap().to_owned(), args)
+}
+
+#[cfg(unix)]
+fn probe_with(capabilities: &[&str]) -> RemoteProbe {
+    RemoteProbe {
+        app: "cmux-tui".into(),
+        version: "0.0.0".into(),
+        distribution_version: None,
+        npm_bootstrap_version: None,
+        build_identity: None,
+        remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
+        remote_protocol_min: None,
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        capabilities: capabilities.iter().map(|capability| (*capability).to_owned()).collect(),
+    }
+}
+
+/// A relink's group (the connect carries [`ROUTING_SSH_PROBE_LINK`]) for a link that needs the
+/// `--mux-socket` capability.
+#[cfg(unix)]
+async fn relink_group(ssh_binary: String) -> Arc<dyn LinkGroup> {
+    let provider = SshProvider::new(SshProviderConfig {
+        ssh_binary,
+        remote_mux_socket: Some("/tmp/cmux-test.sock".into()),
+        ..SshProviderConfig::default()
+    })
+    .unwrap();
+    let mut request = ConnectRequest::for_test(Url::parse("ssh://host.example").unwrap());
+    request.routing.insert(ROUTING_SSH_PROBE_LINK.into(), "1".into());
+    provider.connect(request).await.unwrap()
+}
+
+/// Review finding: a relink skips the bootstrap (`forced_command`), so after a downgrade to a
+/// binary without a capability this link needs, it linked anyway and the binary dropped the
+/// flag. The relink now probes in the same remote exec as its link and refuses it, as the first
+/// connect would.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_relink_refuses_a_binary_that_lost_a_needed_capability() {
+    let directory = tempfile::tempdir().unwrap();
+    let (ssh, args) = probing_ssh(directory.path(), &probe_with(&[]));
+    let group = relink_group(ssh).await;
+
+    let opened = group
+        .open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation: 0 })
+        .await;
+
+    let Err(ProviderError::Configuration(message)) = opened else {
+        panic!("a binary without the mux-socket capability was linked");
+    };
+    assert!(message.contains(REMOTE_LINK_MUX_SOCKET_CAPABILITY), "{message}");
+    let run = std::fs::read_to_string(args).unwrap();
+    assert_eq!(run.lines().count(), 1, "the probe took a second ssh run: {run}");
+}
+
+/// The probe and the link share one remote exec: one ssh run, and every byte after the probe
+/// line is the link's.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_relink_probes_and_links_in_one_ssh_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let (ssh, args) =
+        probing_ssh(directory.path(), &probe_with(&[REMOTE_LINK_MUX_SOCKET_CAPABILITY]));
+    let group = relink_group(ssh).await;
+
+    let link = group
+        .open(LinkRequest { lane: cmux_remote_protocol::Lane::Interactive, generation: 0 })
+        .await
+        .unwrap();
+    link.send(Bytes::from_static(b"frame after the probe")).await.unwrap();
+    let echoed = link.receive().await.unwrap();
+    link.close().await.unwrap();
+
+    assert_eq!(echoed.as_deref(), Some(&b"frame after the probe"[..]));
+    let run = std::fs::read_to_string(args).unwrap();
+    assert_eq!(run.lines().count(), 1, "{run}");
+    assert!(run.contains("remote-probe --json && exec"), "{run}");
+    assert!(run.contains("remote-link --stdio"), "{run}");
 }
 
 /// ssh joins the remote command's words with spaces and the host's login

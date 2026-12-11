@@ -30,9 +30,15 @@ enum Mode {
     ServeKeepingStdout,
     AwaitRelease,
     NoSocketOnce,
-    /// Fails authentication after `delay_ms` (wrong password three times).
+    /// The first master never answers (its SYN went into a black hole); every later one
+    /// serves at once.
+    HangFirst,
+    /// Exits 255 after `delay_ms`, with `stderr` as ssh's last words: a
+    /// refused login ("Permission denied") or a host that is not there
+    /// ("Network is unreachable").
     Fail {
         delay_ms: u64,
+        stderr: &'static str,
     },
 }
 
@@ -47,10 +53,13 @@ impl FakeSsh {
         let directory = tempfile::tempdir().unwrap();
         let binary = directory.path().join("ssh");
         let log = directory.path().join("ssh.log");
-        let (fail, delay_ms, keep_stdout) = match mode {
-            Mode::Serve { delay_ms } => (false, delay_ms, false),
-            Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => (false, 0, true),
-            Mode::Fail { delay_ms } => (true, delay_ms, false),
+        let (fail, delay_ms, keep_stdout, fail_stderr) = match mode {
+            Mode::Serve { delay_ms } => (false, delay_ms, false, ""),
+            Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => {
+                (false, 0, true, "")
+            }
+            Mode::HangFirst => (false, 0, false, ""),
+            Mode::Fail { delay_ms, stderr } => (true, delay_ms, false, stderr),
         };
         let probe = serde_json::json!({
             "app": "cmux-tui",
@@ -65,12 +74,20 @@ impl FakeSsh {
 import os, signal, socket, sys, time
 LOG = {log:?}
 FAIL = {fail}
+FAIL_STDERR = {fail_stderr:?}
 DELAY = {delay}
 KEEP_STDOUT = {keep_stdout}
 AWAIT_RELEASE = {await_release}
 NO_SOCKET_ONCE = {no_socket_once}
+HANG_FIRST = {hang_first}
 PROBE = {probe:?}
 args = sys.argv[1:]
+if "-G" in args:
+    # `ssh -G`: where the host is. Without a config file the dial does not probe.
+    if os.path.exists(LOG + ".config"):
+        sys.stdout.write(open(LOG + ".config").read())
+        sys.exit(0)
+    sys.exit(1)
 def option(name):
     found = None
     for index, value in enumerate(args):
@@ -87,6 +104,12 @@ if master == "yes":
     log("auth master")
     with open(LOG + ".pid", "w") as handle:
         handle.write(str(os.getpid()))
+    with open(LOG + ".timeouts", "a") as handle:
+        handle.write((option("ConnectTimeout") or "") + "\n")
+    if HANG_FIRST and not os.path.exists(LOG + ".hung"):
+        open(LOG + ".hung", "w").close()
+        while True:
+            signal.pause()
     if AWAIT_RELEASE:
         while not os.path.exists(LOG + ".release"):
             time.sleep(0.01)
@@ -97,6 +120,8 @@ if master == "yes":
             signal.pause()
     time.sleep(DELAY / 1000)
     if FAIL:
+        sys.stderr.write(FAIL_STDERR + "\n")
+        sys.stderr.flush()
         sys.exit(255)
     assert "-N" in args and option("LocalCommand") == "echo cmux-ssh-master-ready"
     server = socket.socket(socket.AF_UNIX)
@@ -116,6 +141,11 @@ if master == "yes":
         signal.pause()
 if master == "no" and path and os.path.exists(path):
     log("mux " + " ".join(command))
+elif master == "no" and path and option("ProxyCommand") == "false":
+    # OpenSSH with no control socket and ProxyCommand=false: no connection, no login.
+    log("nofallback " + " ".join(command))
+    sys.stderr.write("kex_exchange_identification: Connection closed by remote host\n")
+    sys.exit(255)
 else:
     log("auth direct " + " ".join(command))
 if "remote-probe" in command:
@@ -123,10 +153,12 @@ if "remote-probe" in command:
 "#,
             log = log.to_string_lossy(),
             fail = if fail { "True" } else { "False" },
+            fail_stderr = fail_stderr,
             keep_stdout = if keep_stdout { "True" } else { "False" },
             delay = delay_ms,
             await_release = if matches!(mode, Mode::AwaitRelease) { "True" } else { "False" },
             no_socket_once = if matches!(mode, Mode::NoSocketOnce) { "True" } else { "False" },
+            hang_first = if matches!(mode, Mode::HangFirst) { "True" } else { "False" },
             probe = probe.to_string(),
         );
         write_executable(&binary, script.as_bytes());
@@ -272,17 +304,67 @@ async fn auth_clock_records_master_authentication_time() {
     assert_eq!(clock.excluded(Instant::now() + Duration::from_secs(5)), spent);
 }
 
+const REFUSED_LOGIN: &str = "person@password-host: Permission denied (publickey,password).";
+const UNREACHABLE: &str = "ssh: connect to host password-host port 22: Network is unreachable";
+
 #[tokio::test]
 async fn failed_authentication_reports_ssh_exit_and_is_not_retried() {
-    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0 });
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: REFUSED_LOGIN });
     let share = SshConnectionShare::new();
     let error = bootstrap(&fake, &share).connect().await.unwrap_err();
     assert!(!error.is_retryable_carrier_failure(), "{error}");
     assert!(
-        error.to_string().contains("SSH could not connect and authenticate (ssh exited 255)"),
+        error.to_string().contains(&format!(
+            "SSH could not connect and authenticate (ssh exited 255): {REFUSED_LOGIN}"
+        )),
         "{error}"
     );
     assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
+/// A client that starts with no network: ssh exits 255 with "Network is
+/// unreachable". Its stderr, read off the master, tells that from a refused
+/// login, so the connect is retried (on a network change or a capped
+/// backoff) instead of ending as a failed login.
+#[tokio::test]
+async fn an_unreachable_host_is_transient_and_says_why() {
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: UNREACHABLE });
+    let share = SshConnectionShare::new();
+    let error = share.client_arguments(&fake.target()).await.unwrap_err();
+    assert!(error.is_transient(), "{error}");
+    assert!(!error.refused_permanently(), "{error}");
+    assert!(error.to_string().ends_with(UNREACHABLE), "{error}");
+    let error = bootstrap(&fake, &share).connect().await.unwrap_err();
+    assert!(error.is_retryable_carrier_failure(), "{error}");
+}
+
+/// A master started with no controlling terminal is tethered to this
+/// process: the watchdog in its group kills it when this process ends, even
+/// by SIGKILL, so no authenticated ssh outlives its client.
+#[tokio::test]
+async fn a_master_without_a_terminal_is_tethered_to_its_client() {
+    let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
+    let share = SshConnectionShare::new();
+    share.client_arguments(&fake.target()).await.unwrap();
+    let pid = fake.master_pid().unwrap();
+    // SAFETY: getpgid only reads the group of a process.
+    let group = unsafe { libc::getpgid(pid) };
+    // SAFETY: as above, for this process.
+    let own_group = unsafe { libc::getpgid(0) };
+    if own_group == group {
+        // The test runs on a terminal: ssh stays in its foreground group.
+        return;
+    }
+    assert_eq!(group, pid, "the master leads its own group");
+    let inner = share.inner.as_ref().expect("an enabled share");
+    let targets: Vec<SharedTarget> = inner.masters.lock().await.values().cloned().collect();
+    let mut tethered = false;
+    for target in targets {
+        if let Some(Shared::Master(master)) = target.lock().await.as_ref() {
+            tethered |= master.process.as_ref().is_some_and(|process| process.tether.is_some());
+        }
+    }
+    assert!(tethered, "the master has a tether");
 }
 
 #[tokio::test]
@@ -460,4 +542,134 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
     assert_eq!(fake.authentications(), 2);
     assert_eq!(share.client_arguments(&live.target()).await.unwrap(), live_args);
     assert_eq!(live.authentications(), 1, "reconnect preserves a live master");
+}
+
+/// One login in flight per host: an unattended open whose login hangs starts no second ssh, for
+/// any number of runs that wait on it, and runs that give up (a wave takes a racer's place, a
+/// round ends) do not end the login: the share owns it.
+#[tokio::test]
+async fn an_unattended_open_keeps_one_login_in_flight_and_outlives_its_runs() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let fake = FakeSsh::new(Mode::HangFirst);
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let target = fake.target();
+
+    for _ in 0..3 {
+        let waited = tokio::time::timeout(Duration::from_millis(700), async {
+            let (first, second) =
+                tokio::join!(share.client_arguments(&target), share.client_arguments(&target));
+            (first.is_ok(), second.is_ok())
+        })
+        .await;
+        assert!(waited.is_err(), "the hung login answered");
+    }
+
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+    let master = fake.master_pid().expect("the login started");
+    assert!(process_running(master), "a run that gave up ended the login");
+    let timeouts = std::fs::read_to_string(fake.log.with_extension("log.timeouts")).unwrap();
+    assert_eq!(timeouts.trim(), MASTER_DIAL_CONNECT_SECS.to_string());
+}
+
+/// No login into a path that does not reach the host: the dial probes the host's ssh port first
+/// (TEST-NET-1, RFC 5737, reaches no host), and logs in only after [`dial::BLIND_LOGIN_AFTER`]
+/// without an answer (the probes may not see every path ssh can take), once.
+#[tokio::test]
+async fn an_unattended_open_logs_in_only_once_the_host_answers() {
+    if ssh_can_prompt() {
+        // The attended path opens at once (a person may answer); this is the unattended one.
+        return;
+    }
+    let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
+    std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let began = Instant::now();
+
+    let opened = tokio::time::timeout(
+        dial::BLIND_LOGIN_AFTER + Duration::from_secs(5),
+        share.client_arguments(&fake.target()),
+    )
+    .await
+    .expect("the run waited past its bound");
+
+    assert!(opened.is_ok(), "{opened:?}");
+    assert!(
+        began.elapsed() >= dial::BLIND_LOGIN_AFTER,
+        "a login went out before the probes' bound"
+    );
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
+/// A host that stays down gets few logins: the dial's first login with no probe answer goes out
+/// after [`dial::BLIND_LOGIN_AFTER`]; it cannot reach the host, so the next one waits twice as
+/// long. Within `2 * BLIND_LOGIN_AFTER + 4 s` there is one login, not two (the dial keeps going
+/// after the run that asked for it gave up).
+#[tokio::test]
+async fn a_host_that_stays_down_gets_ever_fewer_logins() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let fake = FakeSsh::new(Mode::Fail { delay_ms: 0, stderr: UNREACHABLE });
+    std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let began = Instant::now();
+
+    let error = share.client_arguments(&fake.target()).await.unwrap_err();
+    assert!(error.is_transient(), "{error}");
+    tokio::time::sleep_until((began + dial::BLIND_LOGIN_AFTER * 2 + Duration::from_secs(4)).into())
+        .await;
+
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+}
+
+/// One login to a host in flight at a time, across shares of the process: a second share's run
+/// whose host answered waits for the slot, and gives up after [`dial::UNREACHED_WAIT`] with a
+/// transient "login in flight" (the link redials), never with a second login.
+#[tokio::test]
+async fn a_run_that_waits_for_the_login_slot_gives_up_in_time() {
+    if ssh_can_prompt() {
+        return;
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let fake = FakeSsh::new(Mode::AwaitRelease);
+    std::fs::write(
+        fake.log.with_extension("log.config"),
+        format!("hostname 127.0.0.1\nport {port}\n"),
+    )
+    .unwrap();
+    let first = SshConnectionShare::new().with_unattended_dials();
+    let second = SshConnectionShare::new().with_unattended_dials();
+    let target = fake.target();
+    let held = tokio::spawn({
+        let target = target.clone();
+        async move { first.client_arguments(&target).await.map(|_| first) }
+    });
+    wait_until(|| fake.authentications() == 1).await;
+    let began = Instant::now();
+
+    let error = second.client_arguments(&target).await.unwrap_err();
+
+    assert!(matches!(error, SshConnectionError::LoginInFlight), "{error}");
+    assert!(error.is_transient(), "{error}");
+    assert!(began.elapsed() >= dial::UNREACHED_WAIT, "gave up after {:?}", began.elapsed());
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+    std::fs::write(fake.log.with_extension("log.release"), "").unwrap();
+    let _first = held.await.unwrap().unwrap();
+    drop(listener);
+}
+
+/// An unhedged share (the default) still opens one master: a second would prompt a person
+/// again.
+#[tokio::test]
+async fn an_unhedged_open_starts_one_master() {
+    let fake = FakeSsh::new(Mode::HangFirst);
+    let share = SshConnectionShare::new();
+    let target = fake.target();
+    let opened =
+        tokio::time::timeout(Duration::from_secs(2), share.client_arguments(&target)).await;
+    assert!(opened.is_err(), "the hung master answered");
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
 }

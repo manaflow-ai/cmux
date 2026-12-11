@@ -38,7 +38,7 @@ use ack_deadline::{AckClock, run_ack_deadline};
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
-pub(crate) use token_bucket::TokenBucket;
+pub(crate) use token_bucket::{Spend, TokenBucket};
 
 /// Whether `group`'s selected path is `path` (both known).
 async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
@@ -238,6 +238,15 @@ pub trait ReconnectGroupSource: Send + Sync {
     /// disturbs the first. A source that does not say is not raced.
     fn alternates(&self) -> Option<usize> {
         None
+    }
+
+    /// Whether a new group of the link's own route is a new transport connection that leaves
+    /// the old one alone (an SSH route whose runs dial on their own: a new `ssh` and TCP
+    /// connection each). Then a redial with no other route still races: fresh dials of its one
+    /// route leave beside the one in flight ([`ClientConnection::race_redial`]'s waves), so a
+    /// dial sent into a dead network never holds the link once the network is back.
+    fn redials_afresh(&self) -> bool {
+        false
     }
 
     /// A live group already dialed on another route (a warm standby), taken for the redial
@@ -589,6 +598,11 @@ impl ClientConnection {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
+        // A person's act on a link that is down (a key, a new tab, a request) is a trigger: a
+        // recovery dials afresh now instead of at its next wave or after its backoff.
+        if *self.state.borrow() != ConnectionState::Connected {
+            self.actions.send_modify(|count| *count = count.wrapping_add(1));
+        }
     }
 
     /// The gate's look time while the link has had no application send for
@@ -1249,19 +1263,24 @@ impl ClientConnection {
         });
     }
 
-    /// Spend one redial token, waiting for the refill when the bucket is
-    /// empty. A token that would arrive after `deadline` ends the wait now.
+    /// Spend one redial token for `spend`, waiting for the refill when the bucket has none it
+    /// may spend ([`Spend`]). A network change or a person's act during the wait
+    /// makes it a woken spend, which may take the last token. A token that would arrive after
+    /// `deadline` ends the wait now.
     async fn spend_redial_token(
         &self,
         deadline: Option<tokio::time::Instant>,
         attempts: u32,
         close_state: &mut watch::Receiver<CloseState>,
+        mut spend: Spend,
+        network: &mut watch::Receiver<u64>,
+        actions: &mut watch::Receiver<u64>,
     ) -> Result<(), ConnectionError> {
         loop {
             let next = {
                 let mut bucket =
                     self.redial_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                match bucket.take(tokio::time::Instant::now()) {
+                match bucket.take(tokio::time::Instant::now(), spend) {
                     Ok(()) => return Ok(()),
                     Err(next) => next,
                 }
@@ -1273,6 +1292,12 @@ impl ClientConnection {
             tokio::select! {
                 biased;
                 _ = close_state.changed() => return Err(ConnectionError::Closed),
+                _ = network.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
+                }
+                _ = actions.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
+                }
                 () = tokio::time::sleep_until(next) => {}
             }
         }
@@ -1283,7 +1308,9 @@ impl ClientConnection {
     /// `attempts_per_recovery` redials: the first at once, then after the
     /// jittered `initial_delay` and four times that. Then the recovery parks
     /// until a caller action, a network change or the jittered
-    /// `maximum_delay`, whichever is first. Every redial spends a budget
+    /// `maximum_delay`, whichever is first. An action or a network change
+    /// ends any of these waits at once: the backoff is only for a link that
+    /// nobody waits on and whose network did not change. Every redial spends a budget
     /// token. A network change abandons a dial in flight and dials again.
     async fn recover_locked(
         &self,
@@ -1318,8 +1345,14 @@ impl ClientConnection {
         network.borrow_and_update();
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
+        // Whether the next redial answers a network change, a person's act or a route that
+        // opened ([`Spend`]); timed ones keep the budget's last token for those.
+        let mut spend = Spend::Timed;
         let mut delay = policy.initial_delay;
         let mut last_cause = None;
+        // Since when nothing woke this recovery (the loss, a network change, a person's act): a
+        // round's waves slow down with it ([`wave_gap`]).
+        let quiet_since = StdMutex::new(tokio::time::Instant::now());
         let mut group = self.group.read().await.clone();
         // The path the link was on: a standby on the same one died with it.
         let failed_path =
@@ -1335,7 +1368,15 @@ impl ClientConnection {
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
             }
-            self.spend_redial_token(recovery_deadline, attempt, close_state).await?;
+            self.spend_redial_token(
+                recovery_deadline,
+                attempt,
+                close_state,
+                std::mem::replace(&mut spend, Spend::Timed),
+                &mut network,
+                &mut actions,
+            )
+            .await?;
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
             self.set_diagnostics_state(ConnectionState::Reconnecting);
@@ -1407,7 +1448,14 @@ impl ClientConnection {
             let dial = tokio::time::timeout(attempt_timeout, async {
                 match stagger {
                     Some(_) => {
-                        self.race_redial(attempt_group, standby_bound, stagger, &resolved).await
+                        self.race_redial(
+                            attempt_group,
+                            standby_bound,
+                            stagger,
+                            &resolved,
+                            &quiet_since,
+                        )
+                        .await
                     }
                     None => self.reconnect_once(attempt_group).await,
                 }
@@ -1522,7 +1570,9 @@ impl ClientConnection {
                         };
                         if let Some(next) = next {
                             group = next;
-                            answered = silent;
+                            // A source whose groups are fresh connections hands one over
+                            // without touching the network: that says nothing about it.
+                            answered = silent && !self.redials_afresh();
                         }
                     }
                     if standby.is_some() && !network_moved {
@@ -1533,6 +1583,9 @@ impl ClientConnection {
                     if answered || network_moved || network.has_changed().unwrap_or(false) {
                         // A new network, or the old one back, starts a new burst at once.
                         network.borrow_and_update();
+                        spend = Spend::Woken;
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
                         in_burst = 0;
                         delay = policy.initial_delay;
                         continue;
@@ -1546,8 +1599,12 @@ impl ClientConnection {
                     };
                     let wait = remaining(wait);
                     // After a silent round the source keeps looking: a route it opens ends the wait.
+                    // Not a source of fresh connections: its group opens nothing until dialed.
                     let back = async {
-                        let source = self.reconnect_groups.as_ref().filter(|_| silent);
+                        let source = self
+                            .reconnect_groups
+                            .as_ref()
+                            .filter(|_| silent && !self.redials_afresh());
                         if let Some(source) = source
                             && let Some(next) =
                                 resolve_reconnect_group(source.as_ref(), policy.attempt_timeout)
@@ -1562,14 +1619,26 @@ impl ClientConnection {
                     let woken = tokio::select! {
                         biased;
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
-                        _ = network.changed() => true,
-                        _ = actions.changed(), if parking => true,
+                        _ = network.changed() => {
+                            spend = Spend::Woken;
+                            true
+                        }
+                        // A person acted: the backoff is only for a link nobody waits on.
+                        _ = actions.changed() => {
+                            spend = Spend::Woken;
+                            true
+                        }
                         next = back => {
                             group = next;
+                            spend = Spend::Woken;
                             true
                         }
                         () = tokio::time::sleep(wait) => false,
                     };
+                    if woken {
+                        *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            tokio::time::Instant::now();
+                    }
                     if parking || woken {
                         in_burst = 0;
                         delay = policy.initial_delay;
@@ -1741,6 +1810,22 @@ const REDIAL_WAVE: Duration = Duration::from_millis(750);
 const REDIAL_WAVE_PASSES: usize = 4;
 /// Handshakes a round keeps in flight once waves add to them.
 const REDIAL_WAVE_RACERS: usize = 6;
+/// The shortest time between two fresh dials a person's acts start in one round.
+const ACT_WAVE_GAP: Duration = Duration::from_millis(200);
+/// The longest gap between two waves of a redial that no network change and no act woke
+/// ([`wave_gap`]).
+const REDIAL_WAVE_SLOWEST: Duration = Duration::from_secs(5);
+/// A quiet redial's wave gap is this fraction of its quiet time ([`wave_gap`]).
+const REDIAL_WAVE_QUIET_SHARE: u32 = 8;
+
+/// The gap to a round's next timed wave, `quiet` after the loss or the last network change or
+/// act: `wave` while the outage is young, then an eighth of `quiet`, up to
+/// [`REDIAL_WAVE_SLOWEST`]. With the default 750 ms a network that comes back with no event is
+/// dialed within 750 ms for the first 6 s and within 5 s after 40 s: the backoff of a link
+/// nobody waits on. A network change or an act dials at once whatever the gap.
+fn wave_gap(wave: Duration, quiet: Duration) -> Duration {
+    (quiet / REDIAL_WAVE_QUIET_SHARE).clamp(wave, REDIAL_WAVE_SLOWEST.max(wave))
+}
 
 /// The wave interval: [`REDIAL_WAVE`], or `CMUX_REMOTE_REDIAL_WAVE_MS` (0: no waves, and a
 /// network change ends the round as before).

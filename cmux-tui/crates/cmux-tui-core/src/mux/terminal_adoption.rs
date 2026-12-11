@@ -1229,7 +1229,7 @@ impl Mux {
 
     /// Whether a request waits on the adoption of `terminal_id`
     /// (`wait_for_terminal_adoption`): it then skips the start's waits.
-    fn terminal_adoption_wanted_now(&self, terminal_id: &str) -> bool {
+    pub(super) fn terminal_adoption_wanted_now(&self, terminal_id: &str) -> bool {
         self.terminal_adoptions_now
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

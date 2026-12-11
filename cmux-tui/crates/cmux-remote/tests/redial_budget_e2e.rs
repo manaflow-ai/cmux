@@ -15,6 +15,7 @@
 //! - a heartbeat probe reads its own answer when the reader it waited on is cancelled;
 //! - a network change interrupts a write stuck on the old route;
 //! - a network change made before the watch is forwarded still reaches the link;
+//! - a wake from sleep, seen by the watch's sleep clocks, redials a parked link at once;
 //! - the link's own socket answers its state, and a wait by the caller's deadline;
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
 //! - every failed redial, a gone session too, is the reason the link reports.
@@ -31,7 +32,7 @@ use bytes::Bytes;
 use cmux_remote::admin::{AdminRequest, LinkStatus, call_admin, serve_link_admin};
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
-    ReconnectPolicy, StandbyGroup,
+    ReconnectPolicy, RedialBudget, StandbyGroup,
 };
 use cmux_remote::crypto::{ClientAuthMode, NetworkPeer, StaticIdentity};
 use cmux_remote::daemon::{DaemonSessionPolicy, InboundLink, RemoteDaemon};
@@ -315,6 +316,12 @@ struct TestSource {
     /// Other routes, handed out in order before `group` (a source with several routes).
     others: Mutex<Vec<Arc<TestGroup>>>,
     took_standby: AtomicBool,
+    /// Each pass with no other route hands over a new group of the link's own route (an SSH
+    /// route whose runs dial on their own): a fresh connection, not the one in flight.
+    afresh: AtomicBool,
+    /// Those new groups' dials hang (the network is still away).
+    fresh_hang: AtomicBool,
+    fresh: Mutex<Vec<Arc<TestGroup>>>,
 }
 
 #[async_trait]
@@ -326,6 +333,12 @@ impl ReconnectGroupSource for TestSource {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut others = lock(&self.others);
+        if others.is_empty() && self.afresh.load(Ordering::Acquire) {
+            let fresh = self.group.sibling_named("test carrier");
+            fresh.hang.store(self.fresh_hang.load(Ordering::Acquire), Ordering::Release);
+            lock(&self.fresh).push(fresh.clone());
+            return Ok(fresh);
+        }
         if others.is_empty() {
             return Ok(self.group.clone());
         }
@@ -337,6 +350,10 @@ impl ReconnectGroupSource for TestSource {
     fn alternates(&self) -> Option<usize> {
         let standby = lock(&self.standby).is_some() || self.took_standby.load(Ordering::Acquire);
         Some(lock(&self.others).len() + usize::from(standby))
+    }
+
+    fn redials_afresh(&self) -> bool {
+        self.afresh.load(Ordering::Acquire)
     }
 
     async fn take_standby(&self) -> Option<StandbyGroup> {
@@ -413,6 +430,9 @@ async fn harness_leased(
             standby: Mutex::new(None),
             others: Mutex::new(Vec::new()),
             took_standby: AtomicBool::new(false),
+            afresh: AtomicBool::new(false),
+            fresh_hang: AtomicBool::new(false),
+            fresh: Mutex::new(Vec::new()),
         })
     });
     let client = ClientConnection::connect_with_reconnect_groups(
@@ -813,6 +833,35 @@ async fn a_network_change_before_forwarding_still_reaches_the_link() {
     assert!(wait_state(&h.client, ConnectionState::Connected, Duration::from_secs(5)).await);
     let took = changed.elapsed();
     assert!(took < Duration::from_millis(100), "reconnected {took:?} after the network change");
+}
+
+/// A wake from sleep reaches a parked link and it redials at once, not at the end of its 5 s
+/// park: the watch reads the time asleep each time its thread wakes, and a jump in it is a
+/// change whatever the addresses are. macOS has no kernel wake event; this is how it sees one.
+/// A thread wake with no sleep before it leaves the link parked.
+#[tokio::test(start_paused = true)]
+async fn a_wake_from_sleep_redials_a_parked_link_at_once() {
+    let h = harness(policy()).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = Instant::now();
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(*h.client.subscribe_state().borrow(), ConnectionState::Disconnected);
+    let watch = NetworkWatch::manual();
+    tokio::spawn(network_watch::forward(watch.subscribe(), Arc::downgrade(&h.client)));
+    h.group.down.store(false, Ordering::Release);
+    // Two thread wakes with no sleep: no change, the link stays parked.
+    watch.replay_time_asleep([Duration::from_secs(4); 3]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*h.client.subscribe_state().borrow(), ConnectionState::Disconnected);
+    assert_eq!(h.group.dials_since(start), 3, "a wake with no sleep dialed");
+    // Then the computer sleeps two hours; the thread's next wake sees it.
+    let woke = Instant::now();
+    watch.replay_time_asleep([Duration::from_secs(4), Duration::from_secs(2 * 3600 + 4)]);
+    assert!(wait_state(&h.client, ConnectionState::Connected, Duration::from_secs(5)).await);
+    let took = woke.elapsed();
+    assert!(took < Duration::from_millis(100), "reconnected {took:?} after the wake");
 }
 
 async fn link_call(path: &std::path::Path, request: AdminRequest) -> LinkStatus {
@@ -1217,4 +1266,120 @@ async fn one_route_is_not_raced_against_itself() {
     assert_eq!(h.group.dials_since(start), 1, "one hung dial, inside its attempt timeout");
     let source = h.source.as_ref().unwrap();
     assert_eq!(source.calls.load(Ordering::Acquire), 0, "a source with one route was asked");
+}
+
+/// A link with one route whose redials are fresh connections (an SSH route that dials on its
+/// own, not through a control master the cut left hanging) still races: waves dial afresh
+/// beside the dial in flight. A person's act (a key, a new tab, a wait on the link) starts the
+/// next fresh dial at once instead of at the next wave. Before, a one-route round dialed once
+/// and waited out that dial's attempt timeout (15 s) on a network that was back.
+#[tokio::test(start_paused = true)]
+async fn a_persons_act_dials_a_fresh_connection_at_once() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let start = Instant::now();
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    // The lead dial and the first wave's fresh dial (at 750 ms) hang in the silence.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    assert_eq!(lock(&source.fresh).len(), 1, "the first wave did not dial afresh");
+    // The network is back; nothing tells the link. The person presses a key.
+    source.fresh_hang.store(false, Ordering::Release);
+    let acted = Instant::now();
+    h.client.await_ready(acted + Duration::from_secs(5)).await.unwrap();
+    let took = acted.elapsed();
+    assert!(took < Duration::from_millis(200), "linked {took:?} after the act, not at once");
+    assert_eq!(h.group.dials_since(start), 1, "the hung dial on the old connection was redialed");
+}
+
+/// Timed redials leave the budget's last token for a person's act: after a long outage whose
+/// dials fail at once (a refused connect, an unreachable network), the act that finds the
+/// network back dials at once. Before, the bursts and parks spent every token, and the act
+/// waited out the refill (2 s by default; 60 s here, so the wait shows).
+#[tokio::test(start_paused = true)]
+async fn an_act_after_an_outage_of_fast_failures_is_not_held_by_the_budget() {
+    let slow_refill = ReconnectPolicy {
+        redial_budget: RedialBudget { capacity: 4, refill_interval: Duration::from_secs(60) },
+        ..policy()
+    };
+    let h = harness(slow_refill).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = Instant::now();
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(h.group.dials_since(start), 3, "timed redials spent the last token");
+    h.group.down.store(false, Ordering::Release);
+    let acted = Instant::now();
+    h.client.await_ready(acted + Duration::from_secs(5)).await.unwrap();
+    let took = acted.elapsed();
+    assert!(took < Duration::from_millis(200), "linked {took:?} after the act, not at once");
+}
+
+/// A link of fresh connections that no network change and no act wakes backs off: its waves
+/// slow down to one per 5 s and it parks between bursts, as any redial nobody waits on does. A
+/// network change still dials at once. Before, the source's new group (which opens nothing
+/// until dialed) counted as "the network is back" after every silent round, so the link never
+/// parked and dialed a new connection every 750 ms for as long as the outage lasted.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_route_nobody_waits_on_backs_off_and_parks() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let trace = trace_states(&h.client);
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let parked = lock(&trace).iter().any(|state| state.ends_with("Disconnected"));
+    assert!(parked, "the link never parked in 60 s: {:?}", lock(&trace));
+    let early = lock(&source.fresh).len();
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let late = lock(&source.fresh).len() - early;
+    assert!(late <= 20, "{late} fresh dials in the outage's second minute (one per 750 ms: 80)");
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    h.group.hang.store(false, Ordering::Release);
+    source.fresh_hang.store(false, Ordering::Release);
+    let changed = Instant::now();
+    h.client.network_changed();
+    tokio::time::timeout(Duration::from_secs(30), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the link was not reconnected")
+        .unwrap();
+    let took = changed.elapsed();
+    assert!(took < Duration::from_millis(500), "reconnected {took:?} after the network change");
+}
+
+/// No act and no network change: waves alone dial afresh, so a one-route link whose network is
+/// back is linked within one wave, not after the hung dial's attempt timeout.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_route_is_redialed_within_a_wave_when_the_network_is_back() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    source.fresh_hang.store(false, Ordering::Release);
+    let returned = Instant::now();
+    tokio::time::timeout(Duration::from_secs(30), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the link was not reconnected")
+        .unwrap();
+    let took = returned.elapsed();
+    assert!(took < Duration::from_secs(1), "reconnected {took:?} after the network came back");
 }
