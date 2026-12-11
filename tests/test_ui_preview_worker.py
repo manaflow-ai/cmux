@@ -246,6 +246,25 @@ class FakeWorker(w.Worker):
 
 
 class HeavyHostTests(unittest.TestCase):
+    def test_shoot_product_requests_and_keeps_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            worker.shell_binary = lambda product: Path("/bin/cmux-ui-layer")
+            out = Path(tmp) / "out"
+            out.mkdir()
+            for name in ("tabs-light.png", "tabs-dark.png"):
+                (out / name).write_bytes(b"png")
+            receipt = {"shots": [
+                {"scene": "tabs", "appearance": "light", "files": ["tabs-light.png"]},
+                {"scene": "tabs", "appearance": "dark", "files": ["tabs-dark.png"]},
+            ]}
+            (out / "receipt.json").write_text(json.dumps(receipt))
+            completed = mock.Mock(returncode=0, stderr="", stdout="")
+            with mock.patch.object(w.subprocess, "run", return_value=completed) as run:
+                got = worker.shoot_product("cmux-ui-layer", ["tabs"], out)
+            self.assertEqual(got, {"tabs": {"light": "tabs-light.png", "dark": "tabs-dark.png"}})
+            self.assertEqual(run.call_args.args[0][-2:], ["--appearance", "light,dark"])
+
     def test_scenes_shoot_by_their_host_and_only_heavy_hosts_build_here(self):
         with tempfile.TemporaryDirectory() as tmp:
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
@@ -563,6 +582,22 @@ class SwiftLateTests(unittest.TestCase):
             self.assertEqual(calls, [(BASE, ("agentpane-native",), None),
                                      (BASE, ("agentpane-native",), None),
                                      (HEAD, ("agentpane-native",), "lane/x")])
+
+    def test_both_swift_appearances_are_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.SWIFT_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("both", [("swift", "tabs", appearance, before[appearance], after[appearance])
+                                               for appearance in w.SWIFT_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual({Path(row["after_path"]).name for row in rows},
+                             {"swift-tabs-light.png", "swift-tabs-dark.png"})
 
 
 class SwiftPeerTests(unittest.TestCase):

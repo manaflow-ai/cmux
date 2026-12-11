@@ -587,10 +587,13 @@ class SwiftRun:
             for scene in scenes:
                 before_shots = worker.appearance_shots(before.get(scene))
                 after_shots = worker.appearance_shots(after.get(scene))
-                appearances = list(dict.fromkeys((*SWIFT_APPEARANCES, *before_shots, *after_shots)))
+                appearances = list(dict.fromkeys((*before_shots, *after_shots)))
                 for appearance in appearances:
-                    self.pairs.append(("swift", scene, appearance, before_shots.get(appearance),
-                                       after_shots.get(appearance)))
+                    before_path, after_path = before_shots.get(appearance), after_shots.get(appearance)
+                    if appearance == "system":
+                        self.pairs.append(("swift", scene, before_path, after_path))
+                    else:
+                        self.pairs.append(("swift", scene, appearance, before_path, after_path))
             if after_errors:
                 self.error = "; ".join(after_errors)
         except LookError as err:
@@ -1369,7 +1372,7 @@ class Worker:
                     os.replace(part / name, out / name)
                     moved[appearance] = name
                 if moved:
-                    shots[scene] = moved
+                    shots[scene] = moved.get("system") if set(moved) == {"system"} else moved
             shutil.rmtree(part, ignore_errors=True)
         if not shots and errors:
             raise LookError("; ".join(errors))
@@ -2231,11 +2234,19 @@ class Worker:
         and the pixel diff."""
         look_dir = self.state / "looks" / token
         scenes = []
-        for kind, scene, before, after in pairs:
+        for pair in pairs:
+            if len(pair) == 5:
+                kind, scene, appearance, before, after = pair
+            else:
+                kind, scene, before, after = pair
+                appearance = None
             row = {"scene": scene, "kind": kind}
+            if appearance and appearance != "system":
+                row["appearance"] = appearance
             for side, src in (("before", before), ("after", after)):
                 if src is not None and src.is_file():
-                    dest = look_dir / side / f"{kind}-{scene}.png"
+                    suffix = f"-{appearance}" if appearance and appearance != "system" else ""
+                    dest = look_dir / side / f"{kind}-{scene}{suffix}.png"
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(src, dest)
                     row[side] = self.url(token, side, dest.name)
@@ -2335,7 +2346,8 @@ class Worker:
                     else "" if s.get("changed", True) else " (no visible change)")
             before = s.get("before_public") or s.get("before") or "none"
             after = s.get("after_public") or s.get("after") or "none"
-            lines.append(f"- {s['kind']} {s['scene']}{mark}: before {before}  after {after}")
+            look = f" [{s['appearance']}]" if s.get("appearance") else ""
+            lines.append(f"- {s['kind']} {s['scene']}{look}{mark}: before {before}  after {after}")
             if s.get("diff"):
                 lines.append(f"  diff: {diff_text(s['diff'])}")
         page_of = (receipt.get("plan") or {}).get("web_page_of")
