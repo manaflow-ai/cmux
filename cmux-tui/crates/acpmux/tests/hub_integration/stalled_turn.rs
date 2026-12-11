@@ -54,6 +54,8 @@ async fn a_turn_whose_model_went_quiet_ends_as_stalled_unless_someone_holds_it()
     // "hang": one word, then nothing, and no answer to the cancel.
     start(&mut c, &free, "hang", "working").await;
     start(&mut c, &held, "hang", "working").await;
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
+    c.request("_acpmux/view", json!({"sessionId": held, "visible": true})).await.unwrap();
     c.request(method::MUX_DETACH, json!({"sessionId": free})).await.unwrap();
     let settle = || tokio::time::sleep(Duration::from_millis(200));
 
@@ -89,6 +91,32 @@ async fn a_turn_whose_model_went_quiet_ends_as_stalled_unless_someone_holds_it()
     clock.advance(Duration::from_secs(24 * 3600));
     settle().await;
     assert!(results(&hub, &off).is_empty(), "stalledTurnEndMs 0 still ended a turn");
+}
+
+/// no-hangs (2026-11-24): a chat left open on a screen held a turn whose model had died
+/// `running` forever, rechecked every 15 min. A viewer's hold now lasts four of the turn's
+/// periods; past that the turn ends `stalled` while the client still shows it.
+#[tokio::test]
+async fn a_viewer_holds_a_stalled_turn_for_four_periods_not_forever() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let clock = acpmux::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    hub.set_idle_child(None);
+    hub.config.write().await.stalled_turn_end_ms = Some(60_000);
+    let held = new_session(&mut c, "stall-viewed").await;
+    start(&mut c, &held, "hang", "working").await;
+    // A prompt holds its chat hidden (cmux#66105, #66264): the person's client shows it.
+    c.request("_acpmux/view", json!({"sessionId": held, "visible": true})).await.unwrap();
+    // The client stays attached the whole time.
+    for _ in 0..3 {
+        clock.advance(Duration::from_secs(61));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(results(&hub, &held).is_empty(), "a viewer's hold ended before four periods");
+    }
+    clock.advance(Duration::from_secs(61));
+    let ended = until_results(&hub, &held, 1).await;
+    assert_eq!(ended[0]["detail"], "stalled", "{ended:?}");
+    assert!(ended[0]["stalledMs"].as_u64().unwrap() >= 240_000, "{ended:?}");
 }
 
 /// A turn whose owner (the session its `spawnedBy` tag names) is running may be what that owner
@@ -367,4 +395,35 @@ async fn a_sleep_while_idle_is_no_notice_in_the_next_turn() {
         find(&events, "host_notice").into_iter().filter(|e| e.msg["source"] == "resume").collect();
     assert!(notices.is_empty(), "the sleep before the turn was told in the turn: {notices:?}");
     assert_eq!(hub.resume_count(), 1, "the sleep was not seen at all");
+}
+
+/// Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of work for 10m": "I don't
+/// think we should do this, or at least we don't need to show this message". A turn whose agent
+/// went quiet for good ends `stalled`, but nothing waits for the person: no paused queue (the
+/// banner's source), and the turn goes on by itself once, as after an agent that died.
+#[tokio::test]
+async fn a_stalled_turn_goes_on_by_itself_once_and_pauses_nothing() {
+    let (hub, mut c) = setup(PermissionPolicy::ApproveAll).await;
+    let clock = acpmux::clock::ManualClock::new();
+    hub.set_clock(clock.clone());
+    hub.set_idle_child(None);
+    hub.config.write().await.stalled_turn_end_ms = Some(60_000);
+    // A long first wait: the test reads the scheduled continuation, not its turn.
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![600_000, 600_000]);
+    let id = new_session(&mut c, "stall-recovers").await;
+    start(&mut c, &id, "hang", "working").await;
+    c.request(method::MUX_DETACH, json!({"sessionId": id})).await.unwrap();
+
+    clock.advance(Duration::from_secs(61));
+    let ended = until_results(&hub, &id, 1).await;
+    assert_eq!(ended[0]["detail"], "stalled", "{ended:?}");
+    until_event(&hub, &id, |e| e.kind == "auto_resume_scheduled").await;
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    let scheduled = find(&events, "auto_resume_scheduled");
+    assert_eq!(scheduled[0].msg["reason"], "agent_exited", "{:?}", scheduled[0].msg);
+    // Once, whatever the configured attempts.
+    assert_eq!(scheduled[0].msg["of"], 1, "{:?}", scheduled[0].msg);
+    assert!(find(&events, "queue_paused").is_empty(), "a stalled end paused the queue");
+    let summary = hub.session_summary(&hub.resolve("stall-recovers").unwrap());
+    assert_ne!(summary["queuePaused"], true, "{summary}");
 }

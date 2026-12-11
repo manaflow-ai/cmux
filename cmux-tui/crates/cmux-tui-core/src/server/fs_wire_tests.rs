@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::super::{LinkVerifier, serve_remote_entry};
 use super::*;
 use crate::fs_ops::{FS_CAPABILITY, FS_COMMANDS, FS_SYMLINK_COMMANDS, FsService, Roots};
+use crate::server::remote_relay::revocation::MuxRevocationExt;
 
 pub(super) fn test_mux() -> Arc<Mux> {
     let mux = Mux::new_for_test("fs-wire", crate::SurfaceOptions::default());
@@ -472,7 +473,7 @@ fn fs_stat_code(mux: &Arc<Mux>, client: u64) -> Value {
 #[test]
 fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
     let mux = test_mux();
-    let client = mux.control_clients.register(ClientTransport::Remote, fs_writer().0);
+    let client = mux.control_clients().register(ClientTransport::Remote, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied", "no peer bound yet");
     mux.bind_remote_peer(client, &peer()).unwrap();
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
@@ -484,10 +485,10 @@ fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
 #[test]
 fn the_fs_hook_refuses_on_a_poisoned_registry_lock() {
     let mux = test_mux();
-    let client = mux.control_clients.register(ClientTransport::Unix, fs_writer().0);
+    let client = mux.control_clients().register(ClientTransport::Unix, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _held = mux.control_clients.state.lock().unwrap();
+        let _held = mux.control_clients().state.lock().unwrap();
         panic!("poisons the registry lock for a fail-closed test");
     }));
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied");
@@ -768,4 +769,78 @@ fn a_no_follow_write_stream_and_a_late_symlink_are_refused() {
     assert_eq!(std::fs::read_to_string(home.path.join("real/elsewhere")).unwrap(), "theirs");
     let left: Vec<_> = std::fs::read_dir(home.path.join("real")).unwrap().collect();
     assert_eq!(left.len(), 2, "only the link and its target remain: {left:?}");
+}
+
+/// A machine of the person's own (`Scope::Owner`): the owner's connections use file ops, and
+/// nobody else's. The local socket unstamped (same user) or stamped owner by the carrier, and a
+/// remote dial signed for the owner, pass; a teammate's carrier stream, an unverified one, a
+/// classic paired peer and a WebSocket are refused. A Cloud host keeps every transport it had.
+#[test]
+fn on_a_machine_of_ones_own_only_the_owners_connections_use_file_ops() {
+    use cmux_link::token::VmKind;
+    let kinds = [None, Some(None), Some(Some(VmKind::Team)), Some(Some(VmKind::Owner))];
+    for kind in kinds {
+        // Unstamped (`None`) is refused too: a bridge may open the socket for a remote member.
+        let owner = kind == Some(Some(VmKind::Owner));
+        assert_eq!(transport_allows_fs_in(true, ClientTransport::Unix, kind), owner, "{kind:?}");
+        assert_eq!(
+            transport_allows_fs_in(true, ClientTransport::Remote, kind),
+            kind == Some(Some(VmKind::Owner)),
+            "remote {kind:?}"
+        );
+        assert!(!transport_allows_fs_in(true, ClientTransport::WebSocket, kind));
+        assert!(transport_allows_fs_in(false, ClientTransport::Unix, kind), "cloud {kind:?}");
+        assert!(transport_allows_fs_in(false, ClientTransport::Remote, kind), "cloud {kind:?}");
+        assert!(!transport_allows_fs_in(false, ClientTransport::WebSocket, kind));
+    }
+}
+
+/// The link's remote entry on a machine of the person's own: a classic dial (a paired peer, who
+/// has no shell there) never sends a file, seed, blob, projection or repo frame; the owner's
+/// Native dial does; other frames keep the gate's answer. On a Cloud host a classic dial still
+/// sends them.
+#[test]
+fn on_a_machine_of_ones_own_a_classic_dial_sends_no_data_frame() {
+    use cmux_link::token::VmKind;
+    let data = [
+        r#"{"id":1,"cmd":"fs.read","path":"/home/cmux/a"}"#,
+        r#"{"id":1,"cmd":"git.seed.start"}"#,
+        r#"{"id":1,"cmd":"projection.serve","name":"a","at":"/x"}"#,
+    ];
+    for line in data {
+        assert!(data_frame(line), "{line}");
+        assert!(!remote_dial_admits_in(true, None, line), "classic, own machine: {line}");
+        assert!(remote_dial_admits_in(true, Some(Some(VmKind::Owner)), line), "{line}");
+        assert!(!remote_dial_admits_in(true, Some(Some(VmKind::Team)), line), "{line}");
+        assert!(!remote_dial_admits_in(true, Some(None), line), "{line}");
+        assert!(remote_dial_admits_in(false, None, line), "classic, Cloud host: {line}");
+    }
+    let other = r#"{"id":1,"cmd":"identify"}"#;
+    assert!(remote_dial_admits_in(true, None, other));
+    assert!(remote_dial_admits_in(true, Some(Some(VmKind::Team)), other));
+}
+
+/// Moved from cloud_repos/tests.rs (RFD 0174 step 5b): the gate is `server`'s.
+#[test]
+fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_commands() {
+    use crate::server::RemoteGate;
+    let peer = RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
+    for cmd in [
+        "cloud.repo.add",
+        "cloud.repo.list",
+        "cloud.repo.attached",
+        "cloud.repo.sync",
+        "cloud.repo.wait_github",
+    ] {
+        assert!(FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string()));
+    }
+    for value in [
+        json!({"cmd":"cloud.repo.local"}),
+        json!({"cmd":"cloud.repo.remember"}),
+        json!({"cmd":"cloud.repo.addx"}),
+        json!({"cmd":"cloud.repo.add","protocol":"cmux.protocol/2"}),
+        json!({"cmd":"ping","note":"cloud.repo.add"}),
+    ] {
+        assert!(!FsGate.admit(&peer, &value.to_string()));
+    }
 }

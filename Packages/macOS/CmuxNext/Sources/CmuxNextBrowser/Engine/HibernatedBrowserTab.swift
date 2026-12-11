@@ -3,14 +3,11 @@ public import Foundation
 public import Observation
 
 /// Stands in for a page that hibernated (its engine page was closed to
-/// free memory): keeps the URL, title and favicon, and shows the last
-/// snapshot until the App restores the real page. Navigating or reloading
-/// asks the host (`onWake`) to restore it first.
+/// free memory): keeps the URL, title and favicon until the App restores the
+/// real page. Navigating or reloading asks the host (`onWake`) to restore it first.
 ///
-/// The snapshot is read from the host's bounded image cache when it is
-/// needed and held only while the pane shows this page: a placeholder that
-/// kept its own full-size picture cost about 7 MB of app memory per
-/// hibernated tab, with no bound.
+/// Displays the saved tab snapshot in-pane inside `contentView` when available while async restore/reload runs,
+/// instead of flashing a blank pane. When no snapshot is cached, `contentView` stays empty so the pane background shows.
 @Observable
 public final class HibernatedBrowserTab: BrowserTab {
     public let id: BrowserTabID
@@ -19,20 +16,16 @@ public final class HibernatedBrowserTab: BrowserTab {
     public let presentation: BrowserPresentation = .inView
     public private(set) var state: BrowserTabState
     public let favicon: NSImage?
+    public let pageChromeARGB: UInt32?
+    @ObservationIgnored public let siteChromeColors: SiteChromeColors?
     public let pendingPrompts: [BrowserPrompt] = []
     @ObservationIgnored public weak var delegate: (any BrowserTabDelegate)?
     @ObservationIgnored public weak var keyRouter: (any BrowserKeyRouting)?
     /// The saved history the real page is recreated with.
     public let restoreState: BrowserRestoreState
-    /// The last page pixels, for the pane until the page is back; nil once
-    /// the host's cache let them go.
+    /// The last page pixels (previews, `snapshot()`); nil once the host's cache let them go.
     public var snapshotImage: CGImage? { snapshotSource() }
     private let snapshotSource: @MainActor () -> CGImage?
-    /// The decoded pixels the pane shows now; nil while the placeholder is not in a window or its
-    /// picture still decodes. A wake hands them to the new page's stand-in
-    /// (`BrowserWakeStandIn`), which then needs no decode of its own.
-    public var shownPicture: CGImage? { pictureView.decodedPicture }
-    @ObservationIgnored private let pictureView: BrowserPictureView
     /// What woke the page, for the host to apply once it is restored.
     public enum Wake: Sendable, Hashable {
         case load(URL)
@@ -44,13 +37,18 @@ public final class HibernatedBrowserTab: BrowserTab {
     /// Called when the user asks for the page (reload, navigate, history):
     /// the host restores it, then applies the request.
     @ObservationIgnored public var onWake: ((Wake) -> Void)?
-    @ObservationIgnored public let contentView: NSView
+    @ObservationIgnored private let snapshotView: HibernatedSnapshotView
+    @ObservationIgnored public var contentView: NSView { snapshotView }
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, state: BrowserTabState,
-                favicon: NSImage?, restoreState: BrowserRestoreState, snapshot: @escaping @MainActor () -> CGImage?) {
+                favicon: NSImage?, restoreState: BrowserRestoreState, snapshotPointSize: CGSize? = nil,
+                pageChromeARGB: UInt32? = nil, siteChrome: SiteChromeColors? = nil,
+                snapshot: @escaping @MainActor () -> CGImage?) {
         self.id = id
         self.engineKind = engine
         self.profileID = profile
+        self.pageChromeARGB = pageChromeARGB
+        self.siteChromeColors = siteChrome
         var saved = BrowserTabState(url: state.url, title: state.title)
         saved.canGoBack = state.canGoBack
         saved.canGoForward = state.canGoForward
@@ -64,8 +62,7 @@ public final class HibernatedBrowserTab: BrowserTab {
         self.favicon = favicon
         self.restoreState = restoreState
         self.snapshotSource = snapshot
-        pictureView = BrowserPictureView(picture: snapshot)
-        contentView = pictureView
+        snapshotView = HibernatedSnapshotView(capturePointSize: snapshotPointSize, source: snapshot)
     }
 
     public func load(_ url: URL) { onWake?(.load(url)) }
@@ -74,7 +71,9 @@ public final class HibernatedBrowserTab: BrowserTab {
     public func goForward() { onWake?(.goForward) }
     public func stop() {}
     public func setFocused(_ focused: Bool) {}
-    public func setContentVisible(_ visible: Bool) {}
+    public func setContentVisible(_ visible: Bool) {
+        if visible { snapshotView.refresh() } else { snapshotView.clear() }
+    }
     public func snapshot() async throws -> CGImage {
         guard let snapshotImage else { throw BrowserTabError.snapshotUnavailable }
         return snapshotImage
@@ -87,5 +86,90 @@ public final class HibernatedBrowserTab: BrowserTab {
     public func setZoom(_ zoom: Double) {}
     public func exitContentFullscreen() {}
     public func showDevTools() {}
-    public func close() {}
+    public func close() {
+        snapshotView.clear()
+    }
+}
+
+/// Lightweight snapshot host shown in-pane for a hibernated browser tab while async restore runs.
+/// Reads the snapshot lazily when entering a window or revealed (`BrowserHibernation.release` inserts into the
+/// snapshot store right after constructing `HibernatedBrowserTab`), and drops the displayed image when hidden.
+@MainActor
+private final class HibernatedSnapshotView: NSView {
+    private let imageView = NSImageView()
+    private let capturePointSize: CGSize?
+    private let source: @MainActor () -> CGImage?
+    private var attachedToWindow = false
+
+    init(capturePointSize: CGSize?, source: @escaping @MainActor () -> CGImage?) {
+        self.capturePointSize = capturePointSize.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
+        self.source = source
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = true
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.imageAlignment = .alignTopLeft
+        imageView.clipsToBounds = true
+        imageView.isHidden = true
+        addSubview(imageView)
+        refresh()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            attachedToWindow = true
+            if !isHiddenOrHasHiddenAncestor { refresh() } else { clear() }
+        } else if attachedToWindow {
+            clear()
+        }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        clear()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if !isHiddenOrHasHiddenAncestor, window != nil || !attachedToWindow {
+            refresh()
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        layoutImageView()
+    }
+
+    private func layoutImageView() {
+        if let pointSize = capturePointSize {
+            // Pin the captured logical viewport size to top-left and clip overflow via `self.clipsToBounds`
+            // so downscaled `leavePicture` thumbnails fill the viewport while pane resizes never stretch them.
+            let y = isFlipped ? 0 : bounds.height - pointSize.height
+            imageView.frame = NSRect(x: 0, y: y, width: pointSize.width, height: pointSize.height)
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+        } else {
+            imageView.frame = bounds
+            imageView.imageScaling = .scaleProportionallyUpOrDown
+        }
+    }
+
+    func refresh() {
+        guard !isHiddenOrHasHiddenAncestor, let image = source() else {
+            clear()
+            return
+        }
+        layoutImageView()
+        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        imageView.isHidden = false
+    }
+
+    func clear() {
+        imageView.image = nil
+        imageView.isHidden = true
+    }
 }

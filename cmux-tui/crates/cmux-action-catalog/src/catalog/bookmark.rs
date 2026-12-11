@@ -17,7 +17,7 @@ pub static ACTIONS: &[Action] = &[
         category: "browser",
         symbol: "star",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("browserPage", "inspect", 100), Placement::at("bookmark", "create", 200), Placement::at("bookmarksBar", "create", 0)], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("browserPage", "view", 0), Placement::at("bookmark", "create", 200), Placement::at("bookmarksBar", "create", 0)], ..SurfacePlan::DEFAULT },
         requires: &["browserFocused"],
         targets: &["tab"],
         cli_name: "bookmark add-page",
@@ -273,6 +273,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::BROWSER.optional(), args::SOURCE_2.optional(), args::PROFILE_3.optional()],
         cli_name: "bookmark import-from-browser",
         main_menu: Some("file"),
+        waits_for_result: true,
         ..Action::DEFAULT
     },
     Action {

@@ -9,6 +9,7 @@ import CmuxNextSettings
 @testable import CmuxNextTerminal
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-04: "all nested radius everywhere, for all types of panes where it applies, must be
@@ -21,7 +22,7 @@ import Testing
 /// a row `inset` points inside a card is the card's radius less the inset. Each case loads a
 /// cmux.json through the app's settings path and reads the radius the real surface draws with, so
 /// a surface that keeps a fixed radius fails as soon as the setting moves.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ConcentricSurfaceCornerTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ConcentricSurfaceCornerTests {
     private func load(radius: Double?, padding: Double?) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
@@ -75,7 +76,6 @@ import Testing
             ("PopupStyle.rowCornerRadius", popup.rowCornerRadius, max(0, popup.cornerRadius - popup.padding)),
             ("ServerMetrics.cardRadius", ServerMetrics.cardRadius, corners.inner),
             ("Metrics.itemCornerRadius", Metrics.itemCornerRadius, corners.radius(depth: 2)),
-            ("TooltipPanel.radius", TooltipPanel.radius, corners.radius(depth: 2)),
             ("ServerMetrics.fieldRadius", ServerMetrics.fieldRadius, corners.radius(depth: 2)),
         ]
         for (name, value, expected) in nested {

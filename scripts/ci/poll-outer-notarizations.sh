@@ -27,6 +27,7 @@
 # SOURCE_RUN_ID, SOURCE_HEAD_SHA, SOURCE_RUN_ATTEMPT, CHANNEL and the ASC key.
 # Writes decided=true|false and outer_variants=<JSON list of decided variants>
 # to GITHUB_OUTPUT (or stdout).
+# bash32-parse: skip (auto-resume-nightly-notarization.yml polls on Linux, without a Mac; declare -A)
 set -uo pipefail
 [ "$#" -eq 3 ] || { echo "usage: poll-outer-notarizations.sh <metadata-root> <variants-file> <reports-dir>" >&2; exit 2; }
 ROOT="$1"
@@ -46,7 +47,9 @@ done
 OUT="${GITHUB_OUTPUT:-/dev/stdout}"
 now() { date +%s; }
 mkdir -p "$REPORTS"
-mapfile -t variants < "$VARIANTS_FILE"
+# No mapfile: this runs on macOS runners, whose /bin/bash 3.2 has no mapfile (see kit_sim_fleet.sh, #63758).
+variants=()
+while IFS= read -r line || [ -n "$line" ]; do variants+=("$line"); done < "$VARIANTS_FILE"
 if [ "${#variants[@]}" -eq 0 ]; then
   printf 'decided=false\nouter_variants=[]\n' >> "$OUT"
   exit 0

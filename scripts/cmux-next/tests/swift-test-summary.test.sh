@@ -27,6 +27,13 @@ if [[ -n "${STUB_XCTEST:-}" ]] && [[ -z "${STUB_XCTEST_ONCE:-}" || ! -e "$STUB_X
   [[ -z "${STUB_XCTEST_ONCE:-}" ]] || : > "$STUB_XCTEST_ONCE"
   "$STUB_XCTEST" "${STUB_XCTEST_SECONDS:-60}"
 fi
+if [[ -n "${STUB_SWIFTPM_ONCE:-}" && ! -e "$STUB_SWIFTPM_ONCE" ]]; then
+  : > "$STUB_SWIFTPM_ONCE"
+  printf '%s\n' 'error: The file “CmuxNext” couldn’t be saved in the folder “macOS”.' \
+    "error: 'cmuxnext': binary target 'CCmuxAppFFI' could not be mapped to an artifact with expected name 'CCmuxAppFFI'" \
+    'error: no tests found; create a target in the '\''Tests'\'' directory'
+  exit 1
+fi
 cat "$STUB_OUTPUT"
 # Daemons a live-daemon test starts, and ones it does not own (STUB_DAEMONS, the daemon test below).
 # Each records its pid under its label. Detached ones are started in a subshell that exits at
@@ -142,14 +149,14 @@ cat > "$TMP/red.out" <<'EOF'
 EOF
 run red 1
 [[ "$status" == 1 ]] || fail "a red run exited $status, not 1" "$out"
-errors=$(grep -c '^::error' <<<"$out" || true)
+errors=$(grep -c '^::error' < <(printf '%s\n' "$out") || true)
 [[ "$errors" == 1 ]] || fail "a red run printed $errors ::error lines, not 1" "$out"
-grep '^::error' <<<"$out" | grep -q 'aFails() AFileTests.swift:12' || fail "the error does not name aFails() at its first issue" "$out"
-grep '^::error' <<<"$out" | grep -q 'aTimesOut() BFileTests.swift:40' || fail "the error does not name aTimesOut()" "$out"
-grep '^::error' <<<"$out" | grep -q '2 red' || fail "the error does not count 2 red tests" "$out"
-if grep '^::error' <<<"$out" | grep -q 'aPasses'; then fail "the error names a passing test" "$out"; fi
-grep -q 'aFails() AFileTests.swift:12' <<<"$summary" || fail "the step summary does not name aFails()" "$summary"
-grep -q 'aTimesOut()' <<<"$summary" || fail "the step summary does not name aTimesOut()" "$summary"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aFails() AFileTests.swift:12' || fail "the error does not name aFails() at its first issue" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aTimesOut() BFileTests.swift:40' || fail "the error does not name aTimesOut()" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q '2 red' || fail "the error does not count 2 red tests" "$out"
+if grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aPasses'; then fail "the error names a passing test" "$out"; fi
+grep -q 'aFails() AFileTests.swift:12' < <(printf '%s\n' "$summary") || fail "the step summary does not name aFails()" "$summary"
+grep -q 'aTimesOut()' < <(printf '%s\n' "$summary") || fail "the step summary does not name aTimesOut()" "$summary"
 
 # The log's writer finishes after swift does: a tee that writes late. The report
 # still reads the whole log, because the wrapper waits for its tee to end (bash 3.2
@@ -161,7 +168,7 @@ in=$(cat); sleep 1; printf '%s\n' "$in" > "$1"; printf '%s\n' "$in"
 EOF
 chmod +x "$TMP/slow/tee"
 STUB_PATH="$TMP/slow" run red 1
-grep '^::error' <<<"$out" | grep -q 'aFails() AFileTests.swift:12' || fail "a late-written log was read before its writer finished" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aFails() AFileTests.swift:12' || fail "a late-written log was read before its writer finished" "$out"
 
 # No summary line although swift exited 0: the run fails and names the tests
 # that started and never finished, and not the finished ones.
@@ -175,18 +182,18 @@ cat > "$TMP/cut.out" <<'EOF'
 EOF
 run cut 0
 [[ "$status" != 0 ]] || fail "a run without its summary line exited 0" "$out"
-grep '^::error' <<<"$out" | grep -q 'no "Test run with" summary' || fail "the error does not say the summary is missing" "$out"
-grep '^::error' <<<"$out" | grep -q 'hangsForever()' || fail "the error does not name hangsForever()" "$out"
-grep '^::error' <<<"$out" | grep -q 'crashesHere()' || fail "the error does not name crashesHere()" "$out"
-if grep '^::error' <<<"$out" | grep -q 'aPasses'; then fail "the error names a finished test" "$out"; fi
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'no "Test run with" summary' || fail "the error does not say the summary is missing" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'hangsForever()' || fail "the error does not name hangsForever()" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'crashesHere()' || fail "the error does not name crashesHere()" "$out"
+if grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aPasses'; then fail "the error names a finished test" "$out"; fi
 # "Test run started." is the run, not a test.
-grep '^::error' <<<"$out" | grep -q ' 2 tests started and never finished: hangsForever()' || fail "the error counts the run itself as an unfinished test" "$out"
-grep -q 'hangsForever()' <<<"$summary" || fail "the step summary does not name hangsForever()" "$summary"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q ' 2 tests started and never finished: hangsForever()' || fail "the error counts the run itself as an unfinished test" "$out"
+grep -q 'hangsForever()' < <(printf '%s\n' "$summary") || fail "the step summary does not name hangsForever()" "$summary"
 # A cut-short run reports itself as incomplete, never as a pass or a plain red.
-grep -q '^::error title=cmux-next swift test incomplete::' <<<"$out" || fail "a cut-short run is not titled incomplete" "$out"
-if grep -q '^::error title=cmux-next swift test ended early' <<<"$out"; then fail "a cut-short run still says ended early, not incomplete" "$out"; fi
-grep -q '^### Incomplete: ' <<<"$summary" || fail "the step summary does not say the run is incomplete" "$summary"
-grep '^::error title=cmux-next swift test cut short::' <<<"$out" \
+grep -q '^::error title=cmux-next swift test incomplete::' < <(printf '%s\n' "$out") || fail "a cut-short run is not titled incomplete" "$out"
+if grep -q '^::error title=cmux-next swift test ended early' < <(printf '%s\n' "$out"); then fail "a cut-short run still says ended early, not incomplete" "$out"; fi
+grep -q '^### Incomplete: ' < <(printf '%s\n' "$summary") || fail "the step summary does not say the run is incomplete" "$summary"
+grep '^::error title=cmux-next swift test cut short::' < <(printf '%s\n' "$out") \
   | grep -q 'cut short by the test process ending before its summary (swift test exited 0): 1 tests finished (1 passed, 0 failed, 0 skipped) and 2 started and never finished' \
   || fail "a run that ended before its summary does not count what it got done" "$out"
 
@@ -202,10 +209,10 @@ cat > "$TMP/spliced.out" <<'EOF'
 ✔ Test fooBar() passed after 0.001 seconds.
 EOF
 run spliced 143
-cut=$(grep '^::error title=cmux-next swift test cut short::' <<<"$out" || true)
-grep -q '2 tests finished (2 passed, 0 failed, 0 skipped) and 1 started and never finished' <<<"$cut" \
+cut=$(grep '^::error title=cmux-next swift test cut short::' < <(printf '%s\n' "$out") || true)
+grep -q '2 tests finished (2 passed, 0 failed, 0 skipped) and 1 started and never finished' < <(printf '%s\n' "$cut") \
   || fail "a spliced pass line is counted as never finished" "$out"
-grep -q 'Never finished: foo()$' <<<"$cut" || fail "the spliced pass closed the wrong test" "$cut"
+grep -q 'Never finished: foo()$' < <(printf '%s\n' "$cut") || fail "the spliced pass closed the wrong test" "$cut"
 # A run's own summary does not close a test named run().
 cat > "$TMP/run-named.out" <<'EOF'
 ◇ Test run started.
@@ -218,7 +225,7 @@ run run-named 0
 # A crash exit without a summary keeps its status and names the unfinished test.
 run cut 139
 [[ "$status" == 139 ]] || fail "a crashed run exited $status, not 139" "$out"
-grep '^::error' <<<"$out" | grep -q 'crashesHere()' || fail "a crashed run does not name crashesHere()" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'crashesHere()' || fail "a crashed run does not name crashesHere()" "$out"
 
 # The test helper dies on a signal (signal 5 is a Swift runtime trap): the run
 # fails, one ::error names the signal and the crashed thread's frames from the
@@ -243,16 +250,16 @@ STUB_CRASH_REPORT="$TMP/trap.ips" STUB_CRASH_REPORT_DEST="$reports/swiftpm-testi
   CMUX_NEXT_CRASH_WAIT_SECONDS=0 run trap 1
 unset CMUX_NEXT_CRASH_REPORTS_DIR CMUX_NEXT_CRASH_OUT
 [[ "$status" != 0 ]] || fail "a run whose test helper died on a signal exited 0" "$out"
-crash=$(grep '^::error title=cmux-next swift test crash' <<<"$out" || true)
+crash=$(grep '^::error title=cmux-next swift test crash' < <(printf '%s\n' "$out") || true)
 [[ -n "$crash" ]] || fail "no crash ::error line" "$out"
-grep -q 'signal 5' <<<"$crash" || fail "the crash error does not name signal 5" "$crash"
-grep -q 'BrowserPopupPanelThreadTests.anOpenerCloseNoticePostedOffMainClosesItsPopupsOnMain' <<<"$crash" \
+grep -q 'signal 5' < <(printf '%s\n' "$crash") || fail "the crash error does not name signal 5" "$crash"
+grep -q 'BrowserPopupPanelThreadTests.anOpenerCloseNoticePostedOffMainClosesItsPopupsOnMain' < <(printf '%s\n' "$crash") \
   || fail "the crash error does not name the crashed thread's test frame" "$crash"
-grep -q 'KeyWindowObserver.windowWillClose' <<<"$crash" || fail "the crash error does not list the trapping frame" "$crash"
-if grep -q 'idleThread\|anOldCrash' <<<"$crash"; then fail "the crash error read another thread or an old report" "$crash"; fi
+grep -q 'KeyWindowObserver.windowWillClose' < <(printf '%s\n' "$crash") || fail "the crash error does not list the trapping frame" "$crash"
+if grep -q 'idleThread\|anOldCrash' < <(printf '%s\n' "$crash"); then fail "the crash error read another thread or an old report" "$crash"; fi
 [[ -f "$crashes/swiftpm-testing-helper-2026-10-09-021500.ips" ]] || fail "the crash report was not copied out" "$(ls -la "$crashes" 2>&1)"
 [[ ! -e "$crashes/swiftpm-testing-helper-old.ips" ]] || fail "a report from before the run was copied" "$(ls "$crashes")"
-grep -q 'BrowserPopupPanelThreadTests' <<<"$summary" || fail "the step summary does not show the crashed thread" "$summary"
+grep -q 'BrowserPopupPanelThreadTests' < <(printf '%s\n' "$summary") || fail "the step summary does not show the crashed thread" "$summary"
 
 # A run with no Swift Testing output at all (XCTest only, or no test matched
 # the filter) needs no summary line.
@@ -265,8 +272,8 @@ run xctest 0
 # prints nothing for SIGINT, SIGTERM or SIGKILL, so the error gives the status
 # swift test exited with and says that.
 run cut 1
-grep '^::error' <<<"$out" | grep -q 'swift test exited 1' || fail "the error does not give the exit status" "$out"
-grep '^::error' <<<"$out" | grep -q 'SIGKILL' || fail "the error does not say a silent signal is possible" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'swift test exited 1' || fail "the error does not give the exit status" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'SIGKILL' || fail "the error does not say a silent signal is possible" "$out"
 
 # A truncated run that DOES print a summary: the process ends while tests are
 # still going, so the summary counts only the ones that reported. Every test
@@ -286,14 +293,14 @@ cat > "$TMP/short.out" <<'EOF'
 EOF
 run short 0
 [[ "$status" != 0 ]] || fail "a truncated run with a summary line exited 0" "$out"
-short_error=$(grep '^::error title=cmux-next swift test incomplete::reported fewer' <<<"$out" || true)
+short_error=$(grep '^::error title=cmux-next swift test incomplete::reported fewer' < <(printf '%s\n' "$out") || true)
 [[ -n "$short_error" ]] || fail "no short-run ::error line" "$out"
-grep -q 'summaries count 1 tests in total but 3 started and 2 of those never finished' <<<"$short_error" \
+grep -q 'summaries count 1 tests in total but 3 started and 2 of those never finished' < <(printf '%s\n' "$short_error") \
   || fail "the error does not give the three counts" "$short_error"
-grep -q 'stillGoing()' <<<"$short_error" || fail "the error does not name stillGoing()" "$short_error"
-grep -q 'alsoStillGoing()' <<<"$short_error" || fail "the error does not name alsoStillGoing()" "$short_error"
-if grep -q 'aPasses' <<<"$short_error"; then fail "the error names a finished test" "$short_error"; fi
-grep -q 'stillGoing()' <<<"$summary" || fail "the step summary does not name the unfinished tests" "$summary"
+grep -q 'stillGoing()' < <(printf '%s\n' "$short_error") || fail "the error does not name stillGoing()" "$short_error"
+grep -q 'alsoStillGoing()' < <(printf '%s\n' "$short_error") || fail "the error does not name alsoStillGoing()" "$short_error"
+if grep -q 'aPasses' < <(printf '%s\n' "$short_error"); then fail "the error names a finished test" "$short_error"; fi
+grep -q 'stillGoing()' < <(printf '%s\n' "$summary") || fail "the step summary does not name the unfinished tests" "$summary"
 
 # A summary that counts fewer tests than the log shows starting, with every
 # started test finished: the count itself is the evidence, so the run fails
@@ -307,7 +314,7 @@ cat > "$TMP/undercount.out" <<'EOF'
 EOF
 run undercount 0
 [[ "$status" != 0 ]] || fail "a summary that undercounts the log exited 0" "$out"
-grep '^::error' <<<"$out" | grep -q 'count 1 tests in total but the log shows 2 starting' \
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'count 1 tests in total but the log shows 2 starting' \
   || fail "the error does not say the summary undercounts the log" "$out"
 
 # A skipped test prints no "started." line, so the summary legitimately counts
@@ -343,9 +350,9 @@ cat > "$TMP/twotargetscut.out" <<'EOF'
 EOF
 run twotargetscut 0
 [[ "$status" != 0 ]] || fail "a truncation inside the second target exited 0" "$out"
-grep '^::error' <<<"$out" | grep -q 'count 2 tests in total but 3 started and 1 of those never finished' \
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'count 2 tests in total but 3 started and 1 of those never finished' \
   || fail "the error does not total the summaries" "$out"
-grep '^::error' <<<"$out" | grep -q 'cStillGoing()' || fail "the error does not name cStillGoing()" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'cStillGoing()' || fail "the error does not name cStillGoing()" "$out"
 
 # A finish is not only ✔ or ✘. Both markers a known issue can carry mean FINISHED, and
 # reading either as unfinished fails a whole green run.
@@ -394,8 +401,8 @@ debug: ✔ Test hung() passed after 0.001 seconds.
 EOF
 run selfreport 0
 [[ "$status" != 0 ]] || fail "a test that printed its own finish line passed as finished" "$out"
-grep '^::error' <<<"$out" | grep -q 'hung()' || fail "the error does not name the test that never finished" "$out"
-if grep '^::error' <<<"$out" | grep -q 'aPasses'; then fail "the error names a finished test" "$out"; fi
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'hung()' || fail "the error does not name the test that never finished" "$out"
+if grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aPasses'; then fail "the error names a finished test" "$out"; fi
 
 # The other side: a test that writes without a trailing newline runs its output into
 # the next reporter line, so that finish is not seen and the run fails naming it. A
@@ -408,7 +415,7 @@ progress: ✔ Test aPasses() passed after 0.001 seconds.
 EOF
 run runon 0
 [[ "$status" != 0 ]] || fail "a finish line the output ran into was read as a finish" "$out"
-grep '^::error' <<<"$out" | grep -q 'aPasses()' || fail "the error does not name the test whose finish was swallowed" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'aPasses()' || fail "the error does not name the test whose finish was swallowed" "$out"
 
 # One test hangs while the others finish: past CMUX_NEXT_TEST_STUCK_SECONDS the
 # run fails within seconds, not at the whole-run limit, and one ::error names
@@ -429,25 +436,25 @@ started=$SECONDS
 STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run stuck 0
 (( SECONDS - started < 30 )) || fail "a stuck test was ended only after $((SECONDS - started)) s" "$out"
 [[ "$status" != 0 ]] || fail "a run with a stuck test exited 0" "$out"
-stuck=$(grep '^::error title=cmux-next swift test stuck' <<<"$out" || true)
+stuck=$(grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") || true)
 [[ -n "$stuck" ]] || fail "no stuck-test ::error line" "$out"
-grep -q 'stuckHere()' <<<"$stuck" || fail "the stuck error does not name stuckHere()" "$stuck"
-if grep -q 'aPasses\|eachFails' <<<"$stuck"; then fail "the stuck error names a finished test" "$stuck"; fi
-grep -q '1 test open at least 2s' <<<"$stuck" || fail "the stuck error miscounts" "$stuck"
-grep -q 'stuckHere()' <<<"$summary" || fail "the step summary does not name the stuck test" "$summary"
+grep -q 'stuckHere()' < <(printf '%s\n' "$stuck") || fail "the stuck error does not name stuckHere()" "$stuck"
+if grep -q 'aPasses\|eachFails' < <(printf '%s\n' "$stuck"); then fail "the stuck error names a finished test" "$stuck"; fi
+grep -q '1 test open at least 2s' < <(printf '%s\n' "$stuck") || fail "the stuck error miscounts" "$stuck"
+grep -q 'stuckHere()' < <(printf '%s\n' "$summary") || fail "the step summary does not name the stuck test" "$summary"
 # Its process sat idle (a sleep): that is what makes it a hang at the stall limit.
-grep -q 'the test processes sat idle' <<<"$stuck" || fail "the stuck error does not say the processes were idle" "$stuck"
+grep -q 'the test processes sat idle' < <(printf '%s\n' "$stuck") || fail "the stuck error does not say the processes were idle" "$stuck"
 # Cut short, the run still says what it got done: the finished tests by result, the failed one by
 # name, the one never finished. Their result lines stay in the log for test_reds.py to compare.
-cut=$(grep '^::error title=cmux-next swift test cut short::' <<<"$out" || true)
+cut=$(grep '^::error title=cmux-next swift test cut short::' < <(printf '%s\n' "$out") || true)
 [[ -n "$cut" ]] || fail "a run the watchdog ended printed no cut-short line" "$out"
-grep -q 'cut short by the stall rule' <<<"$cut" || fail "the cut-short line does not say the stall rule ended it" "$cut"
-grep -q '2 tests finished (1 passed, 1 failed, 0 skipped) and 1 started and never finished' <<<"$cut" \
+grep -q 'cut short by the stall rule' < <(printf '%s\n' "$cut") || fail "the cut-short line does not say the stall rule ended it" "$cut"
+grep -q '2 tests finished (1 passed, 1 failed, 0 skipped) and 1 started and never finished' < <(printf '%s\n' "$cut") \
   || fail "the cut-short line miscounts the finished and open tests" "$cut"
-grep -q 'Failed: eachFails(n:)\.' <<<"$cut" || fail "the cut-short line does not name the failed test" "$cut"
-grep -q 'Never finished: stuckHere()' <<<"$cut" || fail "the cut-short line does not name the open test" "$cut"
-grep -q 'never a base red' <<<"$cut" || fail "the cut-short line does not say it is never a base red" "$cut"
-grep -q '^### Cut short by the stall rule: 2 tests finished' <<<"$summary" \
+grep -q 'Failed: eachFails(n:)\.' < <(printf '%s\n' "$cut") || fail "the cut-short line does not name the failed test" "$cut"
+grep -q 'Never finished: stuckHere()' < <(printf '%s\n' "$cut") || fail "the cut-short line does not name the open test" "$cut"
+grep -q 'never a base red' < <(printf '%s\n' "$cut") || fail "the cut-short line does not say it is never a base red" "$cut"
+grep -q '^### Cut short by the stall rule: 2 tests finished' < <(printf '%s\n' "$summary") \
   || fail "the step summary has no cut-short line" "$summary"
 
 # No test finishes for longer than the stall limit while the test process keeps using CPU: a
@@ -461,7 +468,7 @@ STUB_PATH="$TMP/busy-ps" STUB_BUSY=6 STUB_AFTER="$TMP/busy.after" CMUX_NEXT_TEST
   CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run busy 0
 [[ "$out" != *"swift test stuck"* ]] || fail "the watchdog cut a slow run whose test process kept using CPU" "$out"
 [[ "$status" == 0 ]] || fail "a slow run that kept using CPU and then finished exited $status" "$out"
-grep -q 'a slow run, not a hang' <<<"$out" || fail "the watchdog did not say it waits on a busy run" "$out"
+grep -q 'a slow run, not a hang' < <(printf '%s\n' "$out") || fail "the watchdog did not say it waits on a busy run" "$out"
 [[ "$out" != *"cut short"* ]] || fail "a whole run printed a cut-short line" "$out"
 
 # Busy and silent past the busy limit (a spin, or a runner too starved to finish anything): ended
@@ -470,10 +477,10 @@ started=$SECONDS
 STUB_PATH="$TMP/busy-ps" STUB_BUSY=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_BUSY_STUCK_SECONDS=6 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run busy 0
 (( SECONDS - started < 40 )) || fail "a busy silent run was ended only after $((SECONDS - started)) s" "$out"
 [[ "$status" != 0 ]] || fail "a busy silent run the watchdog ended exited 0" "$out"
-stuck=$(grep '^::error title=cmux-next swift test stuck' <<<"$out" || true)
-grep -q 'kept using CPU' <<<"$stuck" || fail "the busy stall does not say the processes kept using CPU" "$out"
-grep -q 'CMUX_NEXT_TEST_BUSY_STUCK_SECONDS 6' <<<"$stuck" || fail "the busy stall does not name its limit" "$stuck"
-grep -q 'slowOnAStarvedRunner()' <<<"$stuck" || fail "the busy stall does not name the open test" "$stuck"
+stuck=$(grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") || true)
+grep -q 'kept using CPU' < <(printf '%s\n' "$stuck") || fail "the busy stall does not say the processes kept using CPU" "$out"
+grep -q 'CMUX_NEXT_TEST_BUSY_STUCK_SECONDS 6' < <(printf '%s\n' "$stuck") || fail "the busy stall does not name its limit" "$stuck"
+grep -q 'slowOnAStarvedRunner()' < <(printf '%s\n' "$stuck") || fail "the busy stall does not name the open test" "$stuck"
 
 # The watchdog reads finishes with the same definition report() does, so the two can never
 # disagree about what "finished" means. They did: report() learned the known-issue marker and the
@@ -496,13 +503,13 @@ cat > "$TMP/stuckshapes.out" <<'EOF2'
 ◇ Test stuckHere() started.
 EOF2
 STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run stuckshapes 0
-stuck=$(grep '^::error title=cmux-next swift test stuck' <<<"$out" || true)
+stuck=$(grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") || true)
 [[ -n "$stuck" ]] || fail "no stuck-test ::error line" "$out"
-grep -q '1 test open at least 2s' <<<"$stuck" \
+grep -q '1 test open at least 2s' < <(printf '%s\n' "$stuck") \
   || fail "the watchdog read a finished test as still running" "$stuck"
-grep -q 'stuckHere()' <<<"$stuck" || fail "the stuck error does not name stuckHere()" "$stuck"
+grep -q 'stuckHere()' < <(printf '%s\n' "$stuck") || fail "the stuck error does not name stuckHere()" "$stuck"
 for finished in knownIssuePass knownIssueFail xKnownIssue cancelledHere skippedHere eachPasses; do
-  if grep -q "$finished" <<<"$stuck"; then
+  if grep -q "$finished" < <(printf '%s\n' "$stuck"); then
     fail "the watchdog named $finished(), which had finished" "$stuck"
   fi
 done
@@ -539,10 +546,10 @@ EOF
 run duplicatenames 0
 [[ "$status" != 0 ]] || fail "a second run of duplicate() that never finished exited 0" "$out"
 # The error line only: $out also holds the teed test log, where duplicate() appears either way.
-err=$(grep '^::error' <<<"$out")
-grep -q 'duplicate()' <<<"$err" || fail "the error does not name duplicate()" "$err"
-grep -q 'never finished' <<<"$err" || fail "the error does not say a test never finished" "$err"
-! grep -q 'other()' <<<"$err" || fail "the error named other(), which finished" "$err"
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'duplicate()' < <(printf '%s\n' "$err") || fail "the error does not name duplicate()" "$err"
+grep -q 'never finished' < <(printf '%s\n' "$err") || fail "the error does not say a test never finished" "$err"
+! grep -q 'other()' < <(printf '%s\n' "$err") || fail "the error named other(), which finished" "$err"
 
 # The other side of counting runs: the same name run twice, both finishing, is whole. A gate that
 # subtracted totals instead of counting per name would fail this.
@@ -574,10 +581,10 @@ EOF
 run parameterized 0
 [[ "$status" != 0 ]] || fail "a test lost after a parameterized test's cases exited 0" "$out"
 # The error line only: $out also holds the teed test log, where every one of these names appears.
-err=$(grep '^::error' <<<"$out")
-grep -q 'lostAfterTheCases()' <<<"$err" \
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'lostAfterTheCases()' < <(printf '%s\n' "$err") \
   || fail "the error does not name lostAfterTheCases()" "$err"
-! grep -q 'paramTest' <<<"$err" \
+! grep -q 'paramTest' < <(printf '%s\n' "$err") \
   || fail "the error named paramTest, whose cases all finished" "$err"
 
 # The watchdog times each RUN, not each name. A name whose first run finished never leaves the open
@@ -591,8 +598,8 @@ cat > "$TMP/duprun.out" <<'EOF'
 ◇ Test duplicate() started.
 EOF
 run duprun 0
-err=$(grep '^::error' <<<"$out")
-grep -q 'duplicate() (run 2)' <<<"$err" \
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'duplicate() (run 2)' < <(printf '%s\n' "$err") \
   || fail "the error does not name the second run of duplicate()" "$err"
 
 # A test skipped before it ran prints "➜ ... skipped." with NO start line, so that finish has no
@@ -608,9 +615,9 @@ cat > "$TMP/skipthenlost.out" <<'EOF'
 EOF
 run skipthenlost 0
 [[ "$status" != 0 ]] || fail "a skip covered a later unfinished run of the same test" "$out"
-err=$(grep '^::error' <<<"$out")
-grep -q 'duplicate()' <<<"$err" || fail "the error does not name duplicate()" "$err"
-! grep -q 'other()' <<<"$err" || fail "the error named other(), which finished" "$err"
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'duplicate()' < <(printf '%s\n' "$err") || fail "the error does not name duplicate()" "$err"
+! grep -q 'other()' < <(printf '%s\n' "$err") || fail "the error named other(), which finished" "$err"
 
 # A run key must not be able to collide with a test's own name, because the watchdog remembers
 # when it first saw each KEY and will kill a run it believes is older than it is. A display name is
@@ -643,12 +650,12 @@ keys=$(awk "$names_awk$count_awk"'
   END { for (i = 1; i <= name_count; i++)
           for (k = first_open_run(names[i]); k <= started[names[i]]; k++) print run_key(names[i], k) }
 ' "$TMP/collide.log")
-[[ "$(wc -l <<<"$keys" | tr -d " ")" == 2 ]] || fail "expected two open runs, got: $(cat -v <<<"$keys")"
-[[ "$(sort -u <<<"$keys" | wc -l | tr -d " ")" == 2 ]] \
-  || fail "two different open runs share one watchdog key: $(cat -v <<<"$keys")"
+[[ "$(wc -l < <(printf '%s\n' "$keys") | tr -d " ")" == 2 ]] || fail "expected two open runs, got: $(cat -v < <(printf '%s\n' "$keys"))"
+[[ "$(sort -u < <(printf '%s\n' "$keys") | wc -l | tr -d " ")" == 2 ]] \
+  || fail "two different open runs share one watchdog key: $(cat -v < <(printf '%s\n' "$keys"))"
 # And the keys still read as words for a person.
-labels=$(awk "$names_awk"'{ print run_label($0) }' <<<"$keys")
-grep -qx 'duplicate (run 2)' <<<"$labels" || fail "a run key does not read back as its name" "$labels"
+labels=$(awk "$names_awk"'{ print run_label($0) }' < <(printf '%s\n' "$keys"))
+grep -qx 'duplicate (run 2)' < <(printf '%s\n' "$labels") || fail "a run key does not read back as its name" "$labels"
 
 # Adversarially, on the key function itself: a display name is any String, so no suffix form is
 # safe. Readable text collided with a test named `A (run 2)`; the separator as a SUFFIX still
@@ -671,9 +678,9 @@ probe=$(awk "$names_awk"'
         printf "MANGLED: <%s> run %d read back as <%s>\n", names[i], runs[i], run_label(key)
     }
   }' </dev/null)
-! grep -q MANGLED <<<"$probe" || fail "a run key does not read back as its own name" "$(cat -v <<<"$probe")"
-[[ "$(wc -l <<<"$probe" | tr -d " ")" == "$(sort -u <<<"$probe" | wc -l | tr -d " ")" ]] \
-  || fail "two different runs share one key: $(cat -v <<<"$probe")"
+! grep -q MANGLED < <(printf '%s\n' "$probe") || fail "a run key does not read back as its own name" "$(cat -v < <(printf '%s\n' "$probe"))"
+[[ "$(wc -l < <(printf '%s\n' "$probe") | tr -d " ")" == "$(sort -u < <(printf '%s\n' "$probe") | wc -l | tr -d " ")" ]] \
+  || fail "two different runs share one key: $(cat -v < <(printf '%s\n' "$probe"))"
 
 # Each test process is held to its own summary. One log holds a run per process, and the totals
 # alone let a later process that was cut off after its own starts had all finished hide behind an
@@ -692,10 +699,10 @@ cat > "$TMP/blocklost.out" <<'EOF'
 EOF
 run blocklost 0
 [[ "$status" != 0 ]] || fail "a second test run with no summary exited 0" "$out"
-err=$(grep '^::error' <<<"$out")
-grep -q 'test run 2 of 2 printed no summary after 1 starts' <<<"$err" \
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'test run 2 of 2 printed no summary after 1 starts' < <(printf '%s\n' "$err") \
   || fail "the error does not name the run that printed no summary" "$err"
-grep -q 'test run 2 of 2' <<<"$summary" || fail "the step summary does not name the unsummarized run" "$summary"
+grep -q 'test run 2 of 2' < <(printf '%s\n' "$summary") || fail "the step summary does not name the unsummarized run" "$summary"
 
 # And a run that summarized fewer tests than it started, behind a total that still adds up.
 cat > "$TMP/blockunder.out" <<'EOF'
@@ -714,7 +721,7 @@ cat > "$TMP/blockunder.out" <<'EOF'
 EOF
 run blockunder 0
 [[ "$status" != 0 ]] || fail "a test run that reported fewer tests than it started exited 0" "$out"
-grep '^::error' <<<"$out" | grep -q 'test run 2 of 2 reported 1 tests after 2 starts' \
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'test run 2 of 2 reported 1 tests after 2 starts' \
   || fail "the error does not name the run that undercounted" "$out"
 
 # The healthy shape of the same log: every run summarized, each at least its own starts.
@@ -747,10 +754,10 @@ cat > "$TMP/blockcross.out" <<'EOF'
 EOF
 run blockcross 0
 [[ "$status" != 0 ]] || fail "a finish in a later test run closed a start an earlier run lost" "$out"
-err=$(grep '^::error' <<<"$out")
-grep -q 'duplicate()' <<<"$err" || fail "the error does not name duplicate()" "$err"
+err=$(grep '^::error' < <(printf '%s\n' "$out"))
+grep -q 'duplicate()' < <(printf '%s\n' "$err") || fail "the error does not name duplicate()" "$err"
 # The block prefix is internal: a person reads the bare name.
-! grep -q $'\x02' <<<"$err" || fail "the error shows the internal block separator" "$(cat -v <<<"$err")"
+! grep -q $'\x02' < <(printf '%s\n' "$err") || fail "the error shows the internal block separator" "$(cat -v < <(printf '%s\n' "$err"))"
 
 # Within one process too: two suites can hold the same bare test name, and a skip is never the end
 # of a start (swift-testing skips a test instead of starting it). Suite A's duplicate() is lost,
@@ -764,7 +771,7 @@ cat > "$TMP/suiteskip.out" <<'EOF'
 EOF
 run suiteskip 0
 [[ "$status" != 0 ]] || fail "a skip in another suite closed a lost start of the same name" "$out"
-grep '^::error' <<<"$out" | grep -q 'duplicate()' || fail "the error does not name duplicate()" "$out"
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'duplicate()' || fail "the error does not name duplicate()" "$out"
 
 # Only the generated parameterized-case shape is skipped as a start. A test whose display name
 # merely begins "case passing" is a test: lost, it must fail the run, not vanish from the count.
@@ -775,7 +782,7 @@ cat > "$TMP/casename.out" <<'EOF'
 EOF
 run casename 0
 [[ "$status" != 0 ]] || fail "a lost test named \"case passing ...\" exited 0" "$out"
-grep '^::error' <<<"$out" | grep -q 'case passing the buck()' \
+grep '^::error' < <(printf '%s\n' "$out") | grep -q 'case passing the buck()' \
   || fail "the error does not name the lost \"case passing\" test" "$out"
 
 # A helper that hangs with no test open (before the first starts, or after the last finishes and
@@ -791,7 +798,7 @@ started=$SECONDS
 STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run silent 0
 (( SECONDS - started < 30 )) || fail "a silent helper with no test open was ended only after $((SECONDS - started)) s" "$out"
 [[ "$status" != 0 ]] || fail "a silent hung helper exited 0" "$out"
-grep '^::error title=cmux-next swift test stuck' <<<"$out" | grep -q 'no test open' \
+grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") | grep -q 'no test open' \
   || fail "the stuck error does not say no test was open" "$out"
 
 # Before any test run has started, silence is not a hang: output has lagged minutes behind a
@@ -830,16 +837,16 @@ printf '%s\n' \
   > "$TMP/badbyte.out"
 LC_ALL=$utf8 run badbyte 143
 [[ "$out" != *"towc"* && "$out" != *"illegal byte"* ]] || fail "a log reader died on a non-UTF-8 byte" "$out"
-grep '^::error title=cmux-next swift test incomplete' <<<"$out" | grep -q 'hangsAfterTheBadByte()' \
+grep '^::error title=cmux-next swift test incomplete' < <(printf '%s\n' "$out") | grep -q 'hangsAfterTheBadByte()' \
   || fail "the report of a log with a non-UTF-8 byte does not name the unfinished test" "$out"
-if grep '^::error' <<<"$out" | grep -q 'printsHalfACharacter'; then fail "the report names the finished test" "$out"; fi
+if grep '^::error' < <(printf '%s\n' "$out") | grep -q 'printsHalfACharacter'; then fail "the report names the finished test" "$out"; fi
 [[ "$status" == 143 ]] || fail "the run with a non-UTF-8 byte exited $status, not 143" "$out"
 
 started=$SECONDS
 LC_ALL=$utf8 STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run badbyte 0
 (( SECONDS - started < 30 )) || fail "the watchdog took $((SECONDS - started)) s on a log with a non-UTF-8 byte" "$out"
 [[ "$out" != *"towc"* && "$out" != *"illegal byte"* ]] || fail "the watchdog died on a non-UTF-8 byte" "$out"
-grep '^::error title=cmux-next swift test stuck' <<<"$out" | grep -q 'hangsAfterTheBadByte()' \
+grep '^::error title=cmux-next swift test stuck' < <(printf '%s\n' "$out") | grep -q 'hangsAfterTheBadByte()' \
   || fail "the watchdog does not name the stuck test after a non-UTF-8 byte" "$out"
 
 # A live-daemon test waits on its cmux-tui or acpmux daemon, which is not its child (`server ensure`
@@ -873,12 +880,12 @@ RUNNER_TEMP="$TMP/runner-temp" STUB_DAEMONS="$daemons" STUB_SLEEP=60 CMUX_NEXT_T
   CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run daemon 0
 for label in exit-with temp child; do
   pid=$(daemon_pid "$label")
-  grep -q "^=== sample daemon $pid: " <<<"$out" || fail "the stall did not sample this run's $label daemon ($pid)" "$out"
-  grep -qx "SAMPLED $pid" <<<"$out" || fail "the $label daemon ($pid) was named but not sampled" "$out"
+  grep -q "^=== sample daemon $pid: " < <(printf '%s\n' "$out") || fail "the stall did not sample this run's $label daemon ($pid)" "$out"
+  grep -qx "SAMPLED $pid" < <(printf '%s\n' "$out") || fail "the $label daemon ($pid) was named but not sampled" "$out"
 done
 for label in other-job by-name terminal-host not-a-daemon; do
   pid=$(daemon_pid "$label")
-  if grep -qx "SAMPLED $pid" <<<"$out"; then fail "the stall sampled the $label process ($pid), which is not this run's daemon" "$out"; fi
+  if grep -qx "SAMPLED $pid" < <(printf '%s\n' "$out"); then fail "the stall sampled the $label process ($pid), which is not this run's daemon" "$out"; fi
   # Still running when the watcher looked, or not sampling it proves nothing.
   kill -0 "$pid" 2>/dev/null || fail "the $label process ($pid) was gone before the stall" "$out"
 done
@@ -886,8 +893,8 @@ end_daemons
 # Bounded: past CMUX_NEXT_TEST_SAMPLE_DAEMONS the rest are counted, not sampled.
 RUNNER_TEMP="$TMP/runner-temp" STUB_DAEMONS="$daemons" STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 \
   CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 CMUX_NEXT_TEST_SAMPLE_DAEMONS=1 run daemon 0
-grep -q '^=== 3 daemons of this run; sampling the first 1 ' <<<"$out" || fail "the daemon sample is not bounded" "$out"
-[[ $(grep -c '^=== sample daemon ' <<<"$out") == 1 ]] || fail "more daemons sampled than CMUX_NEXT_TEST_SAMPLE_DAEMONS" "$out"
+grep -q '^=== 3 daemons of this run; sampling the first 1 ' < <(printf '%s\n' "$out") || fail "the daemon sample is not bounded" "$out"
+[[ $(grep -c '^=== sample daemon ' < <(printf '%s\n' "$out")) == 1 ]] || fail "more daemons sampled than CMUX_NEXT_TEST_SAMPLE_DAEMONS" "$out"
 end_daemons
 
 # The watcher's annotations start their own line even when the test output stops mid-line, or the
@@ -895,7 +902,7 @@ end_daemons
 # takes the same printf; the stall one is the one a test can reach in seconds.
 printf '%s\n%s' '◇ Test run started.' '◇ Test case passing 1 argument x → 1 to f(x:) start' > "$TMP/midline.out"
 STUB_SLEEP=60 CMUX_NEXT_TEST_STUCK_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run midline 0
-grep -q '^::error title=cmux-next swift test stuck::' <<<"$out" \
+grep -q '^::error title=cmux-next swift test stuck::' < <(printf '%s\n' "$out") \
   || fail "the watchdog annotation does not start its own line" "$out"
 
 # A helper deadlocked before its first test (XCTest's class scan against a preferences read, the
@@ -910,11 +917,11 @@ STUB_XCTEST="$TMP/xbin/xctest" CMUX_NEXT_TEST_STARTUP_SECONDS=2 CMUX_NEXT_TEST_S
   CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run startup 0
 (( SECONDS - started < 30 )) || fail "a helper hung before its first test was ended only after $((SECONDS - started)) s" "$out"
 [[ "$status" != 0 ]] || fail "a startup hang exited 0" "$out"
-grep -q '^::error title=cmux-next swift test startup hang::test helper [0-9]' <<<"$out" \
+grep -q '^::error title=cmux-next swift test startup hang::test helper [0-9]' < <(printf '%s\n' "$out") \
   || fail "no startup-hang ::error naming the helper" "$out"
-grep -q '^SAMPLED [0-9]' <<<"$out" || fail "the startup rule did not sample the helper" "$out"
-grep -q 'cut short by the startup rule' <<<"$out" || fail "the cut-short line does not name the startup rule" "$out"
-grep -q 'Startup hang' <<<"$summary" || fail "the step summary does not name the startup hang" "$summary"
+grep -q '^SAMPLED [0-9]' < <(printf '%s\n' "$out") || fail "the startup rule did not sample the helper" "$out"
+grep -q 'cut short by the startup rule' < <(printf '%s\n' "$out") || fail "the cut-short line does not name the startup rule" "$out"
+grep -q 'Startup hang' < <(printf '%s\n' "$summary") || fail "the step summary does not name the startup hang" "$summary"
 
 # Nothing ran, so by default the wrapper runs once more; a run that then passes is green, with
 # the hang left as a warning.
@@ -923,17 +930,28 @@ rm -f "$TMP/startup-once"
 STUB_XCTEST="$TMP/xbin/xctest" STUB_XCTEST_ONCE="$TMP/startup-once" CMUX_NEXT_TEST_STARTUP_SECONDS=2 \
   CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run startupretry 0
 [[ "$status" == 0 ]] || fail "a startup hang that passed on its retry exited $status" "$out"
-grep -q '^::warning title=cmux-next swift test startup hang::.*running swift test once more' <<<"$out" \
+grep -q '^::warning title=cmux-next swift test startup hang::.*running swift test once more' < <(printf '%s\n' "$out") \
   || fail "the retried startup hang left no warning" "$out"
 [[ "$out" != *"::error"* ]] || fail "a retry that passed printed an error" "$out"
-grep -q 'aPasses() passed' <<<"$out" || fail "the retry did not run the tests" "$out"
+grep -q 'aPasses() passed' < <(printf '%s\n' "$out") || fail "the retry did not run the tests" "$out"
+
+# A killed shard can leave SwiftPM's package state held while the next isolated
+# process starts. The package-save/artifact-mapping errors happen before any test
+# line and must retry; a real test failure must remain red.
+rm -f "$TMP/swiftpm-once"
+cp "$TMP/green.out" "$TMP/swiftpmretry.out"
+STUB_SWIFTPM_ONCE="$TMP/swiftpm-once" run swiftpmretry 0
+[[ "$status" == 0 ]] || fail "a transient SwiftPM package-state failure exited $status" "$out"
+grep -q 'SwiftPM failed before any test ran; retrying package state' < <(printf '%s\n' "$out") \
+  || fail "the SwiftPM retry left no warning" "$out"
+grep -q 'aPasses() passed' < <(printf '%s\n' "$out") || fail "the SwiftPM retry did not run the tests" "$out"
 
 # The retry runs once: a second startup hang fails the step.
 rm -f "$TMP/startup-once"
 STUB_XCTEST="$TMP/xbin/xctest" CMUX_NEXT_TEST_STARTUP_SECONDS=2 CMUX_NEXT_TEST_STUCK_POLL_SECONDS=1 run startupretry 0
 [[ "$status" != 0 ]] || fail "two startup hangs in a row exited 0" "$out"
-[[ $(grep -c 'swift test startup hang::' <<<"$out") == 2 ]] || fail "two startup hangs did not report twice" "$out"
-grep -q '^::error title=cmux-next swift test startup hang::' <<<"$out" || fail "the second startup hang is not an error" "$out"
+[[ $(grep -c 'swift test startup hang::' < <(printf '%s\n' "$out")) == 2 ]] || fail "two startup hangs did not report twice" "$out"
+grep -q '^::error title=cmux-next swift test startup hang::' < <(printf '%s\n' "$out") || fail "the second startup hang is not an error" "$out"
 
 # A helper that is busy before its first line (a slow pass whose output lags) is no startup hang.
 STUB_PATH="$TMP/busy-ps" STUB_XCTEST="$TMP/xbin/xctest" STUB_XCTEST_SECONDS=5 CMUX_NEXT_TEST_STARTUP_SECONDS=2 \

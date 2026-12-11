@@ -74,6 +74,8 @@ _spec.loader.exec_module(r2)
 CONFLICT = 3
 NOTHING_TO_RELEASE = 4
 POLL = 10
+# Lease acquisition retries small JSON reads after a stalled connection.
+LOCK_READ_TIMEOUT = 15
 # A lease record without its own "ttl" (#32275's format: no heartbeat) was written
 # with the longest TTL any writer then passed (publish-nightly's 180-minute timeout).
 LEGACY_TTL = 10800
@@ -90,11 +92,11 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def read(key: str) -> tuple[str | None, bytes, float]:
+def read(key: str, *, timeout: int = 120) -> tuple[str | None, bytes, float]:
     """The object's ETag, bytes and age in seconds on R2's clock; (None, b"", 0) when absent."""
     request = r2._build_signed_request(_target(key), b"", _now(), method="GET")
     try:
-        with r2._open_signed_request(request, timeout=120) as response:
+        with r2._open_signed_request(request, timeout=timeout) as response:
             body = response.read()
             now = email.utils.parsedate_to_datetime(response.headers["Date"])
             modified = email.utils.parsedate_to_datetime(response.headers["Last-Modified"])
@@ -182,7 +184,7 @@ def lock(key: str, owner: str, ttl: int, wait: int, clock=time.monotonic, sleep=
     deadline = clock() + wait
     while True:
         try:
-            etag, body, age = read(key)
+            etag, body, age = read(key, timeout=LOCK_READ_TIMEOUT)
             lease = _lease(body)
             if etag is not None and _mine(lease, owner, token):
                 # An earlier PUT of this attempt landed and its response was lost. It may be

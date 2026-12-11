@@ -30,7 +30,7 @@ final class PageUnresponsiveView: NSView {
 
         let content = OverlayBackingView()
         content.addSubview(stack)
-        let glass = Glass.makeOverlayPanel(content: content, cornerRadius: BrowserMetrics.overlayCornerRadius, tone: .neutralGlass(.transient))
+        let glass = Glass.makeOverlayPanel(content: content, cornerRadius: Metrics.buttonContainer(padding: BrowserMetrics.overlayPadding).outerRadius, tone: .neutralGlass(.transient))
         addSubview(glass)
         self.glass = glass
         NSLayoutConstraint.activate([
@@ -53,7 +53,7 @@ final class PageUnresponsiveView: NSView {
             buttons.spacing = BrowserMetrics.itemSpacing
             stack.spacing = padding
             stack.edgeInsets = NSEdgeInsets(top: padding, left: padding, bottom: padding, right: padding)
-            glass.cornerRadius = BrowserMetrics.overlayCornerRadius
+            glass.cornerRadius = Metrics.buttonContainer(padding: padding).outerRadius
         }
         density.start()
     }

@@ -276,9 +276,9 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     use serde_json::json;
     let defaults = ReactionWakeConfig::resolve(&EngineChoice::default(), None);
     assert_eq!(DEFAULT_MODEL, "claude-haiku-5-5");
-    assert_eq!(defaults.model, DEFAULT_MODEL);
+    assert_eq!(defaults.model.as_deref(), Some(DEFAULT_MODEL));
     assert!(defaults.can_wake);
-    assert!(defaults.harness.is_none(), "the host's Claude route");
+    assert!(defaults.harness.is_none(), "the active compactor route");
     assert!(defaults.prompt.contains("WAKE") && defaults.prompt.contains("SKIP"));
     // The user's cmux.json, then this Chief's own engine.json over it.
     let user = json!({"chief": {"reactionsCanWake": false, "reactionClassifier": {
@@ -286,7 +286,7 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     let mine = ReactionWakeConfig::resolve(&EngineChoice::default(), Some(&user));
     assert!(!mine.can_wake);
     assert_eq!(mine.harness.as_deref(), Some("claude-sr2"));
-    assert_eq!(mine.model, "claude-sonnet-5-5");
+    assert_eq!(mine.model.as_deref(), Some("claude-sonnet-5-5"));
     assert_eq!(mine.prompt, "Wake only on 👎.");
     let chief = EngineChoice {
         classifier_model: Some("gpt-5.5-mini".into()),
@@ -297,10 +297,30 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     let own = ReactionWakeConfig::resolve(&chief, Some(&user));
     assert!(own.can_wake, "the Chief's own setting wins");
     assert_eq!(own.harness.as_deref(), Some("codex"));
-    assert_eq!(own.model, "gpt-5.5-mini");
+    assert_eq!(own.model.as_deref(), Some("gpt-5.5-mini"));
     assert_eq!(
         own.prompt, "Wake only on 👎.",
         "an unset field falls back to the user's"
+    );
+
+    // Non-Claude families default to None and strip Claude-only models.
+    let codex_default = ReactionWakeConfig::resolve_for_family(
+        &EngineChoice::default(),
+        Some(&user),
+        optchat_chief::acpmux::Family::Codex,
+    );
+    assert_eq!(
+        codex_default.model, None,
+        "Claude-only user model must not leak to Codex"
+    );
+    let agy_default = ReactionWakeConfig::resolve_for_family(
+        &EngineChoice::default(),
+        None,
+        optchat_chief::acpmux::Family::Other,
+    );
+    assert_eq!(
+        agy_default.model, None,
+        "non-Claude classifier defaults to the harness's default model"
     );
 
     // The classifier is asked with the configured model, harness and prompt.
@@ -313,12 +333,53 @@ fn reaction_wake_the_classifier_runs_on_claude_haiku_by_default_and_on_what_is_c
     decide(&mut h);
     let asks = judge.asks.lock().unwrap().clone();
     assert_eq!(asks.len(), 1);
-    assert_eq!(asks[0].0.model, "claude-sonnet-5-5");
+    assert_eq!(asks[0].0.model.as_deref(), Some("claude-sonnet-5-5"));
     assert_eq!(asks[0].0.harness.as_deref(), Some("claude-sr2"));
     assert!(
         asks[0].0.prompt.starts_with("Wake only on 👎."),
         "{}",
         asks[0].0.prompt
+    );
+}
+
+#[test]
+fn reaction_wake_non_claude_chief_never_sends_claude_haiku_to_judge() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = settings(dir.path());
+    let file = dir.path().join("engine.json");
+    std::fs::write(&file, r#"{"harness":"antigravity"}"#).unwrap();
+    s.engine_file = Some(file);
+    s.families = [
+        ("claude".to_owned(), optchat_chief::acpmux::Family::Claude),
+        ("codex".to_owned(), optchat_chief::acpmux::Family::Codex),
+        (
+            "antigravity".to_owned(),
+            optchat_chief::acpmux::Family::Other,
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let mut h = Harness::configured(
+        dir,
+        default_script(),
+        Arc::new(Mutex::new(Owner {
+            summary: Some(summary()),
+            ..Owner::default()
+        })),
+        s,
+        Arc::new(|_| {}),
+    );
+    h.brain.set_reaction_user_settings(None);
+    let reply = chief_reply(&mut h);
+    let judge = judge(&mut h, |_| Ok("SKIP: acknowledged".into()));
+    react(&mut h, &reply, &[ReactionKind::Tapback(Tapback::Like)]);
+    decide(&mut h);
+    let asks = judge.asks.lock().unwrap().clone();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0].0.harness, None);
+    assert_eq!(
+        asks[0].0.model, None,
+        "Antigravity Chief must never pass claude-haiku-5-5 to the reaction judge"
     );
 }
 

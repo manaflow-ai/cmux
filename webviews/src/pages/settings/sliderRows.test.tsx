@@ -7,7 +7,8 @@ import type { Rendered } from "./testing";
 // and the thumb never snaps back while the write is in flight.
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, fire, ops, renderPage, resetRow, rowElement, run } = await import("./testing");
+const { changeValue, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
+const { act } = await import("react");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -22,21 +23,21 @@ describe("slider rows", () => {
     rowElement(page!.container, key).querySelector<HTMLInputElement>('input[type="range"]')!;
   const field = (key: string) => rowElement(page!.container, key).querySelector<HTMLInputElement>("input.number")!;
 
-  test("Text Size sits in the Density card once, and the tiles draw their text at it", async () => {
+  test("Text Size sits in the Text and Density card once, and updates its readout", async () => {
     const key = "appearance.metrics.chromeFontSize";
-    page = await renderPage({ path: "/settings/personalization" });
-    const card = page.container.querySelector('[data-card="density"]')!;
+    page = await renderPage({ path: "/settings/appearance" });
+    const card = page.container.querySelector('[data-card="textSize"]')!;
     expect(card.querySelector(`[data-row-key="${key}"]`)).not.toBeNull();
     expect(page.container.querySelectorAll(`[data-row-key="${key}"]`).length).toBe(1);
-    const compact = () => card.querySelector('[data-density="compact"] .density-preview')!;
-    expect(compact().getAttribute("data-body")).toBe("12.6");
+    const readout = () => card.querySelector(".crafted-step-readout")!.textContent;
+    expect(readout()).toBe("14 pt");
     await run(() => page!.store.set(key, 15));
-    expect(compact().getAttribute("data-body")).toBe("15");
+    expect(readout()).toBe("15 pt");
   });
 
-  test("a changed Text Size resets through the owner from the row menu", async () => {
-    const key = "appearance.metrics.chromeFontSize";
-    page = await renderPage({ path: "/settings/personalization" });
+  test("a changed slider size resets through the owner from the row menu", async () => {
+    const key = "appearance.metrics.tabFontSize";
+    page = await renderPage({ path: `/settings/tabs?focus=${key}` });
     await changeValue(slider(key), "16");
     await fire(slider(key), "change");
     expect(page.store.getSnapshot().rows.get(key)?.customized).toBe(true);
@@ -47,39 +48,39 @@ describe("slider rows", () => {
 
   // Standup 2026-11-11: "density default ... write what the number is". The host sends each
   // density-driven size at the live density; the unset row shows that number, not the label.
-  test("an unset Text Size shows the density's number as its value, with no label", async () => {
-    const key = "appearance.metrics.chromeFontSize";
-    page = await renderPage({ path: "/settings/personalization" });
-    await run(() => page!.provider.setHost({ ...page!.provider.host, derived: { [key]: 13 } }));
-    expect(field(key).value).toBe("13");
+  test("an unset density-driven size shows the density's number as its value, with no label", async () => {
+    const key = "appearance.metrics.tabStripHeight";
+    page = await renderPage({ path: `/settings/tabs?focus=${key}` });
+    await run(() => page!.provider.setHost({ ...page!.provider.host, derived: { [key]: 28 } }));
+    expect(field(key).value).toBe("28");
     expect(field(key).placeholder).toBe("");
-    expect(slider(key).value).toBe("13");
+    expect(slider(key).value).toBe("28");
     expect(rowElement(page.container, key).querySelector(".inherit-badge")).toBeNull();
     // Setting a size keeps the field's width source (the number), so the slider beside it stays put.
     const sizer = () => rowElement(page!.container, key).querySelector(".number-sizer")!.getAttribute("data-value");
-    expect(sizer()).toBe("13");
-    await changeValue(slider(key), "15");
+    expect(sizer()).toBe("28");
+    await changeValue(slider(key), "34");
     await fire(slider(key), "change");
-    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: 15 }]);
-    expect(sizer()).toBe("15");
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key, value: 34 }]);
+    expect(sizer()).toBe("34");
     expect(rowElement(page.container, key).querySelector(".inherit-badge")).toBeNull();
   });
 
-  // Lucas 2026-11-11: the Editor font size field said "Terminal" in place of a size. The host sends
-  // the live size; the field shows that number as the row's value.
+  // Lucas 2026-11-11: an unset size field shows its live number as the row's value, never its
+  // default's name ("Interface size").
   test("an unset size shows its live number as its value, never its default's name", async () => {
-    const key = "editor.fontSize";
-    page = await renderPage({ path: "/settings/editor" });
+    const key = "appearance.metrics.tabFontSize";
+    page = await renderPage({ path: `/settings/tabs?focus=${key}` });
     await run(() => page!.provider.setHost({ ...page!.provider.host, derived: { [key]: 13 } }));
     expect(field(key).value).toBe("13");
     expect(field(key).placeholder).toBe("");
-    expect(rowElement(page.container, key).textContent).not.toContain("Terminal");
+    expect(rowElement(page.container, key).textContent).not.toContain("Interface size");
   });
 
   // Surface opacity rows are hidden on Appearance (rowLevelsData.ts); a link to one shows it.
   const SURFACE_PAGE = `/settings/appearance?focus=${SURFACE}`;
-  // The window opacity row lives in Personalization's Background part, its one home on the page.
-  const OPACITY_PAGE = "/settings/personalization";
+  // The window opacity row lives in Appearance's background picker, its one home on the page.
+  const OPACITY_PAGE = "/settings/appearance";
 
   test("an unset surface opacity shows the window's opacity as its own value", async () => {
     page = await renderPage({ path: SURFACE_PAGE });
@@ -112,6 +113,47 @@ describe("slider rows", () => {
     expect(ops(page.provider, "cmux.settings.preview.end")).toEqual([{ key: SURFACE }]);
     await fire(slider(SURFACE), "pointerup");
     await fire(slider(SURFACE), "blur");
+    expect(ops(page.provider, "cmux.settings.set")).toHaveLength(1);
+  });
+
+  // https://github.com/manaflow-ai/cmux/issues/65781: "it drags left and right even when im not
+  // mouse down". A page pointer capture on a range input takes the mouseup from WebKit's thumb,
+  // which stays in drag mode and follows the pointer with no button down. The press must leave the
+  // mouse to the thumb, and its release still writes once through the native change.
+  test("a press on the slider never captures the pointer, and its release still writes once", async () => {
+    page = await renderPage({ path: SURFACE_PAGE });
+    // On the prototype: jsdom has no pointer capture, and the slider calls whichever it finds.
+    const captured: number[] = [];
+    const proto = window.Element.prototype as { setPointerCapture?: (id: number) => void };
+    const own = proto.setPointerCapture;
+    proto.setPointerCapture = (id: number) => void captured.push(id);
+    try {
+      await fire(slider(SURFACE), "pointerdown");
+    } finally {
+      proto.setPointerCapture = own;
+    }
+    expect(captured).toEqual([]);
+    await changeValue(slider(SURFACE), "0.45");
+    await fire(slider(SURFACE), "mouseup");
+    await fire(slider(SURFACE), "change");
+    expect(captured).toEqual([]);
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: SURFACE, value: 0.45 }]);
+    expect(ops(page.provider, "cmux.settings.preview.end")).toEqual([{ key: SURFACE }]);
+  });
+
+  // The release can also never reach the page (let go over another window): the next move has no
+  // button down. The slider writes once then and ends its preview, and the thumb's drag ends.
+  test("a drag whose release the page never hears writes once on the next buttonless move", async () => {
+    page = await renderPage({ path: SURFACE_PAGE });
+    await fire(slider(SURFACE), "pointerdown");
+    await changeValue(slider(SURFACE), "0.45");
+    await run(() => document.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, buttons: 1 })));
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
+    await run(() => document.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, buttons: 0 })));
+    expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: SURFACE, value: 0.45 }]);
+    expect(ops(page.provider, "cmux.settings.preview.end")).toEqual([{ key: SURFACE }]);
+    expect(slider(SURFACE).disabled).toBe(false);
+    await run(() => document.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, buttons: 0 })));
     expect(ops(page.provider, "cmux.settings.set")).toHaveLength(1);
   });
 
@@ -148,6 +190,27 @@ describe("slider rows", () => {
     expect(rows.get("appearance.theme")?.value).toBe("Dracula");
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: OPACITY, value: 0.55 }]);
   });
+
+  // A slider's press ends where the page hears it end: a mouse released over another window, or
+  // after the window lost focus mid-drag, sends no pointerup, so the window's own blur and the first
+  // move with no button down write the value too.
+  for (const ending of ["the window's blur", "a move with no button down"] as const)
+    test(`a slider drag is written on ${ending}`, async () => {
+      page = await renderPage({ path: OPACITY_PAGE });
+      const input = slider(OPACITY);
+      await act(async () => {
+        input.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }));
+      });
+      await changeValue(input, "0.55");
+      expect(ops(page.provider, "cmux.settings.set")).toEqual([]);
+      await act(async () => {
+        if (ending === "the window's blur") window.dispatchEvent(new window.FocusEvent("blur"));
+        else input.dispatchEvent(new window.MouseEvent("pointermove", { bubbles: true, buttons: 0 }));
+      });
+      await settle();
+      expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: OPACITY, value: 0.55 }]);
+      expect(ops(page.provider, "cmux.settings.preview.end")).toEqual([{ key: OPACITY }]);
+    });
 
   test("over a background picture the window opacity slider reaches 100%", async () => {
     page = await renderPage({

@@ -135,9 +135,9 @@ public final class HoverCardCoordinator {
         for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification,
                      NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
             let ended = name != NSWindow.didMoveNotification && name != NSWindow.didResizeNotification
-            observers.append(MainActorObservation(name, center: center, read: { ($0.object as? NSWindow)?.windowNumber }) { [weak self] number in
+            observers.append(MainActorObservation(name, center: center, read: { $0.object as? NSWindow }) { [weak self] window in
                 self?.topWindowCache = nil // a window moved: another may be on top under the pointer now
-                self?.windowGeometryChanged(number, liveResizeEnded: ended)
+                self?.windowGeometryChanged(window, liveResizeEnded: ended)
             })
         }
     }
@@ -229,8 +229,8 @@ public final class HoverCardCoordinator {
     /// card does, a horizontal tab's preview does not (user 2026-11-16).
     private var shownCardIsEnterable: Bool { machine.shownTarget?.enterable != false }
 
-    /// The pointer rests on the shown card now (a source holds its targets still while it does: the card
-    /// follows its target, so a target moving would carry the card out from under the pointer).
+    /// The pointer rests on the shown card now (a source holds its targets still while it does: a target
+    /// moving under the card would leave the card beside nothing).
     public var pointerIsOnShownCard: Bool { pointerIsOnCard() }
 
     /// Content in `window` moved or changed (layout, strip or list scroll,
@@ -247,7 +247,7 @@ public final class HoverCardCoordinator {
         if !liveResizeEnded, Motion.isLiveResizing(window) { return }
         // Content moving under a held button (a click's relayout, a drag) changes nothing: a hit
         // of nil here would end the click's quiet, and the card would come back on release.
-        if mouseButtonDown() { followShownTarget(); updateCardMouse(); return }
+        if mouseButtonDown() { updateCardMouse(); return }
         if machine.phase == .idle, machine.lastHit == nil {
             guard let window, window.frame.contains(currentPointer()) else { return }
         }
@@ -259,7 +259,9 @@ public final class HoverCardCoordinator {
         if let active = machine.activeTarget, owners[active.id]?.source?.hoverCardAnchor(for: active.id) == nil {
             send(.targetRemoved(active.id))
         }
-        followShownTarget()
+        // The shown card keeps its place while the layout under it shifts (Leo 2026-11-24: "affected by
+        // layout shifts when it shouldnt be"): it moves only to another target the pointer takes (the hit
+        // above), and goes with its target. An owner that moves its card on purpose calls `refitOwned`.
         updateCardMouse()
     }
 
@@ -451,7 +453,8 @@ public final class HoverCardCoordinator {
             MotionTrace.measure("hoverCard.present") {
                 panel.present(body: body.view, anchor: anchor, placement: body.placement, parent: parent,
                               themeAnchor: body.themeAnchor, sliding: sliding, interactive: body.interactive,
-                              cornerRadius: body.cornerRadius, entrance: body.entrance, applyTheme: body.applyTheme)
+                              cornerRadius: body.cornerRadius, entrance: body.entrance, retarget: body.retarget,
+                              applyTheme: body.applyTheme)
             }
             // `present` lets an interactive card take the mouse; off the card it gives it back now.
             updateCardMouse()
@@ -533,17 +536,21 @@ public final class HoverCardCoordinator {
 
     // MARK: Geometry
 
-    private func windowGeometryChanged(_ number: Int?, liveResizeEnded: Bool) {
-        guard let number, number != panel?.windowNumber,
+    private func windowGeometryChanged(_ changed: NSWindow?, liveResizeEnded: Bool) {
+        // Each step of a live resize posts the window's resize, and the card waits for the resize's end
+        // (`geometryChanged`): no step looks for the window among every source's.
+        guard let changed, liveResizeEnded || !Motion.isLiveResizing(changed) else { return }
+        // A move that cannot change a card reads no source (a divider drag moves windows no source lives in on every
+        // frame, a page's window or a catcher panel, with the button held). Under a held button `geometryChanged` only
+        // syncs the card's mouse, which reads no window; with nothing hovered it looks only when the pointer is in the
+        // window that moved.
+        if mouseButtonDown() { updateCardMouse(); return }
+        if machine.phase == .idle, machine.lastHit == nil, !changed.frame.contains(currentPointer()) { return }
+        let number = changed.windowNumber
+        guard number != panel?.windowNumber,
               let window = sources.values.lazy.compactMap({ $0.source?.hoverCardWindow }).first(where: { $0.windowNumber == number })
         else { return }
         geometryChanged(in: window, liveResizeEnded: liveResizeEnded)
-    }
-
-    /// While shown, the card follows its target.
-    private func followShownTarget() {
-        guard let id = machine.shownTarget?.id, let anchor = owners[id]?.source?.hoverCardAnchor(for: id) else { return }
-        panel?.follow(anchor)
     }
 
     /// The row whose escape slot holds `point`, if any. While a `.besideRow` card shows, the

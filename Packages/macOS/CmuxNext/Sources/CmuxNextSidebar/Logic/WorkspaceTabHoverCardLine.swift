@@ -165,7 +165,7 @@ struct WorkspaceTabHoverCardLine: Equatable {
 
     /// An agent chat's session name without its lane prefix ("gcp-codex-swarm-11/nightly-rollback" reads
     /// "nightly-rollback"); a title with spaces is a sentence, not a session name, and stays whole (Leo
-    /// 2026-11-02, on that row's clipped line: "THE PLACEMENT LOOKS LIKE SHIT").
+    /// 2026-11-02, on that row's clipped line: "The placement looks bad").
     static func shortSessionName(_ tab: SidebarTab) -> String? {
         guard tab.kind == .agentChat || tab.kind == .conversation, !tab.title.contains(" "),
               let last = tab.title.split(separator: "/").last, String(last) != tab.title else { return nil }

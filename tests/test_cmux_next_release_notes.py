@@ -574,9 +574,58 @@ class ReleaseNotesTests(unittest.TestCase):
         self.head = git(self.repo, "rev-parse", "HEAD")
         self.assertEqual(run(self.repo, "prs", "--head", self.head, "--since", since, "--repo", "o/r"), (
             "### PRs in this build\n\n"
-            "- [#101](https://github.com/o/r/pull/101) fix(sidebar): keep the row, again\n"
-            "- [#102](https://github.com/o/r/pull/102) feat: a tab moves\n"
+            "- [#101](https://github.com/o/r/pull/101) fix(sidebar): keep the row, again by t\n"
+            "- [#102](https://github.com/o/r/pull/102) feat: a tab moves by t\n"
             "\n1 commit without a PR number not listed.\n"))
+
+    def private_names_file(self, redacts=True):
+        # A stand-in for the private checker: the real list never enters this repo.
+        path = os.path.join(self.repo, f"fake_private_names_{redacts}.py")
+        with open(path, "w") as f:
+            f.write("import re\nTEXT_MATCH = re.compile(r'(?i)\\bzorblax\\w*')\n"
+                    "def found_in_text(text):\n    return bool(text) and TEXT_MATCH.search(text) is not None\n")
+            if redacts:
+                f.write("def redact(text):\n    return TEXT_MATCH.sub('[private]', text or '')\n")
+        return path
+
+    def private_span(self):
+        since = self.head
+        for subject in ("fix: route zorblax-gateway calls (#201)", "feat: a tab moves (#202)"):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", subject)
+        git(self.repo, "-c", "user.name=Zorblax Bot", "commit", "-q", "--allow-empty", "-m", "fix: quiet (#203)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        return since
+
+    def test_prs_redacts_private_names_with_the_checker_file(self):
+        since = self.private_span()
+        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r",
+                                 "--private-names", self.private_names_file()],
+                                cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertNotIn("zorblax", result.stdout.lower())
+        self.assertEqual(result.stdout.splitlines()[2:5], [
+            "- [#203](https://github.com/o/r/pull/203) fix: quiet by [private] Bot",
+            "- [#202](https://github.com/o/r/pull/202) feat: a tab moves by t",
+            "- [#201](https://github.com/o/r/pull/201) fix: route [private]-gateway calls by t"])
+        self.assertNotIn("warning", result.stderr)
+
+    def test_prs_drops_commits_a_detect_only_checker_flags_and_reads_the_env(self):
+        since = self.private_span()
+        env = dict(os.environ, CMUX_RELEASE_PRIVATE_NAMES=self.private_names_file(redacts=False))
+        out = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since, "--repo", "o/r"],
+                             cwd=self.repo, capture_output=True, text=True, check=True, env=env).stdout
+        self.assertNotIn("zorblax", out.lower())
+        # The flagged subject's commit is left out; a flagged author name is left off.
+        self.assertEqual(out.splitlines()[2:], ["- [#203](https://github.com/o/r/pull/203) fix: quiet",
+                                                "- [#202](https://github.com/o/r/pull/202) feat: a tab moves"
+                                                " by t"])
+
+    def test_prs_without_the_checker_file_warns_and_does_not_filter(self):
+        since = self.private_span()
+        env = {k: v for k, v in os.environ.items() if k != "CMUX_RELEASE_PRIVATE_NAMES"}
+        result = subprocess.run([sys.executable, SCRIPT, "prs", "--head", self.head, "--since", since],
+                                cwd=self.repo, capture_output=True, text=True, check=True, env=env)
+        self.assertIn("zorblax-gateway", result.stdout)
+        self.assertIn("not filtered for private names", result.stderr)
 
     def test_prs_caps_the_list_and_counts_the_rest(self):
         since = self.head
@@ -584,18 +633,107 @@ class ReleaseNotesTests(unittest.TestCase):
             git(self.repo, "commit", "-q", "--allow-empty", "-m", f"fix: change {number} (#{number})")
         self.head = git(self.repo, "rev-parse", "HEAD")
         lines = run(self.repo, "prs", "--head", self.head, "--since", since, "--limit", "2").splitlines()
-        self.assertEqual(lines[2:], ["- [#5](https://github.com/manaflow-ai/cmux/pull/5) fix: change 5",
-                                     "- [#4](https://github.com/manaflow-ai/cmux/pull/4) fix: change 4",
+        self.assertEqual(lines[2:], ["- [#5](https://github.com/manaflow-ai/cmux/pull/5) fix: change 5 by t",
+                                     "- [#4](https://github.com/manaflow-ai/cmux/pull/4) fix: change 4 by t",
                                      "- and 3 more"])
 
     def test_prs_counts_past_the_change_cap_and_escapes_mentions(self):
+        # The release body names up to 300 PRs, a busy day's whole build (Leo 2026-11-26: "do we display
+        # which prs go into which nightly"); 40 cut most of them.
         since = self.head
-        for number in range(1, 206):
+        for number in range(1, 306):
             git(self.repo, "commit", "-q", "--allow-empty", "-m", f"fix: thanks @someone <x> {number} (#{number})")
         self.head = git(self.repo, "rev-parse", "HEAD")
         lines = run(self.repo, "prs", "--head", self.head, "--since", since).splitlines()
-        self.assertEqual(lines[2], "- [#205](https://github.com/manaflow-ai/cmux/pull/205) fix: thanks &#64;someone &lt;x> 205")
-        self.assertEqual(lines[-1], "- and 165 more")
+        self.assertEqual(lines[2], "- [#305](https://github.com/manaflow-ai/cmux/pull/305) fix: thanks &#64;someone &lt;x> 305 by t")
+        self.assertEqual(lines[-1], "- and 5 more")
+
+    def test_items_name_their_area_and_the_notes_name_their_span(self):
+        # "What's in this build" groups the PRs by area, and `cmux nightly which` needs where a build starts.
+        for path, subject in (("webviews/src/chat.ts", "Chat keeps its scroll (#701)"),
+                              ("cmux-tui/crates/cmux-tui/src/main.rs", "Panes split evenly (#702)"),
+                              ("Packages/macOS/CmuxNext/Sources/A.swift", "Sidebar rows stay put (#703)"),
+                              ("cmux-next-ios/CmuxMobileKit/B.swift", "iPhone keyboard stays open (#704)"),
+                              ("tests/test_x.py", "Cover the sidebar (#705)")):
+            os.makedirs(os.path.join(self.repo, os.path.dirname(path)), exist_ok=True)
+            with open(os.path.join(self.repo, path), "w") as f:
+                f.write(subject)
+            git(self.repo, "add", ".")
+            git(self.repo, "commit", "-q", "-m", subject)
+        since, self.head = self.head, git(self.repo, "rev-parse", "HEAD")
+        notes = self.build(since, build="5")
+        self.assertEqual(notes["since"], {"build": "", "head": since})
+        self.assertEqual({i["pr"]: i.get("area") for i in notes["items"]},
+                         {701: "Agent chat", 702: "Terminal and CLI", 703: "Mac app", 704: "iOS", 705: "Tooling"})
+
+    def test_notes_keep_every_item_past_the_old_cap(self):
+        since = self.head
+        for number in range(1, 251):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", f"Change {number} (#{number})")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        self.assertEqual(len(self.build(since, build="6")["items"]), 250)
+
+    def test_items_are_every_commit_with_area_url_and_merge_time(self):
+        # Build 4572038238101 carried exactly MAX_CHANGES (200) items: the cap dropped PRs from the notes.
+        since = self.head
+        for number in range(1, 206):
+            git(self.repo, "commit", "-q", "--allow-empty", "-m", f"fix: change {number} (#{number})")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        notes = self.build(since, build="7")
+        self.assertEqual(len(notes["items"]), 205)
+        self.assertEqual(len(notes["changes"]), 205)
+        newest = notes["items"][0]
+        self.assertEqual(newest["pr"], 205)
+        self.assertEqual(newest["url"], "https://github.com/manaflow-ai/cmux/pull/205")
+        self.assertRegex(newest["mergedAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(notes["since"], {"build": "", "head": since})
+        self.assertRegex(notes["publishedAt"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_a_build_without_a_start_keeps_the_cap_and_no_since(self):
+        out = os.path.join(self.repo, "out")
+        run(self.repo, "build", "--build", "3", "--short", "1.0.0-nightly.3", "--date", "2026-10-04",
+            "--head", self.head, "--out", out)
+        with open(os.path.join(out, "3.json")) as f:
+            notes = json.load(f)
+        self.assertNotIn("since", notes)
+
+    def test_since_names_the_previous_build_from_the_index_and_published_at_passes_through(self):
+        since = self.head
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "feat: a tab moves (#102)")
+        self.head = git(self.repo, "rev-parse", "HEAD")
+        index = os.path.join(self.repo, "prev-index.json")
+        with open(index, "w") as f:
+            json.dump({"version": 1, "builds": [{"build": "41", "head": since}, {"build": "40", "head": "f" * 40}]}, f)
+        out = os.path.join(self.repo, "out")
+        run(self.repo, "build", "--build", "42", "--short", "1.0.0-nightly.42", "--date", "2026-10-04",
+            "--head", self.head, "--since", since, "--out", out, "--previous-index", index,
+            "--published-at", "2026-11-26T00:42:00Z", "--repo", "o/r")
+        with open(os.path.join(out, "42.json")) as f:
+            notes = json.load(f)
+        self.assertEqual(notes["since"], {"build": "41", "head": since})
+        self.assertEqual(notes["publishedAt"], "2026-11-26T00:42:00Z")
+        self.assertEqual(notes["items"][0]["url"], "https://github.com/o/r/pull/102")
+
+    def test_pr_index_keeps_each_prs_first_build(self):
+        notes_path = os.path.join(self.repo, "n.json")
+        previous = os.path.join(self.repo, "prev-pr-index.json")
+        out = os.path.join(self.repo, "pr-index.json")
+        with open(previous, "w") as f:
+            json.dump({"version": 1, "prs": {"101": {"build": "40", "shortVersion": "1.0.0-nightly.40",
+                                                     "publishedAt": "2026-11-25T00:00:00Z"}}}, f)
+        with open(notes_path, "w") as f:
+            json.dump({"build": "41", "shortVersion": "1.0.0-nightly.41", "publishedAt": "2026-11-26T00:00:00Z",
+                       "items": [{"title": "a", "pr": 101}, {"title": "b", "pr": 102}, {"title": "c"}]}, f)
+        run(self.repo, "pr-index", "--notes", notes_path, "--previous", previous, "--out", out)
+        with open(out) as f:
+            index = json.load(f)
+        self.assertEqual(index, {"version": 1, "prs": {
+            "101": {"build": "40", "shortVersion": "1.0.0-nightly.40", "publishedAt": "2026-11-25T00:00:00Z"},
+            "102": {"build": "41", "shortVersion": "1.0.0-nightly.41", "publishedAt": "2026-11-26T00:00:00Z"}}})
+        # No previous copy: the build's own PRs alone.
+        run(self.repo, "pr-index", "--notes", notes_path, "--out", out)
+        with open(out) as f:
+            self.assertEqual(sorted(json.load(f)["prs"]), ["101", "102"])
 
     def test_prs_is_empty_for_an_empty_span(self):
         self.assertEqual(run(self.repo, "prs", "--head", self.head, "--since", self.head), "")
@@ -614,6 +752,56 @@ class ReleaseNotesTests(unittest.TestCase):
             f.write(" ")
         result = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_verify_rejects_non_canonical_base64_and_sign_envelope_roundtrip(self):
+        out = os.path.join(self.repo, "out")
+        self.build(self.base)
+        key = os.path.join(self.repo, "k.pem")
+        subprocess.run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", key], check=True, capture_output=True)
+        der = subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        public = base64.b64encode(der[-32:]).decode()
+        notes = os.path.join(out, "2.json")
+        run(self.repo, "sign", "--key", key, notes)
+        sig_path = notes + ".sig"
+        with open(sig_path, encoding="utf-8") as f:
+            sig = f.read().strip()
+        # Non-canonical base64 padding bits in detached signature must be refused.
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        perturbed = sig[:85] + alphabet[alphabet.index(sig[85]) ^ 1] + sig[86:]
+        with open(sig_path, "w", encoding="utf-8") as f:
+            f.write(perturbed + "\n")
+        bad = subprocess.run([sys.executable, SCRIPT, "verify", "--public-key", public, notes], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+        # Hybrid envelope sign/verify roundtrip (including purpose and expiry checks).
+        payload = os.path.join(out, "flags.payload.json")
+        envelope = os.path.join(out, "flags.envelope.json")
+        with open(payload, "w", encoding="utf-8") as f:
+            json.dump({"schema": 1, "purpose": "cmux-feature-flags", "version": 1,
+                       "expires_at": 4102444800, "default": {"DisabledFeatures": []}, "cohorts": {}}, f)
+        run(self.repo, "sign-envelope", "--key", key, "--public-key", public, "--payload", payload, "--out", envelope)
+        self.assertIn("verified", run(self.repo, "verify-envelope", "--public-key", public,
+                                      "--purpose", "cmux-feature-flags", envelope))
+        wrong = subprocess.run([sys.executable, SCRIPT, "verify-envelope", "--public-key", public,
+                                "--purpose", "cmux-config-ring", envelope], cwd=self.repo, capture_output=True, text=True)
+        self.assertNotEqual(wrong.returncode, 0)
+        # Generated PQ partner keys file must match web-ota-pointer.py's {"id", "key", "required"} schema.
+        import importlib.util
+        rn_spec = importlib.util.spec_from_file_location("release_notes_pq_schema", SCRIPT)
+        rn_mod = importlib.util.module_from_spec(rn_spec)
+        rn_spec.loader.exec_module(rn_mod)
+        ptr_path = os.path.join(os.path.dirname(SCRIPT), "web-ota-pointer.py")
+        ptr_spec = importlib.util.spec_from_file_location("web_ota_ptr_pq_schema", ptr_path)
+        ptr_mod = importlib.util.module_from_spec(ptr_spec)
+        ptr_spec.loader.exec_module(ptr_mod)
+        fake_pq = base64.b64encode(bytes([0x42]) * 2592).decode("ascii")
+        keys_path = rn_mod._keys_file_for_content_key(out, public, pq_public_key=fake_pq, pq_required=True)
+        partners = ptr_mod.load_partners(keys_path)
+        self.assertEqual(len(partners), 1)
+        [(pq_id, pq_raw, required)] = next(iter(partners.values()))
+        self.assertEqual(len(pq_raw), 2592)
+        self.assertTrue(required)
+        self.assertEqual(len(pq_id), 16)
 
     def commits(self, *subjects):
         since = self.head

@@ -36,9 +36,9 @@ ignored_only='running 1 test\ntest slow ... ignored\n\ntest result: ok. 0 passed
 
 # A selection that matches nothing fails, names the arguments, and says why.
 run 1 0 "$zero" -- -p cmux-tui-core --lib platform::tests:: -- --test-threads=2
-grep -q 'ran no test' <<<"$OUT" || fail "no 'ran no test' message:
+grep -q 'ran no test' < <(printf '%s\n' "$OUT") || fail "no 'ran no test' message:
 $OUT"
-grep -qF -- '-p cmux-tui-core --lib platform::tests::' <<<"$OUT" || fail "message does not name the selection:
+grep -qF -- '-p cmux-tui-core --lib platform::tests::' < <(printf '%s\n' "$OUT") || fail "message does not name the selection:
 $OUT"
 [[ "$(cat "$TMP/args")" == "test -p cmux-tui-core --lib platform::tests:: -- --test-threads=2" ]] \
   || fail "cargo got: $(cat "$TMP/args")"
@@ -51,7 +51,7 @@ run 1 0 "$ignored_only" -- -p cmux-tui-core --lib slow -- --exact
 
 # A selection that runs tests passes, and the libtest output stays visible.
 run 0 0 "$zero$three" -- -p cmux-tui-platform --lib platform::tests::
-grep -q 'test result: ok. 3 passed' <<<"$OUT" || fail "libtest output was hidden:
+grep -q 'test result: ok. 3 passed' < <(printf '%s\n' "$OUT") || fail "libtest output was hidden:
 $OUT"
 
 # A failing cargo run keeps its own exit status (no count check hides it).

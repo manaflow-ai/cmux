@@ -44,7 +44,14 @@ export function parseArms(value: string | undefined, webviews: string): Arm[] | 
 /// or with `dev` the tree's vite dev server. `releases` gets what to stop afterwards.
 export async function servePane(
   dir: string,
-  options: { dev?: boolean; unminified?: boolean; sourcemap?: boolean; built?: (out: string) => void },
+  options: {
+    dev?: boolean;
+    unminified?: boolean;
+    sourcemap?: boolean;
+    built?: (out: string) => void;
+    /** Extra Vite plugins (devHighlightWorker: code cards highlight off the app's own scheme). */
+    plugins?: import("vite").PluginOption[];
+  },
   releases: (() => unknown)[],
 ): Promise<number> {
   const configFile = path.join(dir, "vite.config.acpmux-pane.mjs");
@@ -55,6 +62,7 @@ export async function servePane(
       configFile,
       server: { port: 0, host: "127.0.0.1", strictPort: false },
       logLevel: "error",
+      plugins: options.plugins,
     });
     releases.push(() => vite.close());
     await vite.listen();
@@ -73,6 +81,7 @@ export async function servePane(
       ...(options.sourcemap ? { sourcemap: true } : {}),
     },
     logLevel: "error",
+    plugins: options.plugins,
   });
   options.built?.(out);
   const statics = Bun.serve({

@@ -10,7 +10,7 @@ extension TerminalAttachMachine {
         public var attempt: Int
         /// Consecutive attaches that have not reached `live`, this one included.
         public var failures: Int
-        public var size: CellSize
+        public var size: CellSize?
         public var link: Link?
         /// Failed re-attaches before this attempt when it is a re-attach of
         /// a disconnected view; nil for the first attach and overflow.
@@ -19,7 +19,7 @@ extension TerminalAttachMachine {
         /// may cut it short.
         public var waitsBackoff = false
 
-        public init(attempt: Int, failures: Int, size: CellSize, link: Link?, reconnects: Int? = nil) {
+        public init(attempt: Int, failures: Int, size: CellSize?, link: Link?, reconnects: Int? = nil) {
             self.attempt = attempt
             self.failures = failures
             self.size = size
@@ -45,6 +45,9 @@ extension TerminalAttachMachine {
         case disconnected(Disconnected)
         /// The terminal's process ended: the last screen stays, no re-attach.
         case exited
+        /// The daemon refused the attach because the terminal no longer exists (`.openRefused`): the last
+        /// screen stays, and the view re-attaches neither by itself nor on a key, a click, focus or being shown.
+        case gone
         case closed
     }
 
@@ -54,6 +57,9 @@ extension TerminalAttachMachine {
         case opened(Link, attempt: Int)
         /// The open for `attempt` failed.
         case openFailed(attempt: Int)
+        /// The daemon answered the open for `attempt`: the terminal no longer exists (`surface.not_found`).
+        /// Unlike `openFailed` the answer is definite, so the view does not ask again.
+        case openRefused(attempt: Int)
         /// `link`'s replay reached the consumer.
         case replayDelivered(Link)
         /// Encoded user input from the surface.
@@ -86,14 +92,14 @@ extension TerminalAttachMachine {
     }
 
     public nonisolated enum Effect: Hashable, Sendable {
-        /// Open a new attachment at `size`; report `.opened` or `.openFailed`.
+        /// Open a new attachment at `size`; report `.opened`, `.openFailed` or `.openRefused`.
         /// An open is never abandoned mid-handshake: when the machine moved
         /// on, the link it returns is detached at once, with its lease, so
         /// the daemon frees the view attachment explicitly.
-        case open(attempt: Int, size: CellSize)
+        case open(attempt: Int, size: CellSize?)
         /// Like `open`, after the capped backoff for `failedReconnects`
         /// failed re-attaches in a row.
-        case openAfterBackoff(attempt: Int, size: CellSize, failedReconnects: Int)
+        case openAfterBackoff(attempt: Int, size: CellSize?, failedReconnects: Int)
         case send(Link, Data)
         /// Report `size` on `link`, then claim canonical geometry.
         case claim(Link, CellSize)
@@ -112,6 +118,39 @@ extension TerminalAttachMachine {
     }
 }
 
+extension TerminalAttachMachine.Event {
+    /// An open that ended with no link, as the input journal names it (`openFailed`, `openRefused`), and its
+    /// attempt; nil for every other event.
+    public nonisolated var openEnd: (name: String, attempt: Int)? {
+        switch self {
+        case .openFailed(let attempt): ("openFailed", attempt)
+        case .openRefused(let attempt): ("openRefused", attempt)
+        default: nil
+        }
+    }
+}
+
+// The machine's limits.
+nonisolated extension TerminalAttachMachine {
+    /// Consecutive attaches that may fail to reach `live` before giving up.
+    public static var maxAttempts: Int { 8 }
+    /// Input held while attaching. Beyond it new input is dropped and counted.
+    public static var maxQueuedInputBytes: Int { 4 << 20 }
+    /// Self-started re-attaches in a row (about 90 s with the App's backoff)
+    /// before the view, still retrying, offers Retry: its status says the
+    /// attach failed and that a click or key re-attaches now.
+    public static var quietReconnects: Int { 8 }
+    /// The backoff step a restored view that has not gone live yet waits at
+    /// most (2 s with the App's backoff): it says "Restoring…", and only its
+    /// own retry or an event (a key, focus, the connection back) wakes it, so
+    /// it must not wait 30 s for an attach that would now work (#23029).
+    public static var restoreBackoffCap: Int { 3 }
+    /// ``quietReconnects`` for that view: about the same 90 s at its shorter backoff. Past it the
+    /// view offers Retry and backs off as any other, so a daemon that never answers is not asked
+    /// every 2 s for good.
+    public static var quietRestoreReconnects: Int { 45 }
+}
+
 extension TerminalAttachMachine.Phase {
     /// Stable phase name for the input journal, its replay and diagnostics.
     public nonisolated var journalName: String {
@@ -122,6 +161,7 @@ extension TerminalAttachMachine.Phase {
         case .reattaching(let pending): pending.link == nil ? "reattaching" : "reattaching:linked"
         case .disconnected(let disconnected): "disconnected:\(disconnected.reason)"
         case .exited: "exited"
+        case .gone: "gone"
         case .closed: "closed"
         }
     }

@@ -238,9 +238,12 @@ public final class AgentPaneRelaunchWake {
             return
         }
         try? data.write(to: file, options: .atomic)
-        let referenced = Set(kept.values.flatMap {
-            Array(($0.files ?? [:]).values) + Array(($0.texts ?? [:]).values) + Array(($0.subagentDraftTexts ?? [:]).values)
-        })
+        var referenced: Set<String> = []
+        for saved in kept.values {
+            referenced.formUnion((saved.files ?? [:]).values)
+            referenced.formUnion((saved.texts ?? [:]).values)
+            referenced.formUnion((saved.subagentDraftTexts ?? [:]).values)
+        }
         if referenced.isEmpty { try? manager.removeItem(at: folder) }
         // A tab that did not fit wrote files nothing names: they go.
         for name in (try? manager.contentsOfDirectory(atPath: folder.path)) ?? [] where !referenced.contains(name) {

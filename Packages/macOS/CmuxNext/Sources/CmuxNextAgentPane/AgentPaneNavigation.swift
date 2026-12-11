@@ -40,6 +40,7 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
     /// page with no `newTab.context` round trip (`injectedNewTabContext`, bd cx-z9kz0). The host
     /// gives what is true at this load: a reloaded page that became a chat gets none.
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+        view?.documentWillChange(.committed)
         if let view, let log = view.flickerLog {
             log.record("navigation", ["page": AgentPageFlickerLog.pageName(view), "engine": view.engineName])
         }
@@ -54,6 +55,7 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
         AgentPaneLaunchTimings.shared.mark("agent_pane.page_loaded")
+        view?.model.pageStamps.mark("page_loaded")
         AgentPaneView.finishWarmup()
         let pid = PageTermination.webContentPid(of: webView)
         if pid != 0 { view?.knownWebContentPid = pid }
@@ -62,10 +64,13 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         // The initial zoom can run before WebKit has a document. Reapply it after the
         // document exists so the interface scale and page scale are visible on first paint.
         view?.applyZoom()
+        // `app.language`: the old host's document has no PageWebView to push it on load.
+        view?.applyLanguage()
         view?.applyShortcuts()
         view?.applyPreviewFeatures()
-        if let view { AgentPaneSessionStatus.push(to: view) }
+        view?.applyLiveTree()
         if let view { AgentPaneSuggestedTasks.shared.push(to: view) }
+        view?.replayExperiments()
         view?.applyEditedFiles()
         view?.replayCustomization()
         view?.announceSessionInfo()
@@ -92,9 +97,9 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
 
     static func decision(for url: URL?, source: AgentPaneSource, userClicked: Bool, mainFrame: Bool = true,
                          sourceFrameURL: URL? = nil, targetFrameURL: URL? = nil) -> Decision {
-        // CSP blocks resource loads, but not self-navigation. An artifact may never navigate
-        // itself, a sibling or the pane, including to the otherwise allowed loopback previews.
-        if AgentPaneRenderFrame.isArtifact(sourceFrameURL) || AgentPaneRenderFrame.isArtifact(targetFrameURL) {
+        // CSP blocks resource loads, but not self-navigation. Neither a render frame nor an artifact
+        // may navigate itself, a sibling or the pane, including to otherwise allowed loopback previews.
+        if AgentPaneRenderFrame.isFrameOrArtifact(sourceFrameURL) || AgentPaneRenderFrame.isFrameOrArtifact(targetFrameURL) {
             return .cancel
         }
         // A passive artifact is a sandboxed srcdoc frame. Its initial about:srcdoc load is allowed,
@@ -111,13 +116,15 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         // never loads the pane's own page (a dev-server pane is on loopback too), which would make
         // it same-origin with the pane.
         if !mainFrame {
-            // Only the pane may create an artifact's script-capable frame. A loopback preview
-            // must not acquire that endpoint by creating a nested frame of its own.
-            if AgentPaneRenderFrame.isArtifact(url) {
-                if case .bundled = source, source.isTrusted(sourceFrameURL) { return .allow }
+            // Only the trusted pane may create a render or artifact frame, and only into an empty
+            // child frame (never allowing a loopback preview or self-navigation to load it).
+            if AgentPaneRenderFrame.isFrameOrArtifact(url) {
+                if case .bundled = source, AgentPaneRenderFrame.isFrame(url), source.isTrusted(sourceFrameURL),
+                   targetFrameURL == nil || targetFrameURL?.absoluteString == "about:blank" {
+                    return .allow
+                }
                 return .cancel
             }
-            if case .bundled = source, AgentPaneRenderFrame.isFrame(url) { return .allow }
             // A question's HTML option preview (question/HtmlPreview.tsx): the pane's own
             // document, written into a sandboxed frame with no scripts. It loads nothing itself.
             if url.absoluteString == "about:srcdoc" { return .allow }
