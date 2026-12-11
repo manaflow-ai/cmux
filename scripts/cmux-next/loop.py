@@ -1847,14 +1847,13 @@ def remote_apply(args) -> int:
             if PULL_REF.match(str(args.branch or "")):
                 sha = onto_base(p, state, sha, out)
             out["sha"] = sha
-            # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
-            # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
-            # build" and the slot stayed wedged until someone hand-edited it (2026-12-10). Leo (2026-12-06): "stop
-            # needing this ceremony all the time". The JSON keeps mode=clean, the files, and phases.build's seconds.
-            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
-            if clean:
-                out.update(mode="clean", clean_files=clean[:10])
-                log(f"slot-{args.slot}: {', '.join(clean[:3])} changed: a full rebuild")
+            # A change to build config (Package.swift, the project, ...) takes the slot's rebuild rung, never a
+            # refusal. The build still reuses the slot's warm DerivedData and Xcode's incremental planner. Keep the
+            # project files in the result so callers can explain the rung without counting it as a cold/full build.
+            project_files = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
+            if project_files:
+                out["project_files"] = project_files[:10]
+                log(f"slot-{args.slot}: {', '.join(project_files[:3])} changed: rebuilding incrementally")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1865,7 +1864,7 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
+            rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
@@ -2176,6 +2175,14 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         return 0
     goal = cap * 0.8
     live = live_since(prof)
+    if live is None:
+        # No cargo build has marked its live units yet: a profile from before touch_live_units, or every build since
+        # skipped cargo because no Rust changed. Oldest-first then drops the dependency units the next build reuses
+        # (a warm Mac 2026-12-10, after the deploy of the live mark: 15.7 GiB dropped from an unmarked profile), so
+        # keep it until the next cargo build marks them; trim_cargo's whole-target cap and the disk floor still bound it.
+        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, but no build marked its live units yet; "
+            f"kept until the next cargo build does")
+        return 0
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
@@ -2183,7 +2190,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         for mtime, path, size in sorted(sized, key=lambda r: r[0]):
             if total - freed <= goal:
                 break
-            if live is not None and mtime >= live - 1:
+            if mtime >= live - 1:
                 continue
             try:
                 os.rename(path, aside / f"{path.parent.name}--{path.name}")
@@ -2567,20 +2574,37 @@ def fetch_target(p, args) -> tuple[str, str]:
 def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
+    claimed: dict = {}
     try:
-        return _remote_lease(args)
-    except Exception as e:  # noqa: BLE001 - any crash after the lease was written must not keep the slot
+        return _remote_lease(args, claimed)
+    except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
         p = slot_paths(args.slot)
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                write_lease(p, None)
+        drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
-                          "error": f"lease {args.id} failed and was given back: {type(e).__name__}: {e}"[-800:]}))
+                          "error": f"lease {args.id} failed; its claim was given back if still owned: "
+                                   f"{type(e).__name__}: {e}"[-800:]}))
         return 1
 
 
-def _remote_lease(args) -> int:
+def same_initial_lease(held: dict | None, claimed: dict) -> bool:
+    return bool(held and claimed and all(held.get(k) == claimed.get(k) for k in ("id", "taken_at", "holder")))
+
+
+def drop_initial_lease(p, claimed: dict) -> None:
+    with LeaseLock(p):
+        if same_initial_lease(read_lease(p), claimed):
+            write_lease(p, None)
+
+
+def require_initial_lease(p, claimed: dict) -> dict:
+    """Caller holds LeaseLock. Never resurrect an expired claim or overwrite its successor."""
+    held = live_lease(p)
+    if not same_initial_lease(held, claimed):
+        raise RuntimeError("initial lease lost or expired; lease again")
+    return held
+
+
+def _remote_lease(args, claimed: dict) -> int:
     T = time.monotonic()
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2608,18 +2632,19 @@ def _remote_lease(args) -> int:
             print(json.dumps(out))
             return EXIT_NONE_FREE
         write_lease(p, lease)
+        claimed.update(lease)
     out["lease"] = lease
     out["preempted"] = preempt_keep_warm(p)
     try:
         sha, label = fetch_target(p, args)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        with LeaseLock(p):
-            write_lease(p, None)
+        drop_initial_lease(p, claimed)
         out["error"] = f"fetch: {e}"[-800:]
         print(json.dumps(out))
         return 1
-    lease["sha"] = sha
     with LeaseLock(p):
+        lease = require_initial_lease(p, claimed)
+        lease["sha"] = sha
         write_lease(p, lease)
     out["fetch_s"] = round(time.monotonic() - T, 2)
     buf = __import__("io").StringIO()
@@ -2629,15 +2654,16 @@ def _remote_lease(args) -> int:
         code = remote_apply(argparse.Namespace(slot=args.slot, sha=sha, fetch=None, want_sha=None, branch=label,
                                                rebuild=False, background=False, json=True, allow_clean=True,
                                                owner=f"lease {args.holder}", lease=args.id, holder=args.holder))
-    except SystemExit as e:  # Busy: a push (not keep-warm) holds the slot; the caller tries the next one
+    except SlotBusy as e:  # Cancellation is not busy: propagate it and let the claim expire normally.
         sys.stdout = real
-        with LeaseLock(p):
-            write_lease(p, None)
-        out["error"] = (e.text if isinstance(e, SlotBusy) else str(e.code))[-400:]
+        drop_initial_lease(p, claimed)
+        out["error"] = e.text[-400:]
         print(json.dumps(out))
         return EXIT_NONE_FREE
     finally:
         sys.stdout = real
+    with LeaseLock(p):
+        require_initial_lease(p, claimed)
     try:
         applied = json.loads(buf.getvalue().strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -2685,17 +2711,18 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
-    if not out["ok"]:
+    with LeaseLock(p):
+        held = require_initial_lease(p, claimed)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
-                write_lease(p, held)
-                out["expires_at"] = held["expires_at"]
-    print(json.dumps(out))
+        if not out["ok"]:
+            held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+            write_lease(p, held)
+            out["expires_at"] = held["expires_at"]
+        # A renewal during the build may have changed expiry. Report the current claim while locked.
+        out["lease"] = held
+        print(json.dumps(out))
     return 0 if out["ok"] else 1
 
 
