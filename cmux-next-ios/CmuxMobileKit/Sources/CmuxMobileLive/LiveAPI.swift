@@ -416,6 +416,7 @@ public struct LiveAPI: Sendable {
             return (data, (http?.value(forHTTPHeaderField: "x-cmux-cache-at")).flatMap { UInt64($0) })
         }
         throw Failure(status: 401, code: "unauthorized", message: "token refresh failed")
+    }
 
     /// `GET /v1/diagnostics/timeline`: whether the service grants this account the verbose session timeline
     /// (a verified manaflow.ai email; docs/OBSERVABILITY.md "Session timeline").
