@@ -88,6 +88,8 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         // frame caught it mid-step.
         let below = values["fbl"].flatMap { Int($0) }
         XCTAssertNotNil(below, "the probe counts frames below rest (\(line))")
+        let rest = values["fbrest"].flatMap { Double($0) } ?? -1
+        XCTAssertGreaterThan(rest, 0, "the probe found where the composer rests with no keyboard (\(line))")
         XCTAssertEqual(below, 0, "the composer was drawn below its resting place (bottom \(values["fbrest"] ?? "?")) on \(below ?? -1) frames, lowest \(values["fbmax"] ?? "?"); keyboard events \(values["evlog"] ?? "?")")
         let jumps = values["fj"].flatMap { Int($0) }
         XCTAssertNotNil(jumps, "the probe counts jumps (\(line))")

@@ -34,8 +34,7 @@ final class KeyboardPinTrace: NSObject {
     static func note(_ label: String) {
         guard let shared else { return }
         shared.demo = label
-        // The field's resting place: where it is drawn as the demo's first step starts.
-        if shared.fieldRest == nil { shared.fieldRest = shared.lastFieldBottom }
+        shared.fieldRest.counting = true
         shared.write(String(format: "t=%.4f demo=%@", CACurrentMediaTime() - shared.start, label))
     }
 
@@ -53,14 +52,10 @@ final class KeyboardPinTrace: NSObject {
     /// read at one of them is its placeholder, which reports its end frame before its animation
     /// attaches: `FieldStepMeter` takes the keyboard there from its neighbours instead.
     private var announcedEnds: [CGFloat] = []
-    /// The field's bottom edge as drawn on the latest frame, and where it rested when a demo's
-    /// first step started. A composer pinned to the keyboard is never drawn below its resting
-    /// place: `fbl` counts the frames it was since then, `fbmax` is the lowest it went
-    /// (KeyboardToggleInterruptUITests: a reversed show drew it off the screen for a few frames).
-    private var lastFieldBottom: CGFloat?
-    private var fieldRest: CGFloat?
-    private var fieldLowest: CGFloat?
-    private var framesBelowRest = 0
+    /// The field's bottom edge against where it rests with no keyboard: `fbl` counts the frames
+    /// since a demo's first step that drew it lower (KeyboardToggleInterruptUITests: a reversed
+    /// show drew it off the screen for a few frames).
+    private var fieldRest = FieldRestMeter()
     /// The content at the composer's top edge against that edge, per frame:
     /// `breaks` counts frames where the composer moved and the content did
     /// not move with it (`ChatBottomPin`, ChatBottomPinUITests).
@@ -111,7 +106,7 @@ final class KeyboardPinTrace: NSObject {
                     let inherited = UIView.inheritedAnimationDuration
                     self.events.append(String(format: "%@@%.2f:%.2f/%.2f/%.0f", label, CACurrentMediaTime() - self.start, event.duration, inherited, event.end.minY))
                     if self.events.count > 24 { self.events.removeFirst(self.events.count - 24) }
-                    if label.hasPrefix("will") { self.announcedEnds.append(event.end.minY) }
+                    if label.hasPrefix("will"), event.duration > 0 { self.announcedEnds.append(event.end.minY) }
                     self.write(String(format: "t=%.4f ", CACurrentMediaTime() - self.start)
                                + KeyboardPinTrace.keyboardLine(label, event, inherited: inherited, window: KeyboardPinTrace.keyWindow))
                 }
@@ -198,14 +193,12 @@ final class KeyboardPinTrace: NSObject {
                                 field.isFirstResponder ? 1 : 0))
             parts.append(Self.caretReading(field, in: window))
             // Timed when read: a late callback still carries its frame's timestamp.
-            let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
+            let drawnKeyboard = Self.keyboardRect(in: window)
+            let keyboardTop = drawnKeyboard?.minY ?? window.bounds.maxY
             let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
-            fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
-            lastFieldBottom = rect.maxY
-            if let rest = fieldRest {
-                fieldLowest = max(fieldLowest ?? rect.maxY, rect.maxY)
-                if rect.maxY > rest + 1 { framesBelowRest += 1 }
-            }
+            fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
+                           bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
+            fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil)
             if let guide = Self.keyboardGuide(above: field) {
                 let frame = guide.owningView.map { window.convert(guide.layoutFrame, from: $0) } ?? .zero
                 parts.append(String(format: "kg=%.2f kgh=%.1f", frame.minY, frame.height))
@@ -322,8 +315,8 @@ final class KeyboardPinTrace: NSObject {
         let summary: String = [
             "fj=\(fieldSteps.jumps)",
             String(format: "fjmax=%.1f", fieldSteps.largestJump),
-            String(format: "fbrest=%.1f fbmax=%.1f", fieldRest ?? -1, fieldLowest ?? -1),
-            "fbl=\(framesBelowRest)",
+            String(format: "fbrest=%.1f fbmax=%.1f", fieldRest.rest ?? -1, fieldRest.lowest ?? -1),
+            "fbl=\(fieldRest.framesBelow)",
             "pb=\(pin.breaks)", "pbf=\(pin.frames)",
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
             openingParts.joined(separator: " "),
@@ -668,6 +661,8 @@ final class KeyboardPinTrace: NSObject {
 /// animation moves it (2500 pt/s): a constraint applied outside an animation
 /// moves the field in one frame while the keyboard is elsewhere. Riding the
 /// keyboard, even a keyboard that steps 100 pt in a frame, is never a jump.
+/// The interval is the longer of the two reads' and their display frames': after
+/// a stalled main thread one step can span several frames' motion.
 /// The keyboard's placeholder reports its end frame before its animation
 /// attaches. That reading is the mean of its neighbours, so a step is judged
 /// one frame late. It is either a one-frame keyboard excursion over 100 pt or
@@ -679,10 +674,10 @@ struct FieldStepMeter {
     private(set) var largestJump: CGFloat = 0
     /// The latest jumps, `t:field step/keyboard step`.
     private(set) var log: [String] = []
-    private var readings: [(time: Double, field: CGFloat, keyboard: CGFloat?)] = []
+    private var readings: [(time: Double, frame: Double, field: CGFloat, keyboard: CGFloat?)] = []
 
-    mutating func add(time: Double, bottom: CGFloat, keyboardTop: CGFloat?) {
-        readings.append((time, bottom, keyboardTop))
+    mutating func add(time: Double, frame: Double, bottom: CGFloat, keyboardTop: CGFloat?) {
+        readings.append((time, frame, bottom, keyboardTop))
         guard readings.count >= 3 else { return }
         if readings.count > 3 { readings.removeFirst() }
         let (a, b, c) = (readings[0], readings[1], readings[2])
@@ -693,7 +688,7 @@ struct FieldStepMeter {
             keyboard = (before + after) / 2
         }
         readings[1].keyboard = keyboard
-        let interval = max(b.time - a.time, 1.0 / 60)
+        let interval = max(b.time - a.time, b.frame - a.frame, 1.0 / 60)
         let fieldStep = b.field - a.field
         let keyboardStep = keyboard - before
         if abs(fieldStep - keyboardStep) > 30, abs(fieldStep) / CGFloat(interval) > 2500 {
@@ -706,6 +701,34 @@ struct FieldStepMeter {
         largestJump = max(largestJump, abs(step))
         log.append(String(format: "%.2f:%.0f/%.0f", time, step, keyboardStep))
         if log.count > 8 { log.removeFirst(log.count - 8) }
+    }
+}
+
+/// Where the composer field rests with no keyboard, and the frames since counting started that
+/// drew it lower. The rest is the lowest place it stayed for 20 frames with no keyboard drawn,
+/// over the whole run: the bar can settle higher before the screen's first layout finishes.
+/// `framesBelow` reads the run's frames against it, so a rest found later still counts the
+/// frames before it.
+struct FieldRestMeter {
+    private(set) var rest: CGFloat?
+    private(set) var lowest: CGFloat?
+    var counting = false
+    private var bottoms: [CGFloat] = []
+    private var last: CGFloat?
+    private var still = 0
+
+    mutating func add(bottom: CGFloat, keyboardDrawn: Bool) {
+        if !keyboardDrawn, let last, abs(bottom - last) <= 0.5 { still += 1 } else { still = 0 }
+        last = bottom
+        if still >= 20 { rest = max(rest ?? bottom, bottom) }
+        guard counting else { return }
+        bottoms.append(bottom)
+        lowest = max(lowest ?? bottom, bottom)
+    }
+
+    var framesBelow: Int {
+        guard let rest else { return 0 }
+        return bottoms.reduce(0) { $0 + ($1 > rest + 1 ? 1 : 0) }
     }
 }
 #endif
