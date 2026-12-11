@@ -31,7 +31,7 @@ permissions:
 
 concurrency:
   group: cmux-browser-host-chromium-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -39,10 +39,18 @@ env:
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-browser-host-chromium
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   chromium:
     name: browser host real-Chromium tests
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -58,6 +66,12 @@ jobs:
         with:
           engines: chromium
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # System Google Chrome, not Playwright's bundled Chromium (older than the CVE-2026-118306 fix).
       - name: Install system Google Chrome
         working-directory: tests/browser-parity
@@ -92,10 +106,20 @@ jobs:
             echo "::error::no ignored Chromium test selected" >&2
             exit 1
           }
-          # Four tests at a time: each starts its own Chromium, and at the default one per core of a shared
-          # pool machine they starved each other until the first CDP call after launch (Browser.setPermission)
-          # timed out at 10 s in 18 tests (run 45252519852; reproduced with 32 threads on one core).
-          cargo test -p cmux-browser-host --test chromium --locked -- --ignored --test-threads=4 \
+          # One test (one Chromium) per four CPUs this job may use, 1 to 4. Each test starts its own
+          # Chromium, and at one per core of a shared pool machine they starved each other until the first
+          # CDP call after launch (Browser.setPermission) timed out at 10 s in 18 tests (run 45252519852;
+          # reproduced with 32 threads on one core). A fixed 4 held while cmux-linux was a 192-thread host;
+          # since its runs-on reads the overflow switch (#75392) the job also lands on 4- and 8-CPU runners,
+          # where 4 at a time timed out CDP calls in a different test each run (runs 47640186155, 47673134179).
+          # The CPUs are the cgroup's quota when it has one (nproc counts the host's on an elastic runner).
+          cpus="$(nproc)"
+          if read -r quota period < /sys/fs/cgroup/cpu.max 2>/dev/null && [ "$quota" != max ]; then
+            cpus=$(( (quota + period - 1) / period < cpus ? (quota + period - 1) / period : cpus ))
+          fi
+          threads=$(( cpus / 4 )); [ "$threads" -ge 1 ] || threads=1; [ "$threads" -le 4 ] || threads=4
+          echo "Real-Chromium tests: $threads at a time on $cpus CPUs"
+          cargo test -p cmux-browser-host --test chromium --locked -- --ignored --test-threads="$threads" \
             | tee "$RUNNER_TEMP/results.txt"
           # The headful tests ran (not filtered out or skipped) and passed.
           for name in a_headful_tab_gets_its_first_click headful_leaves_a_persons_chooser_to_the_browser; do

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """No new Linux job picks one Blacksmith size where the live Linux pool would pick for it.
 
-Leo, 2026-11-01: "ok. we clearly are not able to use them. so we should have resized a long-ass time ago."
+Leo, 2026-11-01: "ok. we clearly are not able to use them. so we should have resized a long time ago."
 
 Two runs-on shapes keep sending jobs to a Blacksmith size after it stops starting jobs:
 
@@ -123,7 +123,6 @@ PICKS: dict[str, int] = {
     "iroh-v2.yml": 2,
     "machine-vault-e2e.yml": 1,
     "macos-cross-parity.yml": 1,
-    "merge-group-policy-checks.yml": 2,
     "pr-checks.yml": 4,
     "pr-red-checks-comment.yml": 1,
     "presence.yml": 2,
@@ -152,7 +151,7 @@ PICKS: dict[str, int] = {
 }
 
 
-# The secret-bearing route (tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
+# The secret-bearing route (main's tests/test_ci_runner_pool_reconcile.py): LINUX_RUNNER, bounded to its ephemeral
 # Blacksmith sizes, picks first; a literal after it is reached only while that mirror is unset.
 EPHEMERAL_MIRROR = re.compile(r"contains\(fromJSON\('[^']*'\), vars\.LINUX_RUNNER\) && vars\.LINUX_RUNNER \|\| ")
 

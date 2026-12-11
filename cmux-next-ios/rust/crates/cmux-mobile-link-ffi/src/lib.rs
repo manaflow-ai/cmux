@@ -16,19 +16,31 @@ use tokio::runtime::Runtime;
 
 mod browser;
 mod classic_leftovers;
+mod close_landing;
 mod link_side;
+mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
 mod vnc;
+mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
+pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use send_outbox::{
+    OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
+};
 pub use terminal_chat::{
     TabFace, TerminalChatCandidate, TerminalChatFaces, TerminalChatFacts, TerminalChatSwap,
 };
 pub use terminal_prediction::{PredictedGlyph, PredictionLayout, TerminalPrediction};
 pub use vnc::{VncJsonError, vnc_json};
+pub use workspaces_list::{
+    ListDocReply, ListFrame, ListIndexPath, ListItemMove, ListMac, ListMacState, ListRow, ListRowInput,
+    ListRowKind, ListRowValue, ListSection, ListSectionKind, ListSectionMove, ListStructure, ListValueChange,
+    ListView, WorkspacesListError, WorkspacesListStore,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -115,6 +127,223 @@ impl From<cmux_mobile_link::LinkPath> for LinkPath {
             cmux_mobile_link::LinkPath::TurnTls => Self::TurnTls,
             cmux_mobile_link::LinkPath::HttpsRelay => Self::HttpsRelay,
             cmux_mobile_link::LinkPath::NoPath => Self::NoPath,
+        }
+    }
+}
+
+/// The path as a person names it (`cmux_mobile_link::link_report::PathLabel`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkPathLabel {
+    /// Peer to peer on this network.
+    DirectLan,
+    /// Peer to peer across the internet.
+    DirectInternet,
+    /// Peer to peer over a tailnet address.
+    DirectTailnet,
+    Turn,
+    TurnTls,
+    HttpsRelay,
+    NoPath,
+}
+
+impl From<cmux_mobile_link::link_report::PathLabel> for LinkPathLabel {
+    fn from(value: cmux_mobile_link::link_report::PathLabel) -> Self {
+        use cmux_mobile_link::link_report::PathLabel;
+        match value {
+            PathLabel::DirectLan => Self::DirectLan,
+            PathLabel::DirectInternet => Self::DirectInternet,
+            PathLabel::DirectTailnet => Self::DirectTailnet,
+            PathLabel::Turn => Self::Turn,
+            PathLabel::TurnTls => Self::TurnTls,
+            PathLabel::HttpsRelay => Self::HttpsRelay,
+            PathLabel::None => Self::NoPath,
+        }
+    }
+}
+
+/// The kind of address at one end of the route, in ICE's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LinkCandidateKind {
+    Host,
+    ServerReflexive,
+    PeerReflexive,
+    Relay,
+    Tailnet,
+}
+
+impl From<cmux_mobile_link::link_report::CandidateKind> for LinkCandidateKind {
+    fn from(value: cmux_mobile_link::link_report::CandidateKind) -> Self {
+        use cmux_mobile_link::link_report::CandidateKind;
+        match value {
+            CandidateKind::Host => Self::Host,
+            CandidateKind::ServerReflexive => Self::ServerReflexive,
+            CandidateKind::PeerReflexive => Self::PeerReflexive,
+            CandidateKind::Relay => Self::Relay,
+            CandidateKind::Tailnet => Self::Tailnet,
+        }
+    }
+}
+
+/// One snapshot of a link (`LinkHandle::report`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LinkReport {
+    pub transport: Transport,
+    pub path: LinkPathLabel,
+    pub local_candidate: Option<LinkCandidateKind>,
+    pub remote_candidate: Option<LinkCandidateKind>,
+    pub rtt_millis: Option<u32>,
+    pub rtt_p50_millis: Option<u32>,
+    pub bytes_sent: u64,
+    pub bytes_received: u64,
+    /// Bytes per second over the last five whole seconds.
+    pub send_bytes_per_second: u64,
+    pub receive_bytes_per_second: u64,
+    /// Keystroke to its echo: the latest, the median of the last 32, and how many were timed.
+    pub echo_millis: Option<u32>,
+    pub echo_p50_millis: Option<u32>,
+    pub echo_samples: u64,
+    /// What a transport change should move (`cmux_mobile_link::link_proof`).
+    pub proof: LinkProof,
+}
+
+/// What a transport change should move, since the link opened (`cmux_mobile_link::link_proof`),
+/// for Settings → Connection. Each time: the latest, the median of the last 32, and how many
+/// were taken. [`LinkProofWindow`] is the same link's figures for the app's latency records.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProof {
+    /// The input lane's round trip: a keystroke's frame out to the Mac's reply on the lane.
+    pub ack_millis: Option<u32>,
+    pub ack_p50_millis: Option<u32>,
+    pub ack_samples: u64,
+    /// The main stream's round trip while it carried a transfer.
+    pub busy_rtt_millis: Option<u32>,
+    pub busy_rtt_p50_millis: Option<u32>,
+    pub busy_rtt_samples: u64,
+    /// After a path change, until the main stream answered.
+    pub moved_millis: Option<u32>,
+    pub moved_p50_millis: Option<u32>,
+    pub moved_samples: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent, and those that heard nothing.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    pub probes_failed: u64,
+    /// Bytes per second of the uploads the link held back; nil before a whole second of one.
+    pub upload_busy_bytes_per_second: Option<u64>,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes_per_second: u64,
+    pub peak_receive_bytes_per_second: u64,
+    /// The tunnel's loss repair: times Auto turned it on and datagrams it rebuilt; nil on a link
+    /// with no tunnel of ours (WebRTC, Tailscale-only).
+    pub repair_turn_ons: Option<u64>,
+    pub repair_rebuilt: Option<u64>,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofReading> for LinkProof {
+    fn from(proof: cmux_mobile_link::link_proof::ProofReading) -> Self {
+        Self {
+            ack_millis: proof.ack.last_ms,
+            ack_p50_millis: proof.ack.p50_ms,
+            ack_samples: proof.ack.samples,
+            busy_rtt_millis: proof.busy_rtt.last_ms,
+            busy_rtt_p50_millis: proof.busy_rtt.p50_ms,
+            busy_rtt_samples: proof.busy_rtt.samples,
+            moved_millis: proof.moved.last_ms,
+            moved_p50_millis: proof.moved.p50_ms,
+            moved_samples: proof.moved.samples,
+            probes: proof.probes.begun,
+            probes_late: proof.probes.late,
+            probes_lane: proof.probes.lane,
+            probes_failed: proof.probes.failed,
+            upload_busy_bytes_per_second: proof.upload_busy_bps,
+            peak_send_bytes_per_second: proof.peak_up_bps,
+            peak_receive_bytes_per_second: proof.peak_down_bps,
+            repair_turn_ons: proof.repair.map(|repair| repair.turned_on),
+            repair_rebuilt: proof.repair.map(|repair| repair.rebuilt),
+        }
+    }
+}
+
+/// What the link measured since the app last took it (`LinkHandle::take_proof`), for the app's
+/// latency records (docs/OBSERVABILITY.md, "What the link lane feeds it"): counts and durations
+/// only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct LinkProofWindow {
+    /// The main stream's round trips while it carried a transfer (ms), and the pings given up
+    /// after 30 s.
+    pub busy_rtt_millis: Vec<u32>,
+    pub busy_given_up: u64,
+    /// After each path change, until the main stream answered (ms), and those given up after 60 s.
+    pub moved_millis: Vec<u32>,
+    pub moved_given_up: u64,
+    /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+    /// the main stream was silent.
+    pub probes: u64,
+    pub probes_late: u64,
+    pub probes_lane: u64,
+    /// How long the main stream wrote with its outbox backed up, and the bytes it took then.
+    pub held_millis: u64,
+    pub held_bytes: u64,
+    /// The best whole second each way (bytes).
+    pub peak_send_bytes: u64,
+    pub peak_receive_bytes: u64,
+    /// The tunnel's loss repair: times Auto turned it on, datagrams it rebuilt.
+    pub repair_turn_ons: u64,
+    pub repair_rebuilt: u64,
+    /// The link closed since the last take; then whether a transfer was in flight, and whether
+    /// a probe had failed in the 5 s before.
+    pub closed: bool,
+    pub closed_busy: bool,
+    pub closed_after_probe: bool,
+}
+
+impl From<cmux_mobile_link::link_proof::ProofWindow> for LinkProofWindow {
+    fn from(window: cmux_mobile_link::link_proof::ProofWindow) -> Self {
+        let close = window.close.unwrap_or_default();
+        Self {
+            busy_rtt_millis: window.busy_rtt,
+            busy_given_up: window.busy_given_up,
+            moved_millis: window.moved,
+            moved_given_up: window.moved_given_up,
+            probes: window.probes.begun,
+            probes_late: window.probes.late,
+            probes_lane: window.probes.lane,
+            held_millis: u64::try_from(window.upload_busy.as_millis()).unwrap_or(u64::MAX),
+            held_bytes: window.upload_bytes,
+            peak_send_bytes: window.peak_up,
+            peak_receive_bytes: window.peak_down,
+            repair_turn_ons: window.repair.turned_on,
+            repair_rebuilt: window.repair.rebuilt,
+            closed: window.close.is_some(),
+            closed_busy: close.busy,
+            closed_after_probe: close.after_probe,
+        }
+    }
+}
+
+impl From<cmux_mobile_link::link_report::LinkReport> for LinkReport {
+    fn from(report: cmux_mobile_link::link_report::LinkReport) -> Self {
+        let transport = match report.transport {
+            "webrtc" => Transport::WebRtc,
+            "tailnet" => Transport::Tailnet,
+            _ => Transport::WireGuard,
+        };
+        Self {
+            transport,
+            path: report.path.into(),
+            local_candidate: report.candidates.local.map(Into::into),
+            remote_candidate: report.candidates.remote.map(Into::into),
+            rtt_millis: report.rtt_ms,
+            rtt_p50_millis: report.rtt_p50_ms,
+            bytes_sent: report.bytes_sent,
+            bytes_received: report.bytes_received,
+            send_bytes_per_second: report.send_bps,
+            receive_bytes_per_second: report.receive_bps,
+            echo_millis: report.echo_ms,
+            echo_p50_millis: report.echo_p50_ms,
+            echo_samples: report.echo_samples,
+            proof: report.proof.into(),
         }
     }
 }
@@ -287,6 +516,8 @@ pub struct LinkHandle {
     path: tokio::sync::watch::Receiver<cmux_mobile_link::LinkPath>,
     /// A direct path's peer address (`peer_scope`).
     peer: cmux_mobile_link::dial::PeerAddr,
+    /// The route's candidate types (`report`).
+    route: cmux_mobile_link::link_report::RouteWatch,
     watcher: Mutex<Option<tokio::task::JoinHandle<()>>>,
     timeline: Timeline,
     session_id: String,
@@ -500,6 +731,27 @@ impl LinkHandle {
 
     pub fn is_closed(&self) -> bool {
         self.link.is_closed()
+    }
+
+    /// What the link travels on right now, for Settings → Connection and the terminal's debug
+    /// overlay: the path as a person names it, the candidate types at each end, the round trip,
+    /// recent throughput and keystroke-to-echo latency (`cmux_mobile_link::link_report`). Cheap:
+    /// poll it once a second while it is on screen.
+    pub fn report(&self) -> LinkReport {
+        let report = self.link.report(
+            self.transport.into(),
+            *self.path.borrow(),
+            *self.peer.borrow(),
+            *self.route.borrow(),
+        );
+        report.into()
+    }
+
+    /// What the link measured since the last call, which takes it
+    /// (`cmux_mobile_link::link_proof`): one caller, the app's link controller, which sends it
+    /// with its latency records. Cheap: a lock and two short lists.
+    pub fn take_proof(&self) -> LinkProofWindow {
+        self.link.take_proof().into()
     }
 
     /// Milliseconds since the link last received any frame from the Mac.
@@ -922,12 +1174,16 @@ async fn connect_on(
         timeline.clone(),
         current_signaling(pool, &signaling),
     );
+    // What a transport change should move (`cmux_mobile_link::link_proof`): the pings that time
+    // a path change and a stream that carries a transfer. It ends with the link.
+    cmux_mobile_link::link_proof::spawn(connected.link.clone(), connected.path.clone());
     Ok(Arc::new(LinkHandle {
         link: connected.link,
         _signaling: signaling,
         transport,
         path: connected.path,
         peer: connected.peer,
+        route: connected.route,
         watcher: Mutex::new(Some(watcher)),
         timeline,
         session_id: connected.session_id,

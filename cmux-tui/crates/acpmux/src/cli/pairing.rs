@@ -15,9 +15,9 @@ use tokio_tungstenite::tungstenite::Message as Frame;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::cli::command::TicketCmd;
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::pairing::{Role, Ticket};
 use crate::rpc::{Message, method};
 use cmux_json::JsonSet as _;
@@ -27,7 +27,7 @@ use cmux_json::JsonSet as _;
 /// [`install_url`]; `cmux-tui/scripts/install-static-pin.py --write` sets
 /// this, and its check (tests/test_tui_install_pin.py) fails when it differs.
 const INSTALL_STATIC_SHA256: &str =
-    "f2cbb6f11bd4743973c3f492e8fe2d1c4700c114784394da909890adec3e57de";
+    "62891caac9c2e52c0554e83368a7101c26c764cf6709b95659565a01cb96168c";
 
 /// The immutable copy of the install script at [`INSTALL_STATIC_SHA256`].
 /// `CMUX_INSTALL_URL` overrides it; the line still checks the pinned sha256.
@@ -137,7 +137,7 @@ async fn full_access(client: &Client, id: &str, on: bool) -> Result<Value> {
     };
     match v {
         Err(e) if person(&e) => Err(AppError::new(
-            crate::cli::errors::Code::Runtime,
+            crate::errors::Code::Runtime,
             "person_required",
             "the CLI cannot turn Full access on for a machine: only the cmux app may (Settings > Devices). `cmux host ticket full-access ID off` still turns it off.",
         )
@@ -272,7 +272,7 @@ pub(crate) fn join_ticket_text(text: &str) -> Result<Ticket> {
 /// trimmed, nothing after it. No error quotes the input.
 #[cfg(test)]
 pub(crate) fn read_ticket(input: impl std::io::Read) -> Result<zeroize::Zeroizing<String>> {
-    crate::cli::join_input::read_line(input)
+    crate::join_input::read_line(input)
 }
 
 /// What `host join` was asked.

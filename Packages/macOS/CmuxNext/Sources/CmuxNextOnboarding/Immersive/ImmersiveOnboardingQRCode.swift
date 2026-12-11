@@ -1,0 +1,55 @@
+import AppKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import Foundation
+
+/// Generates a crisp dark-on-white scannable QR code PNG data URI for onboarding links (iOS TestFlight).
+@MainActor
+final class ImmersiveOnboardingQRCode {
+    nonisolated static let mobileTestFlightURL = "https://testflight.apple.com/join/FFa4a52f"
+
+    nonisolated static func validatedURL(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return mobileTestFlightURL
+        }
+        return trimmed
+    }
+
+    private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
+    private var cache: [String: String] = [:]
+
+    func dataURI(for payload: String) -> String? {
+        if let cached = cache[payload] { return cached }
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(payload.utf8)
+        filter.correctionLevel = "M"
+        guard let output = filter.outputImage,
+              // concurrency-allow: software-renderer CIContext on one onboarding QR code (at most ~180x180 modules); no GPU wait.
+              let modules = context.createCGImage(output, from: output.extent) else { return nil }
+        let quiet = 4
+        let side = modules.width + quiet * 2
+        guard let bitmap = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+        bitmap.setFillColor(gray: 1, alpha: 1)
+        bitmap.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        bitmap.interpolationQuality = .none
+        bitmap.draw(modules, in: CGRect(x: quiet, y: quiet, width: modules.width, height: modules.height))
+        guard let image = bitmap.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return nil }
+        let uri = "data:image/png;base64," + png.base64EncodedString()
+        cache[payload] = uri
+        return uri
+    }
+}

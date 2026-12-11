@@ -353,13 +353,30 @@ def flow_groups():
         pq_ws.menu_item(j, "Set Workspace Group Color…")
         pq_ws.menu_item(j, "Cyan")
         out["color"] = pq_ws.wait_mac(lambda: (lambda x: x and x.get("color") == "cyan" and x["color"])(group_named("Release")), "cyan")
-        # 3. Tap the header: collapsed on the Mac; tap again: expanded.
+        # 3. A fold is each side's own view (Aziz, 2026-12-04): the phone's tap folds the phone's
+        # rows and leaves the Mac's group open; the Mac folding its group leaves the phone's rows.
+        def shown(want, timeout=10):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if bool(j.sim.find(prefix=a, kind="Button")) == want:
+                    return True
+                time.sleep(0.5)
+            return False
+
         j.sim.tap_el(header(j, "Release"))
-        pq_ws.wait_mac(lambda: (group_named("Release") or {}).get("collapsed") is True, "collapsed")
+        check(shown(False), "the phone's tap did not fold its rows")
+        time.sleep(3)
+        check((group_named("Release") or {}).get("collapsed") is not True, "the phone's fold folded the Mac's group")
         pq.shot("groups-collapsed")
         j.sim.tap_el(header(j, "Release"))
-        pq_ws.wait_mac(lambda: (group_named("Release") or {}).get("collapsed") is False, "expanded")
-        out["collapse"] = "collapsed then expanded"
+        check(shown(True), "the phone's second tap did not open its rows")
+        pq_ws.daemon({"cmd": "update-workspace-group", "id": "p3", "group": g["id"], "collapsed": True})
+        pq_ws.wait_mac(lambda: (group_named("Release") or {}).get("collapsed") is True, "its own fold")
+        time.sleep(3)
+        check(shown(True, timeout=1), "the Mac's fold folded the phone's rows")
+        pq.shot("groups-mac-folded")
+        pq_ws.daemon({"cmd": "update-workspace-group", "id": "p3", "group": g["id"], "collapsed": False})
+        out["collapse"] = "the phone's fold left the Mac open; the Mac's fold left the phone open"
         # 4. b into Release, then Remove Workspace from Group.
         pq_ws.row_action(j, b, "Group", "Move Workspace to Group…")
         # The group's header in the list reads "Release" too: the menu's row is the last.
