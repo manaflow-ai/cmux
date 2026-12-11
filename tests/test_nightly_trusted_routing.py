@@ -693,6 +693,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
+                                   else {CMUX_LINUX} if name in RESERVED_LINUX_CONTROLS
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -1379,7 +1380,7 @@ def control_route_failures(doc):
             refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
             for ref in refs:
                 reserved = job == 'decide' and ref == 'refs/heads/nightly-next'
-                expected = RESERVED_LINUX if reserved else NIGHTLY_ONLY
+                expected = (RESERVED_LINUX if reserved else CMUX_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY)
                 for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                     for attempt in (1, 2, 3):
                         for variable in ('', NIGHTLY_ONLY):
