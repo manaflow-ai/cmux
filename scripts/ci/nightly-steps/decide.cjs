@@ -148,10 +148,7 @@ const feeds = track === 'nightly-next'
   : track === 'rc' && !fastBuild
     ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
     : ['appcast-arm64.xml'];
-core.setOutput('variants', JSON.stringify(variants));
-core.setOutput('optional_variants', optionalVariants.join(' '));
-core.setOutput('compile_archs', compileArchs.join(' '));
-core.setOutput('feeds', feeds.join(' '));
+// variants, optional_variants, compile_archs and feeds are set once oneJob is known (below).
 core.setOutput('legacy_variant', 'universal');
 const channelIdentity = {
   nightly: {
@@ -575,6 +572,15 @@ core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
 const oneJobDispatch = context.eventName === 'workflow_dispatch';
 const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY) || oneJobDispatch) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
+// nightly-next-one builds one thin arm64 variant on one Mac (one-job.sh paths refuses a list) and publishes the
+// feeds it is given: until that job carries an Intel leg, the one-Mac path stays arm64 only, and the Intel build
+// ships from the per-variant matrix path (run 48661490056 failed "not [\"arm64\",\"x86_64\"]" there).
+const oneJobArm64 = oneJob && variants.includes('x86_64');
+if (oneJobArm64) core.notice('nightly-next-one builds arm64 only: the Intel nightly-next ships from the per-variant path.');
+core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));
+core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));
+core.setOutput('compile_archs', oneJobArm64 ? 'arm64' : compileArchs.join(' '));
+core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));
 if (notaryTest) {
   core.notice(`cx-f58x notary test (${notaryProbe ? 'production-identity probe, ' : ''}import ${importVariant}): one app notary submission, nothing published.`);
 } else if (browserDataOut) {

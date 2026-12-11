@@ -50,7 +50,7 @@ class BaseWindowShared(unittest.TestCase):
         self.state = Path(folder.name) / "gh-quota"
         self.state.mkdir()
         (self.state / "calls.jsonl").write_text("")
-        (self.state / "base-window.jsonl").write_text("")
+        (self.state / "kept.jsonl").write_text("")
         env = unittest.mock.patch.dict(os.environ, {bre.JOBS_CACHE_ENV: str(Path(folder.name) / "jobs"),
                                                     "GH_QUOTA_STATE": str(self.state),
                                                     "GH_QUOTA_CALLER": "session:test"})
@@ -89,7 +89,7 @@ class BaseWindowShared(unittest.TestCase):
         self.assertIs(calls[0]["charged"], False)
         self.assertEqual(calls[0]["call"], f"api repos/{REPO}/actions/workflows/ci.yml/runs")
         self.assertEqual(calls[0]["caller"], "session:test")
-        rows = [json.loads(line) for line in (self.state / "base-window.jsonl").read_text().splitlines()]
+        rows = [json.loads(line) for line in (self.state / "kept.jsonl").read_text().splitlines()]
         self.assertEqual([row["hit"] for row in rows], [False, True])
         self.assertEqual({row["tip"] for row in rows}, {TIP})
 
