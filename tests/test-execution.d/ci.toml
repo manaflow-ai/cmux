@@ -171,6 +171,10 @@ path = "tests/test_ci_cef_shim_compile_route.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_ts_runner_fits.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_change_areas.py"
 lane = "linux-guard"
 
@@ -212,10 +216,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_checkout_widens_sparse.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_sparse_checkout_cone_paths.py"
 lane = "linux-guard"
 
 [[test]]
@@ -760,11 +760,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_dict_literals_no_repeated_keys.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
 
 [[test]]
 path = "tests/test_ci_linux_single_size.py"
@@ -1588,9 +1583,8 @@ path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_github_refs_wasm_sparse.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
+path = "tests/test_ci_sparse_checkout_cone_paths.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
@@ -1918,8 +1912,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"
