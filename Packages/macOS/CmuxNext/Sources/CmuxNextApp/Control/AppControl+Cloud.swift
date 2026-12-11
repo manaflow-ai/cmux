@@ -61,14 +61,13 @@ extension AppControl {
             // expired or remote sign-out does), for the link's GUI proof.
             ControlMethod.async("debug.cloud.end_session") { [weak services] call in  // reason: expired | remote | offline; none: the app's own sign-out
                 guard let cloud = await MainActor.run(body: { services?.cloud }) else { return .null }
-                if let r = call.params["reason"]?.stringValue { await MainActor.run { cloud.auth.coordinator.debugEndSession(AuthSessionEndReason(rawValue: r)) } } else { await cloud.auth.signOut() }
+                if let r = call.params["reason"]?.stringValue { await cloud.auth.coordinator.debugEndSession(AuthSessionEndReason(rawValue: r)) } else { await cloud.auth.signOut() }
                 return .object(["ended": .bool(true)])
             },
         ])
         #endif
     }
 }
-
 extension AppControl {
     /// The CLI has persisted Rust's validated selection; this only tears down native resources and relaunches.
     func registerCloudEnvironmentMethods(_ services: AppServices) {
