@@ -2370,6 +2370,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_accounts_nightly_workflow.py
+          python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_alarm_reaps_its_group.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
