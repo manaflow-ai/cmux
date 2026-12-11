@@ -85,8 +85,8 @@ use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
-mod legacy_name;
 mod codex_aliases;
+mod legacy_name;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
