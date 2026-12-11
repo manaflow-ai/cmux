@@ -485,6 +485,7 @@ jobs:
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
+            /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -8066,8 +8067,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-live-code-variant.md
   build-live-code-variant:
-    needs: [decide, nightly-next-one]
-    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && needs.nightly-next-one.outputs.feed_written == 'true' && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
+    needs: [decide, nightly-next-one, publish-nightly]
+    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true') && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
     timeout-minutes: ${{ 120 }}
@@ -8076,9 +8077,14 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-live-code-variant-comments.md
     outputs:
       built: ${{ steps.live-code-built.outputs.built }}
+      build: ${{ env.BUILD }}
+      commit: ${{ env.COMMIT }}
       overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
       overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
+      # Use the feed writer's build and commit, including a split publisher's recovered DMG.
+      BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.build }}
+      COMMIT: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.build_sha }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
@@ -8089,7 +8095,6 @@ jobs:
       - *select-xcode-sdk
       - name: Build the commit's live code overlay
         env:
-          COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
           SWIFT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
           CMUX_SWAP_BINARY_ROOT: ${{ runner.temp }}/swap-binary-live-code
         run: bash scripts/ci/nightly-steps/live-code-variant.sh build "$COMMIT" "$RUNNER_TEMP/live-code" "$SWIFT_FLAGS"
@@ -8098,7 +8103,7 @@ jobs:
         continue-on-error: true
         uses: *a-upload
         with: &live-code-upload
-          name: live-code-${{ needs.nightly-next-one.outputs.build }}
+          name: live-code-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code/*.tar.gz
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
@@ -8110,13 +8115,11 @@ jobs:
         with: *live-code-upload
       - name: Mark the live code overlay built
         id: live-code-built
-        env:
-          COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
         run: bash scripts/ci/nightly-steps/live-code-variant.sh built "$COMMIT" "$RUNNER_TEMP/live-code"
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-28-sign-live-code-variant-comments.md
   sign-live-code-variant:
-    needs: [decide, pick-nightly-next-signer, nightly-next-one, build-live-code-variant]
+    needs: [decide, pick-nightly-next-signer, build-live-code-variant]
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
@@ -8129,8 +8132,8 @@ jobs:
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
-      BUILD: ${{ needs.nightly-next-one.outputs.build }}
-      COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
+      BUILD: ${{ needs.build-live-code-variant.outputs.build }}
+      COMMIT: ${{ needs.build-live-code-variant.outputs.commit }}
     steps:
       - *hold-the-whole-mac
       - *github-token-for-git
@@ -8160,7 +8163,7 @@ jobs:
         timeout-minutes: 25
         uses: *a-download
         with:
-          name: live-code-${{ needs.nightly-next-one.outputs.build }}
+          name: live-code-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-live-code-modules-upload-beside-notary.md
       - name: Start the module outputs upload beside Apple's wait
