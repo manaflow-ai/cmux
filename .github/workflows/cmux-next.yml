@@ -1187,7 +1187,7 @@ jobs:
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git && git sparse-checkout set --no-cone /scripts/ci/
           for t in 1 2 3; do
-            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+            if timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
               mkdir -p "$GITHUB_WORKSPACE/scripts/ci" && cp -R scripts/ci/. "$GITHUB_WORKSPACE/scripts/ci/" && echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT" && echo "laid ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD)"; exit 0
             fi; sleep $((t * 3))
           done
