@@ -1,5 +1,7 @@
 {
   "keychain": {
+    "scripts/ci/macos-stubs/Security.tbd": {"count": 1, "reason": "safe: a committed macOS linker stub exports the Security framework symbol but performs no keychain read"},
+    "scripts/ci/macos-stubs/include/Security/Security.h": {"count": 1, "reason": "safe: a committed macOS header stub declares the Security framework symbol but performs no keychain read"}
   },
   "pkill": {
     ".github/actions/e2e-run-tests/action.yml": {"count": 3, "reason": "safe: -KILL -u <runner uid> of system dialog agents (UserNotificationCenter, SecurityAgent, Diagnostics Reporter) that launchd restarts on demand; no one's work"},

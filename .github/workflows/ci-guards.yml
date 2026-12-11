@@ -1282,6 +1282,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_apt_ensure.py
 
+      - name: Validate cmux-tui x64 Darwin-on-Linux routing
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tui_x64_darwin_on_linux.py
+
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_guard_metadata_routing.py
