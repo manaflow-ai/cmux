@@ -409,8 +409,8 @@ class Wiring(unittest.TestCase):
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
-        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
+        # 10 minutes leaves room for a slow self-hosted setup before the preflight runs.
+        self.assertEqual(job["timeout-minutes"], "${{ 10 }}")
         # This dispatchable job runs the checked-in scripts/ci tree and needs no environment.
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
