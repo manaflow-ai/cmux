@@ -484,6 +484,7 @@ jobs:
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
+            /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -648,6 +649,7 @@ jobs:
             scripts/ci/signing-runner-claim.sh
             .github/release-surface.txt
             scripts/ci/nightly_next_fix_forward.py
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
             .gitmodules
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
@@ -2186,6 +2188,12 @@ jobs:
         name: Report the embedded Chromium engine
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
+
+      # An RC ships Intel and Apple silicon builds; each needs its Chromium engine slice (the fetch and the thin
+      # bundle only warn). scripts/cmux-next/require-cef-archs.sh; release.yml runs the same check.
+      - name: Require the Chromium engine for every RC architecture
+        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && needs.decide.outputs.track == 'rc'
+        run: bash scripts/cmux-next/require-cef-archs.sh build-universal/Build/Products/Release/cmux.app "$NIGHTLY_COMPILE_ARCHS"
 
       - name: Upload dSYMs to Sentry
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
@@ -6852,7 +6860,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: bash scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
+        # .publish-tooling: on a self-hosted runner the build tree reaches the workspace root only at the warm
+        # checkout below; a bare scripts/ path here exits 127. nightly-sim lint:
+        # script-before-checkout.
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-mint-the-release-app-token-for-the-warm-che.md
       - name: Mint the release App token for the warm checkout
         id: warm-fetch-token
@@ -6898,7 +6909,19 @@ jobs:
           VARIANTS: ${{ needs.decide.outputs.variants }}
           APP_NAME: ${{ needs.decide.outputs.app_name }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
-      - *x55
+      # The parse reads no build output: it runs beside the compile and is joined before the first signing secret.
+      - name: Start the bash 3.2 parse of the signing and notarize scripts
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          checker=scripts/ci/check-bash32-parse.sh
+          workflow="$PWD/.github/workflows/nightly.yml"
+          if [ -d .nightly-signing-control ]; then
+            checker=.nightly-signing-control/$checker
+            workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
+          fi
+          CMUX_PARSE_ROOT="$PWD" python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse -- "$checker" "$workflow"
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
@@ -7077,6 +7100,15 @@ jobs:
           PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
           NIGHTLY_SHOULD_PUBLISH: "true"
         run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
+      # Why: .github/actions/nightly-sign-shadow/action.yml (RFD 0265: the fleet's sign workers sign a copy)
+      - name: Sign a copy on the fleet's sign workers (shadow)
+        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          ref: ${{ github.sha }}
       - name: Upload unsigned app for signer shadow
         if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         id: signer-shadow-upload
@@ -7103,6 +7135,9 @@ jobs:
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
+        if: ${{ !env.LEFT_SLOT }}
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
@@ -7981,8 +8016,8 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-live-code-variant.md
   build-live-code-variant:
-    needs: [decide, nightly-next-one]
-    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && needs.nightly-next-one.outputs.feed_written == 'true' && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
+    needs: [decide, nightly-next-one, publish-nightly]
+    if: "!cancelled() && github.ref == 'refs/heads/nightly-next' && (needs.nightly-next-one.outputs.feed_written == 'true' || needs.publish-nightly.outputs.feed_written == 'true') && vars.NIGHTLY_NEXT_LIVE_CODE_VARIANT != 'off'"
     continue-on-error: true
     runs-on: *shared-runs-on-10
     timeout-minutes: ${{ 120 }}
@@ -7991,9 +8026,14 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-live-code-variant-comments.md
     outputs:
       built: ${{ steps.live-code-built.outputs.built }}
+      build: ${{ env.BUILD }}
+      commit: ${{ env.COMMIT }}
       overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
       overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
+      # Use the feed writer's build and commit, including a split publisher's recovered DMG.
+      BUILD: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build || needs.publish-nightly.outputs.build }}
+      COMMIT: ${{ needs.nightly-next-one.outputs.feed_written == 'true' && needs.nightly-next-one.outputs.build_sha || needs.publish-nightly.outputs.build_sha }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
@@ -8004,7 +8044,6 @@ jobs:
       - *select-xcode-sdk
       - name: Build the commit's live code overlay
         env:
-          COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
           SWIFT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
           CMUX_SWAP_BINARY_ROOT: ${{ runner.temp }}/swap-binary-live-code
         run: bash scripts/ci/nightly-steps/live-code-variant.sh build "$COMMIT" "$RUNNER_TEMP/live-code" "$SWIFT_FLAGS"
@@ -8013,7 +8052,7 @@ jobs:
         continue-on-error: true
         uses: *a-upload
         with: &live-code-upload
-          name: live-code-${{ needs.nightly-next-one.outputs.build }}
+          name: live-code-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code/*.tar.gz
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
@@ -8025,13 +8064,11 @@ jobs:
         with: *live-code-upload
       - name: Mark the live code overlay built
         id: live-code-built
-        env:
-          COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
         run: bash scripts/ci/nightly-steps/live-code-variant.sh built "$COMMIT" "$RUNNER_TEMP/live-code"
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-28-sign-live-code-variant-comments.md
   sign-live-code-variant:
-    needs: [decide, pick-nightly-next-signer, nightly-next-one, build-live-code-variant]
+    needs: [decide, pick-nightly-next-signer, build-live-code-variant]
     if: "!cancelled() && needs.build-live-code-variant.outputs.built == 'true'"
     continue-on-error: true
     environment: ${{ needs.decide.outputs.environment }}
@@ -8044,8 +8081,8 @@ jobs:
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
-      BUILD: ${{ needs.nightly-next-one.outputs.build }}
-      COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
+      BUILD: ${{ needs.build-live-code-variant.outputs.build }}
+      COMMIT: ${{ needs.build-live-code-variant.outputs.commit }}
     steps:
       - *hold-the-whole-mac
       - *github-token-for-git
@@ -8075,7 +8112,7 @@ jobs:
         timeout-minutes: 25
         uses: *a-download
         with:
-          name: live-code-${{ needs.nightly-next-one.outputs.build }}
+          name: live-code-${{ env.BUILD }}
           path: ${{ runner.temp }}/live-code
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-live-code-modules-upload-beside-notary.md
       - name: Start the module outputs upload beside Apple's wait
