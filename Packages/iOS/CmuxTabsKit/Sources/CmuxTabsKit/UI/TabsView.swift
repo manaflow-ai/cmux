@@ -19,7 +19,8 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
     /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
-    @State private var windowTop: CGFloat?
+    /// With `devswitch.tabs.pageInsets` at `settled` it starts as the key window's.
+    @State private var windowTop: CGFloat? = TabsKitDevSwitch.settlesPageInsets ? WindowTopInsetProbe.keyWindowTop() : nil
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -46,6 +47,13 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
                     // the bar's row, so it lays out against the window's own top (the status bar).
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    #if DEBUG
+                    let _ = TabsKitBodyProbe.inputs("tabs outerTop\(Int(outer.safeAreaInsets.top)) outerBottom\(Int(outer.safeAreaInsets.bottom)) kb\(Int(kb)) windowTop\(windowTop.map { String(Int($0)) } ?? "nil") h\(Int(full.size.height))")
+                    #endif
+                    // `settled`: no screen is built for a size of zero (the pass before the page is placed).
+                    if TabsKitDevSwitch.settlesPageInsets, full.size.height <= 0 || full.size.width <= 0 {
+                        Color.clear
+                    } else {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
@@ -59,6 +67,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
                         .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
+                    }
                 }
                 .ignoresSafeArea()
             }

@@ -2502,6 +2502,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #if DEBUG
         let rowsBefore = shownIDs.count
+        #if DEBUG
+        // The rows this reload puts into a list that had rows, by kind (`ChatShiftRecorder`'s cause).
+        var wentIn = ""
+        if ChatShiftRecorder.isWanted, rowsBefore > 0, ids.count > rowsBefore, ids.count - rowsBefore <= 12 {
+            let had = Set(shownIDs)
+            wentIn = " [" + ids.filter { !had.contains($0) }.map { String($0.prefix(2)) }.joined(separator: ",") + "]"
+        }
+        #endif
         var sprung = false
         #endif
         if ids != shownIDs {
@@ -2594,7 +2602,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring" : ""))
         #endif
         loaded = true
         readFirstPageAheadOnce()

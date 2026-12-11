@@ -2,6 +2,7 @@ import Foundation
 #if os(iOS)
 import CmuxSpinner
 import CmuxTabsKit
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileScreenSharing
@@ -647,6 +648,7 @@ extension WorkspaceTabsSource {
 public enum WorkspacePageProbe {
     @MainActor public static func install() {
         TabsKitBodyProbe.onBody = { note("tabs.body.\($0)") }
+        TabsKitBodyProbe.onInputs = { ChatOpenTrace.note($0) }
     }
 
     /// The tabs an open workspace shows changed: which tab (the one on screen or another) and which

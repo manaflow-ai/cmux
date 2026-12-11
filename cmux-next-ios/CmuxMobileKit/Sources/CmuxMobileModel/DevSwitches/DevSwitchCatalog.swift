@@ -83,5 +83,7 @@ extension DevSwitches {
         .resourcesDiskRead,
         .tabsOverviewRest,
         .tabsStillsAtRest,
+        .chatEditedCard,
+        .tabsPageInsets,
     ]
 }

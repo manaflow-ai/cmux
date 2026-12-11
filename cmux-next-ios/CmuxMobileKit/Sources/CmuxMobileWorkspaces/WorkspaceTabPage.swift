@@ -56,6 +56,7 @@ struct WorkspaceTabPage: View {
         guard ChatOpenTrace.isOn else { return }
         let insets = context.safeAreaInsets
         ChatOpenTrace.count("tabPage.in top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
+        ChatOpenTrace.note("page top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
         #endif
     }
 
