@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileTransport
 import CmuxTelemetryUplink
 import Foundation
@@ -28,3 +29,4 @@ enum LinkBannerTimeline {
         return codes
     }
 }
+#endif
