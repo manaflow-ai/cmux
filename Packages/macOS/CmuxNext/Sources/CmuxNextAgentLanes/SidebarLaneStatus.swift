@@ -58,7 +58,7 @@ enum SidebarLaneStatus {
                 }
                 // `experiments.agentBadges`' Done pill: a chat's finished turn nobody has seen, as the Priority view ranks it.
                 row.agentDone = local.contains { lane in
-                    let read = marks.state.read[lane.id] == AgentPriorityMarks.stamp(lane)
+                    let read = marks.readStamp(lane.id) == AgentPriorityMarks.stamp(lane) // this chat's cell only
                     if case .done = AgentPriorityRanking.state(lane, read: read) { return true }
                     return false
                 }
@@ -68,7 +68,7 @@ enum SidebarLaneStatus {
                 // A superseded failure keeps its lane's own failing checks (Red CI): only its turn failure goes.
                 if namesState {
                     let superseded = Set(local.map(\.id)).subtracting(standing.map(\.id))
-                    row.agentChip = chip(local, marks: marks.state, superseded: superseded)
+                    row.agentChip = chip(local, read: marks.readStamp, superseded: superseded)
                 }
                 if saysStep { row.agentStep = step(local) }
                 return row
@@ -130,11 +130,18 @@ enum SidebarLaneStatus {
     static func chip(_ lanes: [AgentActivityLane], marks: AgentPriorityMarks.State,
                      failingChecks: ((AgentActivityLane) -> Bool)? = nil,
                      superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
+        chip(lanes, read: { marks.read[$0] }, failingChecks: failingChecks, superseded: superseded)
+    }
+
+    /// `chip` with each chat's read stamp from `read` (a row's mapping reads its own chats' cells, never every mark).
+    static func chip(_ lanes: [AgentActivityLane], read: (String) -> String?,
+                     failingChecks: ((AgentActivityLane) -> Bool)? = nil,
+                     superseded: Set<String> = []) -> SidebarPriorityEntry.State? {
         lanes.compactMap { lane -> SidebarPriorityEntry.State? in
             let failing = failingChecks?(lane) ?? SidebarSessionTreeFeed.shared.checksFailing(lane)
             // A failure another chat went on past (`withoutSupersededFailures`) says only its failing checks.
             if superseded.contains(lane.id) { return failing ? .ciFailing : nil }
-            switch AgentPriorityRanking.state(lane, read: marks.read[lane.id] == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
+            switch AgentPriorityRanking.state(lane, read: read(lane.id) == AgentPriorityMarks.stamp(lane), failingChecks: failing) {
             case .done: return failing ? .ciFailing : nil
             case .working, .idle: return nil
             case let state: return state

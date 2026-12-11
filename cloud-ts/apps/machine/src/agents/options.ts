@@ -1,7 +1,7 @@
 import type { Choice, ConfigOption, SessionOptions } from "@cloud-ts/protocol";
 import { CANONICAL_MODES } from "@cloud-ts/protocol";
 import type { Json } from "./map.ts";
-import type { Harness, ModeAlias } from "./registry.ts";
+import type { Harness, ModeTargetAlias } from "./registry.ts";
 
 // Pickers. A harness reports its settings in three ACP shapes, depending on the adapter:
 //   - `configOptions` (claude-agent-acp, codex-acp, opencode): selects with a category
@@ -15,6 +15,8 @@ export type AcpState = {
   configOptions?: Json[];
   modes?: { currentModeId?: string; availableModes?: Json[] };
   models?: { currentModelId?: string; availableModels?: Json[] };
+  /** Whether this session has ever offered efforts: a model can take them away (applyWant). Not the agent's. */
+  hadEfforts?: boolean;
 };
 
 export function stateFrom(result: Json | undefined): AcpState {
@@ -126,7 +128,9 @@ export function toOptions(st: AcpState, harness: Harness): SessionOptions {
 }
 
 function configAliases(harness: Harness): { config: string; value: string }[] {
-  return Object.values(harness.modeAliases ?? {}).filter((a): a is Exclude<ModeAlias, string> => typeof a !== "string");
+  return Object.values(harness.modeAliases ?? {})
+    .flatMap((a) => (Array.isArray(a) ? a : [a]))
+    .filter((a): a is Exclude<ModeTargetAlias, string> => typeof a !== "string");
 }
 
 type ModeTarget = { mode?: string; config?: string; value?: string };
@@ -134,11 +138,13 @@ type ModeTarget = { mode?: string; config?: string; value?: string };
 /** What a wanted mode (a composer mode or the harness's own id) means for this harness, or null when it has none. */
 export function resolveMode(want: string, opts: SessionOptions, cfg: ConfigOption[], harness: Harness): ModeTarget | null {
   const modes = opts.modes ?? [];
-  const alias = harness.modeAliases?.[want];
-  if (alias && typeof alias !== "string") {
-    const c = cfg.find((x) => x.id === alias.config);
-    if (c?.choices.some((x) => x.id === alias.value)) return { config: alias.config, value: alias.value };
-  } else if (alias && modes.some((m) => m.id === alias)) return { mode: alias };
+  const aliases = harness.modeAliases?.[want];
+  for (const alias of aliases === undefined ? [] : Array.isArray(aliases) ? aliases : [aliases]) {
+    if (typeof alias !== "string") {
+      const c = cfg.find((x) => x.id === alias.config);
+      if (c?.choices.some((x) => x.id === alias.value)) return { config: alias.config, value: alias.value };
+    } else if (modes.some((m) => m.id === alias)) return { mode: alias };
+  }
   const direct = pick(modes, want);
   return direct ? { mode: direct.id } : null;
 }
@@ -193,6 +199,9 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       errors.push(`${harness.name}: could not set ${what}: ${(e as Error).message}`);
     }
   };
+  // Whether the session has offered efforts: a model change can take them away, in this call or an earlier one (a
+  // client may send the model with the start and the effort after it).
+  if (toOptions(st, harness).efforts) st.hadEfforts = true;
 
   if (want.model !== undefined) {
     await attempt(`model ${want.model}`, async () => {
@@ -222,6 +231,13 @@ export async function applyWant(set: Setter, st: AcpState, harness: Harness, wan
       const o = toOptions(st, harness);
       const cfg = byCategory(configOptions(st), "thought_level");
       const hit = pick(o.efforts ?? [], want.effort!);
+      // The session's model has no effort levels (one of a plan's included models on Claude Code) where another of
+      // its models had: the effort a client sends with every start has nothing to apply to, and the chat runs. A
+      // harness that never had efforts still says so, and a value the model does not offer is still refused: nothing
+      // else is set instead.
+      // A session that never showed efforts either (one resumed on such a model in a new process) is the same case
+      // for a harness whose efforts are its model's.
+      if (!o.efforts && (st.hadEfforts || harness.effortsByModel)) return;
       if (!o.efforts) throw new Error("this harness has no effort picker");
       if (!hit) throw new Error(`not one of ${names(o.efforts)}`);
       if (cfg) return setConfig(cfg.id, hit.id);

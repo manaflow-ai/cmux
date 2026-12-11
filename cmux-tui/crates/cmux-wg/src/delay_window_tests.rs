@@ -146,6 +146,86 @@ fn an_application_limited_round_does_not_grow_the_window() {
     assert_eq!(delay.window, 2 * INITIAL_WINDOW, "slow start doubles a used window");
 }
 
+/// A window-limited sender on a route of round trip `rtt` with no queue:
+/// each round, a window of segments leaves at once and is acknowledged one
+/// round trip later.
+fn rounds(delay: &mut DelayWindow, now: &mut Instant, seq: &mut u32, rtt: Duration, count: usize) {
+    for _ in 0..count {
+        let sent = *now;
+        let window = delay.window.max(SEGMENT);
+        let first = *seq;
+        while seq.wrapping_sub(first) + SEGMENT <= window {
+            *seq = seq.wrapping_add(SEGMENT);
+            delay.departed(*seq, seq.wrapping_sub(first), sent);
+        }
+        *now = sent + rtt;
+        let last = *seq;
+        let mut ack = first;
+        while ack != last {
+            ack = ack.wrapping_add(SEGMENT);
+            delay.acked(ack, last, *now);
+        }
+    }
+}
+
+#[test]
+fn a_longer_route_pins_the_window_until_the_path_change_is_reported() {
+    let (lan, relay) = (Duration::from_millis(2), Duration::from_millis(40));
+    let mut now = Instant::now();
+    let mut seq = 0u32;
+    let mut delay = DelayWindow::default();
+    rounds(&mut delay, &mut now, &mut seq, lan, 12);
+    assert_eq!(delay.base(), Some(lan));
+    assert!(delay.window > INITIAL_WINDOW, "the LAN grew the window: {}", delay.window);
+    // The LAN is gone and the relay carries the session, with no queue at
+    // all: against the LAN's base every sample reads as 38 ms of queue.
+    rounds(&mut delay, &mut now, &mut seq, relay, 12);
+    assert_eq!(delay.window, MIN_WINDOW, "the old base pins the window");
+    // Told of the change, the window measures the relay as a new route.
+    delay.path_changed();
+    assert_eq!(delay.base(), None);
+    assert_eq!(delay.window, INITIAL_WINDOW);
+    rounds(&mut delay, &mut now, &mut seq, relay, 12);
+    assert_eq!(delay.base(), Some(relay));
+    assert!(delay.window > 8 * INITIAL_WINDOW, "the relay's window grows: {}", delay.window);
+}
+
+#[test]
+fn a_path_change_starts_every_connection_window_over() {
+    if !enabled() {
+        return;
+    }
+    let mut now = Instant::now();
+    let mut pacer = crate::pacing::Pacer::default();
+    let (local, remote) = (1000, 2000);
+    // One segment out and acknowledged 2 ms later: the LAN's base delay.
+    pacer.push(tcp(local, remote, 0, Some(1), SEGMENT as usize), now);
+    pacer.received(&tcp(remote, local, 1, Some(0), 0), now);
+    assert!(matches!(pacer.pop(now), Ok(Some(_))));
+    now += Duration::from_millis(2);
+    pacer.received(&tcp(remote, local, 1, Some(SEGMENT), 0), now);
+    assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
+    // A silence that ended on the same route keeps what the route taught.
+    pacer.path_changed(false);
+    pacer.path_settled();
+    assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(2)));
+    pacer.path_changed(true);
+    pacer.path_settled();
+    assert_eq!(pacer.delay_base(local, remote), None, "the old route's base is forgotten");
+    // The next segment's round trip on the relay is the new base.
+    pacer.push(tcp(local, remote, SEGMENT, Some(1), SEGMENT as usize), now);
+    let mut at = now;
+    let sent = loop {
+        match pacer.pop(at) {
+            Ok(Some(_)) => break at,
+            Ok(None) => panic!("the segment is held"),
+            Err(later) => at = later,
+        }
+    };
+    pacer.received(&tcp(remote, local, 1, Some(2 * SEGMENT), 0), sent + Duration::from_millis(40));
+    assert_eq!(pacer.delay_base(local, remote), Some(Duration::from_millis(40)));
+}
+
 #[test]
 fn a_resend_clears_the_samples() {
     let start = Instant::now();
@@ -244,7 +324,7 @@ fn acks_and_resends_leave_ahead_of_the_fresh_data_the_window_holds() {
     let resent = pacer.pop(now).ok().flatten().expect("the resend leaves");
     assert_eq!(crate::pacing::segment(&resent).map(|segment| segment.seq), Some(0));
     // A resend forced by a path change leaves as well.
-    pacer.path_changed();
+    pacer.path_changed(false);
     pacer.push(tcp(local, remote, SEGMENT, Some(1 + SEGMENT), SEGMENT as usize), now);
     pacer.path_settled();
     // (Later: the resend's ACK above took an RTT sample, so it is paced.)

@@ -6,7 +6,11 @@ import {
   DIRECTIVE_RE,
   addAnnotation,
   annotationDraft,
+  applyViewerAnnotation,
+  viewerAnnotationChange,
+  viewerAnnotations,
   annotationsBlock,
+  annotationTag,
   clearAnnotations,
   flushAnnotationDrafts,
   openAnnotationEditor,
@@ -168,4 +172,134 @@ test("a save writes only this pane's chats: another pane's stored draft stays", 
   store.removeItem(key);
   if (had) Object.defineProperty(globalThis, "localStorage", had);
   else delete (globalThis as { localStorage?: Storage }).localStorage;
+});
+
+const fileAnnotation: ResponseAnnotation = {
+  id: "file-1",
+  text: "opens a markdown file",
+  annotation: "which one?",
+  source: { messageId: "file:/repo/README.md", startOffset: 30, endOffset: 51 },
+  where: { kind: "file", path: "/repo/README.md", startLine: 3, endLine: 4 },
+};
+
+test("a viewer's put adds its annotation, a second put replaces it in place, remove drops it", () => {
+  const reply = addAnnotation("chat-v", "reply words", source);
+  applyViewerAnnotation("chat-v", { op: "put", annotation: fileAnnotation });
+  applyViewerAnnotation("chat-v", { op: "put", annotation: { ...fileAnnotation, annotation: "this one" } });
+  const draft = annotationDraft("chat-v");
+  expect(draft.annotations.map((item) => item.id)).toEqual([reply, "file-1"]);
+  expect(draft.annotations[1]?.annotation).toBe("this one");
+  // A viewer's marker shows the annotation's number in the whole draft, the one the agent reads.
+  expect(viewerAnnotations(draft).map((item) => [item.id, item.number])).toEqual([["file-1", 2]]);
+  applyViewerAnnotation("chat-v", { op: "remove", id: "file-1" });
+  expect(annotationDraft("chat-v").annotations.map((item) => item.id)).toEqual([reply]);
+  clearAnnotations("chat-v");
+});
+
+test("a host change parses only a viewer's annotation", () => {
+  expect(viewerAnnotationChange({ op: "put", annotation: fileAnnotation })).toEqual({
+    op: "put",
+    annotation: fileAnnotation,
+  });
+  // A reply's annotation (no `where`) never comes from a viewer.
+  const { where: _, ...reply } = fileAnnotation;
+  expect(viewerAnnotationChange({ op: "put", annotation: reply })).toBeUndefined();
+  expect(viewerAnnotationChange({ op: "remove", id: "file-1" })).toEqual({ op: "remove", id: "file-1" });
+  expect(viewerAnnotationChange({ op: "remove" })).toBeUndefined();
+  expect(viewerAnnotationChange({ op: "drop", id: "file-1" })).toBeUndefined();
+});
+
+// The browser dock's Send (Lucas, 2026-12-06): every pick in one message, the last one's send
+// naming the others the host put just before.
+test("a send keeps the ids it goes with, and only strings", () => {
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation, with: ["a", 3, "", "b"] })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+    with: ["a", "b"],
+  });
+  expect(viewerAnnotationChange({ op: "send", annotation: fileAnnotation })).toEqual({
+    op: "send",
+    annotation: fileAnnotation,
+  });
+  expect(viewerAnnotationChange({ op: "put", annotation: fileAnnotation, with: ["a"] })).toEqual({
+    op: "put",
+    annotation: fileAnnotation,
+  });
+});
+
+test("the block names a file annotation's file and lines, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([fileAnnotation]);
+  expect(block).toContain('"file":"/repo/README.md","lines":"3-4"');
+  const parsed = parseAnnotatedPrompt(withAnnotations("fix it", [fileAnnotation]));
+  expect(parsed?.annotations).toEqual([fileAnnotation]);
+  expect(parsed?.request).toBe("fix it");
+});
+
+const diffAnnotation: ResponseAnnotation = {
+  id: "diff-1",
+  text: "let retries = 3",
+  annotation: "from config",
+  source: { messageId: "diff:/repo/src/a.ts", startOffset: 0, endOffset: 15 },
+  where: { kind: "diff", root: "/repo", path: "/repo/src/a.ts", side: "deletions", startLine: 7, endLine: 8 },
+};
+
+test("a diff annotation names its file, lines and side, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([diffAnnotation]);
+  expect(block).toContain('"file":"/repo/src/a.ts","lines":"7-8","side":"old"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [diffAnnotation]))?.annotations).toEqual([diffAnnotation]);
+  // A diff place with no side or no root is no viewer's annotation.
+  const { side: _, ...noSide } = diffAnnotation.where as Record<string, unknown>;
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noSide } })).toBeUndefined();
+  const noRoot = { ...diffAnnotation.where, root: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...diffAnnotation, where: noRoot } })).toBeUndefined();
+});
+
+const browserPick: ResponseAnnotation = {
+  id: "design-1",
+  text: "Sign in",
+  annotation: "make it primary",
+  source: { messageId: "browser:tab-a", startOffset: 0, endOffset: 0 },
+  where: {
+    kind: "browser",
+    tab: "tab-a",
+    url: "https://example.com/",
+    selector: "#login",
+    details: "Element: <button>",
+  },
+};
+
+test("a browser pick names its page and element, and its parse keeps where it was made", () => {
+  const block = annotationsBlock([browserPick]);
+  expect(block).toContain('"page":"https://example.com/"');
+  expect(block).toContain('"details":"Element: <button>"');
+  expect(parseAnnotatedPrompt(withAnnotations("fix it", [browserPick]))?.annotations).toEqual([browserPick]);
+  expect(viewerAnnotationChange({ op: "put", annotation: browserPick })).toEqual({
+    op: "put",
+    annotation: browserPick,
+  });
+  // A pick with no tab or no selector is no viewer's annotation.
+  const noTab = { ...browserPick.where, tab: "" };
+  expect(viewerAnnotationChange({ op: "put", annotation: { ...browserPick, where: noTab } })).toBeUndefined();
+});
+
+test("a pick's crop stays in the chat: kept by the parse, left out of the block and of the viewers' list", () => {
+  const withShot: ResponseAnnotation = { ...browserPick, image: { mimeType: "image/png", data: "iVBORw0KGgo=" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: withShot })).toEqual({ op: "put", annotation: withShot });
+  expect(annotationsBlock([withShot])).not.toContain("iVBORw0KGgo=");
+  applyViewerAnnotation("chat-shot", { op: "put", annotation: withShot });
+  expect(viewerAnnotations(annotationDraft("chat-shot"))[0]).not.toHaveProperty("image");
+  clearAnnotations("chat-shot");
+  // Another type, or a crop past the limit, is dropped; the annotation stays.
+  const gif = { ...browserPick, image: { mimeType: "image/gif", data: "R0lG" } };
+  expect(viewerAnnotationChange({ op: "put", annotation: gif })).toEqual({ op: "put", annotation: browserPick });
+});
+
+test("the list tags a browser pick by its selector and a file or a diff by its name and lines", () => {
+  const browser = { kind: "browser", tab: "t", url: "https://example.com/", selector: "h1" } as const;
+  expect(annotationTag({ where: browser })).toBe("h1");
+  expect(annotationTag({ where: { kind: "file", path: "/docs/a.md" } })).toBe("a.md");
+  expect(annotationTag({ where: { kind: "file", path: "/docs/a.md", startLine: 4, endLine: 4 } })).toBe("a.md:4");
+  const diff = { kind: "diff", root: "/r", path: "src/b.ts", side: "additions", startLine: 4, endLine: 6 } as const;
+  expect(annotationTag({ where: diff })).toBe("b.ts:4-6");
+  expect(annotationTag({})).toBeNull();
 });

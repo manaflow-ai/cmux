@@ -26,6 +26,12 @@ def jobs(name: str) -> dict:
     return yaml.load((WF / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
 
 
+def preflight_step(job: dict) -> dict:
+    """push-head-preflight's head step, the one that reads the batch verdict; other steps (the Swift tip
+    admission check) may come before it."""
+    return next(s for s in job["steps"] if "POSTMERGE_BATCH_RUN" in (s.get("env") or {}))
+
+
 class Gate(unittest.TestCase):
     def check_gate(self, name: str, key: str) -> dict:
         j = jobs(name)
@@ -47,7 +53,7 @@ class Gate(unittest.TestCase):
         # needs.postmerge-batch.result is never read, so a skipped gate runs it.
         self.assertIn("!cancelled()", pre["if"])
         self.assertNotIn("needs.postmerge-batch.result", pre["if"])
-        step = pre["steps"][0]
+        step = preflight_step(pre)
         self.assertEqual(step["env"]["POSTMERGE_BATCH_RUN"], "${{ needs.postmerge-batch.outputs.run }}")
 
     def test_cmux_next_batches_unless_off_and_the_channel_only_when_on(self) -> None:
@@ -58,12 +64,14 @@ class Gate(unittest.TestCase):
     def test_machine_channel_gate_feeds_plan(self) -> None:
         j = self.check_gate("cmux-machine-channel.yml", "cmux-machine-channel-postmerge-batch")
         plan = j["plan"]
-        self.assertEqual(plan["needs"], ["postmerge-batch"])
+        # Besides the gate, plan waits only on the ci-stable overlay fetch (RFD 0284, #78543), which builds nothing.
+        self.assertEqual(sorted(plan["needs"]), ["ci-infra-overlay", "postmerge-batch"])
         self.assertTrue(plan["if"].startswith("${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && "),
                         plan["if"])
         # Every other root job of the channel hangs off plan, so a skipped plan builds nothing.
         for name, job in j.items():
-            if name in ("plan", "postmerge-batch"):
+            # ci-infra-overlay only fetches cmux-infra's scripts/ci for the jobs after it: a root that builds nothing.
+            if name in ("plan", "postmerge-batch", "ci-infra-overlay"):
                 continue
             with self.subTest(job=name):
                 self.assertTrue(job.get("needs"), f"{name} is a root: it would run on a batched push")
@@ -73,7 +81,7 @@ class PreflightStep(unittest.TestCase):
     """Runs push-head-preflight's script with the remote head equal to this push (no supersede)."""
 
     def run_step(self, batch_run: str) -> str:
-        script = jobs("cmux-next.yml")["push-head-preflight"]["steps"][0]["run"]
+        script = preflight_step(jobs("cmux-next.yml")["push-head-preflight"])["run"]
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / "git"
             fake.write_text("#!/bin/sh\necho 'aaaa\trefs/heads/feat-cmux-next'\n")
@@ -82,7 +90,8 @@ class PreflightStep(unittest.TestCase):
             env = {**os.environ, "PATH": f"{d}:{os.environ['PATH']}", "EVENT_NAME": "push",
                    "REF": "refs/heads/feat-cmux-next", "SHA": "aaaa", "REPOSITORY": "o/r",
                    "SERVER_URL": "https://example.invalid", "GH_TOKEN": "t", "GITHUB_OUTPUT": str(out),
-                   "POSTMERGE_BATCH_RUN": batch_run}
+                   "POSTMERGE_BATCH_RUN": batch_run,
+                   "SWIFT_TIP_COVERED": ""}  # no prior Swift tip verdict: the batch flag alone decides
             subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True, timeout=30)
             return out.read_text()
 

@@ -200,7 +200,8 @@ test("a small answer is filled with the folders beside the asked one, another sp
   const late = new ProjectionSource(f);
   const order = new ProjectedTree(
     late.projection(),
-    async (ask) => {
+    async (q) => {
+      const ask = q as { path?: string };
       if (ask.path === "") return Response.json({ dirs: { "": (await late.list("", 1)).dirs[""], "src/b/inner": [{ n: "x.ts", t: "f", m: 0o644, s: 2, mt: 1 }] } });
       if (ask.path === "src") return Response.json({ dirs: { src: (await late.list("src", 1)).dirs.src, "src/b": (await late.list("src/b", 1)).dirs["src/b"] } });
       throw new Error(`asked again: ${ask.path}`);
@@ -467,6 +468,21 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
   expect(listing.dirs[""]!.map((e) => e.n)).toContain("a.txt");
   expect(listing.dirs[""]!.map((e) => e.n)).not.toContain(".env");
   expect(await (await ask({ op: "read", path: "a.txt", off: 0, len: 100 })).text()).toBe("hello\n");
+  // What changed on the computer since the machine last asked goes the same way. The machine began with the folder's
+  // listing while the folder was watched: the first answer says nothing changed (not "anything may have", which made
+  // it read again all it had just been sent), the next names the folder.
+  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean; dirs?: string[] };
+  expect([typeof began.at, began.all, began.dirs]).toEqual(["string", undefined, []]);
+  await Bun.sleep(500);
+  writeFileSync(join(f, "made-later.txt"), "later\n");
+  const named = await until(async () => {
+    const c = (await (await ask({ op: "changes", since: began.at })).json()) as { at: string; dirs?: string[]; all?: boolean };
+    return c.dirs?.includes("") ? c : null;
+  });
+  expect(named.all).toBeUndefined();
+  const again = (await (await ask({ op: "list", path: "", only: true })).json()) as ProjectionListing;
+  expect([Object.keys(again.dirs), again.dirs[""]!.map((e) => e.n).includes("made-later.txt")]).toEqual([[""], true]);
+  expect((await ask({ op: "changes", since: "x".repeat(100) })).status).toBe(200); // a `since` too long is asked as none
   const missing = await ask({ op: "read", path: "nope", off: 0, len: 1 });
   expect([missing.status, ((await missing.json()) as { code: string }).code]).toEqual([404, "ENOENT"]);
   expect((await ask({ op: "read", path: "../outside.txt", off: 0, len: 10 })).status).toBe(400);
@@ -484,6 +500,47 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
     expect(JSON.stringify(app.control.events(t.id, 0))).toContain("needs a Linux machine");
   }
   void turn;
+}, 60_000);
+
+test("through the bridge: CMUX_CLOUD_V2_PROJECTION=always links a folder small enough to copy, and nothing of it is uploaded", async () => {
+  const f = join(dir, "little");
+  mkdirSync(f, { recursive: true });
+  writeFileSync(join(f, "only.txt"), "small\n");
+  const b = bridge({ CMUX_CLOUD_V2_PROJECTION: "always" });
+  await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+  const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
+  const turn = b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Reply with exactly: here" }] }).catch((e) => e);
+  const row = await until(() => app.sql.get<{ id: string; machine_id: string }>("SELECT id, machine_id FROM folder_projections WHERE name = 'little'"));
+  await until(() => b.logs.find((l) => l.includes("little") && l.includes("projected")));
+  const token = app.control.machineToken(row.machine_id)!;
+  const r = await fetch(`${app.url}/v1/folders/machine/${row.id}/fetch?machine=${row.machine_id}&token=${token}`, { method: "POST", body: JSON.stringify({ op: "read", path: "only.txt", off: 0, len: 100 }) });
+  expect(await r.text()).toBe("small\n");
+  void turn;
+}, 60_000);
+
+test("through the bridge: where the backend's machines link folders, a small folder is linked with nothing asked; where they do not, it is copied", async () => {
+  const caps = (app.control as unknown as { o: { driver: { capabilities: { linksFolders?: boolean } } } }).o.driver.capabilities;
+  const start = async (name: string) => {
+    const f = join(dir, name);
+    mkdirSync(f, { recursive: true });
+    writeFileSync(join(f, "only.txt"), "small\n");
+    const b = bridge();
+    await b.cmux.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await b.cmux.request<{ sessionId: string }>("session/new", { cwd: f, mcpServers: [] });
+    void b.cmux.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "Reply with exactly: here" }] }).catch((e) => e);
+    return b;
+  };
+  caps.linksFolders = true;
+  try {
+    const linked = await start("linked-by-default");
+    await until(() => app.sql.get<{ id: string }>("SELECT id FROM folder_projections WHERE name = 'linked-by-default'"));
+    await until(() => linked.logs.find((l) => l.includes("linked-by-default") && l.includes("projected")));
+  } finally {
+    delete caps.linksFolders;
+  }
+  const copied = await start("copied-by-default");
+  await until(() => copied.logs.find((l) => l.includes("copied-by-default") && !l.includes("projected")));
+  expect(app.sql.get<{ id: string }>("SELECT id FROM folder_projections WHERE name = 'copied-by-default'")).toBeFalsy();
 }, 60_000);
 
 test("a walk of everything is a few questions: what is below a dependency folder comes with it, and a walk into several brings the rest unasked", async () => {
@@ -616,6 +673,36 @@ test("a stretch of the machine agent's own work is not taken for a resume from p
   stopPaused();
   expect(paused.length).toBe(1);
   expect(paused[0]).toBeGreaterThan(200);
+});
+
+test("a parked machine agent sees its resume within one short tick, and the tick follows the state", async () => {
+  const { watchResume } = await import("../apps/machine/src/boot.ts");
+  const busy = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; );
+  };
+  // Parked (a pause is next): the tick is short, so a gap (the freeze) is seen soon after the process runs again.
+  let parked = true;
+  const seen: number[] = [];
+  let ranAgain = 0;
+  const stopParked = watchResume(
+    () => 100,
+    () => seen.push(performance.now() - ranAgain),
+    () => (parked ? 20 : 250),
+    () => 0,
+  );
+  await Bun.sleep(30);
+  busy(300); // the freeze: no timer runs, no processor time counted
+  ranAgain = performance.now();
+  await Bun.sleep(80);
+  expect(seen.length).toBe(1);
+  expect(seen[0]).toBeLessThan(60); // seen within the parked tick, not the 250 ms one
+  // Unparked, the tick goes back to the long one: a short gap of 150 ms is inside it, not a resume.
+  parked = false;
+  await Bun.sleep(30);
+  busy(150);
+  await Bun.sleep(300);
+  stopParked();
+  expect(seen.length).toBe(1);
 });
 
 test("an answer is filled in the order of the walk the machine sees: all of it depth first, or one level across", async () => {

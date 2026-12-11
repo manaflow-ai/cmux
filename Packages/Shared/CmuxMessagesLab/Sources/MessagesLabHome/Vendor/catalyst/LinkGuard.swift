@@ -199,6 +199,8 @@ final class GuardedFetcher: NSObject, URLSessionDataDelegate {
     struct Result { var data: Data; var url: URL }
     private final class Job {
         var data = Data(); var limit: Int; var stopAtHeadEnd: Bool; var redirects = 0
+        /// cmux: when set, every hop (the URL and each redirect) must be at exactly one of these hosts (HomeWebVideos).
+        var hosts: Set<String>?
         var refusal: LinkGuard.Refusal?; var finishedEarly = false
         var done: (Swift.Result<Result, LinkGuard.Refusal>) -> Void
         var url: URL
@@ -226,19 +228,28 @@ final class GuardedFetcher: NSObject, URLSessionDataDelegate {
 
     /// Checks the URL (resolution included), then GETs it. `done` runs on the
     /// fetcher's background queue.
-    func get(_ url: URL, limit: Int, html: Bool, done: @escaping (Swift.Result<Result, LinkGuard.Refusal>) -> Void) {
+    /// cmux: `hosts` holds every hop to those hosts (CmuxEgress `WebMedia.listed`); `accept` replaces the Accept header.
+    func get(_ url: URL, limit: Int, html: Bool, hosts: Set<String>? = nil, accept: String? = nil,
+             done: @escaping (Swift.Result<Result, LinkGuard.Refusal>) -> Void) {
         queue.addOperation { [self] in
+            if let hosts, !WebMedia.listed(url, in: hosts) { done(.failure(.name(url.host ?? ""))); return }
             if let r = LinkGuard.check(url) { done(.failure(r)); return }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
             req.httpShouldHandleCookies = false
             req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
                          forHTTPHeaderField: "User-Agent")
-            req.setValue(html ? "text/html,application/xhtml+xml" : "image/*", forHTTPHeaderField: "Accept")
+            req.setValue(accept ?? (html ? "text/html,application/xhtml+xml" : "image/*"), forHTTPHeaderField: "Accept")
             let task = session.dataTask(with: req)
-            lock.lock(); jobs[task.taskIdentifier] = Job(limit: limit, stopAtHeadEnd: html, url: url, done: done); lock.unlock()
+            let job = Job(limit: limit, stopAtHeadEnd: html, url: url, done: done)
+            job.hosts = hosts
+            lock.lock(); jobs[task.taskIdentifier] = job; lock.unlock()
             task.resume()
         }
     }
+
+    /// cmux: ends a fetcher made for one request (HomeWebVideos): its session lets the request finish, then lets go
+    /// of this delegate.
+    func finish() { session.finishTasksAndInvalidate() }
 
     private func job(_ t: URLSessionTask) -> Job? { lock.lock(); defer { lock.unlock() }; return jobs[t.taskIdentifier] }
 
@@ -248,6 +259,7 @@ final class GuardedFetcher: NSObject, URLSessionDataDelegate {
         j.redirects += 1
         if j.redirects > LinkGuard.maxRedirects { j.refusal = .redirectLimit; completionHandler(nil); task.cancel(); return }
         if j.url.scheme?.lowercased() == "https" && next.scheme?.lowercased() == "http" { j.refusal = .downgrade; completionHandler(nil); task.cancel(); return }
+        if let hosts = j.hosts, !WebMedia.listed(next, in: hosts) { j.refusal = .name(next.host ?? ""); completionHandler(nil); task.cancel(); return }
         if let r = LinkGuard.check(next) { j.refusal = r; completionHandler(nil); task.cancel(); return }
         j.url = next
         var r = request; r.httpShouldHandleCookies = false

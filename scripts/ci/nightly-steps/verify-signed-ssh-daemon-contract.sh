@@ -6,10 +6,10 @@ if [[ "$BUNDLE_REMOTE_DAEMON_ASSETS" == "true" ]]; then
   bundle_args+=(--require-bundled-assets)
 fi
 # cmux-next bundles the Rust CLI (#16174), which has no classic
-# `remote-daemon-status` command, so nightly-next checks the manifest
-# and daemon bytes but skips the bundled-CLI query.
-if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" ]]; then
-  echo "nightly-next: skipping --verify-cli (Rust CLI has no remote-daemon-status)"
+# `remote-daemon-status` command, so nightly-next and cmux-next RC check
+# the manifest and daemon bytes but skip the bundled-CLI query.
+if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" || "$(readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui" || true)" == cmux ]]; then
+  echo "$CHANNEL_RELEASE_TAG: skipping --verify-cli (Rust CLI has no remote-daemon-status)"
 else
   bundle_args+=(--verify-cli)
 fi

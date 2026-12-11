@@ -27,7 +27,11 @@ import AppKit
         drag.lift.setRefused(false)
         // The slot a return to the list starts from; the list shows no slot meanwhile.
         drag.target = drag.origin.map(DropTarget.position)
-        if !wasHeld { list.showDragLayout() }
+        if !wasHeld {
+            list.showDragLayout()
+        } else {
+            drag.haptics.update(SidebarDragSlot(drag))
+        }
         return true
     }
 

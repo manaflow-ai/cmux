@@ -20,10 +20,9 @@ enum TabSearchFactsBuilder {
 
     /// Every workspace model across local and remote daemons in `MachineRegistry.daemons` order,
     /// returning `local.store.workspaces` directly when no remote machine is registered (zero copy).
-    private static func workspaceModels(in machines: MachineRegistry) -> [WorkspaceModel] {
+    static func workspaceModels(in machines: MachineRegistry) -> [WorkspaceModel] {
         guard machines.firstRemote(where: { _ in true }) != nil else { return machines.local.store.workspaces }
         var models = machines.local.store.workspaces
-        for daemon in machines.cloud.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         for daemon in machines.ssh.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         for daemon in machines.servers.lazy.map(\.daemon) { models.append(contentsOf: daemon.store.workspaces) }
         return models

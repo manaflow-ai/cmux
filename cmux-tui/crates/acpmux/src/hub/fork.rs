@@ -59,6 +59,11 @@ pub struct Retarget {
     /// mode the server settles (`remote_guard.rs` `settle_web_session_mode`), never in this
     /// Mac's start mode.
     pub remote: bool,
+    /// The person picked it in this Mac's model menu (a person connection, not the Web): a
+    /// harness with no mode that asks as much as the chat runs at its own level, as a new chat
+    /// they start on it does. An agent's fork (`acpmux session fork`) is still refused
+    /// (`subsession_guard.rs` `hold_mode`).
+    pub person: bool,
 }
 
 /// The new harness a [`Retarget`] resolves to.
@@ -76,6 +81,8 @@ struct Target {
     /// The switch named its model (`Retarget::model`): a harness that cannot run it fails the
     /// switch, as an explicit model fails `session/new`, rather than running its own default.
     explicit_model: bool,
+    /// [`Retarget::person`].
+    person: bool,
 }
 
 impl Hub {
@@ -295,6 +302,7 @@ impl Hub {
                 model,
                 heads,
                 explicit_model,
+                person: retarget.person,
             }),
             None,
         ))
@@ -373,6 +381,7 @@ impl Hub {
                 harness: String::new(),
                 model: Some(model),
                 remote: parent_meta.remote_origin,
+                person: false,
             })
         });
         // Onto another harness: its agent starts from the chat's transcript (`Made::Fresh`).
@@ -427,8 +436,13 @@ impl Hub {
             through.is_some() || before.is_some(),
         );
         // A mode of the chat's own harness is checked before anything is made; another
-        // harness's once it is up (`apply_fork_start`).
+        // harness's — or a `cloud-v2` fork whose model switches agents — once it is up
+        // (`apply_fork_start`).
+        let cloud_v2_model_switch = own_model.is_some()
+            && (parent_meta.harness == crate::config::CLOUD_V2_PROFILE
+                || parent_meta.family.as_deref() == Some(crate::config::CLOUD_V2_PROFILE));
         if target.is_none()
+            && !cloud_v2_model_switch
             && let Some(mode) = &start.mode
         {
             super::fork_subagent::check_mode(&parent_meta, mode)?;
@@ -1013,7 +1027,7 @@ impl Hub {
             config_options: parent_meta.config_options.clone().or_else(|| {
                 res.get("configOptions").cloned().filter(|v| !v.is_null()).map(Into::into)
             }),
-            models: parent_meta.models.clone(),
+            models: super::fork_model::fork_models(parent_meta.models.as_ref(), res.get("models")),
             permission_policy: parent_meta.permission_policy.clone(),
             policy_source: parent_meta.policy_source.clone(),
             title,
@@ -1142,8 +1156,6 @@ impl Hub {
             turn_cap_noticed: None,
             delegator: None,
             cold: None,
-            // A fork is a new chat: it takes the setting's default, not its source's Auto.
-            auto_session: None,
             fork_of_subagent: sub_copy.as_ref().map(|c| crate::store::SubagentForkOf {
                 session_id: session.id.clone(),
                 subagent_id: c.subagent_id.clone(),
@@ -1456,6 +1468,18 @@ impl Hub {
             forked.set("from", json!("transcript"));
             forked.set("harness", json!(t.agent));
             forked.set("fromHarness", json!(parent_meta.harness));
+            // The person's own switch in the model menu: the app draws one Switched models line in
+            // place of Forked from. An agent's fork onto another harness makes a separate chat.
+            if t.person {
+                forked.set("switch", json!(true));
+            }
+            // The models on each side, as the switch's line names them (the app's ModelSwitchLine).
+            if let Some(m) = super::model_options::current_model(&parent_meta) {
+                forked.set("fromModel", json!(m));
+            }
+            if let Some(m) = &t.model {
+                forked.set("model", json!(m));
+            }
         }
         self.ledger.unsuppress(&new.id);
         self.append(&new, "mux", "forked", forked);
@@ -1498,6 +1522,12 @@ impl Hub {
         if super::fork_cancel::cancelled() {
             return Err(super::fork_cancel::cancelled_refusal());
         }
+        let parent_family = parent_meta.family.as_deref().unwrap_or(&parent_meta.harness);
+        if target.as_ref().is_none_or(|target| target.family == parent_family) {
+            let (_, home) = crate::routes::places(&*self.config.read().await);
+            crate::routes::copy_chat_binding(&home, &session.id, &new.id)
+                .map_err(|e| RpcError::internal(format!("copying chat route binding: {e}")))?;
+        }
         new.fork_made();
         self.save_meta(&new);
         creation_guard.disarm();
@@ -1522,7 +1552,7 @@ impl Hub {
         } else if let Some(own) = own_model.as_ref().filter(|o| !o.spawn) {
             // A model change on the chat's own harness: up and on that model before the reply,
             // as a switch onto another harness is, or no fork.
-            if let Err(e) = self.start_on_model(&new, &own.model).await {
+            if let Err(e) = self.start_on_model(&new, own, &parent_meta).await {
                 return Err(self.close_refused(&new, e).await);
             }
             // Then the picked mode, over the one a new chat of that harness starts in.
@@ -1685,11 +1715,19 @@ impl Hub {
             Box::pin(self.carry_plan(fork)).await;
         }
         // A refused or unavailable asking mode must refuse the fork, rather than leave
-        // it running at a broader level after recording a skipped setting.
+        // it running at a broader level after recording a skipped setting. Except the
+        // person's own pick on this Mac of a harness that has no mode that asks (Antigravity,
+        // Cloud): it runs as a new chat they start there does. Refused, the model menu could
+        // not switch a chat onto those harnesses at all.
         if requested_mode.is_none()
             && let Some(parent) = parent.as_deref().and_then(|id| self.resolve(id).ok())
         {
-            self.hold_mode(&parent.meta(), fork).await?;
+            match self.hold_mode(&parent.meta(), fork).await {
+                Err(e) if target.person && super::subsession_guard::is_cannot_ask(&e) => {
+                    tracing::info!(session = %fork.id, harness = %target.agent, "person's switch asks less than its chat: {}", e.message);
+                }
+                held => held?,
+            }
         }
         Ok(())
     }

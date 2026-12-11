@@ -5,13 +5,12 @@
 /// or environment. The host toasts progress and failure; the chat shows them under the message
 /// (CloudStartView, cloudStartProgress.ts). The prompt stays in the composer until the chat opens.
 
-import { keepCloudLanding, takeCloudLanding, type AutoLanding } from "./autoWhereModel";
+import { type AutoLanding } from "./autoWhereModel";
 import { shownChatFolder } from "./folderlessCloud";
 import { isCloneFolder } from "./githubRepos";
 import { isAgentHome } from "./sessionList";
 import { pickFolder } from "./startFolderModel";
 import type { ComposerAttachment } from "./attachments";
-import { currentCloudPlan } from "./cloudMachines";
 import type { CloudSize } from "./cloudPlans";
 import type { CloudEnvVar } from "./cloudOptions/types";
 
@@ -36,7 +35,6 @@ export type CloudStart = {
   account?: string;
   environment?: string;
   machine?: string;
-  reservationKey?: string;
   /** Native gesture ticket reserved before waiting for a Cloud machine lease. */
   gestureTicket?: string;
   /** Resend after `cloud.signIn`: the host's kept click authorizes it (cloudSignIn.ts startAfterSignIn). */
@@ -165,36 +163,6 @@ export function cloudFolderGrants(waitMs: number = CLOUD_FOLDER_GRANT_WAIT_MS) {
 
 export type CloudFolderGrants = ReturnType<typeof cloudFolderGrants>;
 
-/// The pane's Cloud start (App.tsx `startCloud`): one at a time (oneCloudStart); the host call goes
-/// once its folder's grant settled or the wait ran out (cloudFolderGrants).
-export function grantedCloudStart(
-  callNative: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  grants: CloudFolderGrants,
-): (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined {
-  return oneCloudStart((method, params) =>
-    grants.settled(typeof params.cwd === "string" ? params.cwd : undefined).then(() => callNative(method, params)),
-  );
-}
-
-/// Max wait for the local start a pick began (``pickedChatCloudCall``); well under the Send gesture's
-/// 30 s life, then the start goes as is.
-export const PICK_SESSION_WAIT_MS = 8000;
-
-/// Cloud start from a new chat holding an agent or model pick (GPT-6.1 Sol on a Claude page): the pick
-/// started an unseen local session that the host counts as a chat in this tab. The start waits for it
-/// (`pickSession`, bounded) and names it as the chat it replaces, avoiding "A chat is already starting
-/// in this tab" (cmux#45946). A start already naming one, or with no pick, goes as is.
-export function pickedChatCloudCall(
-  call: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  pickSession: (timeoutMs: number) => Promise<string | undefined>,
-): (method: string, params?: Record<string, unknown>) => Promise<unknown> {
-  return async (method, params = {}) => {
-    if (method !== "cloud.startChat" || typeof params.replacesChat === "string") return call(method, params);
-    const picked = await pickSession(PICK_SESSION_WAIT_MS);
-    return call(method, picked ? { ...params, replacesChat: picked } : params);
-  };
-}
-
 /// A new chat whose only start is an agent or model pick (harness switch, no chat yet) still runs in
 /// Cloud: the pick goes with the start (`heldPick`) and its local session is the one replaced
 /// (``pickedChatCloudCall``).
@@ -271,6 +239,34 @@ export function pageOnOtherMachine(page: {
   );
 }
 
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/**
+ * Whether the Cloud identity the last handshake gave still names this pane's chat. A send from a
+ * fresh draft adopts its new session and keeps it; another chat or New Tab page drops it until that
+ * page's own handshake.
+ */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
+}
+
+/**
+ * Whether the pane still shows the same new chat after its session changed: an empty chat whose
+ * agent or model pick opened another session here (`emptyLocalChat`), on the same New Tab page.
+ */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
+}
+
 /// Why Cloud can't start from this tab yet, before anything goes to the host:
 /// - `cloud_checking`: the host hasn't said what this tab holds (`sandbox.checked`: the `sandbox.state`
 ///   read is out or took over 15 s). The send waits and then goes itself (``cloudSendAfterCheck``).
@@ -336,80 +332,6 @@ export function cloudSendAfterCheck() {
 /// "unii isn't signed in" (Cloud composer journey, run 42953585969).
 export function composerAgentLocal(chatLocal: boolean, runMode: string | undefined, sessionId?: string | null) {
   return chatLocal && !(runMode === "cloud" && !sessionId);
-}
-
-/// Sends `start` to the host; resolves to its answer, never rejects. The host answers once the chat
-/// opens on the machine (a new one boots in minutes), or says why not.
-export async function startCloudChat(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-  start: CloudStart,
-  key: string = crypto.randomUUID(),
-): Promise<CloudStartAnswer> {
-  const params: Record<string, unknown> = { task: start.task, key };
-  if (start.attachments?.length) params.attachments = start.attachments;
-  if (start.cwd) params.cwd = start.cwd;
-  else if (start.home) params.home = true;
-  if (start.harness) params.harness = start.harness;
-  if (start.model) params.model = start.model;
-  if (start.cloudOnly) params.cloudOnly = true;
-  // Mode picked for this start (cloudModePick.ts); the host starts the chat in it (AgentPaneCloudStart `mode`).
-  if (start.mode) params.mode = start.mode;
-  if (start.effort) params.effort = start.effort;
-  if (start.account) params.account = start.account;
-  if (start.environment) params.environment = start.environment;
-  if (start.machine) params.machine = start.machine;
-  if (start.reservationKey) params.reservationKey = start.reservationKey;
-  if (start.gestureTicket) params.gestureTicket = start.gestureTicket;
-  if (start.signedIn) params.signedIn = true;
-  if (start.team) params.team = start.team;
-  if (start.replacesChat) params.replacesChat = start.replacesChat;
-  const plan = currentCloudPlan();
-  const planMax = start.planMax ?? (plan.state === "active" ? plan.maxSize : null);
-  if (planMax) params.planMax = planMax;
-  if (start.size) params.size = start.size;
-  if (start.snapshot) params.snapshot = start.snapshot;
-  if (start.envVars?.length) params.envVars = appEnvVars(start.envVars);
-  if (start.mcpServers) params.mcpServers = start.mcpServers;
-  if (start.autoLanding) {
-    keepCloudLanding(start.autoLanding, key);
-    params.autoPlaced = true;
-  }
-  try {
-    await call("cloud.startChat", params);
-    return { ok: true };
-  } catch (error) {
-    if (start.autoLanding) takeCloudLanding(key);
-    const { code, message, userMessage, retryable, details } = (error ?? {}) as {
-      code?: unknown;
-      message?: unknown;
-      userMessage?: unknown;
-      retryable?: unknown;
-      details?: unknown;
-    };
-    const words = typeof userMessage === "string" ? userMessage : typeof message === "string" ? message : undefined;
-    return {
-      ok: false,
-      code: typeof code === "string" && code ? code : "unavailable",
-      ...(words ? { message: words } : {}),
-      ...(retryable === true ? { retryable: true } : {}),
-      ...(details !== undefined && details !== null ? { details } : {}),
-    };
-  }
-}
-
-/// One start at a time per page: while one waits on the host (new machines boot in minutes), another
-/// Return does nothing instead of a second start the host refuses.
-export function oneCloudStart(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-): (start: CloudStart, key?: string) => Promise<CloudStartAnswer> | undefined {
-  let waiting = false;
-  return (start, key) => {
-    if (waiting) return undefined;
-    waiting = true;
-    return startCloudChat(call, start, key).finally(() => {
-      waiting = false;
-    });
-  };
 }
 
 /// Where a Cloud start's key is kept between sends: the page's `localStorage`. The agent panes share

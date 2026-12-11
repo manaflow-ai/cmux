@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, rmdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { HarnessInfo, SessionOptions, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import { type Json, slashCommands } from "./map.ts";
@@ -152,6 +152,8 @@ export class AcpProcess {
 /** A created session on a live adapter process, with what it said about itself so far. */
 export type Live = { acp: AcpProcess; acpSessionId: string; cwd: string; state: AcpState; commands?: SlashCommand[] };
 type Warm = Live & { startedAt: number };
+/** A warm process with no session yet (`AcpHost.spawnWarm`): it has no folder; `cwd` and `acpSessionId` are empty. */
+const sessionless = (w: Live) => !w.acpSessionId;
 
 /** What we tell every adapter we can do. */
 const CLIENT_CAPABILITIES = {
@@ -169,12 +171,23 @@ const CLIENT_CAPABILITIES = {
  * session starts with the harness's default model and mode; `start` then applies what the
  * thread asked for before its first prompt, so a warm hit is correct for any choice. A start
  * that names its own cwd can't use the warm session (ACP fixes cwd at session/new) but still
- * skips the spawn and initialize: it creates its session on the warm process.
+ * skips the spawn and initialize: it creates its session on the warm process. So does a start
+ * with its own env, where the adapter takes a session's env at session/new (`sessionEnvMeta`);
+ * elsewhere env is fixed at spawn and such a start gets its own process.
+ *
+ * A start that arrives while the warm instance is still being made waits for it instead of
+ * spawning a second adapter beside it: on a small machine two starting at once take longer than one
+ * after the other, and the second would be thrown away.
  */
 export class AcpHost implements AgentHost {
   private warm: Warm[] = [];
+  /** Set by the first start here: this machine has a chat, so a later warm instance makes no chat folder of its own. */
+  private used = false;
   private filling = 0;
   private target = 0;
+  /** The warm instances being made now: each settles when its instance is in `warm` (or failed). */
+  private making: Promise<void>[] = [];
+  private refillTimer: ReturnType<typeof setTimeout> | null = null;
   readonly harness: Harness;
   private known: { options?: SessionOptions; commands?: SlashCommand[]; version?: string; caps?: AcpCaps; auth?: string; error?: string } = {};
   /** Called when the warm count or what is known about the harness changes, so the control plane learns of it. */
@@ -230,7 +243,7 @@ export class AcpHost implements AgentHost {
 
   private addWarm() {
     this.filling++;
-    this.spawnWarm()
+    const made: Promise<void> = this.spawnWarm()
       .then((w) => {
         this.warm.push(w);
         delete this.known.error;
@@ -241,12 +254,29 @@ export class AcpHost implements AgentHost {
       })
       .finally(() => {
         this.filling--;
+        this.making = this.making.filter((p) => p !== made);
         this.onWarmChange();
       });
+    this.making.push(made);
+  }
+
+  /**
+   * Refill after a start took the warm instance: at once, or after CLOUD_TS_WARM_REFILL_MS where a machine sets it
+   * (a small machine, where a second adapter starting beside the first prompt's own work slows that prompt).
+   */
+  private refill() {
+    const after = Number(this.env.CLOUD_TS_WARM_REFILL_MS ?? 0) || 0;
+    if (after <= 0) return this.fill(this.target);
+    if (this.refillTimer) return;
+    this.refillTimer = setTimeout(() => {
+      this.refillTimer = null;
+      this.fill(this.target);
+    }, after);
+    (this.refillTimer as { unref?: () => void }).unref?.();
   }
 
   async spawnInitialized(cwd: string, env?: Record<string, string>): Promise<AcpProcess> {
-    const acp = new AcpProcess(harnessCommand(this.harness, this.env), { ...this.env, ...env }, cwd);
+    const acp = new AcpProcess(harnessCommand(this.harness, this.env, env), { ...this.env, ...env }, cwd);
     acp.onNotify = (method, params) => this.preNotify(method, params);
     try {
       acp.init = await acp.request("initialize", {
@@ -269,7 +299,7 @@ export class AcpHost implements AgentHost {
   }
 
   /** `session/new` on a process, collecting what the adapter says before a thread owns the session. */
-  async newSession(acp: AcpProcess, cwd: string): Promise<Live> {
+  async newSession(acp: AcpProcess, cwd: string, env?: Record<string, string>): Promise<Live> {
     const live: Live = { acp, acpSessionId: "", cwd, state: {} };
     const early: Json[] = [];
     acp.onNotify = (method, params) => {
@@ -282,7 +312,8 @@ export class AcpHost implements AgentHost {
         this.note({ commands: live.commands });
       } else if (applyUpdate(live.state, u)) this.note({ options: toOptions(live.state, this.harness) });
     };
-    const r = await acp.request<Json>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
+    const meta = env && this.harness.sessionEnvMeta?.(env);
+    const r = await acp.request<Json>("session/new", { cwd, mcpServers: this.mcpServers(cwd), ...(meta ? { _meta: meta } : {}) });
     live.acpSessionId = String(r.sessionId);
     live.state = stateFrom(r);
     for (const u of early.splice(0)) acp.onNotify("session/update", { sessionId: live.acpSessionId, update: u });
@@ -291,16 +322,37 @@ export class AcpHost implements AgentHost {
   }
 
   /** Best effort: free a session nobody will use (a warm one replaced by a session elsewhere). */
-  discard(acp: AcpProcess, acpSessionId: string) {
+  discard(acp: AcpProcess, acpSessionId: string, cwd?: string) {
+    if (!acpSessionId) return;
     const sc = ((acp.init.agentCapabilities ?? {}) as Json).sessionCapabilities as Json | undefined;
     if (sc?.close != null) acp.request("session/close", { sessionId: acpSessionId }).catch(() => {});
+    // The warm session's own folder (`~/chats/chat_...`) was never a chat's. Left behind, a machine that holds one
+    // chat lists a second chat folder beside it. Only an empty one goes: rmdir refuses anything else.
+    this.dropFolder(cwd);
   }
 
+  /** Removes a warm session's own folder under `~/chats`, when it is empty. */
+  private dropFolder(cwd?: string) {
+    if (!cwd || dirname(resolve(cwd)) !== resolve(this.chatsDir)) return;
+    try {
+      rmdirSync(cwd);
+    } catch {}
+  }
+
+  /**
+   * One warm instance. Before this machine has a chat it is a whole session in a fresh chat folder, which a chat
+   * that names no folder takes as it is. Its process runs in `~/chats` itself, so the folder can go when the chat
+   * that came names its own (`discard`). Once a chat started here (`used`) a warm instance is the process alone:
+   * a machine holds one chat (and its forks, in that chat's folder), so a second `~/chats/chat_...` folder would
+   * be a chat folder no chat has. The start that takes it makes its session there (`start`).
+   */
   private async spawnWarm(): Promise<Warm> {
+    const t = performance.now();
+    mkdirSync(this.chatsDir, { recursive: true });
+    const acp = await this.spawnInitialized(this.chatsDir);
+    if (this.used) return { acp, acpSessionId: "", cwd: "", state: {} as AcpState, startedAt: performance.now() - t };
     const cwd = join(this.chatsDir, newId("chat"));
     mkdirSync(cwd, { recursive: true });
-    const t = performance.now();
-    const acp = await this.spawnInitialized(cwd);
     try {
       // The same object, not a copy: the adapter keeps filling it in (its commands arrive later).
       return Object.assign(await this.newSession(acp, cwd), { startedAt: performance.now() - t });
@@ -310,6 +362,17 @@ export class AcpHost implements AgentHost {
     }
   }
 
+  /**
+   * The entries of a start's env that its process does not already have. A machine passes its own machine env with
+   * every start, and the agent was launched with that same env: such a start has nothing of its own, so it takes
+   * the warm session as it is instead of making a new one (a whole `session/new`, the bulk of a resumed start).
+   */
+  private ownEnv(env: Record<string, string> | undefined): Record<string, string> | undefined {
+    if (!env) return undefined;
+    const own = Object.entries(env).filter(([k, v]) => this.env[k] !== v);
+    return own.length ? Object.fromEntries(own) : undefined;
+  }
+
   private takeWarm(): Warm | undefined {
     let w: Warm | undefined;
     while ((w = this.warm.shift()) && w.acp.exited) {}
@@ -317,9 +380,18 @@ export class AcpHost implements AgentHost {
   }
 
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
-    // Env is fixed at spawn, so a start with its own env needs its own process.
-    const w = opts.env ? undefined : this.takeWarm();
-    this.fill(this.target); // refill in the background
+    // Env is fixed at spawn, so a start with its own env needs its own process: unless the adapter takes a new
+    // session's env (`sessionEnvMeta`). A loaded or resumed session is not a new one, so it keeps its own process.
+    const env = this.ownEnv(opts.env);
+    const ownProcess = !!env && (!this.harness.sessionEnvMeta || !!opts.load || !!opts.resume);
+    let w = ownProcess ? undefined : this.takeWarm();
+    if (!w && !ownProcess && this.making.length) {
+      // The warm instance is still being made (a machine's first moments): wait for it, do not start a second.
+      await this.making[0];
+      w = this.takeWarm();
+    }
+    this.used = true;
+    this.refill(); // in the background
     const want = { model: opts.model, effort: opts.effort, mode: opts.mode, config: opts.config };
     const session = new AcpSession(this, opts.sessionId, emit, want, opts.env);
     try {
@@ -328,7 +400,7 @@ export class AcpHost implements AgentHost {
         // here (`load`: its replay past what the thread has is shown, and it must load), or one this
         // machine lost in a restart (`resume`). Both are AcpSession.revive, which also applies the
         // thread's model, effort and mode: a loaded session starts from the harness's defaults.
-        if (w) this.discard(w.acp, w.acpSessionId);
+        if (w) this.discard(w.acp, w.acpSessionId, w.cwd);
         const cwd = (opts.load ? undefined : opts.resume?.cwd) ?? opts.cwd ?? join(this.chatsDir, opts.sessionId);
         if (opts.load) {
           await session.revive("the chat moved here", { acp: w?.acp, acpSessionId: opts.load.agentSessionId, cwd, replay: { skipUserTurns: opts.load.skipUserTurns ?? 0 } });
@@ -337,10 +409,13 @@ export class AcpHost implements AgentHost {
         return { session, warmHit: !!w };
       }
       let live: Live;
-      if (w && opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)) {
-        mkdirSync(opts.cwd, { recursive: true });
-        live = await this.newSession(w.acp, opts.cwd);
-        this.discard(w.acp, w.acpSessionId);
+      if (w && (sessionless(w) || env || (opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)))) {
+        // Its own folder or its own env, or a warm process with no session yet: a session of its own on it.
+        const cwd = opts.cwd ?? (sessionless(w) ? join(this.chatsDir, opts.sessionId) : w.cwd);
+        mkdirSync(cwd, { recursive: true });
+        live = await this.newSession(w.acp, cwd, env);
+        // The warm session's own folder goes only when the chat did not take it.
+        this.discard(w.acp, w.acpSessionId, resolve(cwd) === resolve(w.cwd || cwd) ? undefined : w.cwd);
       } else if (w) live = w;
       else {
         const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
@@ -374,7 +449,12 @@ export class AcpHost implements AgentHost {
   }
 
   shutdown() {
-    for (const w of this.warm) w.acp.kill();
+    if (this.refillTimer) clearTimeout(this.refillTimer);
+    this.refillTimer = null;
+    for (const w of this.warm) {
+      w.acp.kill();
+      this.dropFolder(w.cwd);
+    }
     this.warm = [];
   }
 }

@@ -25,6 +25,7 @@ import { plainPasteWords } from "./plainPaste";
 import { attachSources } from "./attachmentSources";
 import { ChipRetries } from "./uploadRetry";
 import { DragMemo, type DropOverlayState, HIDDEN_DROP, landDropOverlay, stepDropOverlay } from "./dropOverlayState";
+import { type DropFocusField, focusFieldForDrop } from "./dropFocus";
 import { isVideoName, useVideoInfo } from "./videoAttachments";
 import { draftShapeOf, localDraftShape, type LocalDraftShape } from "./draftMediaShape";
 import { videoShapeOf } from "./videoShape";
@@ -78,6 +79,9 @@ export type AttachmentIntakeOptions = {
   /// (dropOverlayState.ts `shownForDrop`: parked chat view, hidden page) it draws no ring and takes
   /// no drop. Unset: always shown.
   dropTarget?(): Element | null;
+  /// The message box a drop this composer takes puts the keyboard in, the caret at the end of its
+  /// text (composer/dropFocus.ts). Unset: a drop moves no focus.
+  dropField?(): DropFocusField | null;
   /// True while the field takes nothing (classic New Tab during a Cloud start, NewTabScreen
   /// `cloudStarting`): paste or drop stages no attachment.
   locked?(): boolean;
@@ -1039,6 +1043,8 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
         if (hidden) return showDrop(HIDDEN_DROP);
         if (refused()) return showDrop(HIDDEN_DROP);
         showDrop(landDropOverlay(dropRef.current, files));
+        // The keyboard first, so an inline attachment lands at the caret the drop put at the end.
+        focusFieldForDrop(live.current.options.dropField?.());
         attachOnce(files, true, "drop");
       },
       (active, event) => {
@@ -1190,7 +1196,7 @@ function pasteTextInto(event: ClipboardEvent, text: string) {
 
 /// Backspace with the caret at the prompt's start (`atStart`) takes back the last staged chip, as a
 /// chat composer does. A held key's repeat does not, so holding Backspace to clear the prompt stops
-/// at its start. Inline view only: in the strip view (default) an attachment goes only by its ×
+/// at its start. Inline view only: in the strip view an attachment goes only by its ×
 /// (Lucas, 2026-11-25), so callers take none back there.
 export function backspacedAttachment(
   event: {

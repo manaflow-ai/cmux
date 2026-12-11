@@ -57,7 +57,7 @@ function linkedGithubText(
         <BareReferenceChip
           key={`${key}-${index}`}
           number={reference.bare}
-          href={repository ? reference.href : undefined}
+          href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
         />,
       );
