@@ -25,7 +25,7 @@ public struct TerminalUiScene {
 private final class TerminalPreviewView: NSView {
     private let host: TerminalHostView
 
-    init(frame: NSRect) {
+    override init(frame: NSRect) {
         host = TerminalHostView(initialFrame: frame)
         super.init(frame: frame)
         wantsLayer = true

@@ -134,7 +134,7 @@ private final class AgentPanePreviewView: NSView {
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         for (label, value) in rows {
-            let line = NSTextField(labelWithString: "(label)  (value)")
+            let line = NSTextField(labelWithString: "\(label)  \(value)")
             line.font = Typography.system(size: TypeScale.detail)
             line.lineBreakMode = .byTruncatingTail
             line.translatesAutoresizingMaskIntoConstraints = false
