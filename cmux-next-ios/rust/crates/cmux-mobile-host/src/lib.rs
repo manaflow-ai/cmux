@@ -11,6 +11,7 @@
 //! (`media_session.rs`).
 
 pub mod acpmux_policy;
+pub mod acpmux_row_pace;
 pub mod activity;
 pub mod appearance;
 pub mod auth;
