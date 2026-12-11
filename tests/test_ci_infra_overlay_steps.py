@@ -95,7 +95,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if (name, job_name) in EXEMPT_JOBS:
             continue
         if job_name == JOB:
-            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets"}:
+            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
             continue
         tree, laid = False, False
