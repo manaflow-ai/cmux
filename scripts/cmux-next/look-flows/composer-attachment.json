@@ -14,7 +14,6 @@
     {"wait": 1.5},
     {"shot": "composer-attached"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "timeout": 10}, "name": "Wait for its Remove button"},
-    {"hover": {"element": {"role": "AXButton", "labelContains": "Remove"}, "dwell": 0.6}, "name": "Point at the picture so its Remove shows"},
     {"click": {"element": {"role": "AXButton", "labelContains": "Remove"}}, "name": "Remove it"},
     {"look": {"element": {"role": "AXButton", "labelContains": "Remove"}, "absent": true, "timeout": 5}, "name": "The picture is gone"},
     {"wait": 1.0},
