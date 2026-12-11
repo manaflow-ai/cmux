@@ -1129,7 +1129,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_push_runs_never_cancelled.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (a push run's cancel assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_push_runs_never_cancelled.py"
+reason = "Red at feat-cmux-next 5c861acf (transcript-replay-perf-report.yml report can cancel a push run); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_push_runs_never_cancelled.py"
 
 [[test]]
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
@@ -1293,7 +1293,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_runner_routing_table.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (1 of 37 routing table cases); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_runner_routing_table.py"
+reason = "Red at feat-cmux-next 5c861acf (ci.yml macos-admission-gate and other rows differ from the routing table); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_runner_routing_table.py"
 
 [[test]]
 path = "tests/test_runs_on_labels.py"
@@ -1351,6 +1351,10 @@ lane = "linux-guard"
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_seed_decide.py"
@@ -1441,7 +1445,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_sparse_checkout_imports.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (sparse checkouts leave out scripts/ci/test_execution_registry.py, which their scripts import); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_sparse_checkout_imports.py"
+reason = "Red at feat-cmux-next 5c861acf (cmux-next-ios-gestures.yml:103 sparse checkout leaves out a module its script imports); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_sparse_checkout_imports.py"
 
 [[test]]
 path = "tests/test_sparse_checkout_keeps_gitmodules.py"

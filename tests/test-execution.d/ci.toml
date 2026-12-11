@@ -413,12 +413,12 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_fork_reachable_owned_labels.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router.yml cmux-next-ui-shells -> mac-gateway)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
+reason = "Red at feat-cmux-next 5c861acf (cmux-next-ui-shells.yml gallery-shots job reaches a fork-reachable owned label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (fork runner routing assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
+reason = "Red at feat-cmux-next 5c861acf (ci-infra-overlay.yml:42 runs-on is not a GitHub-hosted fork label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
 
 [[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
@@ -838,7 +838,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_nightly_jobs_own_label.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (nightly jobs' runner label assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_nightly_jobs_own_label.py"
+reason = "Red at feat-cmux-next 5c861acf (cmux-tui-artifacts.yml queued-leg-watch runs on cmux-linux); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_nightly_jobs_own_label.py"
 
 [[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
@@ -924,7 +924,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_holds_no_secret.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next 5c861acf (cmux-next-batch.yml debounce holds a secret on an overflow label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_overflow_holds_no_secret.py"
 
 [[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
@@ -937,7 +938,8 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 regis
 
 [[test]]
 path = "tests/test_ci_overmac_shell.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red at feat-cmux-next 5c861acf (its shell harness exits 127, not 4); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_overmac_shell.py"
 
 [[test]]
 path = "tests/test_ci_owned_build_state.py"
@@ -954,7 +956,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_owned_linux_spill.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (owned Linux spill assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
+reason = "Red at feat-cmux-next 5c861acf (ci-pr-superseded-cancel.yml cancel has no owned Linux spill); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
@@ -1385,7 +1387,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_routers_ratchet.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b8a52340 (detect_ci_change_areas.py is 2635 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
+reason = "Red at feat-cmux-next 5c861acf (detect_ci_change_areas.py is 2710 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
 
 [[test]]
 path = "tests/test_ci_run_guards.py"

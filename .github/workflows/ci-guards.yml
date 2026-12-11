@@ -2372,6 +2372,7 @@ jobs:
           python3 tests/test_accounts_nightly_workflow.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
@@ -2419,6 +2420,7 @@ jobs:
           python3 tests/test_lane_host_attempt_spill.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
+          python3 tests/test_nightly_light_jobs_not_xl.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
           python3 tests/test_nightly_next_supersede_queued.py
@@ -2426,13 +2428,16 @@ jobs:
           python3 tests/test_nightly_overlay_source_outside_workspace.py
           python3 tests/test_nightly_overlay_tokenless.py
           python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_rc_dry_publishes_nothing.py
           python3 tests/test_nightly_reuse_both_ways.py
+          python3 tests/test_nightly_sparse_checkout_scripts.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
+          python3 tests/test_secret_jobs_owned_only.py
           python3 tests/test_session_move_test_threads.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
