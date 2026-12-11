@@ -1391,7 +1391,7 @@ def _lexical_positions_and_unresolved(
 
         if kind == "f-string-text":
             # A backslash escapes the next character, but never a brace: `rf"\{{?{name}"` is a backslash, a
-            # literal `{`, then the `{name}` field (cmux test_ci_cmux_next_compile_status.py's own-host regex).
+            # literal `{`, then the `{name}` field (cmux test_ci_cmux_next_compile_status.py's host-name regex).
             if character == "\\" and line[index + 1:index + 2] not in ("{", "}"):
                 index += 2
                 continue
