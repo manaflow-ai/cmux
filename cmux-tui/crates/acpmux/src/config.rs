@@ -1295,6 +1295,20 @@ impl Default for TuiConfig {
     }
 }
 
+/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
+/// profiles to answer `tools/list`).
+pub fn artifacts_settings_from(
+    text: &str,
+) -> (ArtifactsConfig, Option<crate::mesh_http::MeshRelayConfig>) {
+    let value: serde_json::Value = serde_json::from_str(text).unwrap_or(serde_json::Value::Null);
+    let artifacts = value
+        .get("artifacts")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
+    (artifacts, relay)
+}
+
 /// `artifacts` in the config: the agent artifact tools (`acpmux_mcp_artifacts.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -1845,7 +1859,7 @@ pub struct Config {
     /// `laneGhCarrier`: the machines (names in the hub's address book, in order of preference)
     /// whose lane-gh broker this lane machine reaches over the held carrier link instead of the
     /// broker's `ssh -R` forward (RFD 0060 Weft move 3). Set, the daemon holds the forward
-    /// `acpmux machine broker-forward` runs, at [`crate::cli::host_broker_forward::held_socket_path`]
+    /// `acpmux machine broker-forward` runs, at [`crate::host_broker_forward::held_socket_path`]
     /// (`~/.cache/lane-gh/carrier.sock`), and an agent session it starts gets `LANE_GH_SOCKET` set
     /// to it while one owner's broker answered its last progress check; with none answering, a new
     /// session keeps `lane-gh`'s default (the `ssh -R` socket). Unset (the default): nothing

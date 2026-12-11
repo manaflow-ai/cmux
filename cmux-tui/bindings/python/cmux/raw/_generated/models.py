@@ -2664,11 +2664,16 @@ class Tree:
     lines_written_before_read: Union[int, MissingType] = field(default=MISSING)
     next: Union[int, MissingType] = field(default=MISSING)
     order: Union[List[Id], MissingType] = field(default=MISSING)
+    page_tree_revision: Union[str, MissingType] = field(default=MISSING)
     pane_revision: Union[int, MissingType] = field(default=MISSING)
     registry_id: Union[str, MissingType] = field(default=MISSING)
     removed: Union[List[Id], MissingType] = field(default=MISSING)
     seq: Union[int, MissingType] = field(default=MISSING)
+    since_stale: Union[bool, MissingType] = field(default=MISSING)
+    snapshot: Union[str, MissingType] = field(default=MISSING)
+    snapshot_expired: Union[bool, MissingType] = field(default=MISSING)
     terminal_revision: Union[int, MissingType] = field(default=MISSING)
+    too_large: Union[bool, MissingType] = field(default=MISSING)
     total: Union[int, MissingType] = field(default=MISSING)
     tree_revision: Union[str, MissingType] = field(default=MISSING)
     unchanged: Union[bool, MissingType] = field(default=MISSING)
@@ -4414,6 +4419,7 @@ class ListWorkspacesRequest:
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
+    snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -7088,6 +7094,7 @@ JsonValue = Any
 Layout = Union[LayoutLeaf, LayoutSplit, LayoutStack]
 LayoutSizeValue = Union[LayoutSizeSplitRatio, LayoutSizePaneWidth]
 LayoutUndoResult = Union[LayoutUndoUndone, LayoutUndoConfirmationRequired]
+ListWorkspacesSnapshot = Any
 Pane = Union[LivePane, DeadPane]
 PaneRef = Any
 TabRef = Any
@@ -7865,6 +7872,7 @@ __all__ = [
     'Layout',
     'LayoutSizeValue',
     'LayoutUndoResult',
+    'ListWorkspacesSnapshot',
     'Pane',
     'PaneRef',
     'TabRef',

@@ -446,6 +446,7 @@
         "CmuxNextTerminalFind",
         "CmuxNextTerminalGeometry",
         "CmuxNextTerminalSharing",
+        "CmuxNextUpdatedCard",
         "CmuxNextUpdater",
         "CmuxNextVSCodeServer",
         "CmuxNextWakeups",
@@ -598,6 +599,7 @@
         "CmuxNextTerminalSharing",
         "CmuxNextTestExitTrace",
         "CmuxNextTestSupport",
+        "CmuxNextUpdatedCard",
         "CmuxNextUpdater",
         "CmuxNextVSCodeServer",
         "CmuxNextWakeups",
@@ -627,6 +629,7 @@
         "Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/",
         "Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/",
         "Packages/macOS/CmuxNext/Tests/Fixtures/default-render/native.txt",
+        "Packages/macOS/CmuxNext/app-ffi-pin.json",
         "Resources/bin/",
         "Resources/cmux-themes/",
         "Resources/ghostty/themes/",
@@ -863,7 +866,10 @@
       "packages": [],
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFRuntime.swift",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
+        "Resources/Info.plist",
+        "scripts/cmux-next/cef-manifest.json",
+        "scripts/cmux-next/safe-storage-keys.json"
       ]
     },
     "CmuxNextCLIInstall": {
@@ -1063,7 +1069,9 @@
         "CmuxNextWakeupsTestSupport"
       ],
       "packages": [],
-      "reads": []
+      "reads": [
+        "cmux-tui/crates/cmux-cloud-api/src/tests/account_routes.json"
+      ]
     },
     "CmuxNextCodeRouter": {
       "kind": "regular",
@@ -1688,7 +1696,8 @@
         "CmuxHomeRender"
       ],
       "reads": [
-        "schemas/chief-home/vectors.json"
+        "schemas/chief-home/vectors.json",
+        "webviews/src/pages/home-channels/chiefBackendList.fixture.json"
       ]
     },
     "CmuxNextHomeModel": {
@@ -2708,6 +2717,19 @@
         "CmuxTheme"
       ],
       "reads": []
+    },
+    "CmuxNextUpdatedCard": {
+      "kind": "regular",
+      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextUpdatedCard",
+      "targets": [
+        "CmuxNextCompat",
+        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
+        "CmuxNextSidebar",
+        "CmuxNextUpdater",
+        "CmuxNextWakeups"
+      ],
+      "packages": []
     },
     "CmuxNextUpdater": {
       "kind": "regular",

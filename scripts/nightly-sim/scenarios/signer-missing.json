@@ -1,0 +1,35 @@
+{
+ "description": "No live runner has the signing label: the publish job queues and the run never publishes; the report names the missing label.",
+ "runners": {
+  "labels": [
+   "cmux-need-*",
+   "cmux-linux*",
+   "glaeda-nightly-*",
+   "ubuntu-*",
+   "glaeda-trusted-light*",
+   "signer-a"
+  ]
+ },
+ "runs": [
+  {
+   "id": "push",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0
+  }
+ ],
+ "expect": {
+  "runs": {
+   "push": {
+    "conclusion": "in_progress",
+    "published": false,
+    "jobs": {
+     "nightly-next-one": "waiting"
+    },
+    "why_contains": [
+     "glaeda-trusted-next-signing"
+    ]
+   }
+  }
+ }
+}
