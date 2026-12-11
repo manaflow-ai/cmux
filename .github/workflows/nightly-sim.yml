@@ -83,6 +83,23 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_rc_dry.py
 
+      - name: Timing model threshold rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_timing.py
+
+      # The timing model uses the real controller job durations and this PR's workflow graph. Pull-request merge
+      # commits carry the target branch as HEAD^1, so the p90 gate compares this workflow with its exact base.
+      - name: Nightly timing p90 regression gate
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          git show HEAD^1:.github/workflows/nightly.yml > "$RUNNER_TEMP/nightly.yml.base"
+          python3 scripts/ci/nightly_timing.py compare \
+            --base "$RUNNER_TEMP/nightly.yml.base" \
+            --head .github/workflows/nightly.yml \
+            --summary "$GITHUB_STEP_SUMMARY"
+
       # Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too". The RC Intel
       # dry run (main's rc-intel-dry-run.yml) moves rc-dry/intel-check to a feat-cmux-next commit, runs cmux-tui
       # artifacts and then nightly.yml on it: 15-40 min live to a first signal, and fifteen runs in a row failed on
