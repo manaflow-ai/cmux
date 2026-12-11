@@ -240,6 +240,10 @@ export function useChatPages(load: LoadChatsPage) {
                     fresh,
                     replace ? s.rows.filter((row) => !savedKeys.has(row.key) || named.has(row.key)) : s.rows,
                   );
+              // A formerly complete list can gain a later page even if its first rows are identical.
+              // Preserve an outstanding later-page cursor; otherwise use the new first-page boundary.
+              const nextCursor = complete ? undefined : (s.nextCursor ?? (fresh.length > 0 ? page.nextCursor : undefined));
+              const ready = complete || s.ready;
               // Most pushes change nothing on the first page: the list keeps its rows (no re-render).
               const same =
                 rows.length === s.rows.length &&
@@ -251,8 +255,9 @@ export function useChatPages(load: LoadChatsPage) {
                       row.title === s.rows[i]?.title &&
                       row.cwd === s.rows[i]?.cwd),
                 ) &&
-                (!complete || (s.nextCursor === undefined && s.ready));
-              return same ? s : { ...s, rows, ...(complete ? { nextCursor: undefined, ready: true } : {}) };
+                nextCursor === s.nextCursor &&
+                ready === s.ready;
+              return same ? s : { ...s, rows, nextCursor, ready };
             });
           }
           const again = refreshing.current === "again";
