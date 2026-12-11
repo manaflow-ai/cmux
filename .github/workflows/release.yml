@@ -304,7 +304,8 @@ jobs:
           # Why: node-gyp compiles create-dmg's fs-xattr and, without nodedir, downloads node's
           # headers from nodejs.org; that fetch failing turned nightly run 48704193059 red. The
           # node install already ships include/node, so point node-gyp at it, and retry npm.
-          export npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          export npm_config_nodedir
           for attempt in 1 2 3; do
             npm install --global "create-dmg@${CREATE_DMG_VERSION}" && break
             if [ "$attempt" = 3 ]; then exit 1; fi
