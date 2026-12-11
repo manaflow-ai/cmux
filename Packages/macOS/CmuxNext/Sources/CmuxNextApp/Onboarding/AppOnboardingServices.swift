@@ -154,6 +154,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     private func paneController(id: String) -> PaneController? { activeOnboardingController()?.content?.panes.values.first { $0.pane.id == id } }
     private func activeAgentPaneView(inPaneID paneID: String?) -> AgentPaneView? { if let paneID { return paneController(id: paneID)?.currentTabKey.flatMap { services.agentTabs.existingView($0) } }; guard let ctrl = activeOnboardingController() else { return nil }; return ctrl.focusedPane?.currentTabKey.flatMap { services.agentTabs.existingView($0) } ?? ctrl.content?.panes.values.compactMap { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } }.first }
     func realAppWindow() -> NSWindow? { activeOnboardingController()?.window }
+    func ensureOnboardingWindow() async -> NSWindow? { if let w = realAppWindow() { return w }; if !ownsDedicatedOnboardingWindow { services.windows.reopenOrCreateWindow(); return realAppWindow() }; _ = await createDemoWorkspace(name: "workspace-1", withAgentChat: false, opensNewTabPage: true, command: nil); return realAppWindow() }
     func isAppAndDaemonReady() -> Bool { guard (ownsDedicatedOnboardingWindow || realAppWindow() != nil), daemon.connection != nil else { return false }; switch services.windows.restorePhase { case .restored, .gaveUp: return true; case .waitingLaunch, .restoring: return false } }
     func focusRealWindow() { if let c = activeOnboardingController() { services.windows.bringToFront(c) } }
     func isSidebarHidden() -> Bool { activeOnboardingController().map { $0.sidebar.model.isHidden || $0.state.sidebarHidden } ?? false }
@@ -199,32 +200,4 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func openBrowserTab(inPaneID paneID: String, url: URL, splitRight: Bool, useWebKit: Bool, onSurface: @escaping @MainActor (String) -> Void) { guard let p = paneController(id: paneID) else { return }; let engine = useWebKit ? "webkit" : nil; if splitRight { _ = p.newBrowserTab(url: url, engine: engine, split: BrowserTabSplitRequest(direction: .right) { if let s = $0 { onSurface(String(s.rawValue)) } }) } else { _ = p.newBrowserTab(url: url, engine: engine, split: nil, then: { onSurface(String($0.rawValue)) }) } }
     func sendCursorStep(action: String, session: String, target: String, x: Double?, y: Double?) { guard let step = try? immersiveCursorDemo.step(action: action, session: session, target: target, x: x, y: y, zoom: 1.0, tMs: Date().timeIntervalSince1970 * 1000) else { return }; switch step { case let .input(event): AgentCursorWiring.publish(event, in: services); case let .lease(s, st): for c in services.windows.controllers { c.agentCursor.leaseDidChange(session: s, state: st) } } }
     func markCursorCompletedAndFadeOut(session: String) { for c in services.windows.controllers { c.agentCursor.stack?.host.cursorLayer(for: session)?.markCompletedAndFadeOut() } }
-
-    func probeClassicImport() async -> ImmersiveClassicImportAvailability {
-        do {
-            let reply = try await AppOnboardingServices(owner: self).classicImportClient().probe(.manual)
-            guard reply.available else { return .unavailable }
-            return reply.alreadyImported ? .alreadyImported : .available
-        } catch {
-            services.daemon.logger.error("immersive classic import probe failed: \(String(describing: error), privacy: .public)")
-            return .unavailable
-        }
-    }
-
-    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
-        do {
-            let outcome = try await AppOnboardingServices(owner: self).migrateClassic(
-                .manual, firstWorkspace: launchFirstWorkspaceID, refuseWhileClassicRunning: true,
-                parksBackgroundTerminals: true, confirmation: { _ in .accepted }, progress: progress
-            )
-            let mapped = ImmersiveClassicImportResult.from(
-                outcome: outcome, summaryNotice: ClassicImportStrings.notice, settingsComplete: ClassicImportStrings.settingsComplete
-            )
-            if let notice = mapped.notice { classicImportNotice = notice }
-            return mapped.result
-        } catch {
-            services.daemon.logger.error("immersive classic import failed: \(String(describing: error), privacy: .public)")
-            return .failed(PlainErrorText.words(error) ?? ClassicImportStrings.failed)
-        }
-    }
 }

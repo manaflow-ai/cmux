@@ -1506,7 +1506,8 @@ public struct WorkspacesList: View {
             newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
+            unavailable: { newWorkspaceUnavailable() }
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
@@ -1555,10 +1556,13 @@ struct WorkspacesRefreshWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { _, on in
+            .onChange(of: host.updatesOverRows, initial: true) { was, on in
                 // Why "Updating…" would show, for the session timeline: what is still being read.
                 if on, SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", ["trigger": "list_refresh", "rule": host.updatingRule]) }
                 gate.update(down: on)
+                // The refresh over the rows ended: where "Updating…" goes (shown or not yet past
+                // its quiet bound), the end of each Mac's list load (`WorkspaceListLoad`).
+                if was, !on { WorkspaceListLoadRecorder.shared.updatingCleared() }
             }
             .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
                                                        partial: host.showsPartialList), initial: true) { _, shown in
