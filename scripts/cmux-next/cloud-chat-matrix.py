@@ -1072,7 +1072,7 @@ class Matrix:
                 return machine, f"the machine never reached running (last: {status or 'unknown'})"
             time.sleep(10)
         install = proof_model_stub.install_command(agent == "claude", self.stub_nonce, turn,
-                                                   claude_key=self.claude_token if agent == "claude" and args.model_stub else "")
+                                                   claude_key=self.claude_token if agent == "claude" and self.args.model_stub else "")
         said, problem = "", ""
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline and not self.stopping.is_set():
