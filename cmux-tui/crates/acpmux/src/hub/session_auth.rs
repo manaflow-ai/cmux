@@ -825,7 +825,7 @@ impl Hub {
             .as_ref()
             .and_then(|(id, _)| self.resolve(id).ok())
             .map(|s| s.meta())
-            .or_else(|| meta.clone());
+            .or(meta.clone());
         let model = evidence_meta.as_ref().and_then(super::current_model);
         facts.provider = provider_of(model.as_deref(), &family);
         // A provider route does not use the CLI's own subscription login. Its probe/turn
