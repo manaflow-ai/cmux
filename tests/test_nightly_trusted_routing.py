@@ -1061,6 +1061,13 @@ class ManualSourceAdmission(unittest.TestCase):
         self.assertIn('build-sign-notarize-nightly', release['needs'])
         self.assertIn('publish-nightly', release['needs'])
         self.assertTrue(release['if'].startswith('always()'))
+        mirror = next(s for s in release['steps'] if s.get('id') == 'mirror-scripts')
+        checkout = next(s for s in release['steps'] if 'uses' in s and
+                        "steps.mirror-scripts.outputs.ok" in s.get('if', ''))
+        self.assertLess(release['steps'].index(mirror), release['steps'].index(checkout))
+        fallback = parse_expression(checkout['if'])
+        self.assertFalse(evaluate(fallback, {'steps.mirror-scripts.outputs.ok': 'true'}))
+        self.assertTrue(evaluate(fallback, {}))
         cleanup = release['steps'][-1]
         self.assertEqual(cleanup['env']['BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
         self.assertTrue(cleanup['run'].endswith(' release'))
