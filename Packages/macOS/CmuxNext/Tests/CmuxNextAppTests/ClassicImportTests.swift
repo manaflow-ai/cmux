@@ -178,10 +178,13 @@ struct ClassicImportTests {
             let ssh = #""terminal":{"isRemoteTerminal":true,"#
             #expect(session.contains(app) && session.contains(ssh), "the fixture's terminals changed")
             return session
+                .replacingOccurrences(of: #""currentDirectory":"/Users/cmux/p4rt-full/proj/app""#,
+                                      with: #""currentDirectory":"/Users/cmux/p4rt-full/proj/docs""#)
                 .replacingOccurrences(of: app, with: #""terminal":{"isRemoteTerminal":false,"scrollback":"$ make test\n\u001b[32mall 12 passed\u001b[0m\n","workingDirectory":"/Users/cmux/p4rt-full/proj/app"}"#)
                 .replacingOccurrences(of: ssh, with: #""terminal":{"isRemoteTerminal":true,"scrollback":"remote build log\n","#)
         }
         #expect(imported.shapes["ssh box"] != nil, "\(imported.shapes.keys.sorted())")
+        #expect(imported.probes["full/app"]?.contains("/proj/app") == true, "first terminal opened outside its saved folder")
         #expect(imported.probes["full/app"]?.contains("all 12 passed") == true, "\(imported.probes)")
         let remote = imported.probes.filter { $0.key.hasPrefix("ssh box/") }.values
         #expect(!remote.isEmpty && remote.allSatisfy { $0.contains("probe-42") && !$0.contains("remote build log") }, "\(imported.probes)")
@@ -346,7 +349,7 @@ struct ClassicImportTests {
     /// The test shell (`/bin/sh`) has no replay hook: print the replay file
     /// by hand and read the screen once the shell is done with it.
     private static func printReplay(_ surface: SurfaceID, _ connection: DaemonConnection) async throws -> String {
-        try await connection.send(surface, text: "cat \"${CMUX_RESTORE_SCROLLBACK_FILE:-/dev/null}\"; echo probe-$((40+2))\r")
+        try await connection.send(surface, text: "pwd; cat \"${CMUX_RESTORE_SCROLLBACK_FILE:-/dev/null}\"; echo probe-$((40+2))\r")
         let deadline = ContinuousClock.now + .seconds(10)
         var text = ""
         while ContinuousClock.now < deadline {

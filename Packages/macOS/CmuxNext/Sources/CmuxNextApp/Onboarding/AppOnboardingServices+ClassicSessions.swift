@@ -74,7 +74,10 @@ extension AppOnboardingServices {
             let listed = FirstOutcome<Void>()
             spawn.onListed = { _, _ in listed.resolve(()) }
             // The workspace's first terminal is the first tab's.
-            if case .terminal(_, let replay?)? = node.tabs.first { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            if case .terminal(let cwd, let replay)? = node.tabs.first {
+                spawn.cwd = cwd ?? saved.workingDirectory
+                if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
             await created(id)
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
