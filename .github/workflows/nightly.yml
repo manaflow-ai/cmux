@@ -423,7 +423,9 @@ jobs:
     permissions:
       contents: read
     runs-on: *nightly-control-runner
-    timeout-minutes: 2
+    # Runner setup plus the sparse checkout took 1m46s on an rc/* push (run 48768275204), so a 2-minute job limit
+    # cancelled the whole run before the gate's own check started.
+    timeout-minutes: 10
     steps:
       - *github-token-for-git
       - name: Check out the handoff gate
