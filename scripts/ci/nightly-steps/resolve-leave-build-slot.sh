@@ -14,7 +14,7 @@
 # A push run's wait is the time before its first job was queued (from this attempt's start: run_started_at) plus
 # each started job's own queue time (created_at to started_at; a job is created when its needs end): its own decide
 # and resolve steps are not waiting. Counted from creation to this step, run 44893172356 of 89a0aaea (2026-11-21) read 6 min (1.4 min
-# of decide, 4.8 of "Build the tip while its tree publishes", in a group of its own: NIGHTLY_NEXT_ONE_JOB=on gives
+# of decide, 4.8 of "Build the tip while its tree publishes", in a group of its own: NIGHTLY_NEXT_ONE_JOB unset or on gives
 # every push run one), waited the whole YIELD_MINUTES for a promotion nothing asked for and built its commit 6 min late.
 # IN_SLOT=1: nightly-next-one's first step, once its group (nightly-next-one-push) admits it. A run that waited
 # YIELD_STALE_MINUTES or more at that slot (from resolve's end) is stale the same way, and one that leaves sets

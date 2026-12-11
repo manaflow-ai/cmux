@@ -148,10 +148,7 @@ const feeds = track === 'nightly-next'
   : track === 'rc' && !fastBuild
     ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
     : ['appcast-arm64.xml'];
-core.setOutput('variants', JSON.stringify(variants));
-core.setOutput('optional_variants', optionalVariants.join(' '));
-core.setOutput('compile_archs', compileArchs.join(' '));
-core.setOutput('feeds', feeds.join(' '));
+// variants, optional_variants, compile_archs and feeds are set once oneJob is known (below).
 core.setOutput('legacy_variant', 'universal');
 const channelIdentity = {
   nightly: {
@@ -299,6 +296,34 @@ if (canReadReleaseMarker) {
     } else {
       core.warning(`Could not read the published ${channelIdentity.releaseTag} release marker; building: ${error.message}`);
     }
+  }
+}
+
+// The nightly-next feed is written before the release tail moves the tag and
+// rewrites the release body. Read its source marker here so a tail failure
+// cannot leave decide two months behind the build users actually receive.
+// A feed read failure keeps the release marker fallback, while a valid feed
+// marker always wins because it is the publication itself.
+if (isNextRef && channelIdentity.feedBase && feeds.length &&
+    typeof exec !== 'undefined' && typeof exec.getExecOutput === 'function') {
+  const feedUrl = `${channelIdentity.feedBase.replace(/\/$/, '')}/${feeds[0]}`;
+  try {
+    const feedSource = await exec.getExecOutput(
+      'python3',
+      ['scripts/ci/nightly_version.py', 'published-source', '--feed', feedUrl],
+      { silent: true },
+    );
+    const source = feedSource.exitCode === 0 ? feedSource.stdout.trim() : '';
+    if (/^[0-9a-f]{40}$/.test(source)) {
+      if (publishedSha && publishedSha !== source) {
+        core.notice(`The live nightly-next feed serves ${source}; using it instead of the release marker ${publishedSha}`);
+      }
+      publishedSha = source;
+    } else if (feedSource.exitCode !== 0) {
+      core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker`);
+    }
+  } catch (error) {
+    core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker: ${error.message}`);
   }
 }
 
@@ -569,12 +594,22 @@ core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 // Kept name: the browser-data absence proof runs for this output.
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
 core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
-// NIGHTLY_NEXT_ONE_JOB=on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac (Leo, 2026-11-12).
+// NIGHTLY_NEXT_ONE_JOB defaults to on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac.
+// Set the repository variable to off to use the split build/sign path (Leo, 2026-11-12).
 // A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job
 // (always, no switch): no source, signed app, DMG or daemon goes between Macs through GitHub (Leo, 2026-12-10).
 const oneJobDispatch = context.eventName === 'workflow_dispatch';
 const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY) || oneJobDispatch) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
+// nightly-next-one builds one thin arm64 variant on one Mac (one-job.sh paths refuses a list) and publishes the
+// feeds it is given: until that job carries an Intel leg, the one-Mac path stays arm64 only, and the Intel build
+// ships from the per-variant matrix path (run 48661490056 failed "not [\"arm64\",\"x86_64\"]" there).
+const oneJobArm64 = oneJob && variants.includes('x86_64');
+if (oneJobArm64) core.notice('nightly-next-one builds arm64 only: the Intel nightly-next ships from the per-variant path.');
+core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));
+core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));
+core.setOutput('compile_archs', oneJobArm64 ? 'arm64' : compileArchs.join(' '));
+core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));
 if (notaryTest) {
   core.notice(`cx-f58x notary test (${notaryProbe ? 'production-identity probe, ' : ''}import ${importVariant}): one app notary submission, nothing published.`);
 } else if (browserDataOut) {
