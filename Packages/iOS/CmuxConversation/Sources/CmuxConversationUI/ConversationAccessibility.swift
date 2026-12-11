@@ -261,7 +261,24 @@ extension ConversationViewController {
             return model
         }
         guard let last = arrivals.last else { return }
-        let text = ConversationAccessibilityText.receivedAnnouncement(senderName: last.senderName, text: last.message.text)
+        speakArrival(senderName: last.senderName, text: last.message.text)
+    }
+
+    /// The same for a message that arrives below a window away from the newest messages, which
+    /// adds no row (`ConversationAccessibilityText.speaksArrivalBelowWindow`). Called for every
+    /// change of the store, so the newest message heard of is always the store's.
+    func announceArrivalBelowWindow() {
+        guard let newest = store.newestLoaded.last(where: { $0.seq != nil }) else { return }
+        let heard = newestHeardSeq
+        newestHeardSeq = newest.seq
+        guard ConversationAccessibilityText.speaksArrivalBelowWindow(
+            isAtNewest: store.isAtNewest, newestSeq: newest.seq, heardSeq: heard, isMine: newest.senderID == store.meID),
+            UIAccessibility.isVoiceOverRunning else { return }
+        speakArrival(senderName: store.info?.participant(newest.senderID)?.name, text: newest.text)
+    }
+
+    private func speakArrival(senderName: String?, text: String) {
+        let text = ConversationAccessibilityText.receivedAnnouncement(senderName: senderName, text: text)
         UIAccessibility.post(notification: .announcement, argument: NSAttributedString(string: text, attributes: [.accessibilitySpeechQueueAnnouncement: true]))
     }
 }
