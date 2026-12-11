@@ -219,6 +219,48 @@ def changed_workflows(root: Path, revision: str, candidates: tuple[str, ...] = D
     return [workflow for workflow in candidates if workflow in changed]
 
 
+def base_findings(workflow: Path, root: Path, revision: str) -> list[dict[str, str]] | None:
+    """Findings of ``workflow`` as it was at ``revision``, or None when it did not exist there.
+
+    The changed-workflow gate fails on findings a change adds, not on ones its base
+    already had: a pull request that edits one line of a big workflow must not go red
+    for every older finding in it (cmux#80527: 27 base findings in cmux-next.yml).
+    """
+    try:
+        rel = workflow.resolve().relative_to(root)
+    except ValueError:
+        return None
+    proc = subprocess.run(["git", "show", f"{revision}:{rel.as_posix()}"], cwd=root,
+                          capture_output=True, text=True)
+    if proc.returncode:
+        return None
+    # Same directory, so reusable-workflow and script paths resolve as for the head copy.
+    with tempfile.NamedTemporaryFile("w", dir=workflow.parent, prefix=".workflow-gate-base-",
+                                     suffix=workflow.suffix, delete=False) as handle:
+        handle.write(proc.stdout)
+        base_copy = Path(handle.name)
+    try:
+        findings = check_workflow(base_copy, root)
+    finally:
+        base_copy.unlink(missing_ok=True)
+    return [{**f, "message": f["message"].replace(str(base_copy), str(workflow))} for f in findings]
+
+
+def new_findings(head: list[dict[str, str]], base: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Head findings minus base findings, counted as a multiset of (rule, job, message)."""
+    remaining: dict[tuple[str, str, str], int] = defaultdict(int)
+    for finding in base:
+        remaining[(finding["rule"], finding["job"], finding["message"])] += 1
+    out = []
+    for finding in head:
+        key = (finding["rule"], finding["job"], finding["message"])
+        if remaining[key]:
+            remaining[key] -= 1
+        else:
+            out.append(finding)
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=REPO)
@@ -242,6 +284,14 @@ def main(argv: list[str] | None = None) -> int:
             print("workflow-gate: no named expensive workflow changed")
         return 0
     report = {str(path): check_workflow(path, root) for path in workflows}
+    preexisting: dict[str, int] = {}
+    if args.changed_since:
+        for path in workflows:
+            base = base_findings(path, root, args.changed_since)
+            if base is not None:
+                kept = new_findings(report[str(path)], base)
+                preexisting[str(path)] = len(report[str(path)]) - len(kept)
+                report[str(path)] = kept
     failures = sum(len(items) for items in report.values())
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -249,7 +299,9 @@ def main(argv: list[str] | None = None) -> int:
         for path, findings in report.items():
             for finding in findings:
                 print(f"{finding['rule']}: [{path}:{finding['job']}] {finding['message']}")
-            print(f"workflow-gate: {len(findings)} finding(s) in {path}")
+            note = (f" ({preexisting[path]} more already on {args.changed_since}, not counted)"
+                    if preexisting.get(path) else "")
+            print(f"workflow-gate: {len(findings)} new finding(s) in {path}{note}")
     return 1 if failures else 0
 
 
