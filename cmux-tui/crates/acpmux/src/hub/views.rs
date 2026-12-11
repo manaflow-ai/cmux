@@ -816,12 +816,9 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
-        // The running turn's model answered (`Session::prompt_heard`), and since that turn began
-        // (`prompt_heard` is set only once its prompt is written, so between its start and then it
-        // still holds the turn before's): whatever cut the turn before it (capacity, a rate limit)
-        // is gone (`capacity_wait::of`).
-        let answered = turn.as_ref().is_some_and(|t| heard_at >= t.started_at)
-            && session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst);
+        // The running turn's model answered (`TurnActivity::answered`; its harness's own API
+        // error is no answer): whatever cut the turn before it (capacity, a rate limit) is gone.
+        let answered = turn.as_ref().is_some_and(|t| t.doing.answered);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -907,7 +904,7 @@ impl Hub {
             approved_plan: m.approved_plan.clone(),
             queued: session.queued(),
             // The person's unsent text (`set_composer_draft`): an idle app update waits for it.
-            has_draft: m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty()),
+            has_draft: has_draft(&m),
             pinned: m.pinned,
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
@@ -1706,4 +1703,10 @@ mod cloud_v2_agent_icon_tests {
         assert_eq!(cloud_v2_agent_brand("gemini/pro"), None);
         assert_eq!(cloud_v2_agent_brand("claude/"), None);
     }
+}
+
+/// The person's unsent text (`set_composer_draft`): the summary's `hasDraft`, which an idle app
+/// update waits for, and what a census's `activeOnly` keeps an idle chat for (`page_first.rs`).
+pub(super) fn has_draft(m: &SessionMeta) -> bool {
+    m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty())
 }

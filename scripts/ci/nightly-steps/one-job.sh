@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # nightly.yml nightly-next-one: the hand-offs between the split jobs' steps, in one workspace (no artifacts).
 #   one-job.sh paths     before the build: the app path, mktemp under $RUNNER_TEMP, and no keychain an ended
-#                        job left (the job holds the whole Mac, so a build.keychain-db now is a leftover)
+#                        job left (its lease's holder is gone, or no lease and older than any signing job)
 #   one-job.sh inputs    after the build: the build number, the Ghostty helper and license trees for prepare
 #   one-job.sh signed    after notarization: the verify steps read the signed app restored from its tarball
-#   one-job.sh deltas-start   after notarization, with no key and no token: in the background, the keyless
+#   one-job.sh deltas-start   before notarization, with no key and no token: in the background, the keyless
 #                        nearest deltas (appcast-with-nearest-deltas.sh prebuild) and the git fetch of the span
 #                        the release notes cover, beside the verify steps, the launch smoke and the size budget
 # (Why the grace: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-deltas-with-the-feed.md)
@@ -14,6 +14,9 @@
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
+#   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
+#                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
+#   one-job.sh final-dmg-verify-join    before the launch smoke: waits for that verify; a failure fails the step
 #   one-job.sh final-feed after the keyed appcast step: this build's appcast and deltas beside it
 #   one-job.sh source    publish-nightly's "Select the build to publish", for this job's own build only
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
@@ -21,17 +24,19 @@
 set -euo pipefail
 case "${1:-}" in
   paths)
-    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) != ["arm64"])' "$VARIANTS" \
-      || { echo "nightly-next-one builds arm64 only, not $VARIANTS" >&2; exit 1; }
+    # One thin variant per job: arm64, or x86_64 for the Intel NIGHTLY NEXT that follows it (Leo, 2026-12-10:
+    # "we want cmux next to build an intel nightly").
+    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) not in (["arm64"], ["x86_64"]))' "$VARIANTS" \
+      || { echo "nightly-next-one builds one thin variant (arm64 or x86_64), not $VARIANTS" >&2; exit 1; }
     { echo "CHANNEL_APP_PATH=build-universal/Build/Products/Release/$APP_NAME.app"; echo "TMPDIR=$RUNNER_TEMP"; } >> "$GITHUB_ENV"
     # The keyless prebuild's deltas outlive this job for nightly-next-deltas, the job after the feed that signs them
     # when it lands on this Mac (its `done` names the build and the DMG's digest; anything else is rebuilt there).
     echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"
-    leftover="$HOME/Library/Keychains/build.keychain-db"
-    if [ -e "$leftover" ]; then
-      echo "Deleting the signing keychain an ended job left: $leftover"
-      security delete-keychain "$leftover" 2>/dev/null || rm -f "$leftover"
-    fi
+    # Only a keychain whose job ended (its lease's holder is gone, or no lease and older than any signing job): a
+    # packed sibling signing job's keychain is live (run 48218940652 lost its keychain this way). KEYCHAIN_LEASE.
+    # shellcheck source=../lib/signing-runtime-guard.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/signing-runtime-guard.sh"
+    cmux_signing_keychain_sweep "${CMUX_KEYCHAIN_DIR:-$HOME/Library/Keychains}" "${CMUX_SECURITY_TOOL:-security}"
     ;;
   inputs)
     [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "no daemon build: $BUILD" >&2; exit 1; }
@@ -109,10 +114,31 @@ case "${1:-}" in
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
+    # The size budget was the last reader of the final DMG's one mount (final-dmg-verify-start); the keyed appcast
+    # step attaches the DMG itself, so the mount goes before it.
+    bash "$(dirname "$0")/final-dmg-mount.sh" detach
     ;;
   final-dmg)
     mkdir -p final-dmg
     cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
+    ;;
+  final-dmg-verify-start)
+    # One attach of the final DMG (and one hdiutil checksum pass) for the verify, the launch smoke, the acpmux soak
+    # and the size budget: each attached it again, and the size budget's attach beside the smoke's was refused
+    # ("attach failed - Resource busy", run 47706480801). The verify (about 1 min of codesign, spctl and notice
+    # reads, no network) runs beside the matrix hand-off upload (about 1.5 min of network), not before it.
+    bash "$0" final-dmg
+    lines="$(bash "$(dirname "$0")/final-dmg-mount.sh" attach "final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg")"
+    while IFS= read -r line; do
+      export "${line?}"
+      printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
+    done < <(printf '%s\n' "$lines")
+    python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      -- bash "$(dirname "$0")/verify-final-dmg.sh"
+    ;;
+  final-dmg-verify-join)
+    python3 "$(dirname "$0")/../background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      --timeout "${VERIFY_JOIN_SECONDS:-900}"
     ;;
   final-feed)
     cp appcast*.xml final-dmg/
