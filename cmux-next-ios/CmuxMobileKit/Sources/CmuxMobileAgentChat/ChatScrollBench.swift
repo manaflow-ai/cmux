@@ -189,6 +189,9 @@ final class ChatScrollBench: NSObject {
         /// Frames by the main thread's own CPU time in them (what a loaded host cannot add to): a
         /// frame over 8 ms of it misses a 120 Hz frame, over 16 ms a 60 Hz one.
         var cpuOver8 = 0, cpuOver12 = 0, cpuOver16 = 0
+        /// Runs of 8 or more frames in a row over 8 ms (and over 16 ms) of main-thread CPU, and the longest run:
+        /// a phone's steady 25 ms frame spacing (Aziz's recording, 2026-12-09: 1 to 2 s at a time) is a run, not a spike.
+        var cpuRuns8 = 0, cpuRuns16 = 0, cpuLongest8 = 0, cpuLongest16 = 0
         var worstCpuMs = 0.0
         var cpuFrames: [[String: Any]] = []
         /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
@@ -322,6 +325,7 @@ final class ChatScrollBench: NSObject {
 
     private var frameCounts: [String: Double] = [:]
     private var frameCpuStart = 0.0
+    private var cpuRun8 = 0, cpuRun16 = 0
     private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
     private var frameAwake = 0.0
@@ -445,6 +449,22 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "flingDownToBottom", drive: .flingToEdge(up: false), seconds: edgeSeconds),
                     Step(pass: name, name: "leaveAndComeBack", drive: .rest, seconds: 60),
                 ]
+                continue
+            }
+            if name == "coldwarm" {
+                // Aziz's recording (2026-12-09): a chat's flings held a 25 ms frame spacing for 1 to 2 s, yet a 13 s
+                // train of flings later in the same chat held none. The first pass over rows the list has not shown
+                // is cold (heights measured, layouts made, pages landing), the next ones warm: a cause that is only
+                // there cold shows in `cold*` and not in `warm*`. The chat's own pause between passes is one second.
+                for round in 1...4 {
+                    let temperature = round == 1 ? "cold" : "warm"
+                    steps += [
+                        Step(pass: name, name: "\(temperature)\(round)Up", drive: .flingToEdge(up: true), seconds: edgeSeconds),
+                        Step(pass: name, name: "\(temperature)\(round)Settle", drive: .rest, seconds: 1, quiet: true),
+                        Step(pass: name, name: "\(temperature)\(round)Down", drive: .flingToEdge(up: false), seconds: edgeSeconds),
+                        Step(pass: name, name: "\(temperature)\(round)SettleDown", drive: .rest, seconds: 1, quiet: true),
+                    ]
+                }
                 continue
             }
             if name == "jumptop" {
@@ -582,6 +602,20 @@ final class ChatScrollBench: NSObject {
         if cpuMs > 8 { stats.cpuOver8 += 1 }
         if cpuMs > 12 { stats.cpuOver12 += 1 }
         if cpuMs > 16 { stats.cpuOver16 += 1 }
+        if cpuMs > 8 {
+            cpuRun8 += 1
+            stats.cpuLongest8 = max(stats.cpuLongest8, cpuRun8)
+            if cpuRun8 == 8 { stats.cpuRuns8 += 1 }
+        } else {
+            cpuRun8 = 0
+        }
+        if cpuMs > 16 {
+            cpuRun16 += 1
+            stats.cpuLongest16 = max(stats.cpuLongest16, cpuRun16)
+            if cpuRun16 == 8 { stats.cpuRuns16 += 1 }
+        } else {
+            cpuRun16 = 0
+        }
         stats.worstCpuMs = max(stats.worstCpuMs, cpuMs)
         if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
             var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
@@ -1209,6 +1243,7 @@ final class ChatScrollBench: NSObject {
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
+                            "runs8": stats.cpuRuns8, "runs16": stats.cpuRuns16, "longest8": stats.cpuLongest8, "longest16": stats.cpuLongest16,
                             "worstMs": num(stats.worstCpuMs, 1), "frames": stats.cpuFrames.map { frame -> [String: Any] in
                                 var frame = frame
                                 if let cpu = (frame["cpuMs"] as? NSNumber)?.doubleValue, let raw = stats.cpuRaw[cpu] {
