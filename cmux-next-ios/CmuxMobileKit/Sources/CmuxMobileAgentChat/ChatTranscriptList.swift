@@ -956,6 +956,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         shownTurns = [:]
         tailBase = nil
         builtAtChange = nil
+        observedAtChange = nil
         committedTurns = []
         steadyWaitingTurns = 0
         steadyWaitingBelow = 0
@@ -1065,11 +1066,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
     }
     private let storeChanges = Changes()
-    /// The reload running now is the one made right after the observation was set again: what it
-    /// reads is what the next change is told against.
-    private var observedReload = false
-    /// `storeChanges` at the last such reload that built its turns: while it is still that, no
-    /// turn changed since.
+    /// `storeChanges` when `observe` last set the observation: while it is still that, nothing the
+    /// list observes changed since (the observation tells of the first change only, and that one
+    /// is counted before it lands).
+    private var observedAtChange: Int?
+    /// `storeChanges` at the last build of the turns made with nothing changed since the
+    /// observation was set; nil when something had. While `storeChanges` is still that, no turn
+    /// changed since that build: the observation set before it has not been told of a change.
     private var builtAtChange: Int?
 
     /// The reload of the last turn alone, or nil when the whole path must run (`reloadsTail`).
@@ -1719,11 +1722,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     return
                 }
                 self.appliedHeldRefresh = surface.heldRefresh
-                self.observedReload = true
                 self.reload()
-                self.observedReload = false
             }
         }
+        observedAtChange = storeChanges.value
     }
 
     /// Any file: reading whether it is viewed observes every viewed mark.
@@ -1837,7 +1839,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   startLabels: store.startLabels, stamp: builder.keepsTail ? disclosures : nil,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
         }
-        if observedReload { builtAtChange = storeChanges.value }
+        builtAtChange = observedAtChange == storeChanges.value ? observedAtChange : nil
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
         if Self.countsCPU { ChatPerfSignal.count("chat.rowsCpuMs", Self.cpuMs() - cpuBuild) }
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
