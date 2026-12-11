@@ -10,7 +10,7 @@ pub struct PeerConfig {
     pub url: String,
     /// Optional encrypted route. Tokens and application authorization are unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wireguard: Option<crate::wireguard::StaticPeer>,
+    pub wireguard: Option<crate::wireguard_config::StaticPeer>,
     /// `linkHost`: the paired install (`inst_...`) this machine's cmux link reaches the peer
     /// at, for the link's `acpmux` service (`peer_carriers.rs`). Unset, the link's pairing
     /// whose key is `wireguard.publicKey` is used, when it has one.
