@@ -45,6 +45,9 @@ class RCSignedAppLanWorkflow(unittest.TestCase):
             self.assertIn(guard, receipt["if"])
         self.assertEqual(receipt["with"]["name"],
                          self.step(self.producer, "upload-rc-signed-app-lan-receipt")["with"]["name"])
+        # A rerun must never pick a receipt left by an earlier signer attempt.
+        # If the signer was not rerun, fall back to the existing bulk artifact.
+        self.assertIn("${{ github.run_attempt }}", receipt["with"]["name"])
         self.assertEqual(restore["if"], "steps.get-rc-signed-app-lan-receipt.outcome == 'success'")
         self.assertTrue(receipt["continue-on-error"])
         self.assertTrue(restore["continue-on-error"])

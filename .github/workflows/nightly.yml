@@ -3781,7 +3781,7 @@ jobs:
         timeout-minutes: 1
         uses: *a-upload
         with: &rc-signed-app-lan-receipt-upload
-          name: &rc-signed-app-lan-receipt cmux-rc-signed-app-lan-receipt-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: &rc-signed-app-lan-receipt cmux-rc-signed-app-lan-receipt-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rc-signed-app-lan-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}/receipt.json
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
