@@ -560,6 +560,10 @@ path = "tests/test_ci_infra_overlay_fetch_environment.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_infra_overlay_one_artifact.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_infra_overlay_steps.py"
 lane = "linux-guard"
 

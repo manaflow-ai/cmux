@@ -1362,6 +1362,27 @@ def resolve_daemons(p, state, overlap: bool = False) -> str:
     built cmux-tui and acpmux from source at background priority, and on a loaded slot Mac that cargo build ran out
     its 3600 s bound (2026-12-08, state daemons=local, last error `cargo build ... timed out after 3600 seconds`)."""
     sha = git(p, "rev-parse", "HEAD")
+    # Keyed by content: the cmux-tui source tree the slot's daemons were made from. A push whose cmux-tui tree is the
+    # same (any lane that touches no Rust, merged onto the slot's base) keeps them as they are, with no artifact
+    # lookup and no cargo run. Keyed by commit before, a lane's first push on cmux9s-mac-mini:a (2026-12-11, one
+    # Swift file over the slot's base) still ran cargo for 232 s of its 414 s.
+    tree = tui_tree(p, sha)
+    if tree and state.get("daemons_tree") == tree and state.get("daemons") in ("local", "artifact") and (
+            state["daemons"] == "artifact" or ((cargo_out(p) / "cmux-tui").is_file()
+                                              and (cargo_out(p) / "acpmux").is_file())):
+        return state["daemons"]
+    resolved = _resolve_daemons(p, state, sha, overlap)
+    if tree:
+        state["daemons_tree"] = tree
+    return resolved
+
+
+def tui_tree(p, sha: str) -> str:
+    """The git tree hash of cmux-tui/ at SHA: the daemons' whole source, so equal hashes mean equal daemons."""
+    return git(p, "rev-parse", f"{sha}:cmux-tui", check=False).strip()
+
+
+def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
     if state.get("daemons") == "local" and not rust_changed(p, state, sha):
         return "local"
     # Any tree input, not only Rust: a Settings string edit moves the tree key too, and an artifact slot that kept the
@@ -1461,6 +1482,8 @@ def rust_changed(p, state, sha: str) -> bool:
     built = (state.get("cargo") or {}).get(cargo_profile())
     if not built:
         return True
+    if tui_tree(p, built) and tui_tree(p, built) == tui_tree(p, sha):
+        return False
     files = git(p, "diff", "--name-only", built, sha, "--", "cmux-tui", check=False).splitlines()
     return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
 
@@ -2432,6 +2455,10 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            if rung == "none":
+                # Only files no build reads changed: the running app is this commit's. Keeping the old built_sha made
+                # every later push diff from it, so the next push's rung and onto_base base read a stale commit.
+                state["built_sha"] = sha
             # keep-warm's own move to the tip leaves an app that quit while unleased stopped; anyone else's push
             # starts it.
             quiet = rung == "rebuild" and owner in NOT_USE_OWNERS and bool(state.get("stopped")) and not lease
