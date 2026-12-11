@@ -70,7 +70,8 @@ jobs:
           # run here failed before cmux-ci started), 429 or 5xx under load: retry with backoff, honoring
           # Retry-After, and print what GitHub said. Any other 4xx, and a 403 that is not a rate limit, is final; a
           # status posted twice is harmless (the newest wins). Only the final post decides the step.
-          # Each try gives up after 30 s, so a connection GitHub never answers is retried, not waited on until the job times out.
+          # A terminal-post try gives up after 30 s, so a stalled connection is retried. The informational
+          # pending post has a shorter, single-attempt budget.
           # A spent primary budget (x-ratelimit-remaining: 0) does not refill inside that backoff: the shared
           # installation budget ran dry for whole hours on 2026-11-28/29, and every verdict post (runs 46179731101,
           # 46215214195, 46218826663) got six 403s in 155 s after a passing compile. So the verdict post (not the
