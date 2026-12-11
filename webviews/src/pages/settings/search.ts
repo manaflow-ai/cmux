@@ -3,7 +3,14 @@
 // exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
 // matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
 // matches "updates" or "latest").
-import { categoryById, homes, shownSidebarSections, type Category, type CategoryGroup } from "./categories";
+import {
+  categoryById,
+  categoryHidden,
+  homes,
+  shownSidebarSections,
+  type Category,
+  type CategoryGroup,
+} from "./categories";
 import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
 import type { DevicesJoinState } from "./ops";
@@ -20,6 +27,8 @@ import {
 } from "./phase1Overhaul";
 import { ROW_LEVELS } from "./rowLevelsData";
 import { english, locale, t, text } from "./strings";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { releaseGated } from "./labsGates";
 
 export function queryTerms(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -58,8 +67,8 @@ export function synonymExpansions(term: string): readonly string[] {
 }
 
 /** Visible sidebar categories for search: hidden/retired categories never surface. */
-function visibleSearchCategories(devBuild: boolean): Category[] {
-  return shownSidebarSections(devBuild).flatMap((section) => section.categories);
+function visibleSearchCategories(devBuild: boolean, anyRelease = false): Category[] {
+  return shownSidebarSections(devBuild, anyRelease).flatMap((section) => section.categories);
 }
 
 // Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
@@ -111,11 +120,12 @@ function buildVisibleGroups(category: Category): CategoryGroup[] {
     .filter((group) => group.rows.length > 0);
 }
 
-const visibleCandidatesUser = visibleSearchCategories(false).map((category) => ({
+// Built once with every release flag on; `visibleSearchCandidates` leaves out what is hidden now.
+const visibleCandidatesUser = visibleSearchCategories(false, true).map((category) => ({
   category,
   groups: buildVisibleGroups(category),
 }));
-const visibleCandidatesDev = visibleSearchCategories(true).map((category) => ({
+const visibleCandidatesDev = visibleSearchCategories(true, true).map((category) => ({
   category,
   groups: buildVisibleGroups(category),
 }));
@@ -134,15 +144,24 @@ export function visibleRowSection(key: string): string | null {
   return visibleSectionByKey.get(key) ?? null;
 }
 
+/// A category hidden now (cmux Cloud's while its release flag is off) has no search results.
+/// A row behind a release flag that is off (labsGates.ts releaseGated) is no result either.
 function visibleSearchCandidates(devBuild: boolean) {
-  return devBuild ? visibleCandidatesDev : visibleCandidatesUser;
+  const all = devBuild ? visibleCandidatesDev : visibleCandidatesUser;
+  if (releaseFlagOn("cloudRelease")) return all;
+  return all
+    .filter(({ category }) => !categoryHidden(category.id))
+    .map(({ category, groups }) => ({
+      category,
+      groups: groups
+        .map((group) => ({ ...group, rows: group.rows.filter((row) => !releaseGated(row.key)) }))
+        .filter((group) => group.rows.length > 0),
+    }));
 }
 
 function visibilityBoost(row: SchemaRow): number {
   const section = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
   if (section && PHASE1_LAYOUT.pages[section]) return 120;
-  const level = ROW_LEVELS.levels[row.key];
-  if (level === "more") return 40;
   return 100;
 }
 
@@ -569,7 +588,6 @@ const CUSTOM_ROW_KEYWORDS: Readonly<Record<Phase1CustomRowKey, readonly string[]
   ],
   "general.storage": ["storage", "disk", "cache", "worktrees", "archived workspaces"],
   "general.resetAll": ["reset", "factory defaults", "restore defaults"],
-  "updates.changelog": ["changelog", "release notes", "what's new"],
 };
 
 const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = Object.entries(PHASE1_LAYOUT.pages).flatMap(([category, page]) =>

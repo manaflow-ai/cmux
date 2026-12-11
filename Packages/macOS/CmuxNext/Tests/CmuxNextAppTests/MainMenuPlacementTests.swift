@@ -76,14 +76,15 @@ import Testing
         let counts = ActionMainMenu.allCases.reduce(into: [ActionMainMenu: Int]()) { result, menu in
             result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate && !$0.isHidden }.count ?? 0
         }
-        // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
-        // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
-        #expect(counts[.app] == 11)
+        // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Customize… and Set Up cmux…
+        // are palette rows only (Lucas 2026-12-09).
+        #expect(counts[.app] == 9)
         // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
         #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
-        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854).
-        #expect(counts[.view] == 12)
+        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854);
+        // Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (#74660).
+        #expect(counts[.view] == 13)
         #expect(counts[.server] == 2)
         // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
         // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
