@@ -159,20 +159,45 @@ def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
                      if dep.startswith(OVERLAY_DIR + "/") and (root / dep).is_file())
 
 
-def workflow_repo_cwd(raw: object) -> str:
+def workflow_repo_cwd(raw: object) -> str | None:
     """Resolve a literal workflow working-directory to a repository-relative prefix."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
     raw = raw.strip()
-    if "${{" in raw or "$" in raw:
+    if "${{" in raw:
+        suffix = raw.split("}}", 1)[-1].strip()
+        if suffix.startswith("/"):
+            raw = suffix[1:]
+        else:
+            return None
+    if "$" in raw:
+        return None
+    raw = posixpath.normpath(raw.strip("/"))
+    if raw in ("", "."):
         return ""
-    return raw.strip("/")
+    return None if raw == ".." or raw.startswith("../") else raw
 
 
-def workflow_repo_path(path: str, cwd: str) -> str | None:
+def workflow_checkout_path(step: dict) -> str | None:
+    """Resolve an actions/checkout `with.path`, or None when it is dynamic."""
+    raw = (step.get("with") or {}).get("path")
+    if raw is None or not str(raw).strip():
+        return ""
+    return workflow_repo_cwd(str(raw))
+
+
+def workflow_sparse_entries(step: dict) -> list[str]:
+    """Return a checkout step's literal sparse rules for retry attribution."""
+    raw = (step.get("with") or {}).get("sparse-checkout")
+    return sparse_imports.sparse_entries(raw) if raw is not None else []
+
+
+def workflow_repo_path(path: str, cwd: str | None) -> str | None:
     """Resolve a script path from a run step against its working directory."""
     rel = nightly_sim.repo_path(path)
     if not rel:
+        return None
+    if cwd is None:
         return None
     if path.startswith(("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/", ".publish-tooling/",
                         ".nightly-signing-control/", "$PUBLISH_TOOLING/", "${PUBLISH_TOOLING}/")):
@@ -180,31 +205,58 @@ def workflow_repo_path(path: str, cwd: str) -> str | None:
     return posixpath.normpath(posixpath.join(cwd, rel)) if cwd else rel
 
 
+def workflow_script_path(path: str, cwd: str | None, checkout_path: str | None,
+                         other_checkouts: tuple[str, ...], root: Path) -> str | None:
+    """Resolve a run script only when it belongs to this checkout's workspace path."""
+    rel = workflow_repo_path(path, cwd)
+    if rel is None or checkout_path is None:
+        return None
+    if checkout_path:
+        if rel == checkout_path or not rel.startswith(checkout_path + "/"):
+            return None
+    elif any(rel == path or rel.startswith(path + "/") for path in other_checkouts):
+        return None
+    return rel if (root / rel).is_file() else None
+
+
 def workflow_run_scripts(workflow: Path, job_name: str, checkout_name: str, entries: list[str],
                          root: Path = ROOT) -> list[str]:
     """The listed scripts plus repository scripts invoked after one sparse checkout in a job."""
-    files = materialized(tuple(entries), False, root)
-    run = [e.lstrip("/") for e in entries
-           if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
     workflow_data = sparse_imports._load_workflow(workflow)
     job = (workflow_data.get("jobs") or {}).get(job_name) or {}
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    start = next((index for index, step in enumerate(steps)
+                  if str(step.get("name") or f"step {index}") == checkout_name
+                  and str(step.get("uses") or "").startswith("actions/checkout@")), None)
+    if start is None:
+        return []
+    checkout_path = workflow_checkout_path(steps[start])
+    other_checkouts = tuple(sorted({path for index, step in enumerate(steps)
+                                    if index != start
+                                    and str(step.get("uses") or "").startswith("actions/checkout@")
+                                    for path in [workflow_checkout_path(step)] if path},
+                                   key=len, reverse=True))
+    if checkout_path is None:
+        return []
+    files = materialized(tuple(entries), False, root)
+    run = []
+    if checkout_path == "":
+        run = [e.lstrip("/") for e in entries
+               if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
     default_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
-    active = False
-    for index, step in enumerate(job.get("steps") or []):
-        if not isinstance(step, dict):
-            continue
-        name = str(step.get("name") or f"step {index}")
+    for step in steps[start + 1:]:
         uses = str(step.get("uses") or "")
-        if not active:
-            if name == checkout_name:
-                active = True
-            continue
         if uses.startswith("actions/checkout@"):
-            break
+            # Checkout retries repeat the same sparse rules. Keep scanning through those retries,
+            # while a different root sparse set starts a new workspace attribution.
+            if (workflow_checkout_path(step) == ""
+                    and workflow_sparse_entries(step) != entries):
+                break
+            continue
         cwd = workflow_repo_cwd(step.get("working-directory") or default_cwd)
         for path, _code, _guarded in nightly_sim.scripts_invoked(step.get("run") or ""):
-            rel = workflow_repo_path(path, cwd)
-            if rel and (root / rel).is_file() and rel not in run:
+            rel = workflow_script_path(path, cwd, checkout_path, other_checkouts, root)
+            if rel and rel not in run:
                 run.append(rel)
     return run
 
@@ -521,6 +573,17 @@ class DetectorSelfTests(unittest.TestCase):
         misses = find_misses([("job", files, ["s/run.py"])], root)
         self.assertEqual(misses, ["job: s/run.py imports s/helper.py, not in its set"])
 
+    def test_a_literal_sibling_loader_is_a_miss(self) -> None:
+        root = self._repo({"s/run.py":
+                           "import importlib.util\n"
+                           "def _load(name):\n"
+                           "    return importlib.util.spec_from_file_location(name, name)\n"
+                           "helper = _load('helper')\n",
+                           "s/helper.py": "VALUE = 1\n"})
+        files = materialized(("s/run.py",), False, root)
+        self.assertEqual(find_misses([("job", files, ["s/run.py"])], root),
+                         ["job: s/run.py imports s/helper.py, not in its set"])
+
     def test_a_sourced_shell_sibling_is_a_miss(self) -> None:
         root = self._repo({"s/run.sh": 'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\nsource "$here/lib.sh"\n',
                            "s/lib.sh": ""})
@@ -600,6 +663,38 @@ class FixTests(unittest.TestCase):
         self.assertIn("            webviews/package.json\n            webviews/scripts/check.mjs\n"
                       "            webviews/scripts/helper.mjs\n", text)
         self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_path_checkout_does_not_capture_root_scripts(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - name: Root sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Retry root sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Root script before nested checkout\n"
+            "        run: python3 s/run.py\n"
+            "      - name: Floor sparse checkout\n"
+            "        uses: actions/checkout@v6\n"
+            "        with:\n"
+            "          path: floor\n"
+            "          sparse-checkout: |\n            s/run.py\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Root script after nested checkout\n"
+            "        run: python3 s/run.py\n",
+            encoding="utf-8",
+        )
+        sets = {label: run for label, _files, run in workflow_sets(root)}
+        self.assertEqual(sets["w.yml job Root sparse checkout"], ["s/run.py"])
+        self.assertEqual(sets["w.yml job Retry root sparse checkout"], ["s/run.py"])
+        self.assertEqual(sets["w.yml job Floor sparse checkout"], [])
 
 
 if __name__ == "__main__":
