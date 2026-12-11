@@ -43,6 +43,19 @@ import deadline_http  # noqa: E402
 
 CHUNK = 1 << 20
 MIN_PART = 16 << 20
+DEFAULT_BUDGET = 240.0
+# Floor throughput assumed when auto-sizing the default download budget: 240 s covers single-arch
+# artifacts up to ~480 MiB, while a ~1.3 GB universal RC DMG gets ~620 s instead of aborting at
+# 240 s and handing off to single-stream download-artifact (run 48747967228).
+BUDGET_BYTES_PER_SECOND = 2 << 20
+MAX_AUTO_BUDGET = 900.0
+
+
+def budget_for_size(total: int, budget: float | None = None) -> float:
+    """Explicit --budget wins; otherwise keep the 240 s floor and scale at 2 MiB/s up to 900 s."""
+    if budget is not None:
+        return budget
+    return min(MAX_AUTO_BUDGET, max(DEFAULT_BUDGET, total / BUDGET_BYTES_PER_SECOND))
 
 
 class Failed(Exception):
@@ -230,16 +243,19 @@ def extract(archive: Path, dest: Path) -> list[str]:
 
 
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
-          budget: float) -> None:
+          budget: float | None = None) -> None:
     started = time.monotonic()
     artifact = api.artifact(name)
     digest = str(artifact.get("digest") or "")
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest.parent / f".{dest.name}.{artifact['id']}.zip"
+    probe_budget = DEFAULT_BUDGET if budget is None else budget
     try:
         url = api.blob_url(artifact)
-        ranged = Ranged(api, artifact, url, archive, blob_size(url, stall, started + budget), parts=parts,
-                        stall=stall, attempts=attempts, deadline=started + budget)
+        total = blob_size(url, stall, started + probe_budget)
+        effective_budget = budget_for_size(total, budget)
+        ranged = Ranged(api, artifact, url, archive, total, parts=parts,
+                        stall=stall, attempts=attempts, deadline=started + effective_budget)
         ranged.run()
         sha = hashlib.sha256()
         with open(archive, "rb") as handle:
@@ -264,7 +280,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--parts", type=int, default=16)
     parser.add_argument("--stall", type=float, default=20.0, help="seconds a range may send nothing")
     parser.add_argument("--attempts", type=int, default=5, help="tries per range")
-    parser.add_argument("--budget", type=float, default=240.0, help="seconds for the whole download")
+    parser.add_argument(
+        "--budget",
+        type=float,
+        default=None,
+        help="seconds for the whole download (default: 240 s, scaled at 2 MiB/s up to 900 s for large blobs)",
+    )
     args = parser.parse_args(argv)
     token, results_url = os.environ.get("ACTIONS_RUNTIME_TOKEN", ""), os.environ.get("ACTIONS_RESULTS_URL", "")
     if not (token and results_url):

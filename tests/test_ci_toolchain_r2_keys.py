@@ -37,14 +37,15 @@ class RustBundleKeys(unittest.TestCase):
         }
 
     def key(self, targets="", channel="1.95.0", profile="minimal", components=("clippy", "rustfmt"),
-            arch="x86_64", directory=None, mtime=None):
+            arch="x86_64", directory=None, mtime=None, legacy_shell=False):
         self.pin.write_text(f'[toolchain]\nchannel = "{channel}"\nprofile = "{profile}"\n'
                             + "components = [" + ", ".join(f'"{c}"' for c in components) + "]\n")
         if mtime is not None:
             os.utime(self.pin, (mtime, mtime))
         env = {**self.env, "TOOLCHAIN_R2_RUST_TARGETS": targets, "KEY_TEST_ARCH": arch,
                "RUNNER_ARCH": {"x86_64": "X64", "aarch64": "ARM64"}[arch]}
-        result = subprocess.run(["bash", str(SCRIPT), "key", "rust", str(self.pin)],
+        shell = ["bash", "-c", 'enable -n mapfile readarray 2>/dev/null || true; source "$@"', "--"] if legacy_shell else ["bash"]
+        result = subprocess.run([*shell, str(SCRIPT), "key", "rust", str(self.pin)],
                                 cwd=directory or self.root, env=env, text=True,
                                 capture_output=True, timeout=3)
         self.assertFalse(self.net_log.exists(), "key lookup attempted network or installation")
@@ -62,6 +63,16 @@ class RustBundleKeys(unittest.TestCase):
                 result = self.key(targets, directory=checkout, mtime=1000000000 + i)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
+
+    def test_target_key_without_bash4_array_builtins(self):
+        pair = f"{INTEL_TARGET} {WASM_TARGET}"
+        expected = self.key(pair)
+        self.assertEqual(expected.returncode, 0, expected.stderr)
+        for targets in (pair, f"{WASM_TARGET}  {INTEL_TARGET} {INTEL_TARGET}"):
+            with self.subTest(targets=targets):
+                result = self.key(targets, legacy_shell=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected.stdout)
 
     def test_non_equivalent_inputs_have_different_keys(self):
         pair = f"{INTEL_TARGET} {WASM_TARGET}"

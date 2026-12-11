@@ -2605,11 +2605,13 @@ class FailedView:
     its FAILED and ERRORED sections, everything that may be its red; a base's keeps its FAILED ones, everything that
     may be base evidence, and the ERRORED ones its own failed rollup names red (rollup_vouched); any other ERRORED
     section is a continue-on-error step's: shown, never evidence. TEXT is the one way any comparator reads a log's
-    lines."""
-    __slots__ = ("job", "base", "steps", "sections", "_text")
+    lines. CHECKS: the indexes in STEPS of the continue-on-error checks its own failed rollup names red, whose finding
+    lines (CHECK_FINDING) are error lines too (step_errors)."""
+    __slots__ = ("job", "base", "steps", "sections", "checks", "_text")
 
-    def __init__(self, job: dict, base: bool, steps: list[dict], sections: list[tuple[int, str, list[str]]]):
-        self.job, self.base, self.steps, self.sections = job, base, steps, sections
+    def __init__(self, job: dict, base: bool, steps: list[dict], sections: list[tuple[int, str, list[str]]],
+                 checks: frozenset[int] = frozenset()):
+        self.job, self.base, self.steps, self.sections, self.checks = job, base, steps, sections, checks
         # Built once: every comparator reads a view's text, several times a judgment. Rebuilt per read, each read made
         # and freed two copies of a long log (the sections' join, then Steps' own), which glibc hands back to the OS
         # and faults in again above its trim threshold: view_text read 15x at 4x a HostileLog (PrLogReadersScale), 4x
@@ -2662,6 +2664,7 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
              else [(job, log)])
     joined_steps: list[dict] = []
     joined_sections: list[tuple[int, str, list[str]]] = []
+    joined_checks: set[int] = set()
     for part, part_log in parts:
         if not part_log.strip():
             continue
@@ -2701,8 +2704,11 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
                 sections.append((k, status, []))
             sections[-1][2].append(line)
         joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
+        # The checks its own failed rollup names red, whose finding lines step_errors reads (CHECK_FINDING).
+        checks = rollup_vouched(steps, owned) if base else (named or frozenset())
+        joined_checks |= {k + len(joined_steps) for k in checks}
         joined_steps += steps
-    return FailedView(job, base, joined_steps, joined_sections)
+    return FailedView(job, base, joined_steps, joined_sections, frozenset(joined_checks))
 
 
 def passed_strict(steps: list[dict], step_names) -> frozenset[int]:
@@ -3255,10 +3261,20 @@ def warning_led(line: str) -> bool:
     return match is not None and not WARNING_ERROR.search(line, 0, match.start() + len(match[0]) - len("WARNING:"))
 
 
+# A static check's own finding: a line naming a repo file (a directory, a name with an extension), with or without its
+# line, then `:` and the finding (`main-actor-work violation: Sources/A/B.swift: string scan inside a loop: ...`,
+# `    Sources/A/B.swift:263: while ...`). Such a check prints no `error:` of its own, only its runner's
+# `##[error]<its command>`, so a different finding in the same check (another file) once matched the base's red by
+# that command alone (cmux#45212, ported from cmux#45597). An error line only in a section of a check its job's failed
+# rollup names red (FailedView.checks): the failing check's own lines, its file's digits kept and its line number
+# masked (normalise_error).
+CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]+/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*:(?:\d+:)?(?:\s|$)")
+
+
 def step_errors(view: FailedView) -> set[tuple[str, str]]:
     """(the name of the step that printed it, the error line with numbers masked) for each error line of VIEW
-    (failed_view) signature() reads. judge() excuses a head error only when a base printed it from a failed step of
-    the same name."""
+    (failed_view) signature() reads, a named red check's finding lines (CHECK_FINDING) among them. judge() excuses a
+    head error only when a base printed it from a failed step of the same name."""
     text = view_text(view)
     scope = view.lines()
     skip = test_reds.echoed(test_reds.log_lines(text))
@@ -3269,6 +3285,7 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
         if n in skip or line.startswith(test_reds.TAP_MARKER) or SUMMARY_RED.match(line):
             continue
         if ((ERROR.search(line)
+             or (scope[n][1] in view.checks and CHECK_FINDING.search(line))
              or ((marker := JOB_ERROR.get(job.get("name", ""))) is not None and marker.search(line))
              or (not tests and ("default" in job.get("name", "").lower()
                                 or "snapshot" in job.get("name", "").lower())

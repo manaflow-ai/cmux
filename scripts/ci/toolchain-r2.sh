@@ -204,13 +204,16 @@ rust_pin() {
   if [[ -n "${TOOLCHAIN_R2_RUST_TARGETS:-}" ]]; then
     local target target_set target_hash
     [[ "$TOOLCHAIN_R2_RUST_TARGETS" =~ ^[a-z0-9_\ -]+$ ]] || { say "invalid Rust target list"; return 1; }
-    read -r -a rust_targets <<<"$TOOLCHAIN_R2_RUST_TARGETS"
+    read -r -a rust_targets < <(printf '%s\n' "$TOOLCHAIN_R2_RUST_TARGETS")
     for target in "${rust_targets[@]}"; do
       [[ "$target" =~ ^[a-z0-9][a-z0-9_-]*-[a-z0-9_-]+$ ]] || { say "invalid Rust target: $target"; return 1; }
     done
     if (( ${#rust_targets[@]} )); then
       target_set="$(printf '%s\n' "${rust_targets[@]}" | LC_ALL=C sort -u)"
-      mapfile -t rust_targets <<<"$target_set"
+      rust_targets=()
+      while IFS= read -r target; do
+        rust_targets+=("$target")
+      done < <(printf '%s\n' "$target_set")
       target_hash="$(printf '%s\n' "$target_set" | sha256sum)"
       rust_key="${rust_key%-v1}-targets-${target_hash:0:32}-v2"
     fi

@@ -944,15 +944,14 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                     r2_ready = True
                     print("::notice title=nightly prebuild::using the R2 handoff before GitHub artifacts")
                 except (R2Miss, urllib.error.URLError) as error:
-                    # Never fall back to the GitHub artifact: run 48757528629 (2026-12-11) had no R2 copy, read the
-                    # 723 MB artifact at about 1 MB/s and timed out. A miss here is retried on R2 inside the budget
-                    # (download_until_verified) and then fails the take loudly; an object R2 says it does not have
-                    # (404, R2Absent) fails it at once, since the take only starts once the prebuild finished.
-                    if isinstance(error, R2Absent):
-                        raise R2Refused(f"R2 handoff absent ({describe(error)}); the producer did not publish it and "
-                                        "the signer never downloads the GitHub artifact") from error
-                    raise OSError(f"R2 handoff unavailable ({describe(error)}); the signer never downloads the "
-                                  "GitHub artifact") from error
+                    # nightly-next has no R2 write credential (CI_CACHE_R2_* live in the main-only ci-cache-writer
+                    # environment), so its prebuild cannot publish here: run 48793725119's publish step failed
+                    # "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required". The GitHub artifact stays the
+                    # hand-off until the producer can write R2; refusing it failed run 48782874544's signer.
+                    print(f"::warning title=nightly prebuild::R2 handoff unavailable ({describe(error)}); falling back "
+                          "to GitHub artifacts", file=sys.stderr)
+                    shutil.rmtree(download, ignore_errors=True)
+                    Path(download).mkdir()
             if not r2_ready:
                 service_started = time.monotonic()
                 if not service_download(run_id, Path(download), timeout):

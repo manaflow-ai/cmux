@@ -646,48 +646,23 @@ class StoreSigning(unittest.TestCase):
         self.assertIn("rm -rf \"$dir\"", script)
 
 
-class R2OnlyTake(unittest.TestCase):
-    """Run 48757528629 (2026-12-11): no R2 copy, the signer read the 723 MB GitHub artifact at about 1 MB/s and timed
-    out. With R2 configured, an R2 miss is an error the take retries on R2, never a GitHub artifact download."""
+class R2MissFallsBack(unittest.TestCase):
+    """nightly-next's prebuild has no R2 write credential (run 48793725119), so an R2 miss reads the GitHub artifact."""
 
-    def test_an_r2_miss_never_downloads_the_github_artifact(self):
+    def test_an_r2_miss_downloads_the_github_artifact(self):
         class MissingR2:
             prefix = "nightly-prebuild/v1/o/r/7/1"
 
             def download(self, destination, timeout):
-                raise pb.R2Miss("R2 has no cmux-prebuilt-app.json")
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                patch.dict(os.environ, {"GITHUB_RUN_ID": RUN, "GITHUB_REPOSITORY": REPO}), \
-                patch.object(pb, "stage_direct_archive", return_value=None), \
-                patch.object(pb, "service_download") as service, \
-                patch.object(pb.subprocess, "run") as run:
-            with self.assertRaises(OSError) as raised:
-                pb.stage_archive(RUN, Path(tmp), 60, r2=MissingR2())
-        self.assertIn("never downloads the GitHub artifact", str(raised.exception))
-        service.assert_not_called()
-        run.assert_not_called()
-
-    def test_an_absent_r2_object_fails_the_take_at_once(self):
-        class AbsentR2:
-            prefix = "nightly-prebuild/v1/o/r/7/1"
-            calls = 0
-
-            def download(self, destination, timeout):
-                AbsentR2.calls += 1
                 raise pb.R2Absent("R2 has no cmux-prebuilt-app.json")
 
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.dict(os.environ, {"GITHUB_RUN_ID": RUN, "GITHUB_REPOSITORY": REPO}), \
                 patch.object(pb, "stage_direct_archive", return_value=None), \
-                patch.object(pb, "service_download") as service, \
-                patch.object(pb.time, "sleep") as slept:
-            verdict, why = pb.download_until_verified(RUN, Path(tmp), 723_000_000, r2=AbsentR2())
-        self.assertEqual(verdict, "compile")
-        self.assertIn("R2 handoff absent", why)
-        self.assertEqual(AbsentR2.calls, 1)
-        slept.assert_not_called()
-        service.assert_not_called()
+                patch.object(pb, "service_download", side_effect=RuntimeError("artifact read")) as service:
+            with self.assertRaises(RuntimeError):
+                pb.stage_archive(RUN, Path(tmp), 60, r2=MissingR2())
+        service.assert_called_once()
 
 
 if __name__ == "__main__":

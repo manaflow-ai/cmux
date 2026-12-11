@@ -3,6 +3,11 @@
 #
 #   nightly-source.sh pack SHA OUTDIR     (resolve-nightly-cmux-tui-client, from its mirror-served checkout)
 #   unpack.sh unpack SHA DIR              (every job that checks out the build ref, before actions/checkout)
+#   nightly-source.sh prepare SHA STORE   (prewarm one trusted mirror's exact source outside the build job)
+#   nightly-source.sh use-prepared SHA STORE  (read the staged pack in place; never remove it)
+#
+# The prepared store is a trusted, caller-owned directory outside the job workspace.
+# v1 keys by exact commit; bump its layout if the source or sparse policy changes.
 #
 # Why: Leo, "are nightlies not publishin? where the priority?" and "can you help us on the nightlies :o".
 # Run 46101546346 (NIGHTLY 4610154634601) made about 8 github.com git fetches, three of them for the
@@ -22,8 +27,8 @@ set -euo pipefail
 mode="${1:-}"
 sha="${2:-}"
 dir="${3:-}"
-[[ "$mode" =~ ^(pack|unpack)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
-  echo "usage: $0 pack|unpack SHA DIR" >&2
+[[ "$mode" =~ ^(pack|unpack|prepare|use-prepared)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
+  echo "usage: $0 pack|unpack|prepare|use-prepared SHA DIR" >&2
   exit 2
 }
 
@@ -31,8 +36,8 @@ say() { echo "nightly-source: $*"; }
 
 lean_patterns() {
   # The checkout-lean table's patterns, one per line; the built-in copy when the table is absent.
-  local table="${GITHUB_WORKSPACE:-.}/.github/checkout-lean.json"
-  if [[ -f "$table" ]] && python3 -I -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["sparse_checkout"]))' "$table" 2>/dev/null; then
+  # Read from the exact commit, not the working tree left by a previous job.
+  if git show "$sha:.github/checkout-lean.json" 2>/dev/null | python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["sparse_checkout"]))' 2>/dev/null; then
     return 0
   fi
   printf '%s\n' '/*' '!/cmux-next-ios/verify/'
@@ -129,15 +134,77 @@ unpack() {
   git config core.sparseCheckoutCone false
   mkdir -p .git/info
   # The checkout applies the new patterns itself: it re-marks skip-worktree on every entry it moves.
+  # Prepared packs come from a separate producer. Check their sparse profile
+  # against the selected commit before applying it, and never execute their unpack.sh.
+  if [[ "$mode" == use-prepared ]]; then
+    if ! lean_patterns | cmp -s - "$src/sparse-checkout"; then
+      say "prepared sparse policy does not match $sha"
+      unpack_undo
+      return 1
+    fi
+  fi
   cp "$src/sparse-checkout" .git/info/sparse-checkout
   git -c advice.detachedHead=false checkout -q --force --detach "$sha"
   git clean -ffdxq
   [[ "$(git rev-parse HEAD)" == "$sha" ]]
   trap - ERR INT TERM
-  rm -rf "$src"
-  say "checked out $sha from this run's pack in $((SECONDS - started)) s"
-  echo "github.com git fetches this job: 0 (build source from this run's pack)"
+  if [[ "$mode" == use-prepared ]]; then
+    say "checked out $sha from the prepared local pack in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 0 (prepared local source)"
+  else
+    rm -rf "$src"
+    say "checked out $sha from this run's pack in $((SECONDS - started)) s"
+    echo "github.com git fetches this job: 0 (build source from this run's pack)"
+  fi
   [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
 }
 
-"$mode"
+prepared_root() {
+  local store workspace
+  store="$(cd "$dir" && pwd -P)" || return 1
+  workspace="$(cd "${GITHUB_WORKSPACE:-$PWD}" && pwd -P)" || return 1
+  case "$store/" in
+    "$workspace/"*) say "prepared store must be outside the workspace" >&2; return 1 ;;
+  esac
+  printf '%s/v1/%s\n' "$store" "$sha"
+}
+
+prepare() {
+  local target stage
+  # Refuse a store inside the checkout before creating any artifact directory.
+  target="$(prepared_root)" || return 1
+  if [[ -f "$target/source.pack" && -f "$target/sparse-checkout" && "$(cat "$target/sha" 2>/dev/null)" == "$sha" ]]; then
+    say "prepared source already present for $sha"
+    return 0
+  fi
+  mkdir -p "$(dirname "$target")"
+  stage="$(mktemp -d "$(dirname "$target")/.source-$sha.XXXXXX")"
+  trap 'rm -rf -- "$stage"' EXIT
+  pack_to_stage() { dir="$stage" pack; }
+  pack_to_stage
+  # Publish all files together. Concurrent producers leave the first complete
+  # winner in place; never replace a nonempty generation.
+  python3 -I - "$stage" "$target" "$sha" <<'PY'
+import errno
+import os
+import pathlib
+import sys
+stage, target, sha = sys.argv[1:]
+try:
+    os.rename(stage, target)
+except OSError as exc:
+    path = pathlib.Path(target)
+    if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not (
+        (path / "source.pack").is_file() and (path / "sparse-checkout").is_file()
+        and (path / "sha").read_text().strip() == sha
+    ):
+        raise
+PY
+  rm -rf -- "$stage"
+  trap - EXIT
+}
+
+case "$mode" in
+  use-prepared) dir="$(prepared_root)" && unpack ;;
+  *) "$mode" ;;
+esac

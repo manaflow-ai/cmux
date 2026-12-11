@@ -583,6 +583,7 @@ tests/test_nightly_signer_jobs.py
 tests/test_nightly_sim_scenarios.py
 tests/test_nightly_timing.py
 tests/test_nightly_sparkle_key.sh
+tests/test_nightly_source_prepared.sh
 tests/test_nightly_step_coverage.py
 tests/test_nightly_stop_if_publish_doomed.py
 tests/test_nightly_tag_permission_probe.sh

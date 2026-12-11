@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -207,6 +208,59 @@ class FetchRunArtifact(unittest.TestCase):
         with self.assertRaises(fra.Failed):
             fra.extract(archive, self.tmp / "dest")
         self.assertFalse((self.tmp / "escape").exists())
+
+    def test_default_budget_scales_for_large_blobs_and_preserves_explicit_budget(self):
+        # Single-arch artifacts (~355 MB) keep the 240 s floor; 1.3 GB universal RC DMGs scale up
+        # instead of aborting at 240 s and handing off to single-stream download-artifact.
+        self.assertEqual(fra.budget_for_size(0), fra.DEFAULT_BUDGET)
+        self.assertEqual(fra.budget_for_size(355_000_000), fra.DEFAULT_BUDGET)
+        universal = fra.budget_for_size(1_298_617_905)
+        self.assertGreater(universal, 600.0)
+        self.assertLessEqual(universal, fra.MAX_AUTO_BUDGET)
+        self.assertEqual(fra.budget_for_size(5_000_000_000), fra.MAX_AUTO_BUDGET)
+        self.assertEqual(fra.budget_for_size(1_298_617_905, 30.0), 30.0)
+        self.assertEqual(fra.budget_for_size(355_000_000, 10.0), 10.0)
+
+    def test_fetch_uses_size_scaled_budget_when_omitted_and_respects_explicit(self):
+        fake = self.fake()
+        api = fra.Api(fake.base + "/", TOKEN, https_only=False)
+        captured: list[float] = []
+
+        class StopRanged:
+            def __init__(self, *_args, deadline: float, **_kwargs):
+                captured.append(deadline)
+
+            def run(self) -> None:
+                raise fra.Failed("stop after capturing deadline")
+
+        with mock.patch.object(fra, "blob_size", return_value=1_298_617_905), \
+             mock.patch.object(fra, "Ranged", StopRanged):
+            before = time.monotonic()
+            with self.assertRaisesRegex(fra.Failed, "stop after capturing deadline"):
+                fra.fetch(api, "art", self.tmp / "auto", parts=16, stall=20.0, attempts=5)
+            auto_budget = captured[-1] - before
+            self.assertGreater(auto_budget, 600.0)
+            self.assertLessEqual(auto_budget, fra.MAX_AUTO_BUDGET + 5.0)
+
+            before = time.monotonic()
+            with self.assertRaisesRegex(fra.Failed, "stop after capturing deadline"):
+                fra.fetch(api, "art", self.tmp / "explicit", parts=16, stall=20.0, attempts=5, budget=45.0)
+            explicit_budget = captured[-1] - before
+            self.assertGreater(explicit_budget, 40.0)
+            self.assertLess(explicit_budget, 50.0)
+
+        seen_budgets: list[float | None] = []
+
+        def fake_fetch(_api, _name, _dest, *, budget, **_kwargs):
+            seen_budgets.append(budget)
+
+        os.environ["ACTIONS_RUNTIME_TOKEN"], os.environ["ACTIONS_RESULTS_URL"] = TOKEN, fake.base + "/"
+        self.addCleanup(os.environ.pop, "ACTIONS_RUNTIME_TOKEN", None)
+        self.addCleanup(os.environ.pop, "ACTIONS_RESULTS_URL", None)
+        with mock.patch.object(fra, "fetch", side_effect=fake_fetch):
+            self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-auto")]), 0)
+            self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-exp"), "--budget", "45"]), 0)
+        self.assertEqual(seen_budgets, [None, 45.0])
 
 
 if __name__ == "__main__":
