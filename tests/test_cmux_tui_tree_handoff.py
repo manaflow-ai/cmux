@@ -745,7 +745,9 @@ class DownloadStallRetryTests(unittest.TestCase):
                     self.assertIsInstance(first.get("timeout-minutes"), int)
                     self.assertIs(first.get("continue-on-error"), True)
                     self.assertIsNotNone(retry, "no try 2")
-                    self.assertEqual(retry["if"], f"steps.{first['id']}.outcome == 'failure'")
+                    gate = f"steps.{first['id']}.outcome == 'failure'"
+                    # A step skipped for the darwin-only variant (RFD 0275) gates its retry the same way.
+                    self.assertEqual(retry["if"], f"{first['if']} && {gate}" if first.get("if") else gate)
                     self.assertEqual(retry["with"], first["with"])
                     self.assertIsInstance(retry.get("timeout-minutes"), int)
                     self.assertNotIn("continue-on-error", retry, "a second stall fails the job")
