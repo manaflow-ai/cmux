@@ -86,10 +86,16 @@ extension PageWebView {
     /// back into a pane waits for its frame (``AgentPaneView/placeMovedChromiumPage(requiringFrame:keepsDrawnFrame:moved:)``).
     public var hiddenSinceDrawn: Bool { awayDrawing.hiddenSinceDrawn }
 
-    /// A frame wait ended while Chromium was told the page shows: it drew since it was hidden.
+    /// A frame wait ended while Chromium was told the page shows, in place: it drew where it shows since it was hidden.
+    /// A frame out of sight (the kept page's parking, a move held outside the window) does not count: the page reports
+    /// hidden again after it, and the pane that takes it back cannot show that frame.
     func frameWaitEnded() {
-        if chromiumSession?.shows == true { awayDrawing.hiddenSinceDrawn = false }
+        if chromiumSession?.shows == true, !inOffscreenParking, !liesOutsideWindowContent { awayDrawing.hiddenSinceDrawn = false }
     }
+
+    /// The page drew at its size and shows in its pane now (a move's frame wait outside the window ended, or its bound
+    /// passed): it owes no frame since it was hidden.
+    public func shownAfterItsFrame() { awayDrawing.hiddenSinceDrawn = false }
 
     /// A page out of sight that draws before it painted: past ``PageAwayDrawing/unpaintedBound`` it reports hidden.
     func boundUnpaintedAwayDrawing() {

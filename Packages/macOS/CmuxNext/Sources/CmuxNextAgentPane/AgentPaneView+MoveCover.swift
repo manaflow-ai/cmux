@@ -242,6 +242,7 @@ extension AgentPaneView {
         guard chromiumMoveWait === wait else { return }
         chromiumMoveWait = nil
         wait.deadline.cancel()
+        page?.shownAfterItsFrame()
         guard holdsPageAway, !(drawsUnseenForHold && !movedPageWaiters.isEmpty) else { return movedPageShown() }
         CATransaction.begin(); CATransaction.setDisableActions(true)
         pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects()
