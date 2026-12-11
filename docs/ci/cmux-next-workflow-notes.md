@@ -2100,6 +2100,8 @@ M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
 
 2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
 
+2026-12-10: reverted to owned `cmux-linux` + `cmux-has-netem` (cmux#78697). It is a `# frozen-label` credentialed job (CLOUDFLARE_API_TOKEN, preview JWK, environment cmux-next-preview-deploy), and credentialed jobs never run on overflow; the netem pool serves again (floor fix live on both hosts). tests/test_ci_overflow_holds_no_secret.py now counts a literal nscloud-/namespace-profile-/blacksmith- label as overflow and refuses one on any `# frozen-label` runs-on; it also moved cmux-tui-artifacts.yml's R2 publish off 'blacksmith-8vcpu-ubuntu-2404' to `cmux-linux`.
+
 ## note-207
 
 Above `fast-tier-cargo: env` in `.github/workflows/cmux-next.yml`.

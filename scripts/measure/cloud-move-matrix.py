@@ -471,7 +471,10 @@ class Scenario:
         observed, failure = self.cli.wait_for_idle_pause(machine)
         self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
                   machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
-                  pause_policy=observed.get("pause_policy"), why=failure)
+                  pause_policy=observed.get("pause_policy"), last_active_at=observed.get("last_active_at"),
+                  # Why it stayed up (GET /v1/edge/idle: idle ms, window, busy, retry_at, the platform's last hold):
+                  # run 48778368226 read it and then dropped it here, so its row said only "ready".
+                  idle_sweep=observed.get("idle_sweep"), why=failure)
         return machine if not failure else None
 
     def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
