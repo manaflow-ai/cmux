@@ -766,18 +766,24 @@ final class ChatTranscriptCollectionView: UICollectionView {
         }
     }
 
-    /// An animated scroll is starting and where it ends (`ChatTranscriptList.picturesToward`).
+    #endif
+
+    /// An animated scroll is starting and where it ends (`ChatTranscriptList.picturesToward`). Every
+    /// build: the list sets it outside DEBUG (a Release build did not compile while this was DEBUG's).
     var animatedTarget: ((CGFloat) -> Void)?
 
     override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
         if animated { animatedTarget?(contentOffset.y) }
+        #if DEBUG
         if animated, ChatMotionLog.isOn {
             let head = String(format: "agent animated-scroll %.2f->%.2f by ", self.contentOffset.y, contentOffset.y)
             ChatMotionLog.note(head + ChatMotionLog.callers())
         }
+        #endif
         super.setContentOffset(contentOffset, animated: animated)
     }
 
+    #if DEBUG
     override func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
         if ChatMotionLog.isOn {
             let head = String(format: "agent scroll-rect y=%.1f h=%.1f animated=%d by ", rect.minY, rect.height, animated ? 1 : 0)
