@@ -68,9 +68,10 @@ fn socket_path() -> io::Result<PathBuf> {
     std::env::var_os("ACPMUX_SESSION_ID")
         .filter(|id| !id.is_empty())
         .ok_or_else(|| io::Error::other("warm shell needs an agent session"))?;
+    // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
     let dir = PathBuf::from(format!("/tmp/acpmux-{uid}"));
-    cmux::local_socket::private_directory(&dir).map_err(io::Error::other)?;
+    crate::config::private_state_dir(&dir).map_err(io::Error::other)?;
     let mut hash = Sha256::new();
     for key in ["ACPMUX_SOCKET", "ACPMUX_SESSION_ID", crate::person_tokens::CALLER_TOKEN_ENV] {
         if let Some(value) = std::env::var_os(key) {
