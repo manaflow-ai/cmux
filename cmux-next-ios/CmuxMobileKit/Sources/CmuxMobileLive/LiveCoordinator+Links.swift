@@ -1473,8 +1473,8 @@ extension LiveCoordinator {
             useChiefCloudCopy(macName: owner.name)
         }
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
@@ -1489,11 +1489,10 @@ extension LiveCoordinator {
             }
             let conversations = (object?["data"] as? [String: Any])?["conversations"] as? [[String: Any]] ?? []
             let identity = ChiefIdentity.standard
-            let hasChief = conversations.contains { summary in
-                let ids = (summary["participants"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-                return ids.contains(identity.chiefID) && ids.contains(identity.meID)
-            }
-            guard hasChief else {
+            // The Chief conversation this answer names: the backend starts from it, where it asked
+            // for the same list again before its first line.
+            let chiefConversation = ChiefDaemonBackend.chiefConversation(in: conversations, identity: identity)
+            guard let chiefConversation else {
                 await channel.close(code: "eof", reason: "chief not started")
                 offline(ChiefDaemonBackend.notStarted)
                 return
@@ -1506,7 +1505,7 @@ extension LiveCoordinator {
             session.status = nil
             // Answers to Chief's questions sign with this phone's approval key.
             session.answerSigner = { [weak self] in self?.chiefAnswerSigner() }
-            session.use(ChiefDaemonBackend(client: client))
+            session.use(ChiefDaemonBackend(client: client, conversationID: chiefConversation))
             chiefLive = true
             chiefStatus = nil
         } catch {
