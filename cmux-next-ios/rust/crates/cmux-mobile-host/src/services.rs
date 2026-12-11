@@ -671,6 +671,9 @@ async fn daemon(
     // A terminal's channel asks for one deflate stream over all its lines instead
     // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
     let framing = DaemonFraming::asked(args);
+    if matches!(framing, DaemonFraming::Stream(_)) {
+        tracing::info!(session, "daemon channel sends its lines as one deflate stream");
+    }
     splice(
         &path,
         session,
