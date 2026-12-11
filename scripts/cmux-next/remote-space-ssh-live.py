@@ -355,8 +355,11 @@ def descendants(root):
 def mac_static_server(text):
     """A static server on this Mac's PORT that answers `text`, logging each request to a new file."""
     folder = tempfile.mkdtemp(prefix="rs-proof-mac-", dir=SCRATCH)
-    with open(os.path.join(folder, "index.html"), "w") as f:
-        f.write(f"<title>{text}</title><p>{text}</p>\n")
+    # `/` and `/chat-link` (T9's and C7L's page) both answer `text`, so a page this Mac served says so.
+    os.makedirs(os.path.join(folder, "chat-link"))
+    for name in ("index.html", os.path.join("chat-link", "index.html")):
+        with open(os.path.join(folder, name), "w") as f:
+            f.write(f"<title>{text}</title><p>{text}</p>\n")
     log = os.path.join(opts.out, f"{text.lower()}.log")
     proc = subprocess.Popen([sys.executable, "-m", "http.server", str(PORT), "--bind", "127.0.0.1", "--directory", folder],
                             stdout=open(log, "w"), stderr=subprocess.STDOUT)
@@ -500,7 +503,7 @@ def trust_then_session(pane, seconds=60):
             shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-no-trust-card.png")})
             # rs-chatp-6 run 4: one acp.trust.get, answered "unknown" (undecided) after 2.1 s, and no card and no second
             # read in 2 minutes: keep every trust frame the page sent and got.
-            wire = (chat("acp_log", pane=pane, limit=200) or {}).get("entries") or []
+            wire = (chat("acp_log", pane=pane) or {}).get("entries") or []  # the whole log: the one read can be old
             note("no Trust folder button found", trust_frames=[e for e in wire if "trust" in str(e.get("method") or "")][-12:],
                  body=(body.get("text") or "")[:1500],
                  buttons=[e.get("text") or e.get("label") for e in (chat("query", pane=pane, selector="button").get("elements") or [])][:40],
