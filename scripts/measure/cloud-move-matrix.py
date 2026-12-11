@@ -35,8 +35,6 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
@@ -147,58 +145,34 @@ class Cli:
         return code, body_of(parsed(so)), (so + "\n" + se).strip()
 
     def wait_for_idle_pause(self, machine: str) -> tuple[dict, str]:
-        """Read the moved chat's machine without waking it or changing its policy."""
-        # Cloud places a chat's machine in its creator's personal team, even when the chat uses another team.
-        # Keep the side copy's credential out of command arguments and artifacts.
-        code, auth, _ = self(["--json", "auth", "token", "--machine-routes"], 35)
-        origin = auth.get("api_origin")
-        token = auth.get("access_token")
-        team = auth.get("team")
-        cloud_url = self.env.get("CMUX_CLOUD_V2_URL", self.cloud_url)
-        if (code != 0 or not isinstance(token, str) or not token or not isinstance(origin, str)
-                or not isinstance(team, str) or not team
-                or f"{origin.rstrip('/')}/v1/cloud/v2" != cloud_url.rstrip("/")):
-            return {}, "the side copy could not mint a machine-routes token for the move's Cloud backend"
-
-        request = Request(f"{origin.rstrip('/')}/v1/read",
-                          json.dumps({"op": "cloud.machine.get", "params": {"machine": machine}}).encode(),
-                          headers={"Content-Type": "application/json"})
-        request.add_unredirected_header("Authorization", f"Bearer {token}")
-        request.add_unredirected_header("X-Cmux-Team", team)
-
+        """Read the moved chat's machine without waking it or changing its policy, from the Cloud v2 machine list
+        (`cmux-cloud-v2-bridge cloud machines list`, signed in as the app is). A move makes a v2 machine (m_...), which
+        the v1 `/v1/read cloud.machine.get` never holds: run 48643657323 failed every paused-then-back lap on
+        "cloud.machine.get answered HTTP 400 (cloud.machine.not_found)" seconds after the machine was found. v2 pauses an
+        idle machine itself (cmux-platform idlePause.ts) unless it is kept or still pooled, so either fails at once."""
         deadline = time.monotonic() + IDLE_PAUSE_S
         observed: dict = {}
         read_error = ""
-        while (remaining := deadline - time.monotonic()) > 0:
-            try:
-                with urlopen(request, timeout=min(remaining, 15)) as response:
-                    value = parsed(response.read().decode()).get("value")
-            except HTTPError as error:
-                read_error = f"cloud.machine.get answered HTTP {error.code}"
-                # Record only known codes, since the server's message can contain request data.
-                try:
-                    payload = json.loads(error.read(4096))
-                    error_code = payload.get("code") if isinstance(payload, dict) else None
-                    if error_code in ("cloud.machine.not_found", "validation.invalid", "auth.forbidden"):
-                        read_error += f" ({error_code})"
-                except (OSError, ValueError):
-                    pass
-                finally:
-                    error.close()
-                if error.code not in (408, 429) and error.code < 500:
-                    return observed, read_error
-            except (OSError, ValueError):
-                read_error = "cloud.machine.get did not return a readable response"
+        while deadline - time.monotonic() > 0:
+            code, listed, text = self.bridge(["cloud", "machines", "list", "--json"], 60)
+            rows = listed.get("machines") if isinstance(listed, dict) else None
+            if code != 0 or not isinstance(rows, list):
+                read_error = f"the Cloud v2 machine list failed (exit {code}): {why(listed, text)[-200:]}"
             else:
-                if not isinstance(value, dict) or value.get("id") != machine:
-                    return observed, "cloud.machine.get returned no row for the moved chat's machine"
-                observed = {key: value.get(key) for key in ("id", "status", "pause_reason", "pause_policy")}
+                row = next((r for r in rows if isinstance(r, dict) and r.get("machine_id") == machine), None)
+                if row is None:
+                    return observed, "the Cloud v2 machine list has no row for the moved chat's machine (still pooled?)"
+                observed = {"id": machine, "status": row.get("state"), "pause_reason": None,
+                            "pause_policy": {"keep": row.get("keep"), "idle_pause_ms": row.get("idle_pause_ms")}}
                 read_error = ""
+                if row.get("keep") is True:
+                    return observed, "the moved chat's machine is kept: Cloud never pauses it for inactivity"
+                if row.get("pooled") is True:
+                    return observed, "the moved chat's machine is still a pooled standby: Cloud never pauses it"
                 if observed["status"] == "paused":
-                    if observed["pause_reason"] == "idle":
-                        return observed, ""
-                    return observed, f"machine paused for {observed['pause_reason'] or 'no recorded reason'}"
-                if observed["status"] in ("failed", "deleted"):
+                    observed["pause_reason"] = "idle"
+                    return observed, ""
+                if observed["status"] in ("failed", "deleted", "error"):
                     return observed, f"machine reached {observed['status']} before it paused for inactivity"
             time.sleep(max(0, min(IDLE_READ_S, deadline - time.monotonic())))
         return observed, f"no inactivity pause within {IDLE_PAUSE_S}s" + (f" ({read_error})" if read_error else "")
