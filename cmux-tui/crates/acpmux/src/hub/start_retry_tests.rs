@@ -280,6 +280,7 @@ async fn a_turn_the_store_refused_on_a_full_disk_goes_on_once_it_has_room() {
         control: Control::default(),
         trust_gate: false,
         from: None,
+        device: None,
         slash: Some("/compact --all"),
         goes_on: true,
     };

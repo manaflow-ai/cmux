@@ -4,7 +4,8 @@
 # facade: the bin, its re-exports, the integration tests). A module may use its own layer and the
 # layers below it. A module this file does not list is base.
 # `python3 cmux-tui/crates/acpmux/scripts/acpmux_layers.py list` prints every reference that points up;
-# `check` fails when there are more than [ratchet].upward_refs of them.
+# `check --base-rev REV` fails when there are more of them than at REV (CI: the base, HEAD^1). No count is
+# stored here: parallel cuts would all edit it and conflict (RFD 0212).
 
 top = []
 
@@ -14,23 +15,41 @@ cli = [
     "deliver",
     "github_status",
     "hypervisor",
-    "pr_poller",
     "run_ask",
     "test_stack",
     "tui_entry",
+    "mcp_args",
+    "pr_poller",
 ]
 
 hub = [
+    "host_join_doctor",
+    "join_input",
+    "host_enroll",
+    "host_peering",
+    "process_census",
+    "steer_reply",
+    "hub_reply",
+    "session_tail",
+    "ls_table",
+    "ls_ssh",
+    "last_reply",
+    "ssh_join",
+    "daemon_service",
+    "session_move_plan",
+    "harness_login",
+    "host_candidates",
+    "ls_far",
+    "resolve",
+    "send_relay",
     "abi_compat",
     "abi_hello",
-    "agent_card",
     "agent_text",
     "attach",
     "caller_stats",
     "capabilities",
     "chat_fork",
     "cited_memory",
-    "codex_pool",
     "daemon",
     "daemon_pause",
     "hub",
@@ -56,8 +75,17 @@ hub = [
     "test_support",
     "update_pending",
     "web_tailnet",
+    "cmux_tui_service",
+    "consent_grant_service",
+    "hub_carrier",
+    "hub_carrier_pipe_host",
+    "machine_call_service",
+    "machine_files",
+    "machine_routes",
+    "machine_tunnel",
+    "peer_auth",
+    "peer_link",
+    "session_service",
+    "transfer_service",
+    "wireguard",
 ]
-
-[ratchet]
-# Lower it in the PR that removes references (`acpmux_layers.py check` prints the new count).
-upward_refs = 373

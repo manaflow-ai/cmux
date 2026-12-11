@@ -25,7 +25,6 @@ struct AppEnvironment: Sendable {
     /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
     /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
-    var immersiveOnboardingDevBar = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
     let authCaptureFixture: Bool
@@ -120,17 +119,16 @@ struct AppEnvironment: Sendable {
         let showcase = environment["CMUX_NEXT_SHOWCASE"] == "1" || arguments.contains("--showcase")
         let authCaptureFixture = environment["CMUX_NEXT_AUTH_CAPTURE_FIXTURE"] == "1" || arguments.contains("--auth-capture-fixture")
         let immersiveOnboarding = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING"] == "1" || arguments.contains("--immersive-onboarding")
-        let immersiveOnboardingDevBar = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING_DEV"] == "1" || arguments.contains("--immersive-onboarding-dev")
 #else
         let (showcase, authCaptureFixture) = (false, false)
-        let (immersiveOnboarding, immersiveOnboardingDevBar) = (false, false)
+        let immersiveOnboarding = false
 #endif
         let launch = LaunchIdentity.current()
         return AppEnvironment(
             launch: launch,
             noActivate: noActivate,
             showcase: showcase, launchSteps: OnboardingWindowPresenter.LaunchSteps(environment: environment, arguments: arguments, showcase: showcase),
-            immersiveOnboarding: immersiveOnboarding, immersiveOnboardingDevBar: immersiveOnboardingDevBar,
+            immersiveOnboarding: immersiveOnboarding,
             authCaptureFixture: authCaptureFixture,
             captureShellHome: captureShellHome(environment),
             testWindow: TestWindowPlacement.parse(environment, noActivate: noActivate),

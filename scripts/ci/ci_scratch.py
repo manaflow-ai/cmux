@@ -4,7 +4,7 @@ ci_receipt.py, cmux_next_fast_gates.py and fast_gate_webviews_checks.py each mak
 (0.5 to 2 GB each: ci-receipt-*, fast-gates-base-*, fast-gate-webviews-base-*). They used to sit in $TMPDIR, which on a
 lane VM is a per-session acpmux folder on the small root disk while checkouts are on the big volume, and each run's
 sweep only looked in its own session's $TMPDIR: a run killed by SIGKILL, OOM or a timeout left its holder where no
-later run (another session) ever looked. scw-1, 2026-12-01 04:00-05:00Z: the 96 GB root disk hit 100% twice in an hour.
+later run (another session) ever looked. On one Linux host, 2026-12-01 04:00-05:00Z: the 96 GB root disk hit 100% twice in an hour.
 
 So the scratch is now under the repo's git common dir (same volume as the checkout, shared by every session using it),
 unless CMUX_CI_SCRATCH names a folder; inside GitHub Actions nothing changes ($TMPDIR). The sweep looks in that folder and
