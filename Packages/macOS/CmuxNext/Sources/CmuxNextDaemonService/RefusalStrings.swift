@@ -146,6 +146,7 @@ public nonisolated enum RefusalStrings {
     public static var diskFull: String { text("refusal.daemon.diskFull", "the disk is full") }
     /// Why a new terminal did not open: every pseudo-terminal of the machine is in use (cmux#76980).
     public static var outOfTerminals: String {
+        // retry-prompt-ok: the person must close terminals first; a retry before that is refused the same way
         text("refusal.daemon.outOfTerminals", "the machine has too many terminals open; close some and try again")
     }
     /// Why a change did not happen: cmux-tui did not answer within the request's deadline. A reason after
