@@ -151,7 +151,7 @@ jobs:
 
   swift-linux-packages:
     name: Swift packages on Linux (${{ matrix.group }})
-    needs: [ci-infra-overlay, plan]
+    needs: plan
     # A failed or skipped plan never skips a group: REACHED is then 1 for every group.
     if: ${{ !cancelled() }}
     # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
@@ -266,7 +266,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -565,7 +565,7 @@ jobs:
   # Mac runner (goal linux-pickers-gone): the runner path below is the fork-owner branch's (macos-26).
   mac-fallback:
     name: Swift packages Mac fallback
-    needs: [ci-infra-overlay, fallback-plan]
+    needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
     # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
     # the client sends it again by the public route with the run's OIDC token
@@ -605,7 +605,7 @@ jobs:
         if: "env.VIA_STEP == '1'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

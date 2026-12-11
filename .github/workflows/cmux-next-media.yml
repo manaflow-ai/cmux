@@ -388,7 +388,7 @@ jobs:
 
   tour:
     name: Tour the app
-    needs: [ci-infra-overlay, route]
+    needs: route
     if: ${{ needs.route.outputs.runs_on != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.route.outputs.runs_on }}
     # Cold, a tour builds base and head from scratch: the base alone took
@@ -475,7 +475,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -585,7 +585,7 @@ jobs:
         if: "steps.scope.outputs.is_ui == 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .build/node-pin/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

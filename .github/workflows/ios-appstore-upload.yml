@@ -263,7 +263,7 @@ jobs:
     name: Upload to App Store Connect (com.cmux.app)
     # Only ever publish from main: the ASC secrets ship reviewed main, and a
     # dispatch against a feature branch must not upload arbitrary code.
-    needs: [ci-infra-overlay, decide, source-archive]
+    needs: [decide, source-archive]
     if: needs.decide.outputs.upload == 'true' && github.ref == 'refs/heads/main'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     timeout-minutes: 90
@@ -374,7 +374,7 @@ jobs:
         if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

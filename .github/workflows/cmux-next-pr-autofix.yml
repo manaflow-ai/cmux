@@ -562,7 +562,7 @@ jobs:
   # and copied, never run. vars.CMUX_NEXT_PR_EXPORTS_REUSE=0 turns it off.
   generated-exports:
     name: exports from cmux-next generated files
-    needs: [ci-infra-overlay, action-areas]
+    needs: action-areas
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ((needs.action-areas.outputs.actions == 'true' || needs.action-areas.outputs.settings == 'true') && github.event.pull_request.head.repo.full_name == github.repository) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-pr-autofix/generated-exports'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 25
@@ -664,7 +664,7 @@ jobs:
         timeout-minutes: 1
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: base/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -749,7 +749,7 @@ jobs:
   # file took an AppKit name the Linux shape lacks), action-exports below regenerates them on a Mac and says so.
   action-exports-linux:
     name: action exports (Linux)
-    needs: [ci-infra-overlay, action-areas, generated-exports]
+    needs: [action-areas, generated-exports]
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!cancelled() && needs.action-areas.result == 'success' && needs.action-areas.outputs.actions == 'true' && needs.generated-exports.outputs.hit != 'true' && needs.generated-exports.outputs.coming != 'true' && (vars.CMUX_ACTION_EXPORTS_LINUX || 'on') != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-pr-autofix/action-exports-linux'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -788,7 +788,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -934,7 +934,7 @@ jobs:
   # them back (an Autofix-Run head would skip the exports on every later run).
   action-exports:
     name: action exports (Mac)
-    needs: [ci-infra-overlay, action-areas, generated-exports, action-exports-linux, settings-exports-linux]
+    needs: [action-areas, generated-exports, action-exports-linux, settings-exports-linux]
     # Only when generated-exports took no pack and no generated-files job of this head is coming to regenerate
     # them (it is skipped for a fork, so a fork regenerates here). The action exports are action-exports-linux's and
     # the settings exports settings-exports-linux's: this Mac makes each only as its fallback, when that job did not
@@ -1006,7 +1006,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1247,7 +1247,7 @@ jobs:
     name: autofix repairs
     # The action exports come first: the docs shortcuts are rewritten from them.
     # The other repairs still run when the Mac job fails or is skipped.
-    needs: [ci-infra-overlay, action-areas, generated-exports, action-exports-linux, settings-exports-linux, action-exports]
+    needs: [action-areas, generated-exports, action-exports-linux, settings-exports-linux, action-exports]
     # A head with nothing to repair (action-areas' repairs: no autofix-areas.sh key on)
     # takes no runner: on 11-21 10:00-17:00Z, 109 of 282 merged commits needed no repair, and the job's full
     # checkout cost 1-3 minutes each time. Regenerated exports still run it (it commits them), and an empty repairs
@@ -1328,7 +1328,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1817,7 +1817,7 @@ jobs:
   # check still runs and reads the files API.
   generated-drift:
     name: generated drift
-    needs: [ci-infra-overlay, action-areas]
+    needs: [action-areas]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     env:
@@ -1846,7 +1846,7 @@ jobs:
         if: "github.event.pull_request.head.repo.full_name == github.repository"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

@@ -108,7 +108,7 @@ jobs:
         run: python3 scripts/ci/signing_runner.py
 
   sign:
-    needs: [ci-infra-overlay, pick-sign-runner]
+    needs: [pick-sign-runner]
     # The source run is checked again by id in the first step. pick-sign-runner is continue-on-error: a
     # timed-out pick ends `cancelled`, and without !cancelled() that skipped this signer; its empty outputs
     # fall back to the runs-on default (tests/test_nightly_delivery_concurrency.py).
@@ -242,14 +242,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

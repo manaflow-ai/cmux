@@ -180,7 +180,7 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
-    needs: [ci-infra-overlay, benches-fleet]
+    needs: benches-fleet
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
@@ -207,7 +207,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

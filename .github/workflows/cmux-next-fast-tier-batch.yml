@@ -175,7 +175,7 @@ jobs:
 
   swift-fleet:
     name: fast tier (Swift entries, build fleet)
-    needs: [ci-infra-overlay, swift-results]
+    needs: swift-results
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && needs.swift-results.result != 'skipped' }}
     # Only a registry or commit the public route cannot serve needs the private gateway.
     runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -217,7 +217,7 @@ jobs:
         if: "needs.swift-results.outputs.verdict == 'unavailable'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -225,7 +225,7 @@ jobs:
         if: "needs.swift-results.outputs.verdict == 'unavailable'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: tests
           CI_INFRA_LAY_FROM: tests
         run: *ci-infra-lay

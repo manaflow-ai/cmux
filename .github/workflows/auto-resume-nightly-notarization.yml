@@ -328,7 +328,7 @@ jobs:
           retention-days: 7  # retention-class: publish
 
   wait-and-staple:
-    needs: [ci-infra-overlay, preflight, poll]
+    needs: [preflight, poll]
     if: needs.preflight.outputs.ready == 'true' && needs.poll.outputs.all_accepted == 'true'
     strategy:
       fail-fast: false
@@ -380,7 +380,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .build/node-pin/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -563,7 +563,7 @@ jobs:
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   poll-outer:
-    needs: [ci-infra-overlay, preflight, wait-and-staple]
+    needs: [preflight, wait-and-staple]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.wait-and-staple.result == 'failure'
@@ -618,7 +618,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -627,7 +627,7 @@ jobs:
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
   staple-outer:
-    needs: [ci-infra-overlay, preflight, poll-outer]
+    needs: [preflight, poll-outer]
     # always(): a failed variant makes the poll exit 1, but the variants it
     # decided still continue.
     if: always() && needs.poll-outer.result != 'cancelled' && needs.poll-outer.outputs.decided == 'true'
@@ -673,7 +673,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -714,7 +714,7 @@ jobs:
         if: "env.OUTER_STAPLED_APP != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .build/node-pin/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -881,7 +881,7 @@ jobs:
   # An outer DMG without stapled_app=true gets the DMG around its stapled
   # app in staple-outer; one still at Apple is polled here like poll-outer does.
   poll-stapled:
-    needs: [ci-infra-overlay, preflight, staple-outer]
+    needs: [preflight, staple-outer]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.staple-outer.result == 'failure'
@@ -936,7 +936,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -945,7 +945,7 @@ jobs:
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
   staple-stapled:
-    needs: [ci-infra-overlay, preflight, poll-stapled]
+    needs: [preflight, poll-stapled]
     # always(): a failed variant makes the poll exit 1, but the variants it
     # decided still continue.
     if: always() && needs.poll-stapled.result != 'cancelled' && needs.poll-stapled.outputs.decided == 'true'
@@ -991,7 +991,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1068,7 +1068,7 @@ jobs:
     # No environment and no secrets: this job statically verifies each exact
     # stapled DMG and records the digest it verified. publish accepts only
     # those bytes.
-    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled]
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1104,7 +1104,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1135,7 +1135,7 @@ jobs:
           retention-days: 7  # retention-class: publish
 
   publish:
-    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1341,7 +1341,7 @@ jobs:
         if: "env.ALREADY_PUBLISHED != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1495,7 +1495,7 @@ jobs:
   generate-deltas:
     # Delta generation remains downstream of the first accepted publication.
     # It can be slow without holding the signed build or the first full feed.
-    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled, publish]
+    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, publish]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1541,7 +1541,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -1598,7 +1598,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
   republish-deltas:
-    needs: [ci-infra-overlay, preflight, publish, generate-deltas]
+    needs: [preflight, publish, generate-deltas]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.publish.outputs.published == 'true' && needs.generate-deltas.result == 'success'
@@ -1635,7 +1635,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

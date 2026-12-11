@@ -457,7 +457,7 @@ jobs:
   # happens only here, on the ephemeral signer with the release environment; the archive job holds no secret.
   upload:
     name: Sign, validate, upload to cmux, hand to the internal group
-    needs: [ci-infra-overlay, stamp, archive]
+    needs: [stamp, archive]
     if: ${{ !cancelled() && needs.stamp.result == 'success' && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
     timeout-minutes: 55  # its own work, processing included; it starts after the archive job
@@ -538,7 +538,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

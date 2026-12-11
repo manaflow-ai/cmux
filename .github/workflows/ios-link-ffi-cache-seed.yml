@@ -136,7 +136,7 @@ jobs:
   # Exit 0 means its bindings matched the checked-in ones; anything else leaves it to the Mac below.
   fleet:
     name: CmuxMobileLinkFFI.xcframework (build fleet, seed)
-    needs: [ci-infra-overlay, key]
+    needs: key
     if: ${{ needs.key.outputs.key != '' && needs.key.outputs.hit != 'true' && (vars.CI_IOS_FFI_FLEET || '1') != '0' }}
     # Per key: seeds of different keys never replace each other; a second run of the same key waits for this one.
     concurrency:
@@ -171,7 +171,7 @@ jobs:
         if: "steps.recheck.outputs.cache-hit != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -206,7 +206,7 @@ jobs:
   # when the build left the checked-in bindings and Cargo.lock as they were (kit-tests' drift check).
   mac:
     name: CmuxMobileLinkFFI.xcframework (Mac, seed)
-    needs: [ci-infra-overlay, key, fleet]
+    needs: [key, fleet]
     if: ${{ !cancelled() && needs.key.outputs.key != '' && needs.key.outputs.hit != 'true' && needs.fleet.outputs.saved != 'true' }}
     concurrency:
       group: ios-link-ffi-cache-seed-mac-${{ github.ref }}-${{ needs.key.outputs.key }}
@@ -227,7 +227,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -322,7 +322,7 @@ jobs:
   # runs once per input key, after the fleet or the Mac saved it, or now for a key saved before this job existed.
   r2:
     name: CmuxMobileLinkFFI.xcframework (R2 copy, seed)
-    needs: [ci-infra-overlay, key, fleet, mac]
+    needs: [key, fleet, mac]
     if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.key.outputs.key != '' && needs.key.outputs.r2_hit != 'true' }}
     concurrency:
       group: ios-link-ffi-cache-seed-r2-${{ github.ref }}-${{ needs.key.outputs.key }}
@@ -349,7 +349,7 @@ jobs:
         if: "steps.restore.outputs.cache-hit == 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -382,7 +382,7 @@ jobs:
   # a seed is due when the newest is older than SEED_INTERVAL_MINUTES or the package graph changed
   # (scripts/ci/ios_fast_dd_key.py due), and a failed seed is only a miss for the reader.
   seed-due:
-    needs: [ci-infra-overlay, key, r2]
+    needs: [key, r2]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') }}
     name: Is an iOS fast verdict seed due
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -405,7 +405,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -451,7 +451,7 @@ jobs:
           done
 
   seed:
-    needs: [ci-infra-overlay, key, seed-due]
+    needs: [key, seed-due]
     if: ${{ !cancelled() && needs.seed-due.result == 'success' && needs.seed-due.outputs.due == 'true' }}
     name: Seed the iOS fast verdict's DerivedData
     # One seed at a time; a running seed finishes, a newer push replaces only the pending one.
@@ -494,7 +494,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

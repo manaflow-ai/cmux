@@ -604,7 +604,7 @@ jobs:
 
   plan:
     name: plan (changed Cargo workspaces)
-    needs: [ci-infra-overlay, receipt, reads, full-carry]
+    needs: [receipt, reads, full-carry]
     # Skipped before it takes a runner when a valid local test receipt covers the change, unless audited.
     # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
     # into feat-cmux-next skips it unless labeled full-ci or a workspace reads a file it changes (reads above);
@@ -734,7 +734,7 @@ jobs:
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' && contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -896,7 +896,7 @@ jobs:
   workspace:
     name: ${{ matrix.root }}
     # reads: the if below admits a pull request whose diff a workspace reads (needs.reads.outputs.hit).
-    needs: [ci-infra-overlay, plan, reads]
+    needs: [plan, reads]
     # !cancelled(): plan runs past a skipped receipt (every push and every PR without one), and GitHub's
     # implicit success() skipped this job there, so no planned workspace ran and summary read the skip
     # as a pass.
@@ -976,7 +976,7 @@ jobs:
         if: "matrix.ghostty"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

@@ -245,7 +245,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: [ci-infra-overlay, compile]
+    needs: compile
     # GitHub preserves compile's outputs when only this job is rerun. Keep ref writes in the same workflow
     # concurrency group as normal pushes and record only on feat-cmux-next.
     if: >-
@@ -300,7 +300,7 @@ jobs:
         if: "steps.cmux-bot-token.outputs.token != ''"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

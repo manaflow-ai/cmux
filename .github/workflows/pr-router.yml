@@ -1250,7 +1250,7 @@ jobs:
   # land handoff's run; one it started always gets a post, so its pending is never orphaned (cmux#57010).
   ios-fast-status:
     name: ios fast verdict status
-    needs: [ci-infra-overlay, route, fast-gates, pipeline]
+    needs: [route, fast-gates, pipeline]
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -1317,14 +1317,14 @@ jobs:
         timeout-minutes: 2
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .ci-sparse/pr-router-ios-fast-status/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .ci-sparse/pr-router-ios-fast-status/tests
           CI_INFRA_LAY_FROM: tests
         run: *ci-infra-lay
@@ -1388,7 +1388,7 @@ jobs:
   # this job when it posts the record; so does a body edit's `gh run rerun --job`. Needs only the route: no Mac.
   ui-proof-status:
     name: ui proof status
-    needs: [ci-infra-overlay, route]
+    needs: route
     if: ${{ !cancelled() && needs.route.outputs.ui_status == 'pending' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}  # the route's gate label: land waits on it
     timeout-minutes: 5
@@ -1468,14 +1468,14 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: tests
           CI_INFRA_LAY_FROM: tests
         run: *ci-infra-lay

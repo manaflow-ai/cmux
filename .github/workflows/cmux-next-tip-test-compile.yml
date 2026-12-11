@@ -182,7 +182,7 @@ jobs:
 
   compile-fleet:
     name: tip test-compile (fleet, background)
-    needs: [ci-infra-overlay, plan]
+    needs: plan
     if: ${{ (inputs.only == '' || inputs.only == 'compile-fleet' || inputs.only == 'compile') && (needs.plan.outputs.needed == 'true' && (vars.CI_TIP_TEST_COMPILE_GATEWAY != '' || vars.CI_COMPILE_CHECK_GATEWAY != '')) }}
     # One gateway runner at most (the concurrency group). It only runs the fleet client and waits; the compile runs
     # on a fleet Mac, so the gateway is Linux (tests/test_ci_gateway_jobs_on_linux.py).
@@ -236,7 +236,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: .fleet-client-src/scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

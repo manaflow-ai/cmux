@@ -587,7 +587,7 @@ jobs:
   # this checkout's Rust, so it holds no secret: it hands the objects on and the publish job uploads
   # them. It never holds the archive or the pointer back: when it fails, the pointer has no `cas`.
   cas:
-    needs: [ci-infra-overlay, build]
+    needs: build
     if: needs.build.outputs.published != 'true' && !inputs.pr && !inputs.ref
     name: cut the web bundles into cas/1 objects
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -624,7 +624,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -712,7 +712,7 @@ jobs:
   # (web-ota-pointer.py newer), and the write is a compare-and-swap, so overlapping runs keep
   # the newest commit.
   publish:
-    needs: [ci-infra-overlay, build, cas]
+    needs: [build, cas]
     # cas is skipped for a published key or a layer, and never fails this job (continue-on-error).
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     name: publish the web bundles to files.cmux.com and sign the web update pointer
@@ -747,7 +747,7 @@ jobs:
         if: "needs.build.outputs.published != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

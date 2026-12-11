@@ -288,9 +288,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
         report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
-        # ci-infra-overlay beside it: the lay steps fetch the run's one ci-infra/stable commit (its ref output).
-        self.assertEqual(sorted([report["needs"]] if isinstance(report["needs"], str) else report["needs"]),
-                         ["ci-infra-overlay", "swift-results"])
+        self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
         fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()

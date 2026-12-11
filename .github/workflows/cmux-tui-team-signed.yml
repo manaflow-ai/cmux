@@ -247,7 +247,7 @@ jobs:
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   build-helper:
     name: build the Screen Sharing helper
-    needs: [ci-infra-overlay, plan]
+    needs: plan
     if: needs.plan.outputs.helper_needed == 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 45
@@ -270,7 +270,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -310,7 +310,7 @@ jobs:
 
   sign-helper:
     name: sign the Screen Sharing helper
-    needs: [ci-infra-overlay, plan, build-helper]
+    needs: [plan, build-helper]
     # As sign: the NEXT nightly's identity, on the release signers' ephemeral macOS runner. It runs none of
     # the helper's code: codesign reads it as data.
     environment: release-next
@@ -335,7 +335,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -420,7 +420,7 @@ jobs:
 
   publish-helper:
     name: publish the Screen Sharing helper
-    needs: [ci-infra-overlay, plan, sign-helper]
+    needs: [plan, sign-helper]
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
@@ -445,7 +445,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -480,7 +480,7 @@ jobs:
 
   sign:
     name: sign Team-signed tree
-    needs: [ci-infra-overlay, plan]
+    needs: plan
     if: needs.plan.outputs.needed == 'true'
     # The NEXT nightly's signing identity: release-next, the environment nightly.yml's
     # build-sign-notarize-nightly takes for the nightly-next track. A deployment, as there: its
@@ -510,7 +510,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -577,7 +577,7 @@ jobs:
 
   publish:
     name: publish Team-signed tree
-    needs: [ci-infra-overlay, plan, sign]
+    needs: [plan, sign]
     # R2 credentials, as cmux-tui-artifacts.yml's publish-tree has them.
     environment:
       name: artifacts
@@ -638,7 +638,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

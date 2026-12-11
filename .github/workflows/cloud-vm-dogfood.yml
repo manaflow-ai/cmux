@@ -218,7 +218,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   journey:
-    needs: [ci-infra-overlay, installer]
+    needs: installer
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: ${{ inputs.scenarios != '' && 180 || inputs.lifecycle && 80 || 45 }}
     # The cmux VM API's own environments (cmux-vm.yml smokes with the same keys). Paused reads on staging run as the
@@ -256,7 +256,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

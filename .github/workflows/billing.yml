@@ -626,7 +626,7 @@ jobs:
 
   ios-billing:
     name: ios-billing
-    needs: [ci-infra-overlay, billing]
+    needs: billing
     # Runs even when a web billing step failed, from the routing billing wrote.
     # An iOS simulator host from billing's pick (an owned mini with
     # glaeda-ios-sim), Blacksmith macOS 26 for a fork: never a
@@ -662,7 +662,7 @@ jobs:
         if: "env.IOS == 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

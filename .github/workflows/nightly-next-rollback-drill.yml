@@ -249,7 +249,7 @@ jobs:
   # probe, a Mac checking the drill feed) sees the order the moment it is given, not only once the
   # pull is served. The receipt job keeps the stamp and adds the served time or the failure.
   stamp:
-    needs: [ci-infra-overlay, order]
+    needs: order
     environment: release-next
     permissions:
       contents: read
@@ -265,7 +265,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -340,7 +340,7 @@ jobs:
       drill: true
 
   receipt:
-    needs: [ci-infra-overlay, order, stamp, rollback, health]
+    needs: [order, stamp, rollback, health]
     if: always() && needs.stamp.result == 'success'
     environment: release-next
     permissions:
@@ -356,7 +356,7 @@ jobs:
         if: "needs.rollback.result == 'success' || needs.health.result == 'success'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

@@ -263,7 +263,7 @@ jobs:
 
   w1:
     name: cas/1 replay, row W1 (web update bytes per merge)
-    needs: [ci-infra-overlay, cas_replay_build]
+    needs: cas_replay_build
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # About 7 s per 54 MB bundle tree to hash and compress, plus a cold build of one small crate.
     timeout-minutes: 30
@@ -297,7 +297,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -350,7 +350,7 @@ jobs:
 
   b1:
     name: cas/1 replay, row B1 (DerivedData seed restore bytes)
-    needs: [ci-infra-overlay, cas_replay_build]
+    needs: cas_replay_build
     # Overflow takes the 16 vCPU L label (CI_OVERFLOW_LINUX_L, 32 GiB), never the bare size: an 8 GiB owned unit lost its runner here.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Two seeds of ~9.2 GiB (1.52 GB archives): about 10 min each to stream and unpack, then
@@ -406,7 +406,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -487,7 +487,7 @@ jobs:
 
   u2:
     name: cas/1 replay, row U2 (Mac update bytes, 20 NIGHTLYs behind)
-    needs: [ci-infra-overlay, cas_replay_build]
+    needs: cas_replay_build
     # U2's input is the published NIGHTLYs, not this repo's paths. A schedule would run only from the
     # default branch (main), so every feat-cmux-next push that runs W1 also asks the feed for its
     # newest NIGHTLY. A push replays only when that build has no replay yet (a cache marker keyed
@@ -561,7 +561,7 @@ jobs:
         if: "steps.seen.outputs.cache-hit != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

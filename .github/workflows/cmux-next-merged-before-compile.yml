@@ -103,7 +103,7 @@ jobs:
         run: python3 scripts/ci/merged_before_compile.py --gate --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
 
   check:
-    needs: [ci-infra-overlay, gate]
+    needs: gate
     # Skipped only when the gate said need=false; a skipped (switch off), failed or cancelled gate leaves need empty
     # and check runs as before.
     if: ${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}
@@ -141,7 +141,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

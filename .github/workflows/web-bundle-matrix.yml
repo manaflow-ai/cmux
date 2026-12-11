@@ -194,7 +194,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
   report:
-    needs: [ci-infra-overlay, matrix]
+    needs: matrix
     if: ${{ !cancelled() && needs.matrix.result != 'skipped' }}
     name: web bundle matrix status and fix
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: holds a statuses, contents and pull-requests write App token
@@ -232,7 +232,7 @@ jobs:
         if: "steps.status-token.outputs.token != '' && (needs.matrix.outputs.result == 'success' || needs.matrix.outputs.result == 'failure')"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

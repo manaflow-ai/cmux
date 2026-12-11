@@ -372,7 +372,7 @@ jobs:
 
   build:
     name: nightly-next train Release compile
-    needs: [ci-infra-overlay, pick-train-runner]
+    needs: pick-train-runner
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && inputs.mode == 'build' && startsWith(github.ref, 'refs/heads/nightly-train/') }}
     # An idle owned Mac on the pick's own attempt, else the moving Blacksmith label;
     # a failed pick falls back to vars.MACOS_RUNNER_26, then Blacksmith macOS 26.
@@ -399,7 +399,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

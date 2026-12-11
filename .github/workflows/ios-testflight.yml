@@ -549,7 +549,7 @@ jobs:
 
   upload:
     name: Upload to TestFlight
-    needs: [ci-infra-overlay, decide, source-archive]
+    needs: [decide, source-archive]
     # Only ever publish from main. Push runs always use main; this also
     # blocks publishing arbitrary code by dispatching the workflow against a
     # feature branch (the ASC secrets are only meant to ship reviewed main).
@@ -661,7 +661,7 @@ jobs:
         if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

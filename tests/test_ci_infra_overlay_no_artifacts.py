@@ -10,7 +10,6 @@ tarball anonymously, so the run still lays one consistent commit and stores noth
 This guard refuses:
 - an actions/upload-artifact or actions/download-artifact step whose name, pattern or path names ci-infra-*;
 - a "Lay ci-stable ..." step that is not the tarball fetch (CI_INFRA_LAY / CI_INFRA_LAY_FROM in its env);
-- a lay step whose job needs ci-infra-overlay directly but does not read its ref output (the run's one commit);
 - ci-infra-overlay.yml without the `ref` output its callers read.
 """
 from __future__ import annotations
@@ -47,11 +46,6 @@ def findings(wf: str, doc: dict) -> list[str]:
             env = step.get("env") or {}
             if uses or not {"CI_INFRA_LAY", "CI_INFRA_LAY_FROM", "CI_INFRA_REF"} <= set(env):
                 out.append(f"{wf}:{name} lay step {step.get('name')!r} is not the ci-infra/stable tarball fetch")
-                continue
-            needs = job.get("needs") or []
-            needs = [needs] if isinstance(needs, str) else needs
-            if OVERLAY in needs and f"needs.{OVERLAY}.outputs.ref" not in str(env.get("CI_INFRA_REF")):
-                out.append(f"{wf}:{name} needs {OVERLAY} but lays a ref other than its output (not the run's one commit)")
     return out
 
 
@@ -78,10 +72,9 @@ class NoCiInfraArtifacts(unittest.TestCase):
         up = {"uses": "actions/upload-artifact@x", "with": {"name": "ci-infra-overlay-run", "path": "p"}}
         down = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@x",
                 "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}
-        other_ref = dict(lay, env=dict(lay["env"], CI_INFRA_REF="refs/heads/ci-infra/stable"))
-        for steps in ([up], [down], [other_ref]):
+        no_env = {"name": "Lay ci-stable copied tests (RFD 0284)", "run": "x"}
+        for steps in ([up], [down], [no_env]):
             self.assertTrue(findings("w", {"jobs": {"j": {"needs": [OVERLAY], "steps": steps}}}), steps)
-        self.assertEqual(findings("w", {"jobs": {"j": {"steps": [other_ref]}}}), [])
 
 
 if __name__ == "__main__":

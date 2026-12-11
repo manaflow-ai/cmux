@@ -531,7 +531,7 @@ jobs:
   # counts as judged (post_merge_batch.py jobs_of, tick) on the final judge alone, and the tick and its defer rerun
   # stay with that one. scripts/measure/base_red_early_judge.py prices it.
   judge-early:
-    needs: [ci-infra-overlay, plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
+    needs: [plan, drill, ghosttykit-release-check, swift-acpmux-protocol, tooling-tests, rust-workspaces, cmux-tui-windows-check, gallery-health, fast-tier, cmux-tui-sdks, pr-pipeline-mac, web]
     if: ${{ !cancelled() && inputs.mode != 'probe' && needs.plan.result == 'success' && format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 70  # the judge waits up to 65 min for a spent rate limit's reset (post_merge_batch.py budgets)
@@ -660,7 +660,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -708,7 +708,7 @@ jobs:
             --good "$GOOD" --bad "$BAD" --origin "$ORIGIN" --tries "$TRIES" --pieces "$PIECES" --confirm "$CONFIRM" \
             --step "$STEP" --reuse "$REUSE" --states "$STATES" --reds-dir "$GALLERY_REDS_DIR" --suites "$POST_MERGE_EARLY_SUITES"
   judge:
-    needs: [ci-infra-overlay, plan, judge-early, drill, cmux-tui-windows-check, acpmux-sim-sweep, chat-size-ladder, swift-acpmux-protocol, rust-workspaces, web, tip-test-compile, fast-tier, tooling-tests, pr-pipeline-linux, pr-pipeline-mac, pr-pipeline-ios, gallery-health, cmux-tui-sdks, cmux-tui-spec, ghosttykit-release-check]
+    needs: [plan, judge-early, drill, cmux-tui-windows-check, acpmux-sim-sweep, chat-size-ladder, swift-acpmux-protocol, rust-workspaces, web, tip-test-compile, fast-tier, tooling-tests, pr-pipeline-linux, pr-pipeline-mac, pr-pipeline-ios, gallery-health, cmux-tui-sdks, cmux-tui-spec, ghosttykit-release-check]
     # A probe's judge also runs when its plan job died (a lost runner: drill-8 probe run 44980687386): it then
     # sees no verdict and dispatches the same probe again, so the bisect goes on instead of stopping.
     if: ${{ !cancelled() && (needs.plan.result == 'success' || inputs.mode == 'probe') }}
@@ -835,7 +835,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
@@ -913,7 +913,7 @@ jobs:
           python3 scripts/ci/post_merge_batch.py tick --branch "$GITHUB_REF_NAME" --self-run-id "$GITHUB_RUN_ID"
 
   revert:
-    needs: [ci-infra-overlay, judge]
+    needs: judge
     if: ${{ !cancelled() && needs.judge.outputs.culprit != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 25
@@ -1059,7 +1059,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

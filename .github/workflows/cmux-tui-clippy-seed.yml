@@ -108,7 +108,7 @@ jobs:
 
   seed:
     name: seed the clippy target
-    needs: [ci-infra-overlay, due]
+    needs: due
     if: ${{ needs.due.outputs.due == 'true' }}
     runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     # 55: whole-workspace clippy (26 min) plus the selections (12 min) filled the old 40, and the cut fell on the
@@ -143,7 +143,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

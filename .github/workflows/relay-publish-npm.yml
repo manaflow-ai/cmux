@@ -107,7 +107,6 @@ jobs:
 
   publish:
     needs:
-      - ci-infra-overlay
       - version
       - build-package
     runs-on: ubuntu-latest # github-hosted-required: npm provenance needs a github-hosted runner
@@ -146,7 +145,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: &ci-infra-lay |

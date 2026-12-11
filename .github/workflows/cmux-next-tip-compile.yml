@@ -307,7 +307,7 @@ jobs:
     # Runs none of the base's code beyond the tip's own script: one comment on the culprit's pull request, once
     # (a marker comment), then the existing revert path: fixit-handoff.yml's cargo check opens the culprit's revert
     # pull request, or pushes a machine fix, when its own check (cmux-tui-lib) is red too.
-    needs: [ci-infra-overlay, compile]
+    needs: compile
     if: ${{ always() && !cancelled() && github.repository_owner == 'manaflow-ai' && github.ref_name == 'feat-cmux-next' && needs.compile.outputs.verdict == 'red' && needs.compile.outputs.pr != '' }}
     continue-on-error: true
     # Its own group, not the workflow's: a queued bookkeeping job on a starved label held the ref's group and every
@@ -338,7 +338,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

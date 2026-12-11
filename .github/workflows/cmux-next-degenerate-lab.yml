@@ -72,7 +72,7 @@ jobs:
       contents: read
 
   plan:
-    needs: [ci-infra-overlay, self-edit]
+    needs: self-edit
     if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.repository == 'manaflow-ai/cmux') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
@@ -143,7 +143,7 @@ jobs:
         if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: &ci-infra-lay |
@@ -259,7 +259,7 @@ jobs:
           key: ${{ steps.day.outputs.key }}-started
 
   run:
-    needs: [ci-infra-overlay, plan]
+    needs: plan
     if: ${{ !cancelled() && !failure() && needs.plan.result == 'success' && (needs.plan.outputs.run == 'true') }}
     name: ${{ matrix.name }}
     # The daemon and chat parts compile the acpmux lib test in release, one rustc that peaks at 18.3 GB RSS even at
@@ -309,7 +309,7 @@ jobs:
         if: "matrix.part == 'webview'"
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay

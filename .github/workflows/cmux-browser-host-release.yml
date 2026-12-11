@@ -166,7 +166,7 @@ jobs:
     name: build ${{ matrix.target }}
     # A pull request checks the notices and the release scripts (version) only; the base push builds.
     if: github.event_name != 'pull_request'
-    needs: [ci-infra-overlay, version]
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -214,7 +214,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         shell: bash
         env:
-          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
