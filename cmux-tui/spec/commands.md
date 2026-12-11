@@ -1689,6 +1689,43 @@ tree with `epoch` and `seq` added. `since` takes precedence over `known`,
 its whole pruned tree with no `epoch` or `seq`. A request without `since` (or
 with `since: null`) gets the result above, byte for byte.
 
+With `list-workspaces-snapshot-v1`, `snapshot: true` on a `limit` page takes a
+snapshot: the daemon copies the tree, its sidebar order, registry identity and
+revisions once and cuts that page and every later page that names the
+snapshot (`snapshot: "<id>"`, with `after`) from the copy, so pages joined
+have no gap and no repeat whatever changes between them. Every such page
+carries `snapshot` and `page_tree_revision` (the daemon's `tree_revision` read
+before the copy); the first also carries `epoch` and `seq`, the
+`workspace-list-delta-v1` cursor of the tree at the copy (read just before
+it). The
+daemon holds the last 4 snapshots: a connection's new one replaces the one it
+took before, and a snapshot is dropped 180 s after its last page request (its
+last page does not drop it: a client that asked several pages at once and lost
+its connection asks the ones it did not get again). A snapshot is named by its id, not by its connection: a
+page on any connection that names it is cut from it, so a client may read the
+pages on another connection than the one that took it, several requests at
+once (each `after` and `limit` its own rows), and go on from the next page on
+a new connection after the first closed. A page that names a snapshot the
+daemon does not hold is `{snapshot_expired: true, workspaces: [], total: 0}`;
+read again from the first page. After the last page, `since` from the first page's cursor with
+`limit` set catches up with what changed after the copy; with `limit`, a
+cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
+seq}`, never the whole tree (keep the pages and read the list again). While a
+snapshot is held the ring keeps every change past its cursor, up to 65,536
+ids, so its catch-up is answered however much changed while its pages were
+read; `since_stale` is left for a cursor whose snapshot is gone, a held one
+past that bound, and a catch-up that would pass 2 MiB as one reply. The reply's
+`order` is the sidebar order the pages have, sent only when it is not the
+order of the pages that gave the cursor (without `limit` it stays the whole
+tree's session order). A connection that declared
+`list-workspaces-snapshot-v1` in `set-client-info` is never sent a whole tree
+past the frame cap: a request without `limit` whose reply would pass 4 MiB
+less 64 KiB is `{too_large: true, workspaces: [], total}`; read the list as
+snapshot pages. Other connections get the whole tree as before. A remote
+device that must not see some
+workspaces reads live pages with no `snapshot`. A request without `snapshot`
+(or with `snapshot: false` or null) gets the result above, byte for byte.
+
 Params:
 
 | Name | Type | Required | Notes |
@@ -1697,6 +1734,7 @@ Params:
 | `limit` | integer | no | `list-workspaces-limit-v1`: the number of workspaces to return, first in sidebar order |
 | `after` | integer | no | `list-workspaces-page-v1`: with `limit`, the position in sidebar order the page starts at (a page's `next`) |
 | `since` | object | no | `workspace-list-delta-v1`: `{epoch, seq}` of the last reply applied; only the changed entries keyed by id |
+| `snapshot` | boolean or string | no | `list-workspaces-snapshot-v1`: with `limit`, `true` takes a snapshot for this page and the later ones; the first page's `snapshot` id on each later page |
 
 Result:
 
@@ -7068,6 +7106,15 @@ splits beside a pane without room moves the tab to a new column instead). A daem
 capability ignores the field and focuses the new pane, so clients check
 the capability first.
 
+With `tab-split-client-pane-v1`, a client that shows the new pane before the
+reply (Move Tab to New Split) mints its id and sends it as `pane_id`, so the
+daemon's `pane-added` replaces the client's provisional pane by id. A malformed
+`pane_id` is a bad request. One that a live or deleted resource has is refused
+with `pane_id_exists` before anything changes: no pane is made, the tab stays
+in its pane, and with `respawn` no fresh tab is created. A daemon without the
+capability ignores the field and mints the id itself, so clients check the
+capability first.
+
 When the source pane survives on the destination screen, the drag records one
 layout-undo entry: `undo-layout` on that screen moves the tab back to its
 original pane and index and removes the created pane, without confirmation
@@ -7087,6 +7134,7 @@ Params:
 | `ratio` | float | default 0.5 | The new pane's share, 0.05 through 0.95 |
 | `respawn` | `SplitRespawn` | optional; `tab-split-respawn-v1` | `{kind:"terminal", cwd?, env?, terminal_id?, shell_args?}` or `{kind:"browser", url, engine, profile_id?}`; only for the pane's only tab |
 | `keep_focus` | bool | default false; `tab-split-keep-focus-v1` | The focused pane stays focused; the new pane does not take focus |
+| `pane_id` | `string` | default null; `tab-split-client-pane-v1` | Caller-minted id of the new pane, `pane_` and 32 lowercase hex digits, refused with `pane_id_exists` when a live or deleted resource has it; see "Client-minted pane ids" |
 | `transaction` | string | optional | Client id echoed in `tab-changed`; 1-128 printable ASCII |
 
 Result:

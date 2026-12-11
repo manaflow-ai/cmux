@@ -56,7 +56,6 @@ def env_of(job: dict) -> dict:
 ROUTE_MODEL = {"start_classes": {"base": {"expected": 100.0}, "pr": {"expected": 150.0},
                                  "none": {"expected": 400.0}},
                "job_seconds": {"macos-compile-admission": {"p50": 420.0, "p90": 800.0}}}
-janitor = load("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
 e2e_pool = load("e2e_runner_pool", ROOT / "scripts/ci/e2e_runner_pool.py")
 ios_pool = load("ios_runner_pool", ROOT / "scripts/ci/ios_runner_pool.py")
 
@@ -367,176 +366,6 @@ class TrustedArtifact(unittest.TestCase):
         self.assertIsNone(pool.newest_snapshot_artifact([], now=NOW))
 
 
-class JanitorSnapshot(unittest.TestCase):
-    def job(self, label, status, created="2026-09-24T09:00:00Z"):
-        return {"labels": [label], "status": status, "created_at": created, "name": "x"}
-
-    def test_counts_per_pool_and_reserved_demand(self):
-        runs = [
-            {"id": 1, "name": "CI", "path": ".github/workflows/ci.yml"},
-            {"id": 2, "name": "Nightly", "path": ".github/workflows/nightly.yml"},
-        ]
-        jobs = {
-            1: [self.job(SMALL, "queued", "2026-09-24T09:20:00Z"), self.job(SMALL, "queued"),
-                self.job(SMALL, "in_progress"), self.job(OLD, "completed"),
-                self.job("blacksmith-4vcpu-ubuntu-2404", "queued")],
-            2: [self.job(LARGE, "queued"), self.job(LARGE, "in_progress"), self.job(OLD, "waiting")],
-        }
-        snap = janitor.pool_load_snapshot(runs, jobs, now=NOW, settings=FORK_SETTINGS)
-        self.assertEqual(snap["settings"], FORK_SETTINGS)
-        self.assertEqual(snap["generated_at"], "2026-09-24T10:30:00Z")
-        self.assertEqual(snap["pools"][SMALL],
-                         {"queued": 2, "running": 1, "reserved_queued": 0, "oldest_queued_minutes": 90})
-        self.assertEqual(snap["pools"][LARGE]["reserved_queued"], 1)
-        self.assertNotIn(OLD, snap["pools"])
-        self.assertNotIn("blacksmith-4vcpu-ubuntu-2404", snap["pools"])
-        # The picker reads what the janitor writes.
-        # 12vcpu is reserved by the queued nightly job and 6vcpu 26 has jobs
-        # queued, so the run rolls over to the idle macOS 15 pool.
-        self.assertEqual(choose(snap).runner, OLD)
-
-    def test_ci_run_name_metadata_does_not_reserve_release_slots(self):
-        # CI's run name carries matrix metadata such as release=arm64. Only
-        # the release/nightly workflow path is a reservation.
-        runs = [
-            {"id": 1, "name": "v1;release=arm64", "path": ".github/workflows/ci.yml"},
-            {"id": 2, "name": "Release macOS app", "path": ".github/workflows/release.yml"},
-            {"id": 3, "name": "Nightly macOS build", "path": ".github/workflows/nightly.yml"},
-        ]
-        jobs = {
-            1: [self.job(LARGE, "queued")],
-            2: [self.job(LARGE, "queued")],
-            3: [self.job(LARGE, "queued")],
-        }
-        snap = janitor.pool_load_snapshot(runs, jobs, now=NOW)
-        self.assertEqual(snap["pools"][LARGE]["queued"], 3)
-        self.assertEqual(snap["pools"][LARGE]["reserved_queued"], 2)
-
-    def test_owned_jobs_are_macos_jobs_to_the_janitor(self):
-        mini = {"labels": ["glaeda-std-xcode-26.6"], "status": "queued"}
-        self.assertTrue(janitor.is_macos_job(mini))
-        self.assertEqual(janitor.runner_pool(mini), "glaeda-std-xcode-26.6")
-        self.assertFalse(janitor.is_macos_job({"labels": ["glaeda-mini"], "status": "queued"}))
-        self.assertEqual(janitor.runner_pool({"labels": [SMALL]}), SMALL)
-
-    def test_counts_jobs_on_an_owned_pool_label(self):
-        runs = [{"id": 1, "name": "CI", "path": ".github/workflows/ci.yml"}]
-        mini = "glaeda-std-xcode-26.6"
-        jobs = {1: [self.job(mini, "in_progress"), self.job(mini, "in_progress"), self.job(mini, "queued"),
-                    self.job("glaeda-mini", "queued"), self.job("blacksmith-4vcpu-ubuntu-2404", "queued")]}
-        snap = janitor.pool_load_snapshot(runs, jobs, now=NOW)
-        self.assertEqual((snap["pools"][mini]["running"], snap["pools"][mini]["queued"]), (2, 1))
-        self.assertEqual(set(snap["pools"]), {mini})
-
-    def test_the_snapshot_says_what_each_owned_runner_is_running(self):
-        # pr_runner_pool.py's warm routing estimates a busy warm runner's wait from it.
-        runs = [{"id": 1, "name": "CI", "path": ".github/workflows/ci.yml"}]
-        root = "glaeda-root-std-xcode-26.6"
-        running = {**self.job(root, "in_progress"), "runner_name": "cmux14-glaeda-1",
-                   "name": "macOS / macOS compile admission", "started_at": "2026-09-24T10:25:00Z"}
-        jobs = {1: [running, {**self.job(root, "queued"), "runner_name": ""},
-                    {**self.job(SMALL, "in_progress"), "runner_name": "blacksmith-1"}]}
-        snap = janitor.pool_load_snapshot(runs, jobs, now=NOW)
-        self.assertEqual(snap["running"], {"cmux14-glaeda-1": {"job": "macOS / macOS compile admission",
-                                                               "started_at": "2026-09-24T10:25:00Z"}})
-
-    def test_owned_pool_commitments_count_jobs_not_created_yet(self):
-        mini = "glaeda-std-xcode-26.6"
-        runs = [{"id": 1, "status": "in_progress", "path": ".github/workflows/ci.yml"},
-                {"id": 2, "status": "in_progress", "path": ".github/workflows/ci.yml"},
-                {"id": 3, "status": "completed", "path": ".github/workflows/ci.yml"}]
-        jobs = {1: [self.job(mini, "in_progress")],
-                2: [self.job(mini, "in_progress"), self.job(mini, "queued")],
-                3: []}
-        # Run 1 declared 9 at its peak; run 2 has no marker; run 3 finished.
-        markers = {1: (mini, 9, 9), 3: (mini, 11, 11)}
-        snap = janitor.pool_load_snapshot(runs, jobs, now=NOW, markers=markers)
-        self.assertEqual(snap["pools"][mini]["committed"], 9 + 2)
-        self.assertEqual((snap["pools"][mini]["running"], snap["pools"][mini]["queued"]), (2, 1))
-        # A marked run with no job created yet still reserves its peak.
-        snap = janitor.pool_load_snapshot([runs[0]], {1: []}, now=NOW, markers={1: (mini, 4, 4)})
-        self.assertEqual(snap["pools"][mini], {"queued": 0, "running": 0, "reserved_queued": 0,
-                                               "oldest_queued_minutes": 0, "committed": 4})
-        self.assertEqual(owned_choice(snap, machines=6, order=f"{mini},{LARGE}").runner, LARGE)
-        self.assertEqual(owned_choice(snap, machines=7, order=f"{mini},{LARGE}").runner, mini)
-        # Shards exist only after admission: one finished owned job of a peak
-        # of 4 still reserves the peak.
-        early = [self.job(mini, "completed"), self.job(LARGE, "in_progress")]
-        snap = janitor.pool_load_snapshot([runs[0]], {1: early}, now=NOW, markers={1: (mini, 4, 4)})
-        self.assertEqual(snap["pools"][mini]["committed"], 4)
-        # Its owned jobs done, a run still busy on Blacksmith frees its minis.
-        done = [*(self.job(mini, "completed") for _ in range(4)), self.job(LARGE, "in_progress")]
-        snap = janitor.pool_load_snapshot([runs[0]], {1: done}, now=NOW, markers={1: (mini, 4, 4)})
-        self.assertEqual(snap["pools"].get(mini, {}).get("committed", 0), 0)
-        # One owned job still running keeps the whole peak reserved.
-        snap = janitor.pool_load_snapshot([runs[0]], {1: [*done, self.job(mini, "queued")]}, now=NOW,
-                                          markers={1: (mini, 4, 4)})
-        self.assertEqual(snap["pools"][mini]["committed"], 4)
-
-    def test_owned_pool_marker_holds_until_every_placed_job_finished(self):
-        # Admission and cli-product-tests placed on one machine (jobs=1, placed=2):
-        # admission finishing before cli-product-tests exists does not release it.
-        mini = "glaeda-std-xcode-26.6"
-        run = {"id": 1, "status": "in_progress", "path": ".github/workflows/ci.yml"}
-        marker = janitor.owned_marker({"id": 1, "run_attempt": 1}, [f"macos-pool-persistent-1-1-1p2-{mini}"])
-        admitted = [self.job(mini, "completed"), self.job(LARGE, "in_progress")]
-        snap = janitor.pool_load_snapshot([run], {1: admitted}, now=NOW, markers={1: marker})
-        self.assertEqual(snap["pools"][mini]["committed"], 1)
-        done = [self.job(mini, "completed"), self.job(mini, "completed"), self.job(LARGE, "in_progress")]
-        snap = janitor.pool_load_snapshot([run], {1: done}, now=NOW, markers={1: marker})
-        self.assertEqual(snap["pools"].get(mini, {}).get("committed", 0), 0)
-
-    def test_owned_marker_names_this_attempts_pool_and_peak(self):
-        run = {"id": 42, "run_attempt": 1}
-        name = "macos-pool-persistent-42-1-3-glaeda-std-xcode-26.6"
-        self.assertEqual(janitor.owned_marker(run, ["other", name]), ("glaeda-std-xcode-26.6", 3, 3))
-        # A re-run of failed jobs uploads no marker: it holds the pool of the attempt that last picked.
-        self.assertEqual(janitor.owned_marker({"id": 42, "run_attempt": 2}, [name]), ("glaeda-std-xcode-26.6", 3, 3))
-        self.assertEqual(pool.run_marker([{"name": name}], {"id": 42, "run_attempt": 2}), ("glaeda-std-xcode-26.6", 3))
-        self.assertIsNone(pool.run_marker([{"name": name.replace("-42-1-", "-42-3-")}], {"id": 42, "run_attempt": 2}))
-        self.assertIsNone(janitor.owned_marker({"id": 4, "run_attempt": 1}, [name]))
-        self.assertIsNone(janitor.owned_marker(run, ["macos-pool-persistent-42-1-5-blacksmith-6vcpu-macos-26"]))
-        self.assertEqual(janitor.owned_marker(run, ["macos-pool-persistent-42-1-99-glaeda-std-xcode-26.6"]),
-                         ("glaeda-std-xcode-26.6", pool.MAX_RUN_JOBS, pool.MAX_RUN_JOBS))
-        # ci.yml's marker also names the owned jobs it placed, which may exceed its peak.
-        self.assertEqual(janitor.owned_marker(run, ["macos-pool-persistent-42-1-1p2-glaeda-std-xcode-26.6"]),
-                         ("glaeda-std-xcode-26.6", 1, 2))
-
-    def test_only_runs_that_may_hold_an_owned_pool_cost_a_listing(self):
-        repo = {"id": 7}
-        run = {"event": "pull_request", "run_attempt": 1, "path": ".github/workflows/ci.yml",
-               "repository": repo, "head_repository": repo}
-        self.assertTrue(janitor.may_hold_owned_pool(run, []))
-        self.assertTrue(janitor.may_hold_owned_pool(run, [self.job("glaeda-std-xcode-26.6", "queued")]))
-        # swift-package-tests sits on Blacksmith beside a full-suite run on an owned pool.
-        self.assertTrue(janitor.may_hold_owned_pool(run, [self.job(OLD, "queued")]))
-        # The bot's host-fault re-run: attempt 2 is placed like attempt 1 (pr_runner_pool.LAST_OWNED_ATTEMPT).
-        bot = {**run, "run_attempt": 2, "triggering_actor": {"login": "github-actions[bot]"}}
-        self.assertTrue(janitor.may_hold_owned_pool(bot, []))
-        # A person's re-run (a code failure) picks like attempt 1, on any attempt.
-        person = {**run, "run_attempt": 3, "triggering_actor": {"login": "teamleaderleo"}}
-        self.assertTrue(janitor.may_hold_owned_pool(person, []))
-        for change in ({"event": "push"}, {"run_attempt": 3, "triggering_actor": {"login": "github-actions[bot]"}},
-                       {"head_repository": {"id": 8}}, {"path": ".github/workflows/nightly.yml"}):
-            self.assertFalse(janitor.may_hold_owned_pool({**run, **change}, []), change)
-
-    def test_workflow_publishes_the_snapshot(self):
-        workflow = yaml.safe_load((WORKFLOWS / "ci-queue-janitor.yml").read_text())
-        steps = workflow["jobs"]["sweep"]["steps"]
-        sweep = next(step for step in steps if "queue_janitor.py" in str(step.get("run")))
-        self.assertIn("macos-pool-load.json", sweep["env"]["POOL_LOAD_OUT"])
-        for name, key in janitor.POOL_SETTINGS_ENV.items():
-            self.assertIn(key, FORK_SETTINGS)
-        self.assertEqual(sweep["env"]["PR_POOL_LANE"], "${{ vars.MACOS_RUNNER_PR }}")
-        self.assertEqual(sweep["env"]["PR_POOL_OVERFLOW"], "${{ vars.CI_PR_POOL_OVERFLOW }}")
-        self.assertEqual(sweep["env"]["PR_POOL_ORDER"], "${{ vars.CI_PR_POOL_ORDER }}")
-        self.assertEqual(sweep["env"]["PR_POOL_MAX_QUEUED"], "${{ vars.CI_PR_POOL_MAX_QUEUED }}")
-        self.assertEqual(sweep["env"]["PR_POOL_OWNED"], "${{ vars.CI_PR_POOL_OWNED }}")
-        self.assertNotIn("PR_POOL_OWNED", janitor.POOL_SETTINGS_ENV)
-        upload = next(step for step in steps if "upload-artifact" in str(step.get("uses")))
-        self.assertEqual(upload["with"]["name"], pool.ARTIFACT_NAME)
-        self.assertTrue(upload["with"]["path"].endswith(pool.SNAPSHOT_FILE))
-
 
 # The pull-request lane, wherever its event condition puts it: compile admission
 # also takes it for main's full-suite dispatch (#14158), where the inputs are empty. Groups inside
@@ -579,14 +408,12 @@ def warm_lane(index: str = "") -> str:
     runs-on reads the JSON array itself; CMUX_PRODUCT_RUNNER (index "[0]")
     names its first label, the root label.
     """
-    placed = "needs.admission-placement.outputs.runner"
     # An overflow run's compile may take the free 12vcpu slot the picker names, on attempt 1 only.
     borrowed = ("(github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && "
                 f"inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner){index} || inputs.pr_retry_runner)")
     return root_lane("' admission '").replace(
         "&& inputs.pr_retry_runner || inputs.pr_root_runner",
-        f"&& {borrowed} || needs.admission-placement.outputs.attempt == github.run_attempt && {placed} "
-        f"&& fromJSON({placed}){index} || github.run_attempt == 1 && inputs.pr_admission_runner "
+        f"&& {borrowed} || github.run_attempt == 1 && inputs.pr_admission_runner "
         f"&& fromJSON(inputs.pr_admission_runner){index} || inputs.pr_root_runner")
 
 
@@ -717,21 +544,17 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
-        self.assertEqual(mint["with"]["private-key"],
-                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
+        # cmux-bot's installation lacks administration, so the routing App mints it (test_app_token_admin_mints).
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
-        late_jobs = [job["steps"] for job in late["jobs"].values()
-                     if any(step.get("id") == "route-token" for step in job.get("steps") or [])]
-        self.assertTrue(late_jobs)
-        for late_steps in late_jobs:
-            late_ids = [step.get("id") for step in late_steps]
-            self.assertEqual(late_steps[late_ids.index("route-token")]["with"]
-                             ["permission-organization-self-hosted-runners"], "read")
-            self.assert_repo_fallback_mint(late_steps, "read")
-            self.assertEqual(late_steps[late_ids.index("place")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
+        # Placement is routed before ci-macos runs; its retired pickers must not mint tokens.
+        for name, job in late["jobs"].items():
+            with self.subTest(job=name):
+                ids = [step.get("id") for step in job.get("steps") or []]
+                self.assertNotIn("route-token", ids)
+                self.assertNotIn("route-token-repo", ids)
         ios = yaml.safe_load((WORKFLOWS / "test-ios.yml").read_text())["jobs"]["runner"]["steps"]
         ios_ids = [step.get("id") for step in ios]
         self.assertEqual(ios[ios_ids.index("route-token")]["with"]
@@ -1206,28 +1029,28 @@ class OwnedPools(unittest.TestCase):
         # Slots with no gui or session label say nothing about those roles.
         self.assertEqual(pool.slot_problems(json.dumps({"glaeda-std-xcode-27.2": 4}), "/Applications/Xcode_27.2.app"), [])
 
-    def test_routable_xcode_follows_the_slots_when_the_pin_names_no_pool(self):
-        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0.
+    def test_routable_xcode_keeps_the_pin_when_no_pool_names_it(self):
+        # 2026-11-28 23:18Z on: the pin was 27.2, every slot 26.6, and owned PR capacity was 0. Rewriting the pin
+        # to the slots' 26.6 let a job that asked for 27.2 build with 26.6, so the pin stays and the drift is named.
         raw = json.dumps({"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-ios-sim": 36})
         routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.2.app", raw)
-        self.assertEqual(routed, "/Applications/Xcode_26.6.app")
+        self.assertEqual(routed, "/Applications/Xcode_27.2.app")
+        self.assertIn("xcode-pin-missing", drift)
         self.assertIn("pins Xcode 27.2", drift)
-        self.assertIn("glaeda-std-xcode-26.6", pool.owned_pools(routed))
-        # The variable's own check still fails, so the drift is fixed at the source.
+        self.assertIn("only for Xcode 26.6", drift)
+        # The variable's own check fails too, so the drift is fixed at the source.
         self.assertTrue(pool.slot_problems(raw, "/Applications/Xcode_27.2.app"))
-        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: unchanged.
+        # A pin that some slot matches, no slots, capability-only slots or a class-only entry: no drift.
         for pin, slots_raw in (("/Applications/Xcode_26.6.app", raw), ("/Applications/Xcode_27.2.app", ""),
                                ("/Applications/Xcode_27.2.app", json.dumps({"glaeda-ios-sim": 36})),
                                ("/Applications/Xcode_27.2.app", json.dumps({"std": 40})),
                                ("", raw)):
             self.assertEqual(pool.routable_xcode_app(pin, slots_raw), (pin, ""), (pin, slots_raw))
-        # Mid-migration slots for two versions, neither the pin: the most machines win, the newest on a tie.
+        # Mid-migration slots for two versions, neither the pin: the pin stays, the drift names both.
         mixed = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 30}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))[0],
-                         "/Applications/Xcode_27.2.app")
-        tie = {"glaeda-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 10}
-        self.assertEqual(pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(tie))[0],
-                         "/Applications/Xcode_27.2.app")
+        routed, drift = pool.routable_xcode_app("/Applications/Xcode_27.0.app", json.dumps(mixed))
+        self.assertEqual(routed, "/Applications/Xcode_27.0.app")
+        self.assertIn("only for Xcode 26.6, 27.2", drift)
 
     def test_slots_ignore_anything_malformed(self):
         self.assertEqual(pool.slots('{"%s": 11, "blacksmith-6vcpu-macos-26": 5, "glaeda-std-xcode-26.3": 0,'
@@ -1708,15 +1531,6 @@ class QueueBehindBusyRunners(unittest.TestCase):
         # Fleet first: a free Blacksmith machine does not beat a round's queue.
         self.assertEqual(owned_choice(fleet(busy=0), live_owned={MINI: 0}, queue_rounds="").runner, MINI)
 
-    def test_forks_read_the_rounds_the_janitor_copied(self):
-        snap = backlog(small=12, large=8, old=30, settings={**FORK_SETTINGS, "queue_rounds": "0"})
-        snap["pools"][LARGE]["running"] = 5
-        fork = dict(head="someone/cmux", default="", pins={})
-        self.assertEqual(choose(snap, **fork).runner, SMALL)
-        snap["settings"].pop("queue_rounds")
-        self.assertEqual(choose(snap, **fork).runner, LARGE)
-        self.assertEqual(janitor.POOL_SETTINGS_ENV["PR_POOL_QUEUE_ROUNDS"], "queue_rounds")
-
     def test_main_queues_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot = Path(tmp, "snap.json")
@@ -1739,8 +1553,6 @@ class QueueBehindBusyRunners(unittest.TestCase):
         ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
         step = next(step for step in ci["jobs"]["changes"]["steps"] if step.get("id") == "macos-pool")
         self.assertEqual(step["env"]["POOL_QUEUE_ROUNDS"], "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}")
-        janitor_doc = (WORKFLOWS / "ci-queue-janitor.yml").read_text()
-        self.assertIn("PR_POOL_QUEUE_ROUNDS: ${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}", janitor_doc)
 
 
 # What upstream main's picker (2d844cb43f8, with CI_PR_POOL_QUEUE_ROUNDS unset,
@@ -2001,30 +1813,6 @@ class RootRunners(unittest.TestCase):
         self.assertEqual(outputs["jobs"], "2")
         # Three owned jobs on two machines: cli-product-tests after admission reuses its machine.
         self.assertEqual(outputs["placed"], "3")
-
-    def test_the_janitor_counts_root_jobs_toward_both_labels(self):
-        def job(label, status):
-            return {"labels": [label], "status": status, "created_at": "2026-09-24T10:00:00Z", "name": "x"}
-        run = {"id": 1, "name": "CI", "path": ".github/workflows/ci.yml", "status": "in_progress"}
-        jobs = {1: [job(ROOT_MINI, "in_progress"), job(ROOT_MINI, "queued"), job(MINI, "in_progress"),
-                    job(MINI, "completed")]}
-        # The marker reserves 7 machines: 2 side lanes on the pool label, so 5 root runners.
-        snap = janitor.pool_load_snapshot([run], jobs, now=NOW, markers={1: (MINI, 7, 7)})
-        self.assertEqual({key: snap["pools"][ROOT_MINI][key] for key in ("queued", "running", "committed")},
-                         {"queued": 1, "running": 1, "committed": 5})
-        self.assertEqual({key: snap["pools"][MINI][key] for key in ("queued", "running", "committed")},
-                         {"queued": 1, "running": 2, "committed": 7})
-        # Side lanes on the side label (side_runner) leave the root share the same.
-        jobs = {1: [job(ROOT_MINI, "in_progress"), job(ROOT_MINI, "queued"), job(SIDE_MINI, "in_progress"),
-                    job(SIDE_MINI, "completed")]}
-        snap = janitor.pool_load_snapshot([run], jobs, now=NOW, markers={1: (MINI, 7, 7)})
-        self.assertEqual(snap["pools"][ROOT_MINI]["committed"], 5)
-        self.assertEqual({key: snap["pools"][MINI][key] for key in ("queued", "running", "committed")},
-                         {"queued": 1, "running": 2, "committed": 7})
-        # An E2E marker names the root label: one root runner, one machine.
-        e2e = {"id": 2, "name": "E2E", "path": ".github/workflows/iroh-release-gate.yml", "status": "in_progress"}
-        snap = janitor.pool_load_snapshot([e2e], {2: []}, now=NOW, markers={2: (ROOT_MINI, 1, 1)})
-        self.assertEqual((snap["pools"][ROOT_MINI]["committed"], snap["pools"][MINI]["committed"]), (1, 1))
 
     def test_e2e_takes_the_root_label(self):
         snap = fleet(busy=0)
@@ -2605,9 +2393,7 @@ class Wiring(unittest.TestCase):
 
     def test_a_rerun_of_failed_jobs_leaves_the_owned_pool_only_past_attempt_two(self):
         cli = self.workflow("ci-macos.yml")["jobs"]["cli-product-tests"]
-        self.assertEqual(runs_on_of(cli), "${{ needs.late-placement.outputs.attempt == github.run_attempt && fromJSON(needs.late-placement.outputs.runners || '{}')"
-                                         "['cli-product'] "
-                                         "|| (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
+        self.assertEqual(runs_on_of(cli), "${{ (github.run_attempt > 2 && (contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, "
                                          "' cli-product ')) && inputs.pr_retry_runner "
                                          "|| inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}")
         # The Claude wrapper lane went with the wrapper; ci.yml runs no Mac job of its own.
@@ -2655,6 +2441,7 @@ class Wiring(unittest.TestCase):
                          f" && {dispatch_lane} || {MACOS_15_POOL_XCODE} }}}}")
         # #67486 moved compile admission to the macOS 26 pool, so its pin is the macOS 26 Xcode unless paid overflow.
         admission_pool = "(vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)"
+        main_dispatch = main_dispatch.replace(f"|| {MACOS_15_POOL_XCODE} }}}}", "|| '' }}")
         main_dispatch = main_dispatch.replace(MACOS_15_POOL_XCODE, admission_pool)
         macos = self.workflow("ci-macos.yml")["jobs"]
         for job in ("macos-compile-admission",):
@@ -2694,15 +2481,16 @@ class Wiring(unittest.TestCase):
         admission = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]
         # The picker's warm pin on attempt 1 only; admission-placement's only in the attempt that made it
         # (a re-run of failed jobs keeps the earlier attempt's outputs, whose pin may name the failed mini).
-        self.assertIn("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                      "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) "
-                      "|| github.run_attempt == 1 && inputs.pr_admission_runner && "
+        self.assertIn("github.run_attempt == 1 && inputs.pr_admission_runner && "
                       "fromJSON(inputs.pr_admission_runner) ||", runs_on_of(admission))
+        self.assertNotIn("admission-placement", runs_on_of(admission))
         # Only admission reads it (warm pin and overflow borrow, in runs-on and
         # CMUX_PRODUCT_RUNNER); its consumers follow its root label.
         text = (WORKFLOWS / "ci-macos.yml").read_text()
         self.assertEqual(text.count("fromJSON(inputs.pr_admission_runner)"), 4)
-        self.assertEqual(text.count("fromJSON(needs.admission-placement.outputs.runner)"), 2)
+        jobs = self.workflow("ci-macos.yml")["jobs"]
+        self.assertNotIn("admission-placement", jobs)
+        self.assertNotIn("late-placement", jobs)
 
     def test_admission_uploads_its_warm_keys(self):
         steps = self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
@@ -2743,9 +2531,6 @@ class Wiring(unittest.TestCase):
         record = next(step for step in self.workflow("ci-macos.yml")["jobs"]["macos-compile-admission"]["steps"]
                       if step.get("name") == "Record warm-state distance")
         self.assertEqual(record["env"]["PICKER_ROUTE"], "${{ github.run_attempt == 1 && inputs.pr_admission_route || '' }}")
-        sweep = next(step for step in self.workflow("ci-queue-janitor.yml")["jobs"]["sweep"]["steps"]
-                     if step.get("name") == "Cancel wasted macOS runs")
-        self.assertEqual(sweep["env"]["OWNED_WARM"], "${{ vars.CI_OWNED_WARM }}")
         # No workflow asks the routing App for more than reading runners.
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text()
@@ -3006,17 +2791,6 @@ class MainFullSuite(unittest.TestCase):
                 pool.main(["--snapshot", str(snapshot)], env)
             values = dict(line.split("=", 1) for line in out.read_text().splitlines())
             self.assertEqual((values["runner"], values["owned_jobs"]), ("", ""))
-
-    def test_the_janitor_reads_main_dispatch_markers(self):
-        repo = {"id": 7}
-        run = {"event": "workflow_dispatch", "head_branch": "main", "run_attempt": 1,
-               "path": ".github/workflows/ci.yml", "repository": repo, "head_repository": repo}
-        self.assertTrue(janitor.may_hold_owned_pool(run, []))
-        self.assertTrue(pool.may_hold_owned_pool(run))
-        # Attempt 2 re-runs its failed jobs on the owned labels, still holding attempt 1's marker's machines.
-        self.assertTrue(janitor.may_hold_owned_pool({**run, "run_attempt": 2}, []))
-        for change in ({"head_branch": "topic"}, {"run_attempt": 3}, {"path": ".github/workflows/nightly.yml"}):
-            self.assertFalse(janitor.may_hold_owned_pool({**run, **change}, []), change)
 
     def test_ci_yml_routes_main_dispatch_through_the_picker(self):
         steps = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]["changes"]["steps"]
@@ -3602,8 +3376,9 @@ class IOSRouting(unittest.TestCase):
     def test_matrix_phone_job_is_a_simulator_job(self):
         # The phone cells hold the simulator only while they run, like the kit's job; read as a
         # build, a finished phone job kept one runner and one simulator charged until the run ended.
+        # The matrix has no picker job any more (CI v2 grant), but a run still in flight is read the same way.
         workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
-        self.assertEqual(workflow["jobs"]["runner"].get("name", "runner"), ios_pool.PICKER_JOB)
+        self.assertNotIn("runner", workflow["jobs"])
         matrix = {"id": 1, "path": ".github/workflows/ios-reliability-matrix.yml", "run_attempt": 1}
         job = {"name": workflow["jobs"]["ios"]["name"], "labels": [MINI, IOS_SIM],
                "status": "in_progress", "runner_name": "mini-a-glaeda"}
@@ -3616,13 +3391,10 @@ class IOSRouting(unittest.TestCase):
     def test_matrix_picks_with_the_phone_cells_lane_and_only_the_phone_job_reads_it(self):
         # glaeda's sim-first runner takes only simulator-class jobs; the phone cells are one, and
         # the matrix's runs_on serves that job alone, so its lane may take the sim-first label.
+        # The matrix itself now takes a per-run simulator grant (CI v2), so no job of it reads a pick.
         workflow = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())
-        pick = next(step for step in workflow["jobs"]["runner"]["steps"] if step.get("id") == "pool")
-        self.assertIn("--lane phone-cells", pick["run"])
+        self.assertIn("cmux-sim-1", str(workflow["jobs"]["ios"]["runs-on"]))
         self.assertIn("phone-cells", ios_pool.SIM_FIRST_LANES)
-        readers = [name for name, job in workflow["jobs"].items()
-                   if "needs.runner.outputs.runs_on" in str(job.get("runs-on", ""))]
-        self.assertEqual(readers, ["ios"])
         # The kit workflow's runs_on serves only kit-tests, a simulator-step job: its lane may take the label.
         kit = yaml.safe_load((WORKFLOWS / "cmux-next-ios-kit.yml").read_text())
         kit_pick = next(step for step in kit["jobs"]["runner"]["steps"] if step.get("id") == "pool")
@@ -3680,15 +3452,6 @@ class IOSRouting(unittest.TestCase):
         self.assertTrue(live(1, 1, "iphone").persistent)
         self.assertFalse(live(0, 0, "iphone").persistent)
 
-    def test_matrix_nightly_dispatch_may_take_the_owned_pool(self):
-        # The nightly arrives as a workflow_dispatch from main's copy (cmux#40397): GitHub fires
-        # `schedule` only from the default branch, so this file's own cron never runs.
-        steps = yaml.safe_load((WORKFLOWS / "ios-reliability-matrix.yml").read_text())["jobs"]["runner"]["steps"]
-        mint = next(step for step in steps if step.get("id") == "route-token")
-        pick = next(step for step in steps if step.get("id") == "pool")
-        for event in ("workflow_dispatch", "push"):
-            self.assertIn(f"github.event_name == '{event}'", mint["if"], event)
-            self.assertIn(f"github.event_name == '{event}'", pick["env"]["PR_XCODE_APP"], event)
 
     def test_live_placements_reads_markers_again_after_a_picker_finishes(self):
         title = "iOS tests · main · simulator · full suite · both · iOS default · on auto"
@@ -3819,52 +3582,6 @@ class IOSRouting(unittest.TestCase):
         self.assertEqual(pool.capability_slots(raw), {IOS_SIM: 2})
         self.assertEqual(pool.capability_slots(json.dumps({IOS_SIM: 0})), {})
         self.assertFalse(pool.persistent(IOS_SIM))
-
-    def test_the_janitor_counts_simulator_jobs_and_markers(self):
-        def job(labels, status):
-            return {"labels": labels, "status": status, "created_at": "2026-09-24T10:00:00Z", "name": "x"}
-        run = {"id": 7, "name": "iOS simulator tests", "path": ".github/workflows/test-ios.yml",
-               "status": "in_progress"}
-        building = {7: [job([MINI], "in_progress"), job([MINI, IOS_SIM], "in_progress")]}
-        snap = janitor.pool_load_snapshot([run], building, now=NOW, markers={7: (MINI, 2, 2)},
-                                          capability_markers={7: (IOS_SIM, 2)})
-        # The build carries the label; the marker reserves both simulators before they exist.
-        self.assertEqual({key: snap["pools"][IOS_SIM][key] for key in ("running", "committed")},
-                         {"running": 1, "committed": 2})
-        self.assertEqual(snap["pools"][MINI]["running"], 2)
-        # Released once as many labelled jobs finished as it declared.
-        done = {7: [job([MINI], "completed"), job([MINI, IOS_SIM], "completed"),
-                    job([MINI, IOS_SIM], "completed")]}
-        snap = janitor.pool_load_snapshot([run], done, now=NOW, capability_markers={7: (IOS_SIM, 2)})
-        self.assertNotIn(IOS_SIM, snap["pools"])
-        self.assertEqual(janitor.capability_marker({"id": 7, "run_attempt": 1},
-                                                   [f"macos-pool-persistent-7-1-2-{MINI}",
-                                                    f"macos-pool-persistent-7-1-2-{IOS_SIM}"]), (IOS_SIM, 2))
-        self.assertEqual(janitor.owned_marker({"id": 7, "run_attempt": 1},
-                                              [f"macos-pool-persistent-7-1-2-{IOS_SIM}",
-                                               f"macos-pool-persistent-7-1-2-{MINI}"]), (MINI, 2, 2))
-
-    def test_the_janitor_counts_a_sim_first_job_as_a_simulator_not_a_pool_machine(self):
-        sim_first = "glaeda-sim-xcode-26.6"
-
-        def job(labels, status):
-            return {"labels": labels, "status": status, "created_at": "2026-09-24T10:00:00Z", "name": "x"}
-        run = {"id": 7, "name": "iOS reliability matrix", "path": ".github/workflows/ios-reliability-matrix.yml",
-               "status": "in_progress"}
-        snap = janitor.pool_load_snapshot([run], {7: [job([sim_first], "queued")]}, now=NOW,
-                                          capability_markers={7: (IOS_SIM, 1)})
-        self.assertEqual(snap["pools"][IOS_SIM]["queued"], 1)
-        self.assertEqual(snap["pools"][IOS_SIM]["committed"], 1)
-        self.assertNotIn(MINI, snap["pools"])
-        self.assertTrue(janitor.is_macos_job(job([sim_first], "queued")))
-        self.assertIsNone(janitor.owned_label(job([sim_first], "queued")))
-        # Released once its simulator job finished.
-        snap = janitor.pool_load_snapshot([run], {7: [job([sim_first], "completed")]}, now=NOW,
-                                          capability_markers={7: (IOS_SIM, 1)})
-        self.assertNotIn(IOS_SIM, snap["pools"])
-        # The pool marker the runner job uploads names the sim-first label, which reserves no pool machine.
-        self.assertIsNone(janitor.owned_marker({"id": 7, "run_attempt": 1},
-                                               [f"macos-pool-persistent-7-1-1-{sim_first}"]))
 
     def test_e2e_still_needs_one_machine_and_its_root_label(self):
         self.assertEqual(e2e_pool.E2E_JOBS, 1)
@@ -4509,7 +4226,8 @@ class IrohReleaseGateWiring(unittest.TestCase):
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        self.assertEqual(job["needs"], ["resolve-ref"])
+        # #78543 (RFD 0284 step 2): the job lays cmux-infra's ci-stable scripts/ci, so it also needs the overlay.
+        self.assertEqual(job["needs"], ["ci-infra-overlay", "resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
         self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
         self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))
@@ -4523,10 +4241,6 @@ class IOSWiring(unittest.TestCase):
     PLAIN_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 "
                      "&& needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}")
     BOT = "contains(fromJSON('[\"github-actions[bot]\",\"cmux-bot[bot]\"]'), github.triggering_actor)"
-    # Only the rescue bot's re-run takes the picker's Blacksmith retry; a person's re-run keeps the
-    # run's pick (RFD 0165).
-    SCREENSHOTS_RUNS_ON = PLAIN_RUNS_ON.replace("fromJSON(github.run_attempt > 1 ",
-                                                f"fromJSON(github.run_attempt > 1 && {BOT} ")
     # test-ios: a bot's re-run takes the picker's Blacksmith route, a person's the lane's
     # (tests/test_ci_ios_bot_rerun_route.py).
     TEST_IOS_RUNS_ON = PLAIN_RUNS_ON.replace(
@@ -4586,28 +4300,22 @@ class IOSWiring(unittest.TestCase):
         options = self.workflow("test-ios.yml")[True]["workflow_dispatch"]["inputs"]["runner"]["options"]
         self.assertEqual(options, ["auto", "cmux-mac", "owned"])  # #68244: the owned label for the retired Blacksmith one
 
-    def test_screenshots_take_the_runner_jobs_pool_without_actions_read(self):
+    def test_screenshots_take_a_simulator_grant_without_actions_read(self):
         workflow = self.workflow("ios-screenshots.yml")
         jobs = workflow["jobs"]
-        self.assertEqual(runs_on_of(jobs["screenshots"]), self.SCREENSHOTS_RUNS_ON)
+        # CI v2: the controller grants a per-run simulator Mac; no picker job, no pick-dependent Xcode.
+        self.assertNotIn("runner", jobs)
+        self.assertIn("cmux-sim-1", runs_on_of(jobs["screenshots"]))
+        self.assertNotIn("needs.runner", str(jobs["screenshots"]))
         # release.yml calls this with `contents: read` only (#12149).
-        self.assertNotIn("permissions", jobs["runner"])
         self.assertEqual(workflow["permissions"], {"contents": "read"})
-        step = self.picker_step(jobs["runner"])
-        self.assertIn("--lane screenshots", step["run"])
-        self.assertEqual(step["env"]["UPLOAD"], "${{ inputs.upload }}")
-        self.assertEqual(step["env"]["CALLED"],
-                         "${{ !contains(github.workflow_ref, '/.github/workflows/ios-screenshots.yml@') }}")
-        self.assertNotIn("GH_TOKEN", step["env"])
         screenshots = jobs["screenshots"]
-        self.assertEqual(env_of(screenshots)["CMUX_CI_XCODE_APP"],
-                         "${{ startsWith(needs.runner.outputs.label, 'glaeda-') && vars.CMUX_CI_XCODE_APP_PR || '' }}")
         capture = next(step for step in screenshots["steps"] if step.get("name") == "Capture screenshots")
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")
 
     def test_a_persistent_pick_publishes_the_rescue_marker(self):
-        for name in ("test-ios.yml", "ios-screenshots.yml"):
+        for name in ("test-ios.yml",):
             steps = self.workflow(name)["jobs"]["runner"]["steps"]
             mark = next(step for step in steps if step.get("id") == "marker")
             self.assertEqual(mark["if"], "${{ steps.pool.outputs.persistent == 'true' && github.run_attempt == 1 }}")
@@ -4618,9 +4326,6 @@ class IOSWiring(unittest.TestCase):
             self.assertEqual(sim["if"], "${{ steps.marker.outputs.path != '' && steps.pool.outputs.sim_jobs != '0' }}")
             self.assertEqual(sim["with"]["name"], "macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}"
                                                   "-${{ steps.pool.outputs.sim_jobs }}-glaeda-ios-sim")
-            self.assertTrue(janitor.may_hold_owned_pool(
-                {"run_attempt": 1, "event": "workflow_dispatch", "path": f".github/workflows/{name}",
-                 "head_repository": {"id": 1}, "repository": {"id": 1}}, []), name)
 
     def test_streamed_validation_and_signing_stay_on_blacksmith(self):
         for name in ("ios-streamed-validate.yml", *SIGNING_WORKFLOWS):
@@ -5076,7 +4781,6 @@ class SharedRunnerStateTests(unittest.TestCase):
     def test_all_requested_picker_workflows_receive_repository_context(self):
         expected = {
             "cmux-next.yml": ("side_lane_placement.py", "dev_landing_place.py"),
-            "ci-macos.yml": ("admission_placement.py", "late_placement.py"),
             "ios-internal-nightly.yml": (),
             "cmux-next-guards.yml": (),
             "cmux-tui-artifacts.yml": (),
@@ -5127,14 +4831,16 @@ class SharedRunnerStateTests(unittest.TestCase):
         # it onto an unrelated appcast/build/test step.
         picker_scripts = {
             "simple_pool_picker.py", "side_lane_placement.py",
-            "e2e_runner_pool.py", "ios_runner_pool.py", "owned_pool_rescue.py",
+            "e2e_runner_pool.py", "ios_runner_pool.py",
             "signing_runner.py", "nightly_build_runner.py", "nightly_sign_runner.py",
-            "cmux_next_media_runner.py", "admission_placement.py", "late_placement.py",
+            "cmux_next_media_runner.py",
             "dev_landing_place.py",
             # Reads the census to fail a nightly whose routing label has no online runner (#40992).
             "nightly_runner_preflight.py",
             # Picks the signer Mac for nightly-next-one, one build per Mac (#49139).
             "nightly_next_signer_pick.py",
+            # Picks the runner for cmux INTERNAL's iOS beta archive (ios-beta-testflight.yml, #75408).
+            "ios_internal_runner.py",
         }
         for workflow in WORKFLOWS.glob("*.yml"):
             doc = yaml.safe_load(workflow.read_text())

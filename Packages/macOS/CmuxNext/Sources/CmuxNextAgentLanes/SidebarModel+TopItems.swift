@@ -11,7 +11,7 @@ import Observation
 /// Updated!" card (Lawrence 2026-10-18). Agent chats on other machines never show here either: the
 /// top band holds Home and what the person put there (Lawrence 2026-10-26); those chats are in the
 /// Priority view and Home. A look's nav block (`sidebar.nav`) draws first, above Home (`SidebarTransientItem.nav`).
-/// The one exception is the Labs Hosts section (`labs.hostsSidebar`, off by default): feature modules add its
+/// The one exception is the Hosts section (`labs.hostsSidebar`, on by default): feature modules add its
 /// transient rows through the `additional` source, and those rows never enter the durable sidebar document.
 extension SidebarModel {
     /// Keeps `transientTopItems` current until cancelled. `document`: the app's own sidebar document, which every
@@ -23,10 +23,11 @@ extension SidebarModel {
         Task { [weak self] in
             for await items in ObservationStream({ [weak self] in
                 // Placed in a band, or anywhere in the sidebar document (a group or a machine list): never this window's
-                // rows, which its workspace membership filters, so every window's feed tells the same.
-                (Self.topItems(chief: chief) + additional(), self.map { $0.layout.firstItem(with: .builtIn(.chief)) != nil } == true
+                // rows, which its workspace membership filters, so every window's feed tells the same. Each is a keyed
+                // read (`layoutRefs`, `placesItem`): a workspace made, closed or moved wakes none of them.
+                (Self.topItems(chief: chief) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
                     || document()?.placesItem(with: .builtIn(.chief)) == true,
-                 self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layout.firstItem(with: $0) != nil } } == true)
+                 self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layoutRefs.places($0) } } == true)
             }) {
                 guard let self else { return }
                 if transientTopItems != items.0 { transientTopItems = items.0 }

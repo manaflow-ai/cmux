@@ -43,7 +43,9 @@ RUN_ID = (r"(?:\$\{?GITHUB_RUN_ID\}?|\$\{\{\s*github\.run_id\s*\}\}|\{os\.enviro
 # A REST path under repos/OWNER/REPO (a run's web URL, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/..., is
 # not one), or gh's run commands, which call the same endpoints.
 # A cancel or force-cancel of this run is a write only REST can make, not a state read: it is not one either.
-STEP_READ = re.compile(r"repos/(?:\$\{\{[^}]*\}\}|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
+# An expression in the path is skipped whole: a quoted literal (`''` escapes a quote) may hold `}}`.
+EXPR_IN_PATH = r"\$\{\{(?:[^'}]|'(?:[^']|'')*')*\}\}"
+STEP_READ = re.compile(r"repos/(?:" + EXPR_IN_PATH + r"|[^\s\"'])*/actions/runs/" + RUN_ID + r"(?!\}?/(?:force-)?cancel\b)"
                        + r"|gh\s+run\s+(?:view|download|watch)\s+[\"']?" + RUN_ID)
 # A script that takes the run id from its env and builds the jobs path from it.
 SCRIPT_RUN_ID = re.compile(r"[\"']GITHUB_RUN_ID[\"']")
@@ -55,9 +57,7 @@ BASELINE: set[str] = {
     "auto-resume-nightly-notarization.yml: Download exact stapled-app recovery artifact",
     "auto-resume-nightly-notarization.yml: Download outer polling metadata",
     "auto-resume-nightly-notarization.yml: Download stapled-app polling metadata",
-    "backend.yml: Cloud journey after the promote (model stub)",
     "ci-macos.yml: Wait for routed Linux preflight",
-    "cmux-next.yml: Place the fast tier's re-run",
     "nightly.yml: Reuse a successful primary preparation",
     "screen-stream-eval.yml: a fail naming the last step reached",
     "screen-stream-eval.yml: the eval job's artifact",
@@ -100,6 +100,11 @@ BASELINE: set[str] = {
     # Added 2026-12-04: place-nightly-next-hedge waits for nightly-next-one's runner while that job runs, so no needs
     # output carries it. About 2 reads a run (one per 15 s, 10 min at most); a failed read is no hedge, never red.
     "scripts/ci/nightly_next_hedge_place.py",
+    # Added 2026-12-08: nightly_golden.py watch-primary (cmux#74202) is the hedge asking whether nightly-next-one, a
+    # sibling still running, failed on a compile error; no needs output or artifact exists until that job ends. One
+    # read every 20 s while the hedge compiles; a refused read is "not failed" and names GitHub's reason
+    # (github_refusal).
+    "scripts/ci/nightly_golden.py",
 }
 
 

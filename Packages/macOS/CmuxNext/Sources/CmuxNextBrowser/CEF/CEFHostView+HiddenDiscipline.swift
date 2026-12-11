@@ -54,6 +54,38 @@ extension CEFHostView: ParkingObserver {
 }
 
 extension CEFTabContentView: ParkingObserver, RevealPreparable {
-    func parkingDidChange() { CEFHiddenDiscipline.flushContainer(self) }
+    func parkingDidChange() {
+        if CEFHiddenDiscipline.isHidden(self) {
+            leaveCommitAhead()
+            dropHold(keepingKeyHold: true)
+            refreshSyncedDrag()
+            tab?.contentDidDisappear()
+        } else {
+            CEFHiddenDiscipline.flushContainer(self)
+            guard let tab, window != nil else { return }
+            refreshSyncedDrag()
+            tab.pageThemeDidChange()
+            if tab.host.visibleTab !== tab || tab.host.hostView.superview !== self {
+                tab.contentDidAppear(in: self)
+            }
+            resumePageHold()
+        }
+    }
     func prepareForReveal(targetRect: CGRect, scale: CGFloat) { CEFHiddenDiscipline.prepareForReveal(self, targetRect: targetRect) }
+}
+
+extension CEFTab {
+    /// Backstop for `setContentVisible(true)`: if the container is already in a window, unhidden,
+    /// and unparked, yet the shared `CEFHostView` is not attached (e.g. an unparked prewarmed
+    /// workspace or reveal order that missed `viewDidUnhide`), present it now so the page never
+    /// stays blank until a tab switch.
+    func ensurePresentedIfContainerVisible() {
+        guard !isClosed, container.window != nil, !CEFHiddenDiscipline.isHidden(container),
+              host.visibleTab !== self || host.hostView.superview !== container else { return }
+        CEFHiddenDiscipline.flushContainer(container)
+        container.refreshSyncedDrag()
+        pageThemeDidChange()
+        contentDidAppear(in: container)
+        container.resumePageHold()
+    }
 }

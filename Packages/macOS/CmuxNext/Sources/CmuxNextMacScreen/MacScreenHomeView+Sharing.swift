@@ -24,8 +24,8 @@ extension MacScreenHomeSnapshot.Sharing {
 extension MacScreenHomeView {
     /// The width of the leading glyph column the list rows share (the permission glyphs and the status dot).
     private static let glyphColumn: CGFloat = 18
-    /// A list row's padding.
-    private static let rowInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+    /// A list row's padding (Settings Phase 1 `12px 16px`).
+    private static let rowInsets = MacScreenHomeParts.rowInsets
 
     func sharingSection(_ sharing: MacScreenHomeSnapshot.Sharing,
                         look: MacScreenSharingLook = MacScreenTunables.sharingLook.value) -> NSView {
@@ -49,49 +49,57 @@ extension MacScreenHomeView {
         let detail = Self.text(status["simpleDetail"], sharing.session)
         add(padded(sharingSwitch(sharing, title: L.t("macScreen.home.allowToggleShort", "Allow Mac Screen"), detail: detail)), to: content)
         if let session = sharing.session, let connected = status["connected"] as? [String: Any] {
-            add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
-            add(padded(connectedRow(session, connected)), to: content)
+            add(MacScreenFill.divider(), to: content)
+            add(padded(connectedRow(session, connected), minHeight: 0, insetFill: true), to: content)
         }
         if let grant = (status["grant"] as? [String: Any]).map({ grantRow(sharing, $0) }) {
-            add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
+            add(MacScreenFill.divider(), to: content)
             add(padded(grant), to: content)
         }
-        for row in noteRows(sharing) { add(padded(row), to: content) }
+        for row in noteRows(sharing) {
+            add(MacScreenFill.divider(), to: content)
+            add(padded(row, minHeight: 0), to: content)
+        }
         return MacScreenHomeParts.section(L.t("devices.section.this", "This Mac"), content: content)
     }
 
     /// "Connected: Studio · Viewing" with one Stop, while a device is connected or connecting.
     private func connectedRow(_ session: MacScreenHubHost.Session, _ connected: [String: Any]) -> NSView {
-        let label = MacScreenText(Self.text(connected["text"], session), font: MacScreenType.body, wraps: true)
+        let label = MacScreenText(Self.text(connected["text"], session), font: MacScreenType.emphasized, wraps: true)
         label.setAccessibilityIdentifier("macScreen.home.connected")
         label.setContentHuggingPriority(.init(1), for: .horizontal)
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let hubHost = devices?.hubHost
         let stop = MacScreenButton(L.t("macScreen.home.stopSession", "Stop"), role: .destructive, compact: true,
                                    id: "macScreen.home.stop") { _ = hubHost?.stopSession() }
-        return MacScreenStack.make(.horizontal, spacing: 10, alignment: .centerY, [
-            glyphCell(MacScreenFill.dot(Self.ink(connected["ink"]), side: 8)), label, stop,
-        ])
+        return MacScreenStack.make(.horizontal, spacing: 12, alignment: .centerY, [label, stop])
     }
 
-    /// The macOS permissions as one step: one row, one Grant Access button that asks macOS for the first one
-    /// missing (Screen Recording, then Accessibility) through the share host, so the helper that holds the
-    /// grant is the one asked. `grant`: Rust's answer, absent when both are granted.
+    /// The macOS permissions as one step: one row, one high-contrast primary button that asks macOS for the
+    /// first missing permission (Screen Recording, then Accessibility) through the share host.
     private func grantRow(_ sharing: MacScreenHomeSnapshot.Sharing, _ grant: [String: Any]) -> NSView {
         let screenRecording = grant["request"] as? String == "screenRecording"
         let title = Self.text(grant["title"], sharing.session)
         let detail = Self.text(grant["detail"], sharing.session)
         let labels = MacScreenStack.make(.vertical, spacing: 2, alignment: .leading)
-        MacScreenStack.addFullWidth(MacScreenText(title, font: MacScreenType.body, wraps: true), to: labels)
-        MacScreenStack.addFullWidth(MacScreenText(detail, font: MacScreenType.caption, ink: \.secondary, wraps: true), to: labels)
+        MacScreenStack.addFullWidth(MacScreenText(title, font: MacScreenType.emphasized, wraps: true), to: labels)
+        MacScreenStack.addFullWidth(MacScreenText(detail, font: MacScreenType.detail, ink: \.secondary, wraps: true), to: labels)
         labels.setContentHuggingPriority(.init(1), for: .horizontal)
         labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let host = self.host
-        let grant = MacScreenButton(L.t("macScreen.home.grantAccess", "Grant Access"), role: .primary, compact: true,
-                                    id: "macScreen.home.grantAccess") {
+        let actionTitle: String = if !sharing.screenRecordingGranted && !sharing.accessibilityGranted {
+            L.t("macScreen.home.grantAccess", "Grant Access")
+        } else if screenRecording {
+            L.t("macScreen.home.allowScreenRecording", "Allow Screen Recording")
+        } else {
+            L.t("macScreen.home.allowAccessibility", "Allow Accessibility")
+        }
+        let button = MacScreenButton(actionTitle, role: .primary, id: "macScreen.home.grantAccess") {
             if screenRecording { host.requestScreenRecording() } else { host.requestAccessibility() }
         }
-        let row = MacScreenStack.make(.horizontal, spacing: 10, alignment: .centerY, [glyphCell(permissionGlyph(granted: false)), labels, grant])
+        let row = MacScreenStack.make(.horizontal, spacing: 12, alignment: .centerY, [
+            MacScreenHomeParts.iconBadge("exclamationmark.triangle", warning: true), labels, button,
+        ])
         row.setAccessibilityIdentifier("macScreen.home.grant")
         return row
     }
@@ -103,13 +111,13 @@ extension MacScreenHomeView {
         add(padded(sharingSwitch(sharing, title: L.t("macScreen.home.allowToggleShort", "Allow Mac Screen"))), to: content)
         if sharing.isSharing {
             for row in permissionRows(sharing) {
-                add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
+                add(MacScreenFill.divider(), to: content)
                 add(padded(row), to: content)
             }
-            add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
-            add(padded(statusRow(sharing)), to: content)
+            add(MacScreenFill.divider(), to: content)
+            add(padded(statusRow(sharing), minHeight: 0), to: content)
         }
-        for row in noteRows(sharing) { add(padded(row), to: content) }
+        for row in noteRows(sharing) { add(padded(row, minHeight: 0), to: content) }
         return MacScreenHomeParts.section(L.t("devices.section.this", "This Mac"), content: content)
     }
 
@@ -119,12 +127,12 @@ extension MacScreenHomeView {
         let content = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading)
         add(padded(sharingSwitch(sharing, title: L.t("macScreen.home.allowToggleShort", "Allow Mac Screen"))), to: content)
         if sharing.isSharing {
-            add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
+            add(MacScreenFill.divider(), to: content)
             add(padded(permissionSummary(sharing)), to: content)
-            add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
-            add(padded(statusRow(sharing, glyphColumn: false)), to: content)
+            add(MacScreenFill.divider(), to: content)
+            add(padded(statusRow(sharing, glyphColumn: false), minHeight: 0), to: content)
         }
-        for row in noteRows(sharing) { add(padded(row), to: content) }
+        for row in noteRows(sharing) { add(padded(row, minHeight: 0), to: content) }
         return MacScreenHomeParts.section(L.t("devices.section.this", "This Mac"), content: content)
     }
 
@@ -168,13 +176,13 @@ extension MacScreenHomeView {
                 add(padded(buttons), to: content)
             }
             for row in permissionRows(sharing) {
-                add(MacScreenFill.divider(), to: content, inset: Self.rowInsets.left)
+                add(MacScreenFill.divider(), to: content)
                 add(padded(row), to: content)
             }
         } else {
             add(padded(toggle), to: content)
         }
-        for row in noteRows(sharing) { add(padded(row), to: content) }
+        for row in noteRows(sharing) { add(padded(row, minHeight: 0), to: content) }
         return MacScreenHomeParts.section(L.t("devices.section.this", "This Mac"), content: content)
     }
 
@@ -213,7 +221,7 @@ extension MacScreenHomeView {
 
     /// The Allow Mac Screen switch; it shows the hub's record, not the click.
     private func sharingSwitch(_ sharing: MacScreenHomeSnapshot.Sharing, title: String, emphasized: Bool = false,
-                               detail: String = L.t("macScreen.home.shareThisMacOn", "Your devices on this account can connect.")) -> NSView {
+                               detail: String = L.t("macScreen.home.shareThisMacOn", "Enable to allow other devices to connect to this Mac.")) -> NSView {
         let hubHost = devices?.hubHost
         return MacScreenHomeParts.switchRow(
             title: title, detail: detail, isOn: sharing.isSharing, enabled: !sharing.busy, emphasized: emphasized,
@@ -252,16 +260,17 @@ extension MacScreenHomeView {
 
     private func permissionRow(title: String, missing: String, granted: Bool, id: String, open: @escaping () -> Void) -> NSView {
         let labels = MacScreenStack.make(.vertical, spacing: 2, alignment: .leading)
-        MacScreenStack.addFullWidth(MacScreenText(title, font: MacScreenType.body, wraps: true), to: labels)
+        MacScreenStack.addFullWidth(MacScreenText(title, font: MacScreenType.emphasized, wraps: true), to: labels)
         if !granted {
-            MacScreenStack.addFullWidth(MacScreenText(missing, font: MacScreenType.caption, ink: \.secondary, wraps: true), to: labels)
+            MacScreenStack.addFullWidth(MacScreenText(missing, font: MacScreenType.detail, ink: \.secondary, wraps: true), to: labels)
         }
         labels.setContentHuggingPriority(.init(1), for: .horizontal)
         labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let trailing: NSView = granted
-            ? MacScreenText(L.t("macScreen.home.granted", "Allowed"), font: MacScreenType.body, ink: \.secondary)
-            : MacScreenButton(L.t("macScreen.home.openSettings", "Open System Settings"), compact: true, action: open)
-        let row = MacScreenStack.make(.horizontal, spacing: 10, alignment: .centerY, [glyphCell(permissionGlyph(granted: granted)), labels, trailing])
+            ? MacScreenText(L.t("macScreen.home.granted", "Allowed"), font: MacScreenType.detail, ink: \.secondary)
+            : MacScreenButton(L.t("macScreen.home.openSettings", "Open System Settings"), role: .primary, action: open)
+        let leading: NSView = granted ? glyphCell(permissionGlyph(granted: true)) : MacScreenHomeParts.iconBadge("exclamationmark.triangle", warning: true)
+        let row = MacScreenStack.make(.horizontal, spacing: 12, alignment: .centerY, [leading, labels, trailing])
         row.setAccessibilityIdentifier(id)
         return row
     }
@@ -330,30 +339,14 @@ extension MacScreenHomeView {
         return cell
     }
 
-    /// `view` with a list row's padding.
-    private func padded(_ view: NSView) -> NSView {
-        let column = MacScreenStack.make(.vertical, spacing: 0, alignment: .leading, insets: Self.rowInsets)
-        MacScreenStack.addFullWidth(view, to: column)
-        return column
+    /// `view` with a Settings row's padding, minimum height and optional inset surface.
+    private func padded(_ view: NSView, minHeight: CGFloat = MacScreenHomeParts.rowMinHeight, insetFill: Bool = false) -> NSView {
+        MacScreenHomeParts.row(view, insets: Self.rowInsets, minHeight: minHeight, insetFill: insetFill)
     }
 
-    /// Adds `view` to `column` as wide as it, less `inset` on the leading edge (an inset hairline).
-    private func add(_ view: NSView, to column: NSStackView, inset: CGFloat = 0) {
-        guard inset > 0 else {
-            MacScreenStack.addFullWidth(view, to: column)
-            return
-        }
-        let holder = NSView()
-        holder.translatesAutoresizingMaskIntoConstraints = false
-        view.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: inset),
-            view.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
-            view.topAnchor.constraint(equalTo: holder.topAnchor),
-            view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
-        ])
-        MacScreenStack.addFullWidth(holder, to: column)
+    /// Adds `view` to `column` at full card width.
+    private func add(_ view: NSView, to column: NSStackView) {
+        MacScreenStack.addFullWidth(view, to: column)
     }
 
     static func sessionText(_ session: MacScreenHubHost.Session?) -> String {
@@ -379,12 +372,12 @@ extension MacScreenHomeView {
     static func text(_ value: Any?, _ session: MacScreenHubHost.Session?) -> String {
         let key = (value as? [String: Any])?["key"] as? String ?? ""
         let words: String = switch key {
-        case "macScreen.home.hubReady": L.t("macScreen.home.hubReady", "Ready. Your devices can connect.")
+        case "macScreen.home.hubReady": L.t("macScreen.home.hubReady", "Enable to allow other devices to connect to this Mac.")
         case "macScreen.home.hubConnecting": L.t("macScreen.home.hubConnecting", "%@ is connecting…")
         case "macScreen.indicator.viewing": L.t("macScreen.indicator.viewing", "%@ is viewing this Mac")
         case "macScreen.indicator.controlling": L.t("macScreen.indicator.controlling", "%@ is controlling this Mac")
         case "macScreen.home.hubNeedsScreenRecording":
-            L.t("macScreen.home.hubNeedsScreenRecording", "Allow Screen Recording so your devices can see this Mac.")
+            L.t("macScreen.home.hubNeedsScreenRecording", "Allow Screen Recording so other devices can connect to this Mac.")
         case "macScreen.home.hubViewOnly": L.t("macScreen.home.hubViewOnly", "Ready for View Only. Allow Accessibility for Full Control.")
         case "macScreen.home.connectedViewing": L.t("macScreen.home.connectedViewing", "Connected: %@ · Viewing")
         case "macScreen.home.connectedControlling": L.t("macScreen.home.connectedControlling", "Connected: %@ · Controlling")
@@ -394,8 +387,8 @@ extension MacScreenHomeView {
         case "macScreen.home.grantDetail": L.t("macScreen.home.grantDetail", "macOS asks once, so your devices can see and control this Mac.")
         case "macScreen.home.grantAccessibilityDetail":
             L.t("macScreen.home.grantAccessibilityDetail", "macOS asks once, so your devices can click and type here.")
-        case "macScreen.home.shareThisMacOff": L.t("macScreen.home.shareThisMacOff", "Your devices can’t see or control this Mac.")
-        case "macScreen.home.shareThisMacOn": L.t("macScreen.home.shareThisMacOn", "Your devices on this account can connect.")
+        case "macScreen.home.shareThisMacOff": L.t("macScreen.home.shareThisMacOff", "Enable to allow other devices to connect to this Mac.")
+        case "macScreen.home.shareThisMacOn": L.t("macScreen.home.shareThisMacOn", "Enable to allow other devices to connect to this Mac.")
         default: L.t("macScreen.home.allowToggleShort", "Allow Mac Screen")
         }
         let args = (value as? [String: Any])?["args"] as? [String] ?? []
