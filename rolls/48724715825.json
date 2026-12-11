@@ -130,8 +130,19 @@
     "superseded": false
   },
   "rollback": {
-    "result": "pushed",
+    "result": "retrying",
     "commit": "a606a5c5727feca3ddf13b3cd6e40c8b9639fee1",
-    "at": "2026-12-11T06:35:51Z"
-  }
+    "at": "2026-12-11T06:35:51Z",
+    "deploys": {
+      "1": {
+        "commit": "a606a5c5727feca3ddf13b3cd6e40c8b9639fee1",
+        "run": "https://github.com/manaflow-ai/cmux/actions/runs/48729567277",
+        "deploy": "skipped",
+        "product_smoke": "not-run",
+        "boot_image": "",
+        "at": "2026-12-11T06:46:02Z"
+      }
+    }
+  },
+  "rollback_failed": false
 }
