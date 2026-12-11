@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48731588682",
+  "recorded_at": "2026-12-11T07:45:00Z",
+  "reason": "cmux-tui 81e8efd59229 changes the image's cmux-tui (pinned 95d82ef92c07)",
+  "dry_run": false,
+  "cmux_tui": "81e8efd59229539dafaf6e5191fd49d602b49965",
+  "fixes": [
+    {
+      "sha": "81e8efd59229539dafaf6e5191fd49d602b49965",
+      "mergedAt": "2026-12-11T05:43:58Z",
+      "subject": "base red: measure trap/onboarding tests and app perf action ids in the guards (#80166)"
+    },
+    {
+      "sha": "86cbb63a3d53a62e1e138468a3c5148c6ba84825",
+      "mergedAt": "2026-12-10T21:43:19-08:00",
+      "subject": "fix(daemon): a list snapshot stays until its idle age, and the delta ring reaches back to it (#79678)"
+    },
+    {
+      "sha": "399981fdf04d3f86814dc61bf41f00da2daf8332",
+      "mergedAt": "2026-12-10T21:40:45-08:00",
+      "subject": "acpmux: gh runs through an installed gh-quota shim in everything the daemon starts (#80137)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T07:45:00Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
