@@ -3,7 +3,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 fn hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {
             "claude": {"kind": "claude-stdio", "argv": ["claude"]},
