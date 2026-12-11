@@ -17,6 +17,9 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
 - script-not-checked-out: a step starts a workspace-relative script (scripts/X) that is in the tree, but a root
   checkout the step can follow is sparse and its list leaves X out: exit 127, as decide's "Read the Node pins"
   (inline-01) did on nightly-next on 2026-12-11 (run 48679416459). Add X to that checkout's sparse-checkout list.
+- action-missing: a `uses: ./...` local action or reusable workflow that is not in the tree.
+- Every other .github/workflows/nightly*.yml is read for script-missing and action-missing too (sibling_findings):
+  a PR that removes or moves a script any nightly workflow starts fails here, not at the next nightly.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
   --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
@@ -178,9 +181,34 @@ def not_checked_out(job: dict):
                     break
 
 
+def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[str]:
+    """Outputs declared on a job itself, or on on.workflow_call.outputs for a local reusable workflow call."""
+    outputs = set((job.get("outputs") or {}).keys())
+    uses = job.get("uses")
+    if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+        if uses not in cache:
+            called = root / uses[2:]
+            wf_outputs: set[str] = set()
+            if called.exists():
+                try:
+                    called_wf = sim.load_yaml(called)
+                except Exception:  # noqa: BLE001
+                    called_wf = None
+                if isinstance(called_wf, dict):
+                    on = called_wf.get("on", called_wf.get(True))
+                    if isinstance(on, dict):
+                        wc = on.get("workflow_call")
+                        if isinstance(wc, dict):
+                            wf_outputs = set((wc.get("outputs") or {}).keys())
+            cache[uses] = wf_outputs
+        outputs |= cache[uses]
+    return outputs
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+    reusable_outputs: dict[str, set[str]] = {}
 
     def add(rule, job, message):
         findings.append({"rule": rule, "job": job, "message": message})
@@ -200,7 +228,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 if x not in needs:
                     add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x} "
                                                   "(GitHub's needs context has direct needs only: always null)")
-                elif y and y not in (jobs[x].get("outputs") or {}):
+                elif y and y not in _declared_outputs(jobs[x], root, reusable_outputs):
                     add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
             if where.startswith(f"{name}.outputs"):
                 for m in STEPS_REF.finditer(text):
@@ -215,7 +243,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                     x, y = m.group(1), m.group(2)
                     if x not in needs:
                         add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x}")
-                    elif y and y not in (jobs[x].get("outputs") or {}):
+                    elif y and y not in _declared_outputs(jobs[x], root, reusable_outputs):
                         add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
                 for m in STEPS_REF.finditer(text):
                     if m.group(1) not in seen:
@@ -244,6 +272,50 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 if not any(fnmatch.fnmatch(label, pat) for pat in live):
                     add("label-not-live", name, f"runs-on can name {label!r}; no live runner carries it")
     return findings
+
+
+SIBLING_RULES = ("script-missing", "action-missing")
+
+
+def action_missing(wf: dict, root: Path):
+    """(job, message) for each `uses: ./path` (a step's local action, a job's reusable workflow) not in the tree."""
+    for name, job in (wf.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        refs = [job.get("uses")] + [s.get("uses") for s in job.get("steps") or [] if isinstance(s, dict)]
+        for uses in refs:
+            if not isinstance(uses, str) or not uses.startswith("./") or "${{" in uses:
+                continue
+            target = root / uses[2:]
+            ok = target.exists() if uses.startswith("./.github/workflows/") else \
+                any((target / n).exists() for n in ("action.yml", "action.yaml"))
+            if not ok:
+                yield name, f"uses {uses}, not in the tree: the job fails to start"
+
+
+def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
+    """Every other .github/workflows/nightly*.yml, read for the rules that need no job graph of nightly.yml: a script
+    its steps start, or a local action it uses, that a PR removed or moved (the runner exits 127 / refuses the job).
+    Leo, 2026-12-11: "the nightly reads scripts that aren't guaranteed to be on the build host": the lint read
+    nightly.yml only, so a script only nightly-sign.yml or nightly-next-*.yml starts could vanish unseen."""
+    out = []
+    for f in sorted((root / ".github" / "workflows").glob("nightly*.yml")):
+        if f.resolve() == skip.resolve():
+            continue
+        try:
+            w = sim.load_yaml(f)
+        except Exception as e:  # noqa: BLE001
+            out.append({"rule": "workflow-unreadable", "job": f.name, "message": f"{f.name}: {e}"})
+            continue
+        if not isinstance(w, dict) or not isinstance(w.get("jobs"), dict):
+            continue
+        for x in lint(w, root, None):
+            if x["rule"] in SIBLING_RULES:
+                x["job"] = f"{f.name}:{x['job']}"
+                out.append(x)
+        for job, msg in action_missing(w, root):
+            out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})
+    return out
 
 
 def live_labels_from_gh() -> list[str] | None:
@@ -295,6 +367,9 @@ def main(argv=None) -> int:
             for f in lint(sim.load_yaml(called), args.root.resolve(), live):
                 f["job"] = f"{called.name}:{f['job']}"
                 findings.append(f)
+    for job, msg in action_missing(wf, args.root.resolve()):
+        findings.append({"rule": "action-missing", "job": job, "message": msg})
+    findings += sibling_findings(args.root.resolve(), args.workflow)
     notes = []
     if args.actionlint:
         proc = subprocess.run([args.actionlint, "-no-color", "-oneline", str(args.workflow)], capture_output=True,

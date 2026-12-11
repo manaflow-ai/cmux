@@ -16,10 +16,16 @@ on:
       - ".github/workflows/nightly-sim.yml"
       # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
       - ".github/workflows/cmux-tui-artifacts.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/cmux-next.yml"
+      - ".github/workflows/private-names.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/pr-router.yml"
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
       - "tests/test_nightly_sim_scenarios.py"
+      - "tests/test_nightly_timing.py"
       - "tests/test_verify_final_dmg_staple_modes.py"
       # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
       - ".github/workflows/ci-infra-overlay.yml"
@@ -75,6 +81,12 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
 
+      # This gate reuses the simulator for the expensive workflow graphs. Scope it to changed named workflows so
+      # an old finding in an untouched graph cannot hide a new regression in the pull request's graph.
+      - name: Gate changed expensive workflow graphs
+        timeout-minutes: 5
+        run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
+
       - name: Simulate every scenario
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
@@ -97,7 +109,7 @@ jobs:
           set -euo pipefail
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/stepgraph.py check "${base[@]}"
+          python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
 
       - name: RC dry run chain rules
         timeout-minutes: 2
@@ -120,7 +132,15 @@ jobs:
             || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
-          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" "${base[@]}"
+          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
+
+      # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
+      # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
+      - name: Nightly timing model stays within the p90 budget
+        timeout-minutes: 2
+        run: |
+          python3 -I tests/test_nightly_timing.py
+          python3 -I scripts/ci/nightly_timing.py check --trials 4000
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
       # (one-job.sh `paths` reads decide's variants) keep every scenario.
@@ -153,7 +173,7 @@ jobs:
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
             d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
+            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
               || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
             echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
           fi
