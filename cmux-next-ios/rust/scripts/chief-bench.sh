@@ -12,8 +12,8 @@ cell() { # name flags...
   local name="$1"; shift
   for _ in $(seq 1 "${RUNS:-1}"); do
     for policy in "${policies[@]}"; do
-      out="$(timeout 600 "$bench" --policy "$policy" "$@" "${extra[@]}" 2>/tmp/chief-bench.err | tail -1)"
-      echo "CELL $name ${out:-FAILED $(tail -2 /tmp/chief-bench.err | tr '\n' ' ')}"
+      out="$(timeout "${CELL_LIMIT:-240}" "$bench" --policy "$policy" "$@" "${extra[@]}" 2>/tmp/chief-bench.err | tail -1)"
+      echo "CELL $name ${out:-{\"policy\":\"$policy\",\"failed\":true\}}" | tee -a "${OUT:-/dev/null}"
     done
   done
 }

@@ -5,7 +5,7 @@
 //! `--policy`:
 //! - `before`: the requests as the phone made them: `conversation-list` twice (the probe, then
 //!   the backend's own), `subscribe`, `conversation-snapshot tail:1`, then the newest page twice
-//!   (the store's and the history sync's), each page held until every image in it is read, whole,
+//!   (the store's 50 messages and the history sync's 100), each held until every image in it is read, whole,
 //!   in 2 MiB chunks; everything on one channel of the bulk stream.
 //! - `trips`: one `conversation-list`, then `subscribe` and the newest page sent together; the
 //!   page shows as it lands and its images are read after it, once, in 256 KiB chunks.
@@ -219,7 +219,7 @@ fn args() -> Args {
         loss: 0.0,
         chat_kbs: 0,
         list_kb: 6,
-        page_kb: 160,
+        page_kb: 80,
         images: 3,
         image_kb: 350,
         ratio: 0.25,
@@ -531,7 +531,8 @@ async fn main() {
         // A message that waited for the link goes out again now, behind the pages.
         let asked = Instant::now();
         let store = chief.start(LINE, page);
-        let sync = chief.start(LINE, page);
+        // The history sync asks for a page twice the store's.
+        let sync = chief.start(LINE, page * 2);
         let op = chief.start(REPLY, REPLY);
         resend = tokio::spawn(async move {
             let _ = op.await;
