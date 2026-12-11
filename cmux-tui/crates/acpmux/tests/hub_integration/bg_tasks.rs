@@ -28,7 +28,7 @@ async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
     let task = started["id"].as_str().unwrap();
     let before =
         r.c.request(
-            method::MUX_BG_WAIT,
+            method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": id, "id": task, "waitMs": 20
             }),
@@ -36,16 +36,20 @@ async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
         .await
         .unwrap();
     assert_eq!(before["state"], "running", "{before}");
-    tokio::fs::write(&gate, b"finished\n").await.unwrap();
-    let after =
+    let (after, released) = tokio::join!(
         r.c.request(
-            method::MUX_BG_WAIT,
+            method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": id, "id": task, "waitMs": 5000
             }),
-        )
-        .await
-        .unwrap();
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::fs::write(&gate, b"finished\n").await
+        },
+    );
+    released.unwrap();
+    let after = after.unwrap();
     assert_eq!(after["state"], "exited", "{after}");
     assert_eq!(after["text"], "finished", "{after}");
 }
@@ -66,7 +70,7 @@ async fn bg_wait_command_supervisor_bounds_the_task() {
     let task = started["id"].as_str().unwrap();
     let after =
         r.c.request(
-            method::MUX_BG_WAIT,
+            method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": id, "id": task, "waitMs": 10000
             }),

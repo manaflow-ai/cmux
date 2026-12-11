@@ -359,7 +359,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_BG_START, Request),
         untyped(method::MUX_BG_LIST, Request),
         untyped(method::MUX_BG_OUTPUT, Request),
-        untyped(method::MUX_BG_WAIT, Request),
         untyped(method::MUX_BG_STOP, Request),
         untyped(method::MUX_WAIT_PARK, Request),
         untyped(method::MUX_WAIT_UNPARK, Request),

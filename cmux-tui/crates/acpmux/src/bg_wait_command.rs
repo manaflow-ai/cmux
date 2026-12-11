@@ -3,11 +3,38 @@
 
 use std::borrow::Cow;
 
+use crate::rpc::RpcError;
 use crate::run_elsewhere::shell_quote;
 use crate::shell_words::{Command, lex};
+use serde_json::{Value, json};
+
+pub(crate) fn prepare(
+    script: &str,
+    stable: bool,
+    timeout: Option<u64>,
+) -> Result<(Cow<'_, str>, Option<u64>), RpcError> {
+    // Stable workflow tasks must keep their recorded identity across daemon versions.
+    if stable {
+        return Ok((Cow::Borrowed(script), timeout));
+    }
+    if let Some(reason) = polling_refusal(script) {
+        return Err(RpcError::invalid_params(reason));
+    }
+    let (command, default_timeout) = prepare_wait(script);
+    Ok((command, timeout.or(default_timeout)))
+}
+
+pub(crate) fn bash_refusal(input: &Value) -> Option<Value> {
+    let reason = polling_refusal(input.pointer("/tool_input/command")?.as_str()?)?;
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}))
+}
 
 /// A standalone wait, optionally followed by one output truncation stage.
-pub(super) fn prepare_wait(script: &str) -> (Cow<'_, str>, Option<u64>) {
+fn prepare_wait(script: &str) -> (Cow<'_, str>, Option<u64>) {
     let mut words = script.split_whitespace();
     if !matches!(
         (words.next(), words.next()),
@@ -32,7 +59,7 @@ pub(super) fn prepare_wait(script: &str) -> (Cow<'_, str>, Option<u64>) {
     (command, timeout)
 }
 
-pub(super) fn polling_refusal(script: &str) -> Option<String> {
+fn polling_refusal(script: &str) -> Option<String> {
     // The normal launcher path does no shell parsing.
     if !script.contains("sleep") {
         return None;
@@ -160,6 +187,21 @@ mod tests {
                 assert!(reason.contains(fragment), "{reason}");
             }
         }
+    }
+
+    #[test]
+    fn bg_wait_command_bash_hook_refuses_a_foreground_loop_too() {
+        let input = json!({"tool_input": {
+            "command": "until test -e /tmp/ready; do sleep 5; done",
+            "run_in_background": false,
+        }});
+        let answer = bash_refusal(&input).expect("foreground polling refusal");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert!(
+            answer["hookSpecificOutput"]["permissionDecisionReason"]
+                .as_str()
+                .is_some_and(|text| text.contains("wait_for file") && text.contains("--timeout"))
+        );
     }
 
     #[test]

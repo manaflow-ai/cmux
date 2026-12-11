@@ -48,6 +48,9 @@
 //! until it ends or a stop ends the wait. This is on purpose, never a timer: a task has no
 //! deadline (a dev server runs for days).
 
+#[path = "bg_wait_command.rs"]
+pub(crate) mod wait_command;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

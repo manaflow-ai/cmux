@@ -170,9 +170,6 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
     let m = match name {
         "bg_start" => method::MUX_BG_START,
         "bg_list" => method::MUX_BG_LIST,
-        "bg_output" if task_wait.as_ref().is_some_and(|(_, bound)| bound.is_some()) => {
-            method::MUX_BG_WAIT
-        }
         "bg_output" => method::MUX_BG_OUTPUT,
         "bg_stop" => method::MUX_BG_STOP,
         other => return error_result(crate::mcp_hint::unknown_tool(other, TOOLS)),
