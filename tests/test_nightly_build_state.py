@@ -609,7 +609,10 @@ class HostBuildRoot(unittest.TestCase):
         self.assertFalse(database.exists())
         self.assertFalse((self.host / state.HOST_CRASH_MARK).exists())
 
-    def test_a_full_data_volume_drops_the_cas_and_derived_data(self):
+    def test_a_full_data_volume_drops_the_cas_and_keeps_derived_data(self):
+        """A nearly full volume drops the compilation cache and builds incrementally on the kept DerivedData: a clean
+        build writes the same DerivedData back, so emptying it made no room (the one-Mac builder, 2026-12-10: 10 clean
+        builds in a day on this rule, 3.7 GiB freed each). Leo, 2026-12-10: "aim for 0 full rebuilds"."""
         self.build('1')
         (self.host / 'CompilationCache/blob').write_text('cas')
         self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '97'
@@ -617,7 +620,10 @@ class HostBuildRoot(unittest.TestCase):
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
         self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%) with 30 GiB free', out)
-        self.assertIn('kept=no', out)
+        self.assertIn('kept DerivedData', out)
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertNotIn('NEXT Release build: clean', out)
+        self.assertIn('kept=yes', out)
         self.assertFalse((self.host / 'CompilationCache/blob').exists())
 
     def test_a_full_share_with_room_left_keeps_the_cas_and_derived_data(self):

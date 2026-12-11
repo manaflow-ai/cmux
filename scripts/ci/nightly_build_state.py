@@ -42,8 +42,9 @@ rebuilds"). The wipes this file made before were a guard for one bug, and that b
 - With content-keyed compiles a wipe only costs: on the one-Mac builder a wiped Release build took 990-1099 s
   against 467 s on the kept DerivedData (2026-12-10), and the old rules wiped 25 of 91 15-minute windows of a day.
 What still builds from empty: the first build on a builder (nothing is kept yet; a newer toolchain's or path's
-identity adopts the newest kept DerivedData instead of starting empty), a data volume over HOST_DISK_FULL_PERCENT
-(prune_host: the disk is needed). A crashed Xcode
+identity adopts the newest kept DerivedData instead of starting empty). A nearly full data volume (prune_host) drops the
+compilation cache, never the DerivedData: a clean build writes the same DerivedData back, so emptying it made no room and
+cost a clean build (the one-Mac builder, 2026-12-10: 10 of 33 clean builds in a day, each freeing 3.7 GiB). A crashed Xcode
 build service drops only the build database (XCBuildData), never the objects or the cache. Each build's line
 `NEXT Release build: MODE DerivedData (WHY)` names it, and BUILD_LOG keeps one JSON line per build for the
 clean-build detector (leo-workspace tools/now_nightly_clean_builds_source.py: red on any clean build in a day).
@@ -729,8 +730,8 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS and
-# DerivedData first. One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
+# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS first
+# (never its DerivedData: a clean build writes it back, module docstring). One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
 # 2026-11-27. The share alone is the wrong test on a big shared container: at 90-98% used the builders still had
 # 47-93 GiB free, and the prune freed 4-11 GiB a build then wrote back, so it only turned an incremental build into a
 # clean one (2x the minutes) without making room. A full disk is the disk-hygiene pass's job, not a reason to rebuild.
@@ -755,8 +756,8 @@ def disk_free_gib(path: Path) -> float:
 
 
 def prune_reason(root: Path) -> str:
-    """Why ROOT's compilation cache and DerivedData must go before this build (the data volume is nearly full and
-    has too little room left for a build), or ''."""
+    """Why ROOT's compilation cache must go before this build (the data volume is nearly full and has too little room
+    left for a build), or ''."""
     used = disk_used_percent(root)
     if used <= HOST_DISK_FULL_PERCENT:
         return ''
@@ -774,9 +775,10 @@ BUILD_DATABASE = ('Build/Intermediates.noindex/XCBuildData',)
 
 
 def prune_host(root: Path) -> str:
-    """Drop ROOT's CAS and DerivedData (only paths this script made) when prune_reason says so; returns
-    the reason, or ''. After a crashed Xcode build service only the build database goes: the objects, the
-    module caches and the CAS stay, and Xcode replans from them."""
+    """Drop ROOT's CAS (a path this script made) when prune_reason says so; returns the reason, or ''. The DerivedData
+    stays: a clean build writes the same DerivedData back, so emptying it makes no room for this build and turns it
+    into a clean one; a full disk is the disk-hygiene pass's job. After a crashed Xcode build service only the build
+    database goes: the objects, the module caches and the CAS stay, and Xcode replans from them."""
     if (root / HOST_CRASH_MARK).exists():
         for name in BUILD_DATABASE:
             remove(root / 'DerivedData' / name)
@@ -786,12 +788,11 @@ def prune_host(root: Path) -> str:
     why = prune_reason(root)
     if not why:
         return ''
-    targets = [root / 'CompilationCache', root / 'DerivedData']
-    freed = sum(tree_bytes(path) for path in targets if path.is_dir() and not path.is_symlink())
-    for path in targets:
-        remove(path)
-    print(f'NEXT host build root pruned: {why}; removed CompilationCache and DerivedData '
-          f'({freed / 2**30:.1f} GiB) in {root}', flush=True)
+    cache = root / 'CompilationCache'
+    freed = tree_bytes(cache) if cache.is_dir() and not cache.is_symlink() else 0
+    remove(cache)
+    print(f'NEXT host build root pruned: {why}; removed CompilationCache ({freed / 2**30:.1f} GiB) in {root}; '
+          'kept DerivedData (a clean build writes it back)', flush=True)
     return why
 
 
@@ -802,7 +803,8 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    reason = prune_host(root) or clean_reason(state, key, src)
+    prune_host(root)
+    reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
     if reason:
