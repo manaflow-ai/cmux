@@ -668,9 +668,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // interactive dismissal drags the content away mid-gesture, then
             // it settles back).
             if !scrollView.isTracking, !scrollView.isDecelerating, positionedInitially, abs(distanceFromBottom) < 2,
-               surface.find?.currentMatch == nil, !surface.following {
-                // Only a real change: this pass also runs inside SwiftUI's graph update
-                // (`stackHeightFrame`), where a write that changes nothing still invalidates.
+               surface.find?.currentMatch == nil {
                 surface.following = true
             }
             #if DEBUG
@@ -1058,11 +1056,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
         }
         // The stack's own spring landed: its bottom is where it rests now (if nothing else moves it).
-        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 {
-            // It writes the surface's resting stack, which SwiftUI observes: after the update
-            // this report runs in (`DrawnHeightReport`), still before the next frame is drawn.
-            DrawnHeightReport.afterUpdate { [weak self] in self?.externalMetricsChanged() }
-        }
+        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
     }
 
     /// The external stack is at its resting place: the keyboard is down and not moving, the composer
@@ -1414,11 +1408,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
-        // SwiftUI observes `showJump`, and this pass can come from the stack's drawn-height report,
-        // inside SwiftUI's graph update (`stackHeightFrame`): the write waits for the update to end
-        // and is worked out again then (`DrawnHeightReport`). Written here it aborted the app.
-        guard !DrawnHeightReport.isRunning else {
-            DrawnHeightReport.afterUpdate { [weak self] in self?.updateJump() }
+        // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
+        // stack's drawn-height report, `updateUIViewController`): the animated write waits for the
+        // update to end and is worked out again then (`ChatGraphUpdate`). Written here it aborted
+        // the app.
+        guard !ChatGraphUpdate.isRunning else {
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.updateJump() }
             return
         }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
@@ -2002,8 +1997,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
-        controller.isEmpty = isEmpty
-        controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
+        // to end (`ChatGraphUpdate`).
+        ChatGraphUpdate.run {
+            controller.isEmpty = isEmpty
+            controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        }
         configureRows(controller.rowContext)
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))

@@ -351,11 +351,7 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
         UIView.performWithoutAnimation { updateInsets() }
-        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 {
-            // It writes the surface's resting stack, which SwiftUI observes: after the update
-            // this report runs in (`DrawnHeightReport`), still before the next frame is drawn.
-            DrawnHeightReport.afterUpdate { [weak self] in self?.externalMetricsChanged() }
-        }
+        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
     }
 
     // MARK: The external stack (a workspace tab's composer)
@@ -500,11 +496,12 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         let under: CGFloat = !isEmpty && distanceFromNewest > 1 ? 1 : 0
         if bottomFade.alpha != under { bottomFade.alpha = under }
         guard surface.showJump != shown else { return }
-        // SwiftUI observes `showJump`, and this pass can come from the stack's drawn-height report,
-        // inside SwiftUI's graph update (`stackHeightFrame`): the write waits for the update to end
-        // and is worked out again then (`DrawnHeightReport`). Written here it aborted the app.
-        guard !DrawnHeightReport.isRunning else {
-            DrawnHeightReport.afterUpdate { [weak self] in self?.updateJump() }
+        // SwiftUI observes `showJump`, and this pass can run inside SwiftUI's graph update (the
+        // stack's drawn-height report, `updateUIViewController`): the animated write waits for the
+        // update to end and is worked out again then (`ChatGraphUpdate`). Written here it aborted
+        // the app.
+        guard !ChatGraphUpdate.isRunning else {
+            ChatGraphUpdate.afterUpdate { [weak self] in self?.updateJump() }
             return
         }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
@@ -657,8 +654,12 @@ struct TGChatRepresentable: UIViewControllerRepresentable {
         controller.topInset = topInset
         controller.onUserScroll = onUserScroll
         _ = (surface.stackHeight, surface.stackMaxY, surface.composerFocused, surface.showJump)
-        controller.isEmpty = isEmpty
-        controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        // This runs inside SwiftUI's graph update: what the controller tells SwiftUI waits for it
+        // to end (`ChatGraphUpdate`).
+        ChatGraphUpdate.run {
+            controller.isEmpty = isEmpty
+            controller.update(store: store, empty: empty, dock: dock, jump: jump)
+        }
         configureRows(controller.rowContext)
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         controller.applyChatLook(CmuxMobileChatLook.current)

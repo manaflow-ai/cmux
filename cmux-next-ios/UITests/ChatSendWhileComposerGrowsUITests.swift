@@ -5,7 +5,7 @@ import XCTest
 /// last key of a draft, with the reader scrolled up: Send hid Jump to bottom inside `withAnimation`,
 /// SwiftUI drew the growing composer's next frame inside that write, and the frame's drawn-height
 /// report wrote the button's state again, inside SwiftUI's graph update
-/// (`DrawnHeightReportWriteTests` has the chain).
+/// (`ChatGraphUpdateWriteTests` has the chain).
 ///
 /// An XCUITest tap waits for the app to go idle, so it would land only after the composer holds
 /// still: `-cmux-mobile-send-mid-grow` has the app run Send's own action 120 ms after a new line
