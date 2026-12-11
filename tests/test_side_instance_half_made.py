@@ -82,13 +82,18 @@ class SideInstanceHalfMadeTests(unittest.TestCase):
         self.assertIn("did not finish", made.stdout)
         self.assertTrue(Path(self.marker_fields()["app"]).is_dir())
 
-    def test_a_folder_with_anything_else_is_still_refused(self):
+    def test_a_folder_with_anything_else_is_moved_aside_not_deleted(self):
+        # make moves a folder it did not write aside whole (never deletes it, never refuses: a leftover of another
+        # tool costs a look nothing and loses nothing).
         (self.dir / "config").mkdir(parents=True)
         (self.dir / "notes.txt").write_text("someone's file")
-        refused = self.make()
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("exists and is not a side instance", refused.stderr)
-        self.assertTrue((self.dir / "notes.txt").exists())
+        made = self.make()
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.assertIn("was not a side instance; moved aside", made.stdout)
+        aside = [p for p in self.dir.parent.iterdir() if p.name.startswith(self.dir.name + ".stale-")]
+        self.assertEqual(len(aside), 1, aside)
+        self.assertEqual((aside[0] / "notes.txt").read_text(), "someone's file")
+        self.assertTrue(Path(self.marker_fields()["app"]).is_dir())
 
     def test_remaking_over_a_half_made_remake_still_clears_the_replaced_identity(self):
         self.assertEqual(self.make().returncode, 0)
