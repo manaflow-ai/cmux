@@ -14,7 +14,7 @@ const PROPERTIES: [&str; 7] =
 /// The levels a person (or agent) may set `property` at (`AppearanceProperty.levels`).
 pub fn property_levels(property: &str) -> &'static [&'static str] {
     match property {
-        "theme" => &["app", "window", "workspace", "rule", "pane", "tab"],
+        "theme" => &["app", "window", "workspace", "rule", "pane"],
         "background" => &["app", "window", "workspace", "rule", "pane"],
         "tint" => &["window", "workspace", "rule", "pane", "tab"],
         "opacity" => &["app", "window", "workspace", "pane"],
@@ -67,15 +67,14 @@ pub enum Appearance {
     },
 }
 
-/// The theme action of a level: window, workspace and tab themes keep their own saved rows.
+/// The theme action of a level: window and workspace themes keep their own saved rows (a tab has no
+/// theme of its own: its terminal follows its workspace, window or app theme).
 pub fn theme_action(level: &str, set: bool) -> Option<&'static str> {
     Some(match (level, set) {
         ("window", true) => "space.setTheme",
         ("window", false) => "space.clearTheme",
         ("workspace", true) => "workspace.setTheme",
         ("workspace", false) => "workspace.clearTheme",
-        ("tab", true) => "terminal.setTheme",
-        ("tab", false) => "terminal.clearTheme",
         _ => return None,
     })
 }

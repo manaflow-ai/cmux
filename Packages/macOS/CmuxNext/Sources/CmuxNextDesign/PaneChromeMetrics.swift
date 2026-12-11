@@ -49,8 +49,9 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     /// panes, whose outline's left line the pill sits on.
     public func pillLeading(scale: CGFloat) -> CGFloat { resolved(scale).pillLeading }
 
-    /// Distance from the content border to the terminal's first cell on every side (Ghostty's
-    /// `window-padding-x`/`-y` default in cmux; a user's own values win): one grid step past Ghostty's 2 pt.
+    /// Distance from the content border to the terminal's first cell on every side (cmux's fixed
+    /// Ghostty `window-padding-x`/`-y` default; a user's own values win in square panes, and
+    /// rounded cards enforce `Metrics.terminalChromePaddingFloor` as a per-edge floor).
     public static let terminalTextInset: CGFloat = 4 // Metrics.space2
 
     /// The pill's top inside the strip, on the device pixel grid of `scale`.

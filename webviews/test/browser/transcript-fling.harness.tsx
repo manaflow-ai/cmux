@@ -51,6 +51,8 @@ const olderRow: AcpmuxRow = {
 // Mounting rich content can write layout from a child effect (code cards do this). Observe the
 // ordering in the real virtualizer, without adding a measurement seam to product code.
 let measureTrace: string[] = [];
+/// Ends the trace `__batchMeasure` began: the page's own box read is back.
+let endBatchMeasure: (() => void) | undefined;
 function BatchMeasureRow({ row }: { row: AcpmuxRow }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -132,13 +134,21 @@ function Transcript() {
     setExpanded(open ? new Set(["worked-worked-resize-user"]) : NO_FOLDS);
   (window as unknown as { __shapingStats: () => unknown }).__shapingStats = () => ({ ...shaped.current });
   (window as unknown as { __minimap: (shown: boolean) => void }).__minimap = setMinimap;
-  (window as unknown as { __batchMeasure: (version: number) => string[] }).__batchMeasure = (version) => {
+  // The trace runs from the commit to the end of the frame that paints it (`__batchMeasured`). The
+  // shipped list reads a changed row in the commit; the anchored list reads one whose version alone
+  // changed when its observer reports, later in the same frame. Both read after every sibling wrote.
+  (window as unknown as { __batchMeasure: (version: number) => void }).__batchMeasure = (version) => {
+    endBatchMeasure?.();
     measureTrace = [];
     const read = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function (this: Element) {
       const id = this.getAttribute("data-row-id");
       if (id?.startsWith("batch-")) measureTrace.push(`${this.isConnected ? "read" : "stale"}:${id}`);
       return read.call(this);
+    };
+    endBatchMeasure = () => {
+      Element.prototype.getBoundingClientRect = read;
+      endBatchMeasure = undefined;
     };
     try {
       flushSync(() => {
@@ -153,10 +163,14 @@ function Transcript() {
           })),
         );
       });
-      return [...measureTrace];
-    } finally {
-      Element.prototype.getBoundingClientRect = read;
+    } catch (error) {
+      endBatchMeasure();
+      throw error;
     }
+  };
+  (window as unknown as { __batchMeasured: () => string[] }).__batchMeasured = () => {
+    endBatchMeasure?.();
+    return [...measureTrace];
   };
   (window as unknown as { __showOlder: (shown: boolean) => void }).__showOlder = setOlder;
   show = setRows;

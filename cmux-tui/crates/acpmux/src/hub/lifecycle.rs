@@ -101,6 +101,7 @@ impl Hub {
             model,
             effort,
             adopt,
+            adopt_shown,
             remote,
             vm_boundary,
             env: session_env,
@@ -123,6 +124,7 @@ impl Hub {
             require_asking,
             credential,
             create_key,
+            start_mode_ask,
             placed_by,
             priority,
         } = req;
@@ -597,19 +599,28 @@ impl Hub {
             creation_guard.disarm();
             return Ok(self.begin_watch(&session, &store_family, file.clone()));
         }
+        // Claude Code's past shows before its harness starts (`adoption.rs` `show_adopted_early`).
+        let early = adopt.as_ref().filter(|_| fork_from.is_none()).zip(adopted_file.as_ref());
+        let shown = (adopt_shown.as_ref(), profile.kind);
+        let early = self.show_adopted_early(&session, &store_family, early, shown).await;
         // A fresh Claude Code chat the person started spawns in its start mode (`--permission-mode`,
         // `claude_spawn_start_mode`), so `start_mode_for` below finds it there and sends no
         // `set_mode`, which Claude Code would answer only once booted. The chat's modes are the
         // agent's own once it started (`cold_start`); a process that cannot take the mode (bypass
         // not allowed) runs Claude Code's own, and the `set_mode` below moves it as before.
-        let spawn_start_mode = if !warm
-            && mode_eligible
+        // A start that names its mode (`_meta.acpmux.mode`, every Cloud chat's) spawns in it too
+        // when it passes the checks `start_in_mode` runs after the start
+        // (`claude_spawn_asked_mode`): that `set_mode` then sends Claude Code nothing.
+        let claude_cold = !warm
             && limits_from.is_none()
-            && profile.kind == crate::config::HarnessKind::ClaudeStdio
-        {
-            self.claude_spawn_start_mode(&session).await
-        } else {
-            None
+            && profile.kind == crate::config::HarnessKind::ClaudeStdio;
+        let asked = start_mode_ask.as_ref().filter(|_| {
+            adopt.is_none() && !remote && !super::start_mode::profile_sets_mode(&profile)
+        });
+        let spawn_start_mode = match (claude_cold, mode_eligible, asked) {
+            (true, true, _) => self.claude_spawn_start_mode(&session).await,
+            (true, false, Some(ask)) => self.claude_spawn_asked_mode(&session, ask).await,
+            _ => None,
         };
         if let Some(mode) = &spawn_start_mode {
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).modes =
@@ -641,14 +652,8 @@ impl Hub {
         // An agent that started fresh instead of resuming fails creation.
         if let Some(a) = adopt.as_ref().filter(|_| fork_from.is_none()) {
             self.check_resumed(&session, a, agent).await?;
-            // The adopted chat shows its past at once: Claude Code's resume replays nothing, and a
-            // Codex session/load's history is logged as `.replay` records no client shows, so both
-            // replay their own transcript (OpenCode's store is a database: not replayed).
-            if matches!(store_family.as_str(), "claude" | "codex")
-                && let Some(file) = adopted_file.clone()
-            {
-                self.replay_adopted(&session, &store_family, file).await;
-            }
+            // The adopted chat shows its past at once (`adoption.rs` `replay_adopted_own`).
+            self.replay_adopted_own(&session, &store_family, adopted_file.clone(), early).await;
         }
         // Defaults and explicit values, applied once the harness is up. A bad
         // value fails creation loudly rather than starting a session that

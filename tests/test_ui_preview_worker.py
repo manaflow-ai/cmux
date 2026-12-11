@@ -77,10 +77,11 @@ class PlanTests(unittest.TestCase):
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/MenuBarMenuBuilder.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionCatalog.xcstrings"):
             p = w.plan([f])
-            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus"], []), f)
+            self.assertEqual((p["swift"], p["needs_build"]), (["action-menus", "menu-bar"], []), f)
         self.assertEqual(w.HEAVY_SCENES["action-menus"], "cmux-ui-actions")
+        self.assertEqual(w.HEAVY_SCENES["menu-bar"], "cmux-ui-actions")
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiActionsHost/UiActionsHostMain.swift"])["swift"],
-                         ["action-menus"])
+                         ["action-menus", "menu-bar"])
 
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
@@ -861,6 +862,25 @@ class FollowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _, call = self.broker({"seq": 3, "requests": [], "reset": True})
             self.assertEqual(w.follow_once(FakeWorker(Path(tmp)), w.queue.Queue(), 90, call), 3)
+
+
+class WarmBaseTests(unittest.TestCase):
+    def test_warm_bases_fetches_under_the_per_ref_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
+            stop = threading.Event()
+            fetched = []
+            worker.fetch_branches = lambda *branches: fetched.append(branches)
+            worker.warm_tips = lambda: []
+
+            def warm_base(tip, should_stop):
+                stop.set()
+                return {"shot": 0}
+
+            worker.warm_base = warm_base
+            with mock.patch.object(w, "git", return_value=HEAD):
+                worker.warm_bases(w.queue.Queue(), stop)
+            self.assertEqual(fetched, [(w.BASE_BRANCH,)])
 
 
 class SpeedTests(unittest.TestCase):

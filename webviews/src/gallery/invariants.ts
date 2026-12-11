@@ -18,7 +18,7 @@
 //                trigger sets its width ("at least as wide" as the field).
 //   menu-icon-gutter  menus.md "Menus spend no width or height on nothing": in a menu whose rows carry
 //                icons every action row has one; a row without one starts its text an empty icon slot
-//                in (Leo, 2026-11-22: "some bullshit left indent that indents for literally nothing.
+//                in (Leo, 2026-11-22: "some nonsense left indent that indents for literally nothing.
 //                either get rid of the indent or give it an icon"). Toggle rows mark the slot with their check.
 // A rule reads only what the stage shows; a state with no transcript or menu has nothing to check.
 // The pure checks are here (unit tested); `collectInvariants` measures the live page.

@@ -109,13 +109,15 @@ mod imp {
     use std::io;
     use std::time::Duration;
 
-    /// No exit event here: the process is gone only when signal 0 says so.
+    /// No exit event here: the process is gone when signal 0 finds no such pid, or finds a
+    /// zombie.
     pub(super) fn wait_exit(pid: libc::pid_t, _budget: Duration) -> io::Result<bool> {
-        // SAFETY: signal 0 only checks that the process exists.
-        if unsafe { libc::kill(pid, 0) } == 0 {
-            return Ok(false);
+        use cmux_process::pid::PidState;
+        match cmux_process::pid::state(pid) {
+            PidState::Running => Ok(false),
+            PidState::Gone => Ok(true),
+            PidState::NotPermitted => Err(io::Error::from_raw_os_error(libc::EPERM)),
+            PidState::Unknown => Err(io::Error::other(format!("cannot probe pid {pid}"))),
         }
-        let error = io::Error::last_os_error();
-        if super::gone(&error) { Ok(true) } else { Err(error) }
     }
 }

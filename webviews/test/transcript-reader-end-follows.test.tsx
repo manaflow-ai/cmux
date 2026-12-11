@@ -20,6 +20,7 @@ const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
   navigator: dom.window.navigator,
+  localStorage: dom.window.localStorage,
   HTMLElement: dom.window.HTMLElement,
   Element: dom.window.Element,
   customElements: dom.window.customElements,
@@ -82,6 +83,11 @@ test("a wheel down at the scroller's end follows the latest row again, with no s
   const root = createRoot(dom.window.document.getElementById("root")!);
   const rows = turnView(turns, new Set());
   const changes: boolean[] = [];
+  // The shipped list's way to a view at the end that does not follow: only the reader's own downward input lets a
+  // scroll event follow again (VirtualTranscript `readerReachedBottom`). On the anchored list every scroll its engine
+  // did not write is the reader's, so that scroll to the end follows at once; the wheel down at the end is on both
+  // lists in list/inputFeatures.test.tsx.
+  dom.window.localStorage.setItem("cmux.acpmux.anchoredList", "0");
   try {
     await act(async () =>
       root.render(
@@ -119,5 +125,6 @@ test("a wheel down at the scroller's end follows the latest row again, with no s
     expect(scroller.scrollTop).toBe(latest);
   } finally {
     await act(async () => root.unmount());
+    dom.window.localStorage.removeItem("cmux.acpmux.anchoredList");
   }
 });
