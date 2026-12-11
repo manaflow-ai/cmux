@@ -134,8 +134,14 @@ ORIGIN = "https://github.com/manaflow-ai/cmux.git"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=auto",
             "-o", "ControlPath=~/.ssh/cm-loop-%C", "-o", "ControlPersist=120"]
 # Paths whose changes never reach the running app.
-INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
+# Paths no slot build reads. Leo, 2026-12-11: "for the dev loop still needs to go faster, changes need to reflect in
+# <5min". Of a day's agent pushes that took the full rebuild rung, most carried webviews' tests and benches, ci/ config
+# or the iOS packages beside their real edit; none of those is in the macOS app, so each turned a seconds-long live
+# patch into a 400-2000 s rebuild.
+INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/", "webviews/test/",
+                  "webviews/bench/", "ci/", "Packages/iOS/")
 INERT_SUFFIXES = (".md",)
+INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
                "Info.plist")
@@ -146,12 +152,17 @@ EXIT_LEASED = 5
 EXIT_BUSY = 6
 # A push by the lease's own holder waits this long for that lease's setup or an earlier push to let go of the slot.
 HOLDER_WAIT_S = 1800
-MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
+MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
 # webviews/ files the dev server hot reloads; package and build config need its restart, so they rebuild.
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
+# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
+# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
+# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
+# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
 
 
 def log(msg: str) -> None:
@@ -1160,12 +1171,20 @@ def live_swift_module(path: str) -> bool:
     return at < len(parts) - 1 and parts[at].startswith("CmuxNext")
 
 
+def inert(path: str) -> bool:
+    return path.startswith(INERT_PREFIXES) or path.endswith(INERT_SUFFIXES) or path in INERT_FILES
+
+
 def classify(rows: list[tuple[str, str]]) -> str:
-    live = [r for r in rows if not (r[1].startswith(INERT_PREFIXES) or r[1].endswith(INERT_SUFFIXES))]
+    live = [r for r in rows if not inert(r[1])]
     if not live:
         return "none"
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
+    # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
+    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+           for s, f in live):
+        return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
         return "rust-swap"
@@ -2069,7 +2088,7 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
-            if rung == "swift-live" and state.get("build") != "live":
+            if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
                 # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
@@ -2080,6 +2099,9 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            web_after = rung == "swift-web-live"
+            if web_after:
+                rung = "swift-live"
             if rung == "swift-live":
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
@@ -2091,7 +2113,10 @@ def remote_apply(args) -> int:
                 else:
                     out["fallback"] = res["why"][-600:]
                     rung = out["rung"] = "rebuild"
-            elif rung == "rust-swap":
+                if web_after and rung == "swift-live":
+                    rung = "web-live"
+                    out["rung"] = "swift-web-live"
+            if rung == "rust-swap":
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2115,6 +2140,8 @@ def remote_apply(args) -> int:
                     res = web_reload(p, state, files)
                     phases["web"] = res["seconds"]
                     state["web_sha"] = sha
+                    if web_after:
+                        rung = "swift-web-live"
             if rung == "rebuild":
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
@@ -2163,7 +2190,7 @@ def remote_apply(args) -> int:
 # scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
 # unknown while slots patched (2026-12-10).
 UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
-UI_LEDGER_RUNGS = ("swift-live", "web-live")
+UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
 def ui_ledger(seconds: float, source: str) -> None:
@@ -2580,7 +2607,8 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
-    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
+    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority, only while
+    the Mac is otherwise idle (1-minute load under START_BELOW_RATIO per core) and at most once per --gap seconds."""
     try:
         os.setpgid(0, 0)  # its own process group, so a lease can stop this build and every compiler under it
     except OSError:
@@ -2589,6 +2617,7 @@ def remote_keep_warm(args) -> int:
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
+    cpu = host_capacity()["cpu"]
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2621,6 +2650,16 @@ def remote_keep_warm(args) -> int:
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
+        if not cpu["startable"]:
+            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
+            continue
+        kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
+        if not forced and time.time() - kept < args.gap:
+            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
+                                                    f"(every {args.gap // 60} min at most)"})
             continue
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
@@ -2676,6 +2715,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
     os.environ.pop("LOOP_BACKGROUND", None)
+    if state.get("build") != "live":
+        # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock
+        # (four such pushes 443-2153 s, 2026-12-10). The idle refresh, which rebuilds anyway, switches it instead.
+        state["build"] = "live"
+        save_state(p, state)
     res = remote_apply(argparse.Namespace(slot=slot, sha=sha, fetch=None, want_sha=None, branch=BASE_BRANCH,
                                           rebuild=True, background=False, json=True, allow_clean=True,
                                           owner=owner, lease=None, holder=None))
@@ -2693,6 +2737,13 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
+        # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
+        # tick (remote_keep_warm) instead of building beside CI, NIGHTLY or another slot's push.
+        cpu = host_capacity()["cpu"]
+        if not cpu["startable"]:
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on "
+                              f"{cpu['cores']} cores; keep-warm moves it to the base when the Mac is idle"}))
+            return 0
     out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
                        owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
@@ -3227,6 +3278,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
     s.add_argument("--idle-after", type=int, default=600)
+    s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("apply")
