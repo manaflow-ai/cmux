@@ -128,9 +128,11 @@ struct ClosedRowReplyOrderTests {
             try? FileManager.default.removeItem(at: late)
         }
 
+        /// The proxy sets the reply's `id` and `ok`; the result goes under `data`, as the daemon's replies carry it
+        /// (`ResponseEnvelope`). Without `data` the app reads a malformed reply and takes the refusal path, whatever it does.
         func answer(workspace: UInt64, key: String, revision: UInt64) throws {
-            let reply: [String: Any] = ["workspace": workspace, "key": key, "workspace_revision": revision, "changed": true, "replayed": false]
-            try JSONSerialization.data(withJSONObject: reply).write(to: fake)
+            let result: [String: Any] = ["workspace": workspace, "key": key, "workspace_revision": revision, "changed": true, "replayed": false]
+            try JSONSerialization.data(withJSONObject: ["data": result]).write(to: fake)
         }
 
         func remove() {
