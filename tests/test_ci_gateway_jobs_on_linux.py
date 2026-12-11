@@ -28,6 +28,8 @@ LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.
 GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
+    # The stalled-gate watcher runs on the gateway so a dead Linux gate cannot also stop its redispatch check.
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
     # vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux'); each submits one ledger-admitted fleet Mac step and waits.
     "cmux-next.yml#daemon-test-fleet",
