@@ -2840,8 +2840,3 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_sign_cmux_bundle_next_parts.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_check_cef_helper_jit.sh"
-lane = "manual"
-reason = "Needs macOS codesign (skips elsewhere); pins scripts/cmux-next/check-cef-helper-jit.sh, which sign-cmux-bundle.sh runs on every signed app. Run bash tests/test_check_cef_helper_jit.sh on a Mac after changing the check."
