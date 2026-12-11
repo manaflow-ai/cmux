@@ -66,5 +66,6 @@ extension DevSwitches {
         .workspacesCoveredPause,
         .clockTick,
         .chiefTapbackRender,
+        .workspacesPageReads,
     ]
 }

@@ -248,6 +248,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TabsKitBodyProbe.note("TabsScreen")
+        #endif
         let layout = toolbarLayout
         ZStack(alignment: .topLeading) {
             overview

@@ -64,6 +64,13 @@ public final class MinuteClock {
     /// its tracking mode) as often as outside one.
     static let ticksAtRest = RestFix.on(.clockTick, "idle", forced: "clock")
 
+    #if DEBUG
+    /// A tick now, as the minute mark's (the rest bench measures what one costs).
+    public func tickForBench() {
+        if Self.ticksAtRest { tickAtRest() } else { now = Date() }
+    }
+    #endif
+
     private func tickAtRest() {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) { [weak self] in
             MainActor.assumeIsolated {

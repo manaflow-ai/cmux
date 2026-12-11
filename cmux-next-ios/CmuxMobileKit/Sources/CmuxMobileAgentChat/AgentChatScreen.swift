@@ -648,6 +648,10 @@ public struct AgentChatTranscript: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("chat.transcript.body")
+        let _ = ChatPerfSignal.count("chat.transcript.body")
+        #endif
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
         transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
     }

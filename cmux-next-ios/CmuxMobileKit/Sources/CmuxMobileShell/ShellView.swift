@@ -260,7 +260,9 @@ struct ShellView: View {
             StressMockFleet.shared.seedFromEnvironment(into: shell.store)
             // `CMUX_MOBILE_CHAT_BENCH=1`: the first stress chat opens by itself (the chat scroll bench runs in it).
             ChatBenchLaunch.openIfRequested(shell)
-            // `CMUX_MOBILE_REST_BENCH=chat|workspaces|chief`: what the main thread runs while nothing changes.
+            // The tabs screen's body passes, as counts in the performance dashboard's samples.
+            WorkspacePageProbe.install()
+            // `CMUX_MOBILE_REST_BENCH=all|only:PHASE`: what the main thread runs while nothing on screen changes.
             RestBench.runIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif

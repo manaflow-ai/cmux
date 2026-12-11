@@ -45,8 +45,14 @@ public final class MacFilter {
     /// that was not even on screen (2026-12-11, stall stacks at rest).
     static let readsOnce = RestFix.on(.workspacesScopeRead, "once", forced: "scope")
 
+    /// How many times a stored choice was read from the defaults since launch (a bench's count).
+    public nonisolated static var storedReads: Int { StoredMacScopes.shared.readCount }
+
     private func storedScope(_ teamID: String) -> MacScope? {
-        guard Self.readsOnce else { return defaults.string(forKey: key(teamID)).map(MacScope.mac) }
+        guard Self.readsOnce else {
+            StoredMacScopes.shared.noteRead()
+            return defaults.string(forKey: key(teamID)).map(MacScope.mac)
+        }
         return StoredMacScopes.shared.macID(key(teamID), in: defaults).map(MacScope.mac)
     }
 
@@ -96,15 +102,30 @@ final class StoredMacScopes: @unchecked Sendable {
         watching = true
         lock.unlock()
         if watch {
-            NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
+            _ = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { [weak self] _ in
                 self?.forget()
             }
         }
         let read = defaults.string(forKey: key)
         lock.lock()
         kept[name] = .some(read)
+        reads += 1
         lock.unlock()
         return read
+    }
+
+    /// Reads of the defaults for a stored choice since launch, either way of reading (a bench's count).
+    private var reads = 0
+    var readCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return reads
+    }
+
+    func noteRead() {
+        lock.lock()
+        reads += 1
+        lock.unlock()
     }
 
     func forget() {
