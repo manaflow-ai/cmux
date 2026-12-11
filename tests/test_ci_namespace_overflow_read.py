@@ -51,7 +51,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # A Namespace runner label written into a runs-on: it would put the vendor ahead of our own pool.
 NS_LITERAL = re.compile(r"(?<![\w-])(?:nscloud-[\w.-]+|namespace-profile-[\w.-]+)")
 
-NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+# A job on the busiest labels may read its own CI_LINUX_SPLIT slot between the gate switch and the overflow switch (#79936).
+NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*(?:fromJSON\(vars\.CI_LINUX_SPLIT \|\| '\{\}'\)\['[\w/-]+'\]\s*\|\|\s*)?"
+                       r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
