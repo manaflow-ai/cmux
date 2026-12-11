@@ -3895,6 +3895,14 @@ class CrateResults(unittest.TestCase):
     }
     ARGS = ["-p", "a", "-p", "b", "--lib", "--test", "ta", "--test", "tb"]
 
+    def setUp(self):
+        # ci_steps.audited runs AUDIT_PERCENT of hits anyway, rolled on the key. A crate key carries ci/steps.toml's
+        # step fields, so an unrelated edit there moves it, and one key in twenty lands in the audit and runs. The
+        # reuse tests pin no audit; test_an_audited_hit_runs_and_posts_as_an_audit patches its own on top.
+        patcher = mock.patch.object(crate_results.ci_steps, "audited", lambda key, env: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def repo(self, changes: dict[str, str] | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
