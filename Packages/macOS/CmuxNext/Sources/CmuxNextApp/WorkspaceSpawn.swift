@@ -73,7 +73,7 @@ struct WorkspaceSpawner {
         WorkspaceLanes.shared.prune(windowID ?? "") { services.workspace(id: $0) != nil }
         if let windowID, let name, let instant = shown(key, name: name, window: windowID, rule: rule) { return instant }
         if use?.key != nil { services.agentTabs.releaseReservedWorkspace(on: daemon.store, .unshown) } // its key names no other workspace
-        let (windowID, epoch) = (windowID, daemon.store.connectionEpoch) // the connection before the create: a release needs the same one after
+        let windowID = windowID
         return {
             do {
                 let id = try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
@@ -82,7 +82,7 @@ struct WorkspaceSpawner {
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }
                 }, settle: { await daemon.settledCheck() }) { try await named.create(key, rule: rule) }
-                if !daemon.isLocal { Task { if await daemon.settled(since: epoch), services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up or its connection changed; caught up and not listed: closed on its host first, so its claim goes
+                if !daemon.isLocal { Task { if await daemon.settled(), services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up or its connection changed; caught up and not listed: closed on its host first, so its claim goes
                 return id
             } catch {
                 windows.forgetCreate(key.rawValue)
