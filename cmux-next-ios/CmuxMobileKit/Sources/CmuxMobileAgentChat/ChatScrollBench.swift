@@ -400,6 +400,8 @@ final class ChatScrollBench: NSObject {
         var followBacks: [[String: Any]] = []
         /// An `until` step: when what it waited for came (ms into the step; nil: it never did). An `act`: what it did.
         var eventAtMs: Double?
+        /// The same moment on the display's clock (`ChatShiftRecorder.frameLog`'s).
+        var eventAt: CFTimeInterval?
         var eventDid = ""
         /// The pictures of text kept (`chat.textPictureMB`) at their most in the step.
         var pictureMaxMB = 0.0
@@ -544,6 +546,9 @@ final class ChatScrollBench: NSObject {
     private let logURL: URL?
     private let jsonURL: URL?
     private let liveLog: String?
+    /// `CMUX_MOBILE_CHAT_BENCH_END_TAIL`: how long a turn-end step goes on after the turn ends, seconds
+    /// (its own 1.5 or 2 without it): long enough to hold what lands after the end, a late card say.
+    private static let endTail = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_END_TAIL"].flatMap(Double.init)
     /// The switches as the app read them when the bench was made (`ChatEventSwitches.benchRecord`).
     private let switchesAtStart = ChatEventSwitches.benchRecord()
 
@@ -1212,7 +1217,7 @@ final class ChatScrollBench: NSObject {
                         steps.append(quiet("stop", .act(.stop), 0.3))
                     }
                     // The turn's end: its work folds into "Worked for Ns" under the same reader.
-                    steps.append(step("turnEnds", .until(.idle, tail: 1.5), 40))
+                    steps.append(step("turnEnds", .until(.idle, tail: Self.endTail ?? 1.5), 40))
                 }
                 continue
             }
@@ -1272,7 +1277,7 @@ final class ChatScrollBench: NSObject {
                     steps += toNewest
                     steps += [
                         quiet("eventOn", .streamEvent(kind), 20),
-                        step("followGiant", .until(.idle, tail: 2), 90),
+                        step("followGiant", .until(.idle, tail: Self.endTail ?? 2), 90),
                         step("dragUpThroughIt", .drag(velocity: -2 * screen), 6),
                         step("flingDownToBottom", .flingToEdge(up: false), edgeSeconds),
                         step("restAfter", .rest, 3),
@@ -1771,7 +1776,10 @@ final class ChatScrollBench: NSObject {
                 case .never: false
                 case .subagent(let running): store.subagents.last.map { ($0.state == .running) == running } ?? false
                 }
-                if met { stats.eventAtMs = elapsed * 1000 }
+                if met {
+                    stats.eventAtMs = elapsed * 1000
+                    stats.eventAt = CACurrentMediaTime()
+                }
             }
             if let at = stats.eventAtMs, elapsed * 1000 >= at + tail * 1000 { done = true }
         case .act(let act):
@@ -2656,6 +2664,14 @@ final class ChatScrollBench: NSObject {
             if let at = stats.eventAtMs { event["atMs"] = num(at, 0) }
             if !stats.eventDid.isEmpty { event["did"] = stats.eventDid }
             line["event"] = event
+            // Every frame the rows moved by themselves, from a quarter second before the event on:
+            // milliseconds after it, points, points pushed apart, who moved them, what was noted.
+            if let at = stats.eventAt {
+                line["after"] = ChatShiftRecorder.frameLog.filter { $0.time >= at - 0.25 }.suffix(600).map {
+                    [num(($0.time - at) * 1000, 0), num(Double($0.pt), 1), num(Double($0.within), 1), $0.state, $0.why] as [Any]
+                }
+            }
+            ChatShiftRecorder.frameLog = []
             if ChatShiftRecorder.keepsNotes {
                 line["notes"] = ChatShiftRecorder.noteLog
                 ChatShiftRecorder.noteLog = []

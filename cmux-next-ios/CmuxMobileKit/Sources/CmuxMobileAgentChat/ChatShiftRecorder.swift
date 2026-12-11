@@ -94,6 +94,13 @@ final class ChatShiftRecorder {
     /// last 500 of a phase in its line (`notes`): what the list and the controller did, in order.
     static let keepsNotes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NOTES"] == "1"
     static var noteLog: [String] = []
+    /// Under the scroll bench: each frame the display took in which the rows on screen moved with no
+    /// finger, glide or bench drive behind it. Its time, how far the newest row seen went (the
+    /// reader's row when the chat does not follow), how far rows were pushed apart, who moved them,
+    /// and what was noted since the frame logged before. The bench puts the frames after a step's
+    /// event in its line (`after`).
+    static var frameLog: [(time: CFTimeInterval, pt: CGFloat, within: CGFloat, state: String, why: String)] = []
+    private var loggedCauses: CFTimeInterval = 0
 
     /// The Swift and UIKit calls above the caller, innermost first, as short names (`keepsNotes`).
     static func callers() -> String {
@@ -518,6 +525,20 @@ final class ChatShiftRecorder {
         let store = list.store
         let streams = store.isRunning && resized.flatMap { list.row($0.id)?.turnID } == store.turns.last?.id
         if abs(within) > Self.least, streams { ChatPerfSignal.count("chat.shift.streamPt", Double(abs(within))) }
+
+        // The scroll bench's frame log: the rows moved in this frame with no finger, glide or drive.
+        if benched, driven == nil, !frame.tracking, !frame.decelerating {
+            var by = move
+            if following, let end = seen.last(where: { now[$0.id] != nil }), let then = now[end.id] {
+                by = (then.top - frame.offset) - (end.top - before.offset)
+            }
+            if abs(by) >= 0.5 || abs(within) >= 0.5 {
+                let why = causes.filter { $0.time > loggedCauses }.map(\.text).joined(separator: ",")
+                loggedCauses = causes.last?.time ?? loggedCauses
+                Self.frameLog.append((frame.time, by, within, mode ?? (following ? "follow" : state), why))
+                if Self.frameLog.count > 3000 { Self.frameLog.removeFirst(1000) }
+            }
+        }
 
         // The controller's own motion: only a snap counts, by the newest row when it follows it.
         let lowestSeen = seen.last { now[$0.id] != nil }
