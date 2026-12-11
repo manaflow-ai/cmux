@@ -1022,7 +1022,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if ChatMotionLog.isOn {
                 let drawn = copy.drawn
                 let row = sendRest(for: copy)
-                noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f", time,
+                noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f",
+                                                       // The presentation values are of now, not of the frame being prepared.
+                                                       CACurrentMediaTime() - flight.sent.at,
                                                        drawn.text.x, drawn.text.y, drawn.bubble, cell == nil ? 0 : 1,
                                                        row.x - flight.rest.x, row.y - flight.rest.y))
             }
