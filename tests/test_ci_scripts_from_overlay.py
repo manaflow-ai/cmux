@@ -220,7 +220,9 @@ def guarded(text: str, m: re.Match) -> bool:
 def reads(step, cwd: str = ".") -> set[str]:
     """The directories (workspace-relative) whose scripts/ci this step runs: '.' for the workspace root."""
     # Comment lines name scripts for the reader; they run nothing.
-    text = "\n".join(line for line in body(step).splitlines() if not line.lstrip().startswith("#"))
+    # Comment lines, and echo lines (a message naming cmux-infra's cmux/scripts/ci, changed-tests.yml), run nothing.
+    text = "\n".join(line for line in body(step).splitlines()
+                     if not line.lstrip().startswith("#") and not re.match(r"\s*echo\s", line))
     # A URL's scripts/ci is a fetch (FROM_COMMIT judges which ref), not a read of a workspace tree.
     text = re.sub(r"https?://[^\s\"']+", "URL", text)
     out = set()
