@@ -80,6 +80,9 @@ pub enum SshConnectionError {
     /// The host's ssh port did not answer a plain TCP connect, so no login was started
     /// ([`dial`]). `reason`: the last probe's failure.
     Unreachable { reason: String },
+    /// The host answered, but another login to it was still in flight (one login per host at a
+    /// time, [`dial`]): this run gave up waiting for it.
+    LoginInFlight,
 }
 
 impl SshConnectionError {
@@ -103,7 +106,7 @@ impl SshConnectionError {
             Self::Exited { status: Some(255), stderr } => {
                 !ssh_refused_permanently(stderr) && ssh_failed_transiently(stderr)
             }
-            Self::Unreachable { .. } => true,
+            Self::Unreachable { .. } | Self::LoginInFlight => true,
             Self::Exited { .. } | Self::Io(_) | Self::Timeout => false,
         }
     }
@@ -128,6 +131,9 @@ impl fmt::Display for SshConnectionError {
                 }
             }
             Self::Timeout => formatter.write_str("SSH did not connect and authenticate in time"),
+            Self::LoginInFlight => {
+                formatter.write_str("SSH is waiting for another login to this host to finish")
+            }
             Self::Unreachable { reason } => {
                 write!(formatter, "SSH could not reach the host: {reason}")
             }

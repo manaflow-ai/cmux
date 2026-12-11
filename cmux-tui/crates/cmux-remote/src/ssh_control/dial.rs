@@ -158,6 +158,8 @@ impl<'a> Unprobed<'a> {
         blind_after: Duration,
     ) -> Reachable<'a> {
         let verified = match &self.endpoint {
+            // No probes can see this path (a proxy, a jump host): the login goes out at once, and
+            // when it fails the dial ends; the link's redial backoff paces the next.
             None => true,
             Some(endpoint) => match probe_until_answered(endpoint, state, blind_after).await {
                 Probed::Answered => true,
@@ -321,19 +323,19 @@ pub(super) async fn wait(
                 }
             }
             DialState::Probing { .. } | DialState::WaitingForSlot => {
-                let failure = match current {
-                    DialState::Probing { failure } => failure,
-                    _ => Some("another SSH login to this host is still in flight".into()),
-                };
                 tokio::select! {
                     changed = state.changed() => if changed.is_err() {
                         return Ok(());
                     },
                     () = tokio::time::sleep_until(deadline) => {
-                        return Err(SshConnectionError::Unreachable {
-                            reason: failure.unwrap_or_else(|| {
-                                "ssh: connect to host: Operation timed out".into()
-                            }),
+                        return Err(match current {
+                            DialState::Probing { failure } => SshConnectionError::Unreachable {
+                                reason: failure.unwrap_or_else(|| {
+                                    "ssh: connect to host: Operation timed out".into()
+                                }),
+                            },
+                            // The host answered; another login to it is in flight.
+                            _ => SshConnectionError::LoginInFlight,
                         });
                     }
                 }
@@ -515,6 +517,7 @@ impl SshConnectionError {
             }
             Self::Timeout => Self::Timeout,
             Self::Unreachable { reason } => Self::Unreachable { reason: reason.clone() },
+            Self::LoginInFlight => Self::LoginInFlight,
         }
     }
 }
