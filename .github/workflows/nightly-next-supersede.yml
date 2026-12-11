@@ -87,6 +87,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: ".supersede-tooling/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".supersede-tooling/scripts/ci" 2>/dev/null || true
       - name: Drop an older nightly-next run that holds the tip's group and never started
         continue-on-error: true
         env:

@@ -256,6 +256,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a
@@ -299,6 +303,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A green result of this job for the same input tree (affected_jobs.py result_key) is this
       # run's result: the tested steps are skipped and the job reports green with that run named.
       - name: Reuse a green result for the same input tree
@@ -321,6 +329,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Install Linux and MinGW build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
@@ -386,6 +399,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -431,6 +449,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The Windows tests Wine can run, on this Linux runner (scripts/ci/cargo-test-wine.sh): a unix-only
       # change to them shows red here after merge instead of only on a dispatched Windows runner. What
       # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels) stays on cmux-tui.yml's
@@ -457,6 +480,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui

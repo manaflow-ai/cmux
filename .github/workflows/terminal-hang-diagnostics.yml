@@ -61,6 +61,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Verify phase ingress and serialization
@@ -72,6 +83,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The owned Macs' runner slots share one SwiftPM artifact cache (~/Library/Caches/org.swift.swiftpm): two jobs
       # that miss the same sentry-cocoa artifact at once fail "already exists in file system" (run 47457284090,
       # 2026-12-05). Seeding first, under the store's lock, makes SwiftPM only read the cache. Soft: a failed seed

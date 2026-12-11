@@ -54,6 +54,17 @@ jobs:
             scripts/ci
             tests
             .github/workflows
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: The readers on fixtures
         run: python3 tests/test_cloud_ops_served_by_platform.py
       - name: Mint the cmux-platform read token
@@ -84,6 +95,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.platform-token.outputs.token != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Every client Cloud op is one cmux-platform defines
         if: ${{ steps.platform-token.outputs.token != '' }}
         run: python3 scripts/ci/cloud_ops_served_by_platform.py --platform .cmux-platform

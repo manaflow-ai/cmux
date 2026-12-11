@@ -101,6 +101,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .tick-tooling/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".tick-tooling/scripts/ci" 2>/dev/null || true
       # A tick refused "API rate limit exceeded for installation" lost its promotion
       # (2026-10-26, run 40325957281, while /rate_limit showed thousands of calls left).
       # scripts/ci/gh_budget_wait.sh puts a gh first on PATH that waits instead: until the

@@ -94,6 +94,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The replay step below, run against a stand-in binary: it skips `scenario list`'s header row.
       - name: Test the scenario replay step
         run: python3 tests/test_cmux_duress_workflow.py

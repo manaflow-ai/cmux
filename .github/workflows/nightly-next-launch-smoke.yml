@@ -128,6 +128,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The newest build Nightly apps are offered (nightly_next_launch_smoke.py pick):
       # a Dev-ring (cmux-next-dev) or Canary-only item is never smoked, so a newer
       # Dev-only build is skipped and the Nightly build below it is smoked instead.
@@ -259,6 +263,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The bytes, not only the length: the feed item's edSignature must verify over the
       # downloaded DMG with the pinned key (nightly_next_artifact_check.py), so a stale or corrupt
       # object of the feed's length is never launched. A mismatch fails here (cannot-run, an error).
@@ -381,6 +389,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Roll the feed back
         id: rollback
         run: |

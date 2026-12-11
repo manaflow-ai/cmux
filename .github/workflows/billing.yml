@@ -292,6 +292,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Test the lane's routing and selection
         run: python3 tests/test_ci_billing_lane.py
 
@@ -631,6 +635,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -642,6 +657,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "env.IOS == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The same watchdog and executed-test check as test-ios.yml's package
       # steps: a hang names the stuck test, and zero executed tests fails.
       - name: Billing package tests
@@ -680,6 +700,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && env.STOREKIT_KIND != '' && startsWith(env.STOREKIT_PATH, 'cmux-next-ios')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # -----------------------------------------------------------------------
       # StoreKit Testing for the iOS billing client: the test target
       # BillingStoreKitTests drives SKTestSession against a checked-in
@@ -726,6 +751,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && env.STOREKIT_KIND != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: StoreKit Testing (iOS simulator)
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
         # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a

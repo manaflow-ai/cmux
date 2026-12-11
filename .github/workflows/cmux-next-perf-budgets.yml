@@ -150,6 +150,17 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # split-spring.sh and pane-overflow-fade.sh build the app: pin the pool's Xcode.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -161,6 +172,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # reload.sh builds the web bundles with Bun, and the fade proof runs Bun too: every part needs it
       # (the GUI parts failed at "need bun 1.4.4" without it, run 41142613858).
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -402,6 +417,7 @@ jobs:
       # 45901305500's parts there read the bench's calibration canary at 102-191 ms across measurements against 55-58 ms
       # on blacksmith-8vcpu. vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER names another label without a code change.
       linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CMUX_NEXT_PERF_CRON_LINUX_RUNNER || 'cmux-need-quiet-m' }} # owned-pool-unfit: a bench needs its VM to itself
+    needs: ci-infra-overlay
     steps:
       # The branch tip with the trees of its recent commits (the cmux-tui tree key of each candidate)
       # and no blobs beyond the scripts.
@@ -464,6 +480,17 @@ jobs:
           MINT: ${{ steps.cmux-bot-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Read the state and pick this tick's work
         id: plan
         env:
@@ -535,6 +562,17 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Run one part on its host when the fleet is idle
         id: part
         timeout-minutes: ${{ fromJSON(needs.plan.outputs.step_minutes || '45') }}
@@ -713,6 +751,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -834,6 +876,19 @@ jobs:
           name: perf-cron-part-${{ github.run_id }}
           path: ${{ runner.temp }}/perf-cron-part
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.plan.outputs.action == 'result'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.plan.outputs.action == 'result'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Read the controller's result
         if: ${{ needs.plan.outputs.action == 'result' }}
         env:
@@ -853,6 +908,17 @@ jobs:
           pattern: perf-cron-linux-${{ github.run_id }}-*
           path: ${{ runner.temp }}/perf-cron-linux
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Store the part, compare, keep the regression issue
         id: report
         env:

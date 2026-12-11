@@ -99,6 +99,17 @@ jobs:
           repositories: cmuxterm-hq
           permission-issues: read
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Look for today's report in the sticky
         id: done
         continue-on-error: true
@@ -129,6 +140,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up Rust for agent-service v2 god and small rows
         if: steps.done.outputs.done != 'true'
         timeout-minutes: 30
@@ -142,6 +158,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
       # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
       # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.
@@ -158,6 +179,19 @@ jobs:
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout --signal=TERM --kill-after=60s 2280s cargo bench --profile gate -p acpmux --bench v2 --no-run
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "cmux-tui/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "cmux-tui/scripts/ci" 2>/dev/null || true
       - name: Run v2 gate measures
         if: steps.done.outputs.done != 'true'
         continue-on-error: true

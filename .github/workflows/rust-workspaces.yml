@@ -437,6 +437,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -532,6 +536,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Verify the local test receipt
         id: verify
         env:
@@ -714,6 +722,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && inputs.sha == '' && contains(github.workflow_ref, '/.github/workflows/rust-workspaces.yml@')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # head_tier.py, the router's own tier decision (pr-router.yml, ci.yml, cmux-tui-spec.yml), with the same
       # switches. A head it gives `none` (an idle or green-head base merge, a same patch, or a base merge onto a
       # red head where this workflow's own run was green) plans no workspace: its previous head proved the change.
@@ -808,6 +821,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.diff.outputs.locks != 'false'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Seconds, no build: each tracked Cargo.lock resolves from the registry index (cargo update --workspace
       # --locked). A manifest change in one workspace can leave another workspace's lock stale through a path
       # dependency; eb4f3eb1d94 (a direct push) did that to cmux-app-ffi, and every pull request went red on
@@ -843,6 +861,17 @@ jobs:
           fi
           exit "$status"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pull request plans a workspace only for a change to its own paths (--own-only; the full-ci label plans
       # the whole reach); a push plans every workspace the change reaches through path dependencies too, so a red
       # a dependency causes shows on feat-cmux-next (CI 10x, 2026-11-21).
@@ -964,6 +993,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.ghostty"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
         if: ${{ matrix.ghostty }}
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -979,6 +1013,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

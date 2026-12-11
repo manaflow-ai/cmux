@@ -143,6 +143,13 @@ env:
   REPORT_CHECK: cmux-next tab switch (measured, report-only)
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-tab-switch
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   scope:
     name: tab switch scope
     # After merge only (see the header): a pull request's run takes no runner.
@@ -154,6 +161,7 @@ jobs:
     outputs:
       in_scope: ${{ steps.scope.outputs.in_scope }}
       base_sha: ${{ steps.scope.outputs.base_sha }}
+    needs: ci-infra-overlay
     steps:
       # A pull request checks out its merge commit; HEAD^1 is the base it merges into.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -165,6 +173,17 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Gate tests
         run: python3 tests/test_cmux_next_tab_switch_gate.py
       # A pull request's merge commit or a feat-cmux-next push's commit: HEAD^1 is the base either way.

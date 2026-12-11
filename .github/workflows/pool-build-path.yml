@@ -91,6 +91,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         if: ${{ steps.reach.outputs.hit == 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -122,6 +127,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: cargo check --workspace --all-targets
         if: ${{ steps.reach.outputs.hit == 'true' }}
         working-directory: ${{ env.ROOT }}

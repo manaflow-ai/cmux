@@ -126,6 +126,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
@@ -167,6 +171,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A changed copied test runs at the same ci-infra/stable commit as the scripts it tests, never cmux's older
       # copy (tests/test_ci_changed_tests_lay_copied_tests.py; cmux#79738).
       - name: Lay ci-stable copied tests (RFD 0284)

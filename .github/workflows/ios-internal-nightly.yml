@@ -112,6 +112,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Start the cmux TestFlight build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -497,6 +501,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A failure here only widens the note's range lookup to the run history;
       # it must not fail the run (the trigger reads run conclusions).
       - name: Read the commit the newest processed build records
@@ -555,6 +563,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A failed note never stops the upload: the signer then sends the first line only.
       - name: Write the note
         timeout-minutes: 10
@@ -658,6 +670,17 @@ jobs:
             exit 1
           }
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The builder ref supplies this selector even for old candidate SHAs.
       - name: Select Xcode
         env:
@@ -698,6 +721,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
       # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
       # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's

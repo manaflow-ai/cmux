@@ -191,6 +191,19 @@ jobs:
             /release-notes/
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /cmux-tui/crates/*/spec/
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Every input the key hashes, followed until none is left out (an input outside the dirs above can import
       # another). source_key skips a file the worktree lacks, so a missing input would publish under a key no app
       # asks for: a run with one still left out fails here instead.
@@ -238,6 +251,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.pr || inputs.ref"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A PR layer merges the PR head onto base, so it needs their history (no blobs): feat-cmux-next's alone,
       # not checkout's fetch-depth 0 of every branch and tag, which stalled and failed (job 137969522125).
       - name: Fetch feat-cmux-next's history without blobs
@@ -328,6 +346,19 @@ jobs:
           PY
           cat "$RUNNER_TEMP/pr-layer/layer.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A merge's layer: a push to feat-cmux-next that squash-merged PR N ("... (#N)") also
       # publishes pr/N/latest.json, the merged tree's layer, so `cmux customize use pr:N` works
       # for a merged PR with no dispatch (only a dispatch wrote pr/N before, so the newest
@@ -361,6 +392,17 @@ jobs:
           cat "$RUNNER_TEMP/pr-layer/layer.json"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Source key and whether it is published
         id: key
         run: |
@@ -400,6 +442,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.key.outputs.published != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.key.outputs.published != 'true'
         shell: bash
@@ -472,6 +519,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore the React Compiler cache
         id: compiler-cache-restore
         if: ${{ steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != '' }}
@@ -600,6 +652,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -609,6 +665,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build cas-publish
         working-directory: cmux-tui
         run: |
@@ -732,6 +792,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.build.outputs.published != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Upload to R2 (archive first, manifest last)
         if: needs.build.outputs.published != 'true'
         env:
@@ -768,6 +833,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.cas.result == 'success'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Objects first, then <key>/cas.json: its presence means every object it names is there,
       # and the pointer step reads it to add the pointer's `cas` field. A failure here leaves
       # the pointer as it was (archive only).
@@ -830,6 +900,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'push'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
       # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
       # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
@@ -859,6 +934,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!inputs.pr && !inputs.ref"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         if: ${{ !inputs.pr && !inputs.ref }}
@@ -952,6 +1032,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.pr || inputs.ref || needs.build.outputs.merged_pr"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The pointer is not content-addressed: latest.json moves to every new head (short cache),
       # and <head>-<base>.json names one layer for good.
       - name: Upload the PR layer pointer

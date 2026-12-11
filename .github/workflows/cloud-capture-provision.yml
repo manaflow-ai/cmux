@@ -142,6 +142,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Grant the operator plan only
         if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only
         env:
@@ -159,6 +164,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.id_only && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Print the account's Stack user id only
         if: inputs.id_only && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:
@@ -176,6 +186,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Join the company team only
         if: inputs.probe_teams == 0 && inputs.grant_email == '' && inputs.team_only && !inputs.id_only
         env:
@@ -193,6 +208,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set the journey account's plan only
         if: inputs.plan_only != '' && inputs.target == 'journey-production' && inputs.grant_email == '' && !inputs.team_only && inputs.probe_teams == 0 && !inputs.id_only
         env:
@@ -210,6 +230,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Make the probe teams only
         if: inputs.probe_teams > 0 && inputs.grant_email == '' && !inputs.team_only && !inputs.id_only
         env:
@@ -243,6 +268,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Provision and seal
         if: inputs.grant_email == '' && !inputs.team_only && !inputs.id_only && inputs.probe_teams == 0 && inputs.plan_only == ''
         env:

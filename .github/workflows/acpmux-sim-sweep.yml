@@ -109,6 +109,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The sweep builds acpmux's test profile (several GiB of target) and then runs thousands of seeds; a pool host
       # admitted at the pool's per-job need had too little left (run 45768539377, 2026-11-26: "No space left on
       # device", 50 MB free, every leg). scripts/ci/pool-make-room.sh (cmux#58361) runs the pool hook's room phase
@@ -132,6 +137,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

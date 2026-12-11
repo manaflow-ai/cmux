@@ -473,6 +473,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Batch INTERNAL uploads by iOS commit count and age
         # fetch-testflight-notes-history.sh deepens history in a loop; the upload
         # job bounds the same script at 5 minutes. Without a bound here a
@@ -597,6 +602,17 @@ jobs:
           LAST_UPLOADED_SHA: ${{ needs.decide.outputs.last_uploaded_sha }}
         run: ./ios/scripts/fetch-testflight-notes-history.sh "$LAST_UPLOADED_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -641,6 +657,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Fetch ghostty and install zig for GhosttyKit fallback
         if: ${{ steps.ghosttykit_prebuilt.outputs.available != 'true' }}
         run: |
@@ -859,6 +880,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore iOS compilation cache
         id: ios-compilation-cache-restore
         if: ${{ (vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0' }}
@@ -878,6 +904,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore iOS SwiftPM cache
         id: ios-spm-restore
         continue-on-error: true
@@ -1331,6 +1361,17 @@ jobs:
           name: cmux-ios-source-archive
           path: source-archive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Publish the iOS source archive
         env:
           GH_TOKEN: ${{ github.token }}

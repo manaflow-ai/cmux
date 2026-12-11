@@ -139,6 +139,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Every workflow shares the installation's REST budget; when another one has spent it, verdict-check's
       # first read used to fail the run and drop a passed canary's verdict (run 46236422581, 2026-11-29 07:07Z:
       # "gh: API rate limit exceeded for installation" reading run 46233794934). The same reads, after the reset.

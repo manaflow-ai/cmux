@@ -71,6 +71,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Red on a planted drifted method, pane method and param key, and on a stale allowlist entry.
       - name: Checker tests
         run: python3 -I tests/test_check_swift_acpmux_protocol.py
@@ -85,6 +89,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       # The merge commit and its first parent, whole blobs (the count reads every Swift file of both trees);
       # a same-repo runner reads the git mirror, as pr-router.yml's checkout does. Only the checker is checked out.
@@ -98,6 +103,17 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Judge the growth with the base's checker
         env:
           BODY: ${{ github.event.pull_request.body }}

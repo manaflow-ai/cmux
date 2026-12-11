@@ -60,6 +60,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .head-fail-fast-src/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".head-fail-fast-src/scripts/ci" 2>/dev/null || true
       - name: Cancel this head's other heavy runs
         env:
           GH_TOKEN: ${{ github.token }}

@@ -115,6 +115,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # pass: the step exited 0. fail: a FAIL row for `rd-host fmt`, `rd-host clippy` or `rd-host test` in the
       # script's summary table, whatever the exit. Anything else (pending past the wait, no record, the controller
       # down or not yet deployed, a fleet fault, setup) is no verdict: a warning, and this check stays green.

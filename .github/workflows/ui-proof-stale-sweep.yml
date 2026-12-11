@@ -86,6 +86,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "floor/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "floor/scripts/ci" 2>/dev/null || true
       # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor the sweep reads on the CI pool
       # tokens alone (scripts/ci/job_token_floor.py; GET /rate_limit is free).
       - name: Read the GITHUB_TOKEN floor
@@ -102,6 +106,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Turn stale pending into failure
         env:
           GH_TOKEN: ${{ steps.job-floor.outputs.held != 'true' && github.token || '' }}

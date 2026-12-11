@@ -130,6 +130,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Verify CAS replay artifact validation
         run: python3 tests/test_verify_cas_replay_artifact.py
 
@@ -263,6 +267,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -284,6 +292,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
         run: |
@@ -392,6 +404,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Decide whether this run needs the seed replay
         id: scope
         env:
@@ -547,6 +563,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.seen.outputs.cache-hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Verify cas-replay provenance and install it
         if: steps.seen.outputs.cache-hit != 'true'
         run: |
@@ -624,6 +645,19 @@ jobs:
           key: cas-replay-a1-${{ steps.newest.outputs.key }}
           lookup-only: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A pull request replays A1 only when it changes A1's inputs: A1 replays published builds, so any
       # other pull request gets the same row as feat-cmux-next (ci_job_verdicts 2026-12-01: 260 of 260
       # A1 runner-min in 24 h judged waste, 0 caught; ask-2289d6af54). It compares the PR head's tree
@@ -667,6 +701,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -690,6 +729,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true' && steps.prscope.outputs.replay != 'false'
         working-directory: cmux-tui

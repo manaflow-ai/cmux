@@ -99,6 +99,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .ui-shells-scenes/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".ui-shells-scenes/scripts/ci" 2>/dev/null || true
       - name: Check every scene has a host and every host is built
         working-directory: .ui-shells-scenes
         run: |
@@ -142,6 +146,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - uses: ./.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
@@ -153,6 +161,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build every UI shell host on the build fleet
         env:
           REF: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -230,6 +242,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
 
       - uses: ./.github/actions/fleet-client
         with:

@@ -574,6 +574,10 @@ jobs:
           echo "changed=$changed"
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -779,6 +783,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Unit-test the parity verdict
         run: python3 tests/test_ci_macho_parity.py
 
@@ -1236,6 +1244,10 @@ jobs:
           fetch-depth: 0
           filter: tree:0
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       # Latest wins: the re-pin pins the newest release published from a
       # feat-cmux-next commit newer than the current pin, whichever run
       # published it (scripts/cmux-next/newest_app_ffi_release.py). A newer FFI

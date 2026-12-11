@@ -94,6 +94,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Resolve the existing canary mode.
       - name: Resolve the canary mode
         id: mode
@@ -216,6 +220,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # This job builds nothing; stapler and spctl come from the selected Xcode.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -233,6 +248,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Only a definite rejection of the artifact is class=invalid (a durable
       # `fail`). Missing Apple tooling, a failed attach, a stapler or spctl that
       # could not reach Apple, or a failure with no definite rejection is
@@ -346,6 +365,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: felt-tools/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.felt_tools.outcome == 'success'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "felt-tools/scripts/ci" 2>/dev/null || true
       - name: Sample five warm terminal relaunches of the verified DMG
         id: sample
         if: steps.felt_tools.outcome == 'success'
@@ -371,6 +395,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && !cancelled() && steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Record the felt-latency verdict
         id: felt
         if: always() && !cancelled() && steps.run.outputs.verdict == 'pass' && github.event_name != 'pull_request'

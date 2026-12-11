@@ -171,6 +171,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Every workflow shares the installation's hourly API limit. A request that meets it waits for the reset and
       # tries again rather than failing: run 46170141626 (2026-11-28 17:24Z), dispatched to publish the tree the NEXT
       # nightly's signing step needs, got HTTP 403 on its first runs listing (core 0 left) and requested nothing.

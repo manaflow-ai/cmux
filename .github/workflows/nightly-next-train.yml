@@ -184,6 +184,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Run the train
         env:
           GH_TOKEN: ${{ github.token }}
@@ -331,6 +335,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .publish-tooling/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".publish-tooling/scripts/ci" 2>/dev/null || true
       # No dedicated builder (it keeps the nightly-next tip's warm state). An owned
       # label is offered only while a runner carrying it is idle now; a busy fleet,
       # unread runners or a failed step all leave `owned` empty.
@@ -379,6 +387,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
 

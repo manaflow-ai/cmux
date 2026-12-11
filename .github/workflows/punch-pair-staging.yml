@@ -60,6 +60,17 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # acpmux links libghostty-vt: ghostty-vt-sys runs `zig build` in ghostty-next.
       # With no submodule, run 46424760821 panicked at ghostty-vt-sys build.rs:
       # "the ghostty-next submodule is empty". Only that submodule, and its own Zig.
@@ -83,6 +94,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # acpmux --features hub-carrier (#69636) links libghostty-vt, built with Zig from the ghostty-next
       # submodule (cmux-tui-build-package.yml's steps). Run 46424760821 failed without them:
       # "ghostty-next is missing build.zig".

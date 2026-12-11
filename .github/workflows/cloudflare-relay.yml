@@ -166,6 +166,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -299,6 +303,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The plan's ordering guard needs the served commits' ancestry: feat-cmux-next's history alone, not
       # checkout's fetch-depth 0 of every branch and tag (it stalled and failed plan, job 137746568589).
       - name: Fetch feat-cmux-next's history without blobs
@@ -426,6 +434,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/.relay-tools/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/.relay-tools/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -438,6 +450,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -485,6 +501,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "cmux-tui/relays/cloudflare-do/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.plan.outputs.mode != 'version'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "cmux-tui/relays/cloudflare-do/scripts/ci" 2>/dev/null || true
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -515,6 +536,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: ".relay-tools/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".relay-tools/scripts/ci" 2>/dev/null || true
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -617,6 +642,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
@@ -674,6 +703,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Build Linux cmux-tui for the journeys
         working-directory: cmux-tui
         env:
@@ -735,6 +768,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -794,6 +831,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -913,6 +954,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/.relay-tools/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/.relay-tools/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
@@ -925,6 +970,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -972,6 +1021,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "cmux-tui/relays/cloudflare-do/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "needs.plan.outputs.mode != 'version'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "cmux-tui/relays/cloudflare-do/scripts/ci" 2>/dev/null || true
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -1002,6 +1056,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: ".relay-tools/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".relay-tools/scripts/ci" 2>/dev/null || true
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -1093,6 +1151,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1165,6 +1227,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash

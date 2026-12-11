@@ -147,6 +147,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Look for tonight's run in this workflow's runs
         id: done-api
         if: github.event_name == 'push' && steps.done.outputs.hit != 'true'
@@ -271,6 +276,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.part == 'daemon' || matrix.part == 'chat'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A one-job JIT VM need not carry the pinned toolchain the pool image does.
       - name: Set up pinned Rust
         if: matrix.part == 'daemon' || matrix.part == 'chat'
@@ -297,6 +307,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.part == 'webview'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: matrix.part == 'webview'
         shell: bash
@@ -323,6 +338,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "@top/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "matrix.part == 'webview'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "@top/scripts/ci" 2>/dev/null || true
       - name: Install system Chrome
         if: matrix.part == 'webview'
         working-directory: webviews

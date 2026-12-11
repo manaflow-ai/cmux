@@ -117,6 +117,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "vars.CMUX_FLEET_CONTROLLER != ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
       # (sha256-checked against its manifest) can detach. Unreachable, this runner's own client waits as before.
       - name: Fleet client from the controller
@@ -133,6 +138,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Run GestureConflictUITests
         env:
           REF: ${{ inputs.sha || inputs.ref || github.event.pull_request.head.sha || github.sha }}

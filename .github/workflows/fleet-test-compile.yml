@@ -139,6 +139,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # A push onto an already-labeled head (heavy-at-land, above) compiles again only when the previous head's
       # test-compile was red or unfinished; a pass, a skip or no run there is carried. An unread previous head
       # compiles. The label event and CI_HEAVY_AT_LAND=0 never carry.
@@ -160,6 +165,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Leo, 2026-11-15: "if it's only needing to swap out the app, isn't there like a more minimal set of CI
       # that we can get it to do". A pull request cmux_next_route.py calls hot-only (every file a running app
       # takes live through hot-apply.py, or one that reaches no app tier; no full-ci or dev-build label) changes
@@ -250,6 +259,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The controller submits the head's test-target compile (`swift build --build-tests` of each planned package
       # on the Linux pool) when this read names it, and answers its verdict. pass is green, fail is red, and
       # anything else is no verdict: a warning (no Mac fallback). handed_off: the controller posts the verdict

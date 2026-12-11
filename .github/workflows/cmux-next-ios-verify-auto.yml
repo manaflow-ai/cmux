@@ -416,6 +416,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.resolve.outputs.go == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
         continue-on-error: true
@@ -457,6 +462,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.proved.outputs.go == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # ios_verify.py diffs merge-base...head (git diff --name-only reads trees, not blobs), so it needs
       # feat-cmux-next's history: that branch's alone, without blobs. checkout's fetch-depth 0 fetched every
       # branch and tag (44,922 refs) and took 3.5 of the job's 5.3 minutes (job 141049085298, 2026-11-28: the
@@ -848,6 +858,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: main-floor/scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "main-floor/scripts/ci" 2>/dev/null || true
       - name: Read the GITHUB_TOKEN floor
         id: job-floor
         continue-on-error: true
@@ -863,6 +877,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.job-floor.outputs.held != 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Dispatch parked heads still open
         if: steps.job-floor.outputs.held != 'true'
         env:

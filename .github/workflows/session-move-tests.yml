@@ -100,6 +100,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -110,6 +114,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # cargo's default -j on a whole Freestyle VM ran these into the 30 min timeout still compiling acpmux (12 jobs
       # 11-28 18Z..23:41Z, job 141150505925; 8 min on a pool slot). One cargo job per 4 GiB, at most 8 and the slot's
       # cpu.max: at 6 GiB a job an 8 GiB elastic slot (the never-measured default) ran cargo at -j1, and a cold build

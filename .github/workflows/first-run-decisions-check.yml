@@ -99,6 +99,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Read the head's app from the build fleet
         id: app
         run: |
@@ -177,6 +181,17 @@ jobs:
         with:
           name: first-run-decisions-app-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The walk compiles its Accessibility reader with `xcrun swiftc` on a VM without CuaDriver: the pool's pinned Xcode.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -252,6 +267,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Put the count in the PR's status comment
         env:
           GH_TOKEN: ${{ github.token }}

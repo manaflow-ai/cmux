@@ -94,6 +94,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Refuse a ref without the pair-e2e step
         run: |
           set -euo pipefail
@@ -122,6 +126,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # As cloud-chat-proof.yml's tagged build: the webviews build runs on node and the pinned bun.
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

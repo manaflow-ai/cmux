@@ -99,6 +99,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: ".cmux-ci/ops/cmux/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x ".cmux-ci/ops/cmux/scripts/ci" 2>/dev/null || true
       - name: List or close stale agent PRs
         env:
           GH_TOKEN: ${{ github.token }}

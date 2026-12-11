@@ -40,6 +40,8 @@ GUARD = "[deterministic guard]"
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTIONS = ROOT / ".github" / "actions"
 ANCHOR = "Run cmux-infra's CI scripts at ci-stable"
+# The step after each lay: an artifact keeps no file modes, so every laid script is 0644 until it runs.
+RUNNABLE = "Make the laid scripts/ci runnable (RFD 0284)"
 # The token-free lay for jobs that cannot need ci-infra-overlay (no needs allowed, or no secret on the path).
 PUBLIC = "./.github/actions/ci-infra-stable"
 # Reads of a commit's scripts/ci that are moot now, each with why (file, job) -> reason.
@@ -144,6 +146,31 @@ def join(cwd: str, rel: str) -> str | None:
     return "/".join(parts) or "."
 
 
+RUNS_FILE = re.compile(r"(?<![\w./-])(?:\./)?((?:tests|scripts|tools)/[\w./-]+\.(?:py|sh|cjs|mjs|js|ts))\b")
+LOADS_CI = re.compile(r"scripts/ci\b|[\"']scripts[\"']\s*[,/)]\s*(?:/\s*)?[\"']ci[\"']")
+_INDIRECT: set[str] | None = None
+
+
+def indirect_readers() -> set[str]:
+    """Tracked files outside scripts/ci, named by a workflow or composite action, whose text loads scripts/ci."""
+    global _INDIRECT
+    if _INDIRECT is None:
+        named = set()
+        for p in list(WORKFLOWS.glob("*.y*ml")) + list(ACTIONS.rglob("*.y*ml")):
+            named |= {m.group(1) for m in RUNS_FILE.finditer(p.read_text())}
+        _INDIRECT = set()
+        for rel in named:
+            f = ROOT / rel
+            if rel.startswith("scripts/ci/") or not f.is_file():
+                continue
+            try:
+                if LOADS_CI.search(f.read_text(errors="replace")):
+                    _INDIRECT.add(rel)
+            except OSError:
+                pass
+    return _INDIRECT
+
+
 def guarded(text: str, m: re.Match) -> bool:
     """A read behind its own existence check ([ -f X ], or VAR=X and [ -f $VAR ]) skips when the file is missing."""
     before = text[max(0, m.start() - 8):m.start()]
@@ -161,15 +188,11 @@ def reads(step, cwd: str = ".") -> set[str]:
     # Comment lines name scripts for the reader; they run nothing.
     text = "\n".join(line for line in body(step).splitlines() if not line.lstrip().startswith("#"))
     out = set()
-    if "scripts/ci" not in text:
-        return out
-    for m in READ.finditer(text):
-        hit = m.group(0).removeprefix("./")
-        if hit in TRACKED:
-            continue
-        # A call behind its own existence check is guarded; the BASH_ENV loader checks for itself.
-        if guarded(text, m):
-            continue
+    hits = [m for m in READ.finditer(text) if m.group(0).removeprefix("./") not in TRACKED and not guarded(text, m)]
+    # A tracked script or test that itself loads scripts/ci (a test importing scripts/ci modules, nightly-sim's lint
+    # reading the scripts nightly.yml starts) needs the overlay as much as a direct call.
+    hits += [m for m in RUNS_FILE.finditer(text) if m.group(1) in indirect_readers()]
+    for m in hits:
         # The token in front of scripts/ci: a workspace variable, a relative directory, or another variable (a
         # temp dir, a mirror tree: not a checkout this guard follows).
         k = m.start()
@@ -242,12 +265,18 @@ def findings(name: str, text: str) -> list[str]:
                                    "overlay (or fetch ci-infra/stable)")
                         break
             if step.get("name") == LAY:
+                nxt = steps[i + 1] if i + 1 < len(steps) else {}
+                if nxt.get("name") != RUNNABLE or nxt.get("if") != step.get("if"):
+                    out.append(f"{name}:{job_name} lay {label!r} is not followed by \"{RUNNABLE}\" under its own if: "
+                               "an artifact keeps no file modes, so ./scripts/ci/x.sh exits 126")
                 if "scripts/ci" in str(step.get("if", "")):
                     out.append(f"{name}:{job_name} lays scripts/ci only if {cond(step)!r}: that file is what the lay "
                                "brings, so it never runs; drop the condition")
                 dest = norm(str((step.get("with") or {}).get("path", "scripts/ci")))
                 lay(trees, norm(dest.removesuffix("scripts/ci")), cond(step))
                 continue
+            if step.get("name") == RUNNABLE:
+                continue  # marks the lay just before it runnable; reads nothing
             if str(step.get("uses", "")) == PUBLIC:
                 lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
                 continue
@@ -367,6 +396,9 @@ jobs:
       - name: "Lay ci-stable scripts/ci (RFD 0284)"
         if: github.event_name == 'push'
         uses: actions/download-artifact@x
+      - name: "Make the laid scripts/ci runnable (RFD 0284)"
+        if: github.event_name == 'push'
+        run: chmod -R +x scripts/ci
       - name: Tier
         run: python3 scripts/ci/head_tier.py
 """
@@ -385,6 +417,8 @@ jobs:
       - uses: actions/checkout@x
       - name: "Lay ci-stable scripts/ci (RFD 0284)"
         uses: actions/download-artifact@x
+      - name: "Make the laid scripts/ci runnable (RFD 0284)"
+        run: chmod -R +x scripts/ci
       - run: git show "$BASE:scripts/ci/ci_receipt.py" > v.py
 """
         self.assertIn("from a commit", findings("w.yml", show)[0])
@@ -409,10 +443,19 @@ jobs:
         self.assertTrue(findings("nightly.yml", nightly))
         public = wf.replace("""      - name: "Lay ci-stable scripts/ci (RFD 0284)"
         if: github.event_name == 'push'
-        uses: actions/download-artifact@x""", """      - uses: ./.github/actions/ci-infra-stable""")
+        uses: actions/download-artifact@x
+      - name: "Make the laid scripts/ci runnable (RFD 0284)"
+        if: github.event_name == 'push'
+        run: chmod -R +x scripts/ci""", """      - uses: ./.github/actions/ci-infra-stable""")
+        self.assertEqual(public.count("download-artifact"), 0)
         self.assertEqual(findings("w.yml", public), [])
         gated = wf.replace("if: github.event_name == 'push'", "if: hashFiles('scripts/ci/job-own-home.sh') != ''")
-        self.assertIn("never runs", findings("w.yml", gated)[0])
+        self.assertTrue(any("never runs" in f for f in findings("w.yml", gated)))
+        bare = wf.replace("""      - name: "Make the laid scripts/ci runnable (RFD 0284)"
+        if: github.event_name == 'push'
+        run: chmod -R +x scripts/ci
+""", "")
+        self.assertTrue(any("exits 126" in f for f in findings("w.yml", bare)))
         fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
         self.assertEqual(findings("nightly.yml", fixed), [])
 

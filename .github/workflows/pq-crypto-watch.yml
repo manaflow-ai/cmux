@@ -59,6 +59,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled()"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: No classical-only use past its migration deadline
         if: ${{ !cancelled() }}
         run: python3 scripts/ci/check_classical_crypto.py --deadlines

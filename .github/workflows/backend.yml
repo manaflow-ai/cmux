@@ -198,6 +198,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - id: route
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -249,6 +253,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Hash the API Worker test inputs
         id: key
         if: ${{ github.event_name == 'pull_request' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -297,6 +306,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # A later push of a pull request that leaves every path this workflow runs on (`pull_request.paths`, this file
       # among them) as an earlier green run of this shard had them reuses that verdict (.github/actions/tree-result,
       # scripts/ci/paths_tree_key.py): on 11-23T22..11-24T22, 55 of 333 backend PR runs tested inputs identical to an
@@ -313,6 +326,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Reuse a green result of this shard for the same input tree
         id: tree
         uses: ./.github/actions/tree-result
@@ -448,6 +465,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select, then compare with the full run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -510,6 +531,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -727,6 +752,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "backend/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "!cancelled() && needs.api-workerd.result != 'success' && steps.shard-rerun.outputs.verdict != 'pass' && !(needs.api-workerd.result == 'skipped' && (needs.workerd-changes.outputs.run == 'false' || (needs.api-workerd-scope.result == 'success' && needs.api-workerd-scope.outputs.hit == 'true')))"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/scripts/ci" 2>/dev/null || true
       - name: Fail on the API Worker shards
         # A skipped shard is fine only on a path-gate miss (workerd-changes) or a green-marker hit (api-workerd-scope).
         if: ${{ !cancelled() && needs.api-workerd.result != 'success' && steps.shard-rerun.outputs.verdict != 'pass' && !(needs.api-workerd.result == 'skipped' && (needs.workerd-changes.outputs.run == 'false' || (needs.api-workerd-scope.result == 'success' && needs.api-workerd-scope.outputs.hit == 'true'))) }}
@@ -797,6 +827,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -840,6 +874,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -888,6 +926,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -974,6 +1016,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1098,6 +1144,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1111,6 +1161,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1134,6 +1188,19 @@ jobs:
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'push'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/scripts/ci" 2>/dev/null || true
       # Read-only source fence runs while the environment lock is held, before any mutation.
       - name: Refuse older source before migrations or deployment
         id: source
@@ -1206,6 +1273,19 @@ jobs:
           CMUX_RELEASE_CHANGED_SINCE: ${{ github.event.before }}
           CMUX_RELEASE_VERIFY_STEP: "1"
         run: bash scripts/deploy-worker.sh staging
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always() && (github.event_name != 'push' || steps.source.outputs.deploy == 'true') && steps.deploy-api.outcome != 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/apps/api/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && (github.event_name != 'push' || steps.source.outputs.deploy == 'true') && steps.deploy-api.outcome != 'skipped'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/apps/api/scripts/ci" 2>/dev/null || true
       # Separate step so it also runs when the deploy step failed, was cancelled or timed out.
       - name: Smoke the API Worker; roll back on red
         if: ${{ always() && (github.event_name != 'push' || steps.source.outputs.deploy == 'true') && steps.deploy-api.outcome != 'skipped' }}
@@ -1306,6 +1386,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1355,6 +1439,11 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "steps.changed.outputs.deploy == 'true'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.changed.outputs.deploy == 'true'
         shell: bash
@@ -1450,6 +1539,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # This job compares with earlier commits of feat-cmux-next. checkout's fetch-depth 0 fetched every branch and
       # tag (80,000+ refs) and stalled on all three tries ("curl 28 ... bad pack header"): deploy-staging jobs
       # 138123838319 and 138095039278, deploy-dashboard-staging 137939866003. One branch's history is enough.
@@ -1463,6 +1556,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1486,6 +1583,17 @@ jobs:
         with:
           node-version-file: .node-version
       - run: bun install --frozen-lockfile
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/scripts/ci" 2>/dev/null || true
       # Read-only source fence runs while the environment lock is held, before any mutation.
       - name: Refuse older source before migrations or deployment
         id: source
@@ -1580,6 +1688,19 @@ jobs:
           CMUX_RELEASE_CHANGED_SINCE: ${{ github.event.before }}
           CMUX_RELEASE_VERIFY_STEP: "1"
         run: bash scripts/deploy-worker.sh development
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always() && steps.source.outputs.deploy == 'true' && steps.deploy-api.outcome != 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/apps/api/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && steps.source.outputs.deploy == 'true' && steps.deploy-api.outcome != 'skipped'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/apps/api/scripts/ci" 2>/dev/null || true
       # Separate step so it also runs when the deploy step failed, was cancelled or timed out.
       - name: Smoke the API Worker; roll back on red
         if: ${{ always() && steps.source.outputs.deploy == 'true' && steps.deploy-api.outcome != 'skipped' }}
@@ -1628,6 +1749,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # Ancestry (the lineage recheck, rev-list, production's source SHA) needs feat-cmux-next's history, not
       # every branch and tag: fetch-depth 0 died "curl 28 ... bad pack header" on all three tries in promote-production
       # 138367811946, leaving the picked 3bbe7dc (the owner.state_full sign-in fix) unpromoted.
@@ -1641,6 +1766,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1751,6 +1880,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -1762,6 +1895,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1833,6 +1970,19 @@ jobs:
           CMUX_RELEASE_PROMOTE: "1"
           CMUX_RELEASE_VERIFY_STEP: "1"
         run: bash scripts/deploy-worker.sh production
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/apps/api/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/apps/api/scripts/ci" 2>/dev/null || true
       - name: Smoke the API Worker; roll back on red
         if: ${{ always() && steps.deploy-api.outcome != 'skipped' }}
         working-directory: backend/apps/api
@@ -1883,6 +2033,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -1894,6 +2048,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1956,6 +2114,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -1967,6 +2129,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2017,6 +2183,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/scripts/ci" 2>/dev/null || true
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
       - name: Fetch feat-cmux-next's history without blobs
         working-directory: ${{ github.workspace }}
@@ -2049,6 +2219,19 @@ jobs:
           CMUX_RELEASE_VERIFY_STEP: "1"
           CMUX_DEPLOY_CHIEF_OFF: "1"
         run: bash scripts/deploy-worker.sh production
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/apps/api/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/apps/api/scripts/ci" 2>/dev/null || true
       # No --previous-file: a red smoke here must not roll back to the version with the brain on.
       - name: Smoke the API Worker (no automatic rollback)
         if: ${{ always() && steps.deploy-api.outcome != 'skipped' }}
@@ -2091,6 +2274,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2137,6 +2324,19 @@ jobs:
           CMUX_RELEASE_CHANGED_SINCE: ${{ github.event.before }}
           CMUX_RELEASE_VERIFY_STEP: "1"
         run: bash scripts/deploy-worker.sh production
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "backend/apps/api/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "always() && steps.deploy-api.outcome != 'skipped'"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "backend/apps/api/scripts/ci" 2>/dev/null || true
       # Separate step so it also runs when the deploy step failed, was cancelled or timed out.
       - name: Smoke the API Worker; roll back on red
         if: ${{ always() && steps.deploy-api.outcome != 'skipped' }}

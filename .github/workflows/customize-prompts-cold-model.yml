@@ -77,6 +77,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "${{ github.workspace }}/.gh-budget-tooling/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ github.workspace }}/.gh-budget-tooling/scripts/ci" 2>/dev/null || true
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 120
@@ -91,6 +95,10 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Install feat-cmux-next's published cmux-tui client
         env:
           GH_TOKEN: ${{ github.token }}
