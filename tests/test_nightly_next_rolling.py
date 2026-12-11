@@ -781,6 +781,42 @@ class OverlapRuleTests(unittest.TestCase):
         self.assertTrue(go, reason)
         self.assertIn("0 of 3 nightly-next slots building", reason)
 
+    def test_the_off_signer_compile_holds_a_slot_and_prevents_self_starvation(self):
+        """2026-12-11: with nightly-next-build compiling off-signer (~19 min) before nightly-next-one exists,
+        _decide_overlap() saw slot_job()==None and reported 0 of 3 slots building, promoting every ~5-6 min
+        and piling 5+ concurrent builds onto the builder pool while every run yielded at nightly-next-one."""
+        prebuild_running = [job("decide", "completed", 20, "r"),
+                            job(rolling.BUILD_JOB, "in_progress", 12, "builder-mac")]
+        prebuild_handoff = [job("decide", "completed", 25, "r"),
+                            {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "success"},
+                            job("nightly-next-one", "queued", 0.5)]
+        prebuild_failed = [job("decide", "completed", 25, "r"),
+                           {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "failure"},
+                           job("nightly-next-one", "queued", 0.5)]
+        # Three runs compiling in nightly-next-build fill 3 slots and block further promotions.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # A completed nightly-next-build handing off to a queued nightly-next-one still holds its slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_handoff),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), ONE_BUILDING)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # Two compiling with 3 slots still allows one more overlapping build.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building", reason)
+        # A failed nightly-next-build whose fallback nightly-next-one has not started does not hold a slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_failed),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building, 1 not started", reason)
+
     def test_nothing_waiting_never_promotes(self):
         runs = [run(1, 20, head_sha=HEAD)]
         go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: ONE_BUILDING, promotions=[],

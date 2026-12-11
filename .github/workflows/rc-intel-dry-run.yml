@@ -257,6 +257,8 @@ jobs:
     timeout-minutes: 10
     env:
       GH_BUDGET_WAIT_MAX_SECONDS: "300"
+      # The job token's spent hour falls back to the read pool too (tests/test_ci_api_call_log_blind_spots.py).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout the GitHub API wait
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -272,9 +274,21 @@ jobs:
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      # The job token's hour was spent and the verdict's read was refused past its wait (run 48736361822); the App
+      # has its own hour, and github.token stays the fallback.
+      - name: Mint the cmux bot App token for the verdict
+        id: verdict-token
+        if: ${{ vars.CMUX_BOT_CLIENT_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: read
       - name: Fail when the RC dry run (cmux-tui artifacts or nightly.yml) failed
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.verdict-token.outputs.token || github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}

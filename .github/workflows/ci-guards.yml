@@ -1294,6 +1294,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
 
+      - name: Validate the RC Intel dry run's ref-move token may write workflows
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rc_intel_move_token_can_write_workflows.py
+
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
@@ -1899,6 +1903,14 @@ jobs:
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_rcodesign_sign_bundle_dev.py
 
+      - name: Validate the cmux NEXT share extension is signed with the App Sandbox
+        if: ${{ matrix.group == 'release-notary' }}
+        run: python3 tests/test_sign_cmux_bundle_share_extension.py
+
+      - name: Validate the cmux NEXT Chromium engine and helpers are signed as NIGHTLY signs them
+        if: ${{ matrix.group == 'release-notary' }}
+        run: python3 tests/test_sign_cmux_bundle_next_parts.py
+
       - name: Validate that no Sparkle private key reaches a command line
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_sparkle_private_key_not_on_argv.py
@@ -2164,6 +2176,10 @@ jobs:
       - name: Validate current GhosttyKit checksum pin
         if: ${{ matrix.group == 'release-tooling' }}
         run: ./tests/test_ci_ghosttykit_checksum_present.sh
+
+      - name: Validate rc-dry-sim workflow overlay, sparse checkout, and bash 3.2 guards
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 tests/test_rc_dry_sim_workflow.py
 
       - name: Validate Swift warning budget guard
         if: ${{ matrix.group == 'release-notary' }}
