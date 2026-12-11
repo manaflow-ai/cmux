@@ -64,9 +64,14 @@ describe("cmux NEXT copy of the site, before launch", () => {
     expect(new URL(classic.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en");
     expect(classic.headers.get("x-robots-tag")).toBeNull();
 
-    const classicBlog = request("/classic/blog");
-    expect(new URL(classicBlog.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/blog");
-    expect(classicBlog.headers.get("x-robots-tag")).toBe("noindex");
+    // Classic pages other than home and docs keep their root URLs.
+    const classicPricing = request("/classic/pricing");
+    expect(classicPricing.status).toBe(308);
+    expect(new URL(classicPricing.headers.get("location") ?? "").pathname).toBe("/pricing");
+    const pricing = request("/pricing");
+    expect(pricing.status).not.toBe(308);
+    expect(pricing.headers.get("x-middleware-rewrite") ?? "").not.toContain("/next/");
+    expect(request("/next/pricing").status).not.toBe(308);
 
     // A classic docs page NEXT has no page for moves to its classic copy.
     const oldDoc = request("/docs/concepts");
@@ -87,7 +92,18 @@ describe("cmux NEXT copy of the site, after launch", () => {
       kind: "redirect",
       pathname: "/docs/layout",
     });
-    expect(nextEditionRoute("/next/pricing", locales, "en", true)).toEqual({ kind: "redirect", pathname: "/pricing" });
+  });
+
+  test("cmux NEXT pricing keeps /next/pricing, since /pricing stays classic's", () => {
+    expect(nextEditionRoute("/next/pricing", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+    expect(nextEditionRoute("/ja/next/pricing/", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+    expect(nextEditionHref("/pricing", true)).toBe("/next/pricing");
+  });
+
+  test("URLs shipped classic apps open stay classic", () => {
+    for (const path of ["/pricing", "/ja/pricing", "/dashboard", "/dashboard/billing", "/billing/success", "/blog", "/community"]) {
+      expect(nextEditionRoute(path, locales, "en", true)).toEqual({ kind: "pass", noindex: false });
+    }
   });
 
   test("the root serves cmux NEXT's own pages", () => {
@@ -103,12 +119,6 @@ describe("cmux NEXT copy of the site, after launch", () => {
       locale: "ja",
       noindex: false,
     });
-    expect(nextEditionRoute("/pricing", locales, "en", true)).toEqual({
-      kind: "rewrite",
-      pathname: "/en/next/pricing",
-      locale: null,
-      noindex: false,
-    });
     expect(nextEditionRoute("/blog", locales, "en", true)).toEqual({ kind: "pass", noindex: false });
   });
 
@@ -116,12 +126,8 @@ describe("cmux NEXT copy of the site, after launch", () => {
     const slugs = new Set(["layout", "browser"]);
     const route = (path: string) => nextEditionRoute(path, locales, "en", true, slugs);
     expect(route("/classic")).toEqual({ kind: "rewrite", pathname: "/en", locale: null, noindex: false });
-    expect(route("/ja/classic/pricing")).toEqual({
-      kind: "rewrite",
-      pathname: "/ja/pricing",
-      locale: "ja",
-      noindex: true,
-    });
+    expect(route("/ja/classic/pricing")).toEqual({ kind: "redirect", pathname: "/ja/pricing" });
+    expect(route("/classic/dashboard")).toEqual({ kind: "redirect", pathname: "/dashboard" });
     expect(route("/classic/docs/concepts")).toEqual({ kind: "classic-docs" });
     expect(route("/ja/classic/docs")).toEqual({ kind: "classic-docs" });
     expect(route("/docs/concepts")).toEqual({ kind: "redirect", pathname: "/classic/docs/concepts" });
@@ -136,9 +142,12 @@ describe("cmux NEXT copy of the site, after launch", () => {
     });
   });
 
-  test("classic links carry /classic", () => {
+  test("classic home and docs links carry /classic; the rest keep their root URLs", () => {
     expect(classicEditionHref("/", true)).toBe("/classic");
-    expect(classicEditionHref("/pricing", true)).toBe("/classic/pricing");
+    expect(classicEditionHref("/docs/getting-started", true)).toBe("/classic/docs/getting-started");
+    expect(classicEditionHref("/docs/changelog", true)).toBe("/docs/changelog");
+    expect(classicEditionHref("/pricing", true)).toBe("/pricing");
+    expect(classicEditionHref("/blog", true)).toBe("/blog");
     expect(classicEditionHref("/classic/blog", true)).toBe("/classic/blog");
     expect(classicEditionHref("/pricing", false)).toBe("/pricing");
   });

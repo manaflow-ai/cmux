@@ -24,7 +24,8 @@ export interface SiteHrefs {
  * The header links for a page. Before launch, cmux NEXT's own pages (edition "next") link to
  * /next/..., and every other page is classic cmux at the root. After launch cmux NEXT is the root
  * and classic cmux lives under /classic: a page is classic when it says so or its path is under
- * /classic, and every classic link stays there (/classic/blog, /classic/pricing, ...).
+ * /classic, and its home and docs links stay there; pricing, blog, community and the changelog
+ * keep their root URLs (classicEditionHref). cmux NEXT's pricing is /next/pricing.
  *
  * @param edition the page's own copy, when it has one.
  * @param pathname the page's path without its locale, for shared pages.
