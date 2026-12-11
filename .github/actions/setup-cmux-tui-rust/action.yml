@@ -54,8 +54,17 @@ runs:
         esac
         export PATH="$HOME/.cargo/bin:$PATH"
         if ! command -v rustup >/dev/null 2>&1; then
+          # The official installer restricts the binary download to HTTPS. On owned Linux,
+          # RUSTUP_UPDATE_ROOT can be a plaintext local mirror; it makes bootstrap fail on a
+          # cold slot. Only this installer uses the upstream HTTPS default in that case.
+          # Rust's distribution mirror and any HTTPS update root remain unchanged.
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            | (
+                case "${RUSTUP_UPDATE_ROOT:-}" in
+                  http://*) unset RUSTUP_UPDATE_ROOT ;;
+                esac
+                exec sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+              )
         fi
         if [[ "$cargo_bin_on_path" != true ]]; then
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"

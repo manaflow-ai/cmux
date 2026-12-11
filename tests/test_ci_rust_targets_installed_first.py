@@ -19,8 +19,11 @@ Usage: python3 tests/test_ci_rust_targets_installed_first.py
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -164,6 +167,66 @@ class RustTargetsInstalledFirst(unittest.TestCase):
         for line in allowed:
             with self.subTest(line=line):
                 self.assertEqual(unguarded_target_adds(line), [])
+
+
+class RustBootstrap(unittest.TestCase):
+    ACTION = ROOT / ".github/actions/setup-cmux-tui-rust/action.yml"
+
+    def bootstrap(self, update_root, installed=False):
+        lines = self.ACTION.read_text().split("    - name: Ensure rustup is available\n", 1)[1]
+        script = textwrap.dedent(lines.split("      run: |\n", 1)[1].split("\n    - ", 1)[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "sh").symlink_to("/bin/sh")
+            cargo = root / ".cargo/bin"
+            cargo.mkdir(parents=True)
+            (root / "installer").write_text(
+                'case "${RUSTUP_UPDATE_ROOT:-}" in http://*) exit 17;; esac\n'
+                'printf "%s\\n" "${RUSTUP_UPDATE_ROOT:-upstream}" "$RUSTUP_DIST_SERVER" > "$HOME/seen"\n'
+                'printf "#!/bin/sh\\nexit 0\\n" > "$HOME/.cargo/bin/rustup"\n'
+                '/bin/chmod +x "$HOME/.cargo/bin/rustup"\n'
+            )
+            fake_curl = bin_dir / "curl"
+            fake_curl.write_text(
+                '#!/bin/sh\ncase "$*" in *"--proto =https"*) ;; *) exit 18;; esac\n'
+                '/bin/cat "$HOME/installer"\n'
+            )
+            fake_curl.chmod(0o755)
+            if installed:
+                (cargo / "rustup").write_text("#!/bin/sh\nexit 0\n")
+                (cargo / "rustup").chmod(0o755)
+            env = dict(os.environ, HOME=str(root), PATH=f"{bin_dir}:{cargo}",
+                       RUSTUP_DIST_SERVER="http://local.invalid/toolchains", GITHUB_PATH=str(root / "path"))
+            if update_root is None:
+                env.pop("RUSTUP_UPDATE_ROOT", None)
+            else:
+                env["RUSTUP_UPDATE_ROOT"] = update_root
+            run = subprocess.run(["/bin/bash", "-c", script], env=env, check=False,
+                                 capture_output=True, text=True, timeout=5)
+            seen = root / "seen"
+            return run, seen.read_text().splitlines() if seen.exists() else []
+
+    def test_cold_http_update_root_uses_upstream_https_and_keeps_dist_mirror(self):
+        run, seen = self.bootstrap("http://local.invalid/rustup")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(seen, ["upstream", "http://local.invalid/toolchains"])
+
+    def test_configured_https_update_root_is_preserved(self):
+        run, seen = self.bootstrap("https://mirror.invalid/rustup")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(seen, ["https://mirror.invalid/rustup", "http://local.invalid/toolchains"])
+
+    def test_no_update_root_uses_upstream(self):
+        run, seen = self.bootstrap(None)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(seen[0], "upstream")
+
+    def test_warm_rustup_does_not_download_installer(self):
+        run, seen = self.bootstrap("http://local.invalid/rustup", installed=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(seen, [])
 
 
 if __name__ == "__main__":
