@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import QuartzCore
 import SwiftUI
@@ -22,8 +23,15 @@ import UIKit
 /// tracking mode) and only with the app active. Nothing of it is drawn; no live list is touched.
 /// That is main-thread time moved from the first open's tap to a moment of rest after launch,
 /// not removed: `report` says how much.
+///
+/// `screen` also builds one workspace screen the same way (`start(screen:)`): what a first open
+/// still paid after `page` was the screen around the chat page, its tabs and bars, and most of
+/// that was the Swift runtime finding each of its view types' conformances for the first time
+/// (244 of 388 samples of a 486 ms frame, the stall stacks 2026-12-11), which only building the
+/// views does. Its main-thread steps wait for rest (`atRest`): the Workspaces list has shown its
+/// rows and the main thread has been idle, so none runs during launch, a scroll or its coasting.
 public enum ChatOpenWarmUp {
-    public enum Mode: String, Sendable { case off, symbols, types, page }
+    public enum Mode: String, Sendable { case off, symbols, types, page, screen }
 
     /// Read once a launch: the warm-up runs once, after it.
     public static let mode = Mode(rawValue: DevSwitch.chatOpenWarm.current()) ?? .off
@@ -38,10 +46,12 @@ public enum ChatOpenWarmUp {
 
     /// Starts the warm-up the switch asks for (nothing when `off`). `more` makes the view types
     /// of the modules over this one (the workspace page around the chat), off the main thread.
+    /// `screen` makes the workspace screen to build off screen (`screen` mode), from the module that has it.
     @MainActor
-    public static func start(more: @escaping @Sendable () -> Int = { 0 }) {
+    public static func start(more: @escaping @Sendable () -> Int = { 0 }, screen: (@MainActor () -> UIViewController)? = nil) {
         guard mode != .off, !started else { return }
         started = true
+        makeScreen = screen
         let mode = mode
         Task.detached(priority: .utility) {
             let began = CACurrentMediaTime()
@@ -54,7 +64,11 @@ public enum ChatOpenWarmUp {
                 report["symbolsMs"] = (afterSymbols - began) * 1000
                 report["types"] = Double(types)
                 report["typesMs"] = (ended - afterSymbols) * 1000
-                if mode == .page { pageWhenIdle(turns: false) } else { isDone = true }
+                switch mode {
+                case .page: pageWhenIdle(turns: false)
+                case .screen: atRest([.page(turns: false), .page(turns: true), .screen])
+                default: isDone = true
+                }
             }
         }
     }
@@ -96,6 +110,85 @@ public enum ChatOpenWarmUp {
         made += touch(ChatTurnBar.self)
         made += touch(AgentParityMenuItems.self)
         return made
+    }
+
+    // MARK: `screen`: each main-thread step once the app rests
+
+    private enum Step { case page(turns: Bool), screen }
+    @MainActor private static var makeScreen: (@MainActor () -> UIViewController)?
+    /// How often rest is checked, how much of that time the main thread may have used, and how
+    /// many checks in a row must pass before a step runs (three quarters of a second of rest).
+    private static let restCheck = 0.25, restBusy = 0.10, restChecks = 3
+
+    /// Runs `steps` one at a time, each after the app has rested: the Workspaces list has shown
+    /// its rows (the launch is over; after 10 s without one, whatever screen is up), the app is
+    /// active, the run loop is in its default mode (a finger on a list, and the list coasting
+    /// after it, keep it in the tracking mode), and the main thread used under a tenth of its time
+    /// for `restChecks` checks in a row. A step is one turn of the run loop; the next waits for
+    /// rest again. Gives up after two minutes without rest.
+    @MainActor
+    private static func atRest(_ steps: [Step], quiet: Int = 0, tries: Int = 0) {
+        guard let step = steps.first, tries < 480 else {
+            isDone = true
+            return
+        }
+        let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), at = CACurrentMediaTime()
+        DispatchQueue.main.asyncAfter(deadline: .now() + restCheck) {
+            RunLoop.main.perform(inModes: [.default]) {
+                MainActor.assumeIsolated {
+                    let used = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e9
+                    let listed = LaunchMarks.shared.has("workspaces_list_frame") || tries >= 40
+                    let resting = listed && used < restBusy * (CACurrentMediaTime() - at)
+                        && UIApplication.shared.applicationState == .active
+                    let rested = resting ? quiet + 1 : 0
+                    guard rested >= restChecks else { return atRest(steps, quiet: rested, tries: tries + 1) }
+                    let ran: Bool
+                    switch step {
+                    case .page(let turns): ran = page(turns: turns)
+                    case .screen: ran = screen()
+                    }
+                    if ran, report["restWaitMs"] == nil {
+                        report["restWaitMs"] = Date().timeIntervalSince(LaunchMarks.processStart) * 1000
+                    }
+                    atRest(ran ? Array(steps.dropFirst()) : steps, tries: tries + 1)
+                }
+            }
+        }
+    }
+
+    /// One workspace screen (`makeScreen`) built and laid out off screen, as `page` does a chat
+    /// page. True when there is none to build; false when the app is not active.
+    @MainActor
+    private static func screen() -> Bool {
+        guard let makeScreen else { return true }
+        guard UIApplication.shared.applicationState == .active else { return false }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) else { return false }
+        let key = scene.windows.first(where: \.isKeyWindow)
+        let size = key?.bounds.size ?? scene.screen.bounds.size
+        guard size.width >= 1, size.height >= 1 else { return false }
+        let began = CACurrentMediaTime()
+        let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let host = makeScreen()
+        // The window's own insets, as the pushed screen has them: a tabs screen with no safe area
+        // at all waits for its window (`devswitch.tabs.pageInsets` `placed`) and builds nothing.
+        host.additionalSafeAreaInsets = key?.safeAreaInsets ?? .zero
+        host.view.isUserInteractionEnabled = false
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = UIWindow.Level(rawValue: -10_000)
+        window.isUserInteractionEnabled = false
+        window.accessibilityElementsHidden = true
+        window.backgroundColor = .clear
+        window.frame = CGRect(x: -size.width - 64, y: 0, width: size.width, height: size.height)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        window.isHidden = true
+        window.rootViewController = nil
+        report["screenCpuMs"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6
+        report["screenWallMs"] = (CACurrentMediaTime() - began) * 1000
+        return true
     }
 
     // MARK: The page, on the main thread at rest
@@ -142,10 +235,11 @@ public enum ChatOpenWarmUp {
             store.receive(.turnResult(turnId: "open-warm-up-turn", status: .completed, errorText: nil, at: now))
         }
         let surface = AgentChatSurface()
+        // A chat face out of sight (`chatFaceHidden`): its composer is not the launch's first one (`LaunchMarks`).
         let host = UIHostingController(rootView: VStack(spacing: 0) {
             AgentChatTranscript(store: store, surface: surface)
             AgentChatBottomStack(store: store, surface: surface)
-        })
+        }.environment(\.chatFaceHidden, true))
         host.safeAreaRegions = []
         host.view.isUserInteractionEnabled = false
         // Under every window the app shows and off every screen, shown only for this layout:

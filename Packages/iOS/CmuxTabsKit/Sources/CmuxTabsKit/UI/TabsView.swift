@@ -121,6 +121,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let keyboard: CGFloat
 
     @State private var chrome = ChromeState()
+    /// What a page's context calls, as this screen's newest body made them (`PageActions`).
+    @State private var pageActions = PageActions()
     /// Bumped when the strip must go back to the active chip by itself (a New Tab that failed).
     @State private var stripRestToken = 0
     /// Bumped to open the active chip's drawer as a tap on it does: the page menu's ≡ when the
@@ -744,6 +746,25 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
         let top = theme.metrics.barEdge == .top
         let chrome = chrome, theme = theme, strip = showsStrip
+        var onScroll: @MainActor (CGFloat) -> Void = { dy in
+            // The strip's bar stays: Conductor's toolbar never collapses into a pill.
+            if !strip { chrome.pageDragged(dy, theme) }
+        }
+        var onBeginAddressEditing: @MainActor () -> Void = { self.beginEditing() }
+        var onOpenPageMenu: @MainActor (CGRect) -> Void = { anchor in self.openPageMenu(from: anchor) }
+        if TabsKitDevSwitch.settlesPageInsets {
+            // A host that runs a page's body only when the context's values change (`tabs.pageInsets`
+            // `settled` and `placed`) keeps an older context, and with it that run's closures: its
+            // copy of the theme, and of this screen with its sizes and insets. They call the newest
+            // run's instead, whichever context they came with.
+            let live = pageActions
+            live.scroll = onScroll
+            live.beginAddressEditing = onBeginAddressEditing
+            live.openPageMenu = onOpenPageMenu
+            onScroll = { live.scroll($0) }
+            onBeginAddressEditing = { live.beginAddressEditing() }
+            onOpenPageMenu = { live.openPageMenu($0) }
+        }
         var context = TabsKitContentContext(
             pageSize: size,
             safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: safeLeading, bottom: top ? safeBottom : barInset,
@@ -753,15 +774,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
             isInteractive: zoomState.pageInteractive && (!chrome.swiping || chrome.contentPaging) && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
-            onScroll: { dy in
-                // The strip's bar stays: Conductor's toolbar never collapses into a pill.
-                if !strip { chrome.pageDragged(dy, theme) }
-            })
+            onScroll: onScroll)
         context.showsTabStrip = strip
         context.isPageMenuOpen = chrome.menuOpen
         context.isQuickSliding = quickSlide.phase != .idle && quickSlide.phase != .railing
-        context.onBeginAddressEditing = { self.beginEditing() }
-        context.onOpenPageMenu = { anchor in self.openPageMenu(from: anchor) }
+        context.onBeginAddressEditing = onBeginAddressEditing
+        context.onOpenPageMenu = onOpenPageMenu
         return context
     }
 

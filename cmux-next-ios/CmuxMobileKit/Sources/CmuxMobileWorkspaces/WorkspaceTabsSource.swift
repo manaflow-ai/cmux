@@ -38,6 +38,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
     /// Which feature this screen shows now, for usage counters (WorkspaceTabsSource+Usage.swift).
     @ObservationIgnored let usageSlot = FeatureUsage.Slot()
+    /// The screen is the open warm-up's, built off screen and never shown (`WorkspaceOpenWarm.screen`):
+    /// nobody uses it, so it counts as no feature's use.
+    @ObservationIgnored var isWarmUp = false
     @ObservationIgnored var usageOnScreen = false
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
