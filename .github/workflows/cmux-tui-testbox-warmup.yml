@@ -39,7 +39,7 @@ jobs:
     with:
       name: cmux-tui-testbox-warmup
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   cmux-tui-rust:
     env:
