@@ -900,6 +900,19 @@
       }
     },
     ".github/workflows/ios-e2e.yml": {
+      "backend": {
+        "why": "routed by its workflow's own job (needs.route.outputs.run_e2e in its if:), which no input map declares yet; it counts as runs-always until its inputs are declared",
+        "suggested_inputs": [
+          "docs/ci/ios-e2e.md",
+          "scripts/e2e/",
+          "scripts/e2e/backend-up.sh",
+          "scripts/e2e/require-fresh-tailnet-host.sh",
+          "workers/iroh-v2/",
+          "workers/iroh-v2/bun.lock",
+          "workers/presence/",
+          "workers/presence/bun.lock"
+        ]
+      },
       "ios-e2e-status": {
         "why": "a roll-up: it judges the results of jobs that are routed themselves; its cost is one small runner",
         "suggested_inputs": [
@@ -976,10 +989,9 @@
           "scripts/cmux-next/prepush-gate.py",
           "scripts/dev-setup.sh",
           "scripts/download-prebuilt-ghosttykit.sh",
-          "scripts/e2e/",
           "scripts/e2e/backend-env.sh",
-          "scripts/e2e/backend-up.sh",
           "scripts/e2e/ios-e2e-run.sh",
+          "scripts/e2e/require-fresh-tailnet-host.sh",
           "scripts/ensure-ghosttykit.sh",
           "scripts/git-hooks/",
           "scripts/git-hooks/hook_python.sh",
@@ -990,11 +1002,7 @@
           "scripts/git-hooks/refresh_checks.py",
           "scripts/install-axe-ci.sh",
           "scripts/install-git-hooks.sh",
-          "scripts/install-zig-ci.sh",
-          "workers/iroh-v2/",
-          "workers/iroh-v2/bun.lock",
-          "workers/presence/",
-          "workers/presence/bun.lock"
+          "scripts/install-zig-ci.sh"
         ],
         "suggested_inputs_more": 21
       },
