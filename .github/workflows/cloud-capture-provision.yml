@@ -101,7 +101,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.ref == 'refs/heads/feat-cmux-next') }}"
+    if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-capture-provision

@@ -222,6 +222,8 @@ def overlay_if(doc: dict) -> str | None:
             return None
         if expr not in conds:
             conds.append(expr)
+    if len(conds) == 1:  # one dependent: its own expression as written (release.yml's ref guard reads it verbatim)
+        return "${{ " + conds[0] + " }}"
     return "${{ " + " || ".join(f"({c})" for c in conds) + " }}"
 
 
@@ -243,7 +245,11 @@ def write_overlay_ifs() -> list[str]:
         lead = re.match(r"(?:    #.*\n)*", text[m.end():]).group(0)
         body = re.sub(r"\A    if: .*\n", "", text[m.end() + len(lead):])
         if want is not None:
-            body = f"    if: {json.dumps(want)}\n" + body
+            try:  # quote only when YAML needs it
+                plain = yaml.safe_load(f"if: {want}") == {"if": want}
+            except yaml.YAMLError:
+                plain = False
+            body = f"    if: {want if plain else json.dumps(want)}\n" + body
         body = lead + body
         new = text[:m.end()] + body
         if (yaml.safe_load(new).get("jobs") or {}).get(JOB, {}).get("if") != want:

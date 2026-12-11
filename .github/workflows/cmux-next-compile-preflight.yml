@@ -103,7 +103,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (inputs.web != 'false' || inputs.force_web) }}"
+    if: ${{ inputs.web != 'false' || inputs.force_web }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-compile-preflight
