@@ -97,9 +97,13 @@ fi
 swiftc -O -swift-version 5 -o "$work/bin/keylat" scripts/measure/composer-key-latency.swift 2>&1 | tail -n 30
 [ -x "$work/bin/keylat" ] || { echo "BEACHBALL could not build the keylat helper"; exit 3; }
 started=$SECONDS
-cargo build --release -q --manifest-path cmux-tui/crates/coord-sim/Cargo.toml --target-dir "$here/.build/coord-sim-target" 2>&1 | tail -n 20
 sim="$here/.build/coord-sim-target/release/coord-sim"
-[ -x "$sim" ] || { echo "BEACHBALL could not build coord-sim"; exit 3; }
+# rustup finds the workspace pin from Cargo's working directory.
+if ! (cd "$here/cmux-tui/crates/coord-sim" && \
+  cargo build --release -q --target-dir "$here/.build/coord-sim-target") 2>&1 | tail -n 20 || [[ ! -x "$sim" ]]; then
+  echo "BEACHBALL could not build coord-sim"
+  exit 3
+fi
 echo "BEACHBALL-LOG coord-sim built in $(( SECONDS - started )) s"
 started=$SECONDS
 "$sim" gen --out "$work/gen" --coordinators 1 --events "$events" --format acpmux --harness claude --seed 1 2>&1 | tail -n 5
