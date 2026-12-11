@@ -756,7 +756,26 @@ struct ChatComposer: View {
             }
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
+        #if DEBUG
+        .onChange(of: text) { _, draft in if Self.sendsMidGrow, draft.hasSuffix("\n") { sendMidGrow(draft) } }
+        #endif
     }
+
+    #if DEBUG
+    /// `-cmux-mobile-send-mid-grow` (ChatSendWhileComposerGrowsUITests): a new line typed at the end
+    /// of the draft sends it 120 ms later, while the composer still grows on its spring, as a fast
+    /// typist's tap on Send does. A UI test's own tap waits for the app to go idle, so it only lands
+    /// once the composer holds still and never meets the growth.
+    static let sendsMidGrow = ProcessInfo.processInfo.arguments.contains("-cmux-mobile-send-mid-grow")
+
+    private func sendMidGrow(_ draft: String) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard text == draft else { return }
+            send(steer: false)
+        }
+    }
+    #endif
 
     /// A hardware Return: what the send button would do with a draft (never Stop).
     private func sendFromKeyboard() {
