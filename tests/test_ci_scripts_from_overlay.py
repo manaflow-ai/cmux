@@ -60,7 +60,9 @@ TRACKED = {MARKER}
 READ = re.compile(r"(?<![\w.$-])(?:\./)?scripts/ci(?:/[\w./-]*)?")
 NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|py|cjs|mjs|js|ts|json|txt|toml))\b")
 FROM_COMMIT = re.compile(
-    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci\b"
+    # A file under it: the directory itself stays in every commit (scripts/ci/language_boundaries.py), so nightly.yml's
+    # `cat-file -e HEAD:scripts/ci` corrupt-workspace check still reads true.
+    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci/[\w.$-]"
     r"|git\b[^\n|;&]*\barchive\b[^\n|;&]*\sscripts/ci/[\w.-]"
     r"|git\b[^\n|;&]*\bcheckout\s+\"?\$?[\w{}.\"-]+\"?\s+--\s[^\n|;&]*scripts/ci/"
     r"|git\b[^\n|;&]*\brestore\b[^\n|;&]*--source[= ]\"?\$?[\w{}.\"-]+\"?[^\n|;&]*\sscripts/ci\b"
