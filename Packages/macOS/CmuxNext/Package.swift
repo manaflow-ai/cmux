@@ -2674,6 +2674,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextDaemonWire",
             swiftSettings: daemonSwiftSettings
         ),
+        .testTarget(
+            name: "CmuxNextDaemonWireTests",
+            dependencies: ["CmuxNextDaemonWire"],
+            swiftSettings: daemonSwiftSettings
+        ),
         .target(
             name: "CmuxNextDaemon",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -3383,6 +3388,8 @@ let linuxTargetNames: Set<String> = [
     "CmuxNextCompat",
     "CmuxNextCompatTests",
     "CmuxNextCopyMode",
+    "CmuxNextDaemonWire",
+    "CmuxNextDaemonWireTests",
     "CmuxNextFocus",
     "CmuxNextFocusTests",
     "CmuxNextHostPressure",
