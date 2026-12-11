@@ -265,6 +265,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_overflow_switch_routes.py
 
+      - name: Validate small overflow reads ask the gate label first
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_overflow_gate_first.py
+
       - name: Validate the runner pools and their reconciler
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_pools.py
@@ -1071,9 +1075,17 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflow_gh_retry.py
 
-      - name: Validate scheduled workflows read cmux-infra's scripts/ci at ci-stable (RFD 0284)
+      - name: Validate scheduled workflows use checked-in scripts/ci
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflows_ci_stable_read.py
+
+      - name: Validate the owned-pool rescue has no remote scripts overlay
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_pool_rescue_overlay_gate.py
+
+      - name: Validate a nightly that publishes nothing names why
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_publication_outcome.py
 
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
@@ -1258,6 +1270,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_blacksmith_labels.py
 
+      - name: Validate that every workflow DMG download retries a reset and is bounded
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_feed_dmg_download_retries.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1285,6 +1301,10 @@ jobs:
       - name: Validate cmux-tui x64 Darwin-on-Linux routing
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_tui_x64_darwin_on_linux.py
+
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
 
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}

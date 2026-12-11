@@ -20,7 +20,7 @@ LABEL_RE = re.compile(r"(?<![\w-])" + re.escape(LABEL) + r"(?![\w-])")
 # plus the nightly-next channel's own workflows.
 NIGHTLY_OR_RELEASE = {
     "nightly", "nightly-sign", "nightly-next-tick", "nightly-next-feed-watch", "nightly-next-train",
-    "nightly-next-rollback", "nightly-next-canary", "nightly-next-health", "nightly-next-launch-smoke",
+    "nightly-next-rollback", "nightly-next-canary", "nightly-next-release-follow", "nightly-next-health", "nightly-next-launch-smoke",
     "nightly-next-rollback-drill", "auto-resume-nightly-notarization", "resume-nightly-notarization",
     "release", "stable-next", "stable-next-rollback", "cmux-tui-release", "cmux-tui-release-cut",
     "cmux-tui-release-delivery",

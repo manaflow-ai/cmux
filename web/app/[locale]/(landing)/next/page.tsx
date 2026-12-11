@@ -181,7 +181,7 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
   return (
     <p className={className}>
       Ghostty{" "}
-      <span className="next-chip next-chip-ghostty next-chip-tilt-l" aria-hidden="true">
+      <ChipLink href="https://github.com/ghostty-org/ghostty" label="Ghostty" className="next-chip-ghostty next-chip-tilt-l">
         <img
           src="/next/live/ghostty-icon.png"
           alt=""
@@ -190,29 +190,59 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
           className="next-chip-ghostty-img"
           draggable={false}
         />
-      </span>{" "}
+      </ChipLink>{" "}
       terminals, agent chats{" "}
-      <span className="next-chip-stack" aria-hidden="true">
-        <span className="next-chip next-chip-tilt-l">
+      <span className="next-chip-stack">
+        <ChipLink href="https://www.claude.com/product/claude-code" label="Claude Code" className="next-chip-tilt-l">
           <ClaudeMark size={11} />
-        </span>
-        <span className="next-chip next-chip-tilt-s">
+        </ChipLink>
+        <ChipLink href="https://openai.com/codex/" label="Codex" className="next-chip-tilt-s">
           <OpenAIMark size={11} className="text-foreground" />
-        </span>
-        <span className="next-chip next-chip-tilt-r">
+        </ChipLink>
+        <ChipLink href="https://github.com/google-gemini/gemini-cli" label="Gemini CLI" className="next-chip-tilt-r">
           <GeminiMark size={11} idSuffix="hero" />
-        </span>
-        <span className="next-chip next-chip-tilt-s">
+        </ChipLink>
+        <ChipLink href="https://opencode.ai" label="OpenCode" className="next-chip-tilt-s">
           <OpenCodeMark size={9} className="text-foreground" />
-        </span>
+        </ChipLink>
       </span>
       , and Chromium{" "}
-      <span className="next-chip next-chip-chromium next-chip-tilt-r" aria-hidden="true">
+      <ChipLink href="https://www.chromium.org" label="Chromium" className="next-chip-chromium next-chip-tilt-r">
         <BrowserChipIcon />
-      </span>{" "}
+      </ChipLink>{" "}
       browsers in one app with Chief coordinating it all. Vertical tabs, notification rings
-      when agents need attention, split panes, and a CLI for programmability.
+      when agents need attention, split panes, and a{" "}
+      <Link href={nextEditionHref("/docs/cli")} className={linkClass}>
+        CLI
+      </Link>{" "}
+      for programmability.
     </p>
+  );
+}
+
+/** A hero app-icon chip that links to the app it shows. */
+function ChipLink({
+  href,
+  label,
+  className,
+  children,
+}: {
+  href: string;
+  label: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+      className={`next-chip next-chip-link ${className}`}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -318,7 +348,7 @@ export default function NextLandingPage() {
         </p>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
-        <div className="next-hero-stage relative left-1/2 mt-6 w-[min(72rem,100vw_-_3rem)] -translate-x-1/2 overflow-hidden rounded-[14px]">
+        <div className="next-hero-stage mt-6 overflow-hidden">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>

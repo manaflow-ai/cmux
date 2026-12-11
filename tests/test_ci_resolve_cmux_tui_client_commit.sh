@@ -77,6 +77,24 @@ if ! grep -q '^::warning' "$TMP/fallback.err"; then
   exit 1
 fi
 
+# A nightly must not stop publishing merely because all commit-addressed candidates
+# in its bounded history window are missing.  The rolling latest manifest is written
+# only after its payload, so it is a safe last-known-good client outside that window.
+rm "$STORE/$C1/manifest.json"
+mkdir -p "$STORE/latest"
+printf '{"commit":"%s"}\n' "$C1" >"$STORE/latest/manifest.json"
+got="$(cd "$TMP/work" && "$RESOLVER" --max-fallback 3 --fallback-latest 2>"$TMP/latest.err")"
+if [[ "$got" != "$C1" ]]; then
+  echo "FAIL: --fallback-latest must resolve the rolling published client $C1, got '$got'"
+  exit 1
+fi
+if ! grep -q '^::warning title=cmux-tui client latest fallback' "$TMP/latest.err"; then
+  echo "FAIL: the rolling latest fallback must annotate the run with a ::warning"
+  exit 1
+fi
+rm -rf "$STORE/latest"
+printf '{"commit":"%s"}\n' "$C1" >"$STORE/$C1/manifest.json"
+
 # A leading zero is decimal, not octal: 08 means eight, not a Bash arithmetic error.
 got="$(cd "$TMP/work" && "$RESOLVER" --max-fallback 08 2>/dev/null)"
 if [[ "$got" != "$C1" ]]; then
