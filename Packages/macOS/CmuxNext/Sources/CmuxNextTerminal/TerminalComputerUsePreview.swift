@@ -176,9 +176,7 @@ public final class TerminalComputerUsePreview: NSView {
 
     /// Duration of the cursor's glide between pointer updates, matching the worker (`--glide-ms 150`)
     /// and the agent chat preview (`computerUsePreview.css`).
-    /// The glide's natural length: ``MotionGate/agentCursorGlideDuration(_:in:)`` plays half of it by
-    /// default (`MotionTunables.agentCursorGlideScale`), the 0.15 s this card always glided.
-    static let cursorGlideNatural: TimeInterval = 0.3
+    static let cursorGlideDuration: CFTimeInterval = 0.15
     private static let cursorBoxSize: CGFloat = 18
     private static let cursorTip = CGPoint(x: 2, y: 16)
 
@@ -444,22 +442,25 @@ public final class TerminalComputerUsePreview: NSView {
             // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
             let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
             let from = cursor.presentation()?.position ?? cursor.position
-            // Through the cursor's Motion gate, as the agent cursor glides: at once under Reduce Motion,
-            // with animations off or during a live resize (goal a11y-baseline).
-            var glided: TimeInterval = 0
-            if animateCursor, cursorPositioned {
-                glided = Motion.cursor.glideAgentCursor(cursor, from: from, to: target, natural: Self.cursorGlideNatural)
-            } else {
-                if !animateCursor { cursor.removeAnimation(forKey: "position") }
-                cursor.position = target
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            if animateCursor, cursorPositioned, !reduceMotion, from != target {
+                let glide = CABasicAnimation(keyPath: "position")
+                glide.fromValue = NSValue(point: from)
+                glide.toValue = NSValue(point: target)
+                glide.duration = Self.cursorGlideDuration
+                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                cursor.add(glide, forKey: "glide")
+            } else if !animateCursor {
+                cursor.removeAnimation(forKey: "glide")
             }
+            cursor.position = target
             cursorPositioned = true
-            if clicked { playClickRipple(at: target, after: glided) }
+            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
         } else {
             cursor.isHidden = true
             cursorPositioned = false
-            cursor.removeAnimation(forKey: "position")
-            ripple.removeAnimation(forKey: MotionGate.clickRippleKey)
+            cursor.removeAnimation(forKey: "glide")
+            ripple.removeAnimation(forKey: "click")
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -471,11 +472,22 @@ public final class TerminalComputerUsePreview: NSView {
         }
     }
 
-    /// The click ripple at `point`, `delay` seconds from now (when the glide there ends). Reduce Motion
-    /// keeps only its fade, at full size; animations off show none (`MotionGate.clickRipple`).
-    private func playClickRipple(at point: CGPoint, after delay: TimeInterval) {
+    private func playClickRipple(at point: CGPoint, delayed: Bool) {
         ripple.position = point
-        Motion.cursor.clickRipple(ripple, after: delay)
+        ripple.removeAnimation(forKey: "click")
+        let opacity = CABasicAnimation(keyPath: "opacity")
+        opacity.fromValue = 0.9
+        opacity.toValue = 0.0
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = 0.4
+        scale.toValue = 1.6
+        let group = CAAnimationGroup()
+        group.animations = [opacity, scale]
+        group.duration = 0.24
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
+        group.fillMode = .backwards
+        ripple.add(group, forKey: "click")
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
