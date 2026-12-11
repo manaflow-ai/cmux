@@ -37,6 +37,11 @@ mac-std
 # Xcode word of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go xcodeRE: a granted runner carries cmux-mac
 # plus the job's xcode-<v>); online runners carry it too (GitHub runners API, 2026-12-11: xcode-27.2 on 10).
 xcode-27.2
+# Size units of the Mac grant (scripts/ci/mac_grants.py; hq sched grant.go SizeOf): the granted one-job runner carries
+# the job's cmux-sim-N, cmux-size-Nc and cmux-mem-Ng. cmux-next-ios-pagedlist-stress.yml names them literally (#76774).
+cmux-sim-1
+cmux-size-6c
+cmux-mem-16g
 macos-15
 macos-26
 ubuntu-24.04
