@@ -2195,6 +2195,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// `spillOlder`); scrolling toward them reads them back a page at a time. At rest `factor`
     /// is 1; while the list moves it is 2, so a long fling stays bounded without a reload per page.
     func spillAroundReader(factor: Int = 1, keeping: Int? = nil) {
+        #if DEBUG
+        if keeping != nil {
+            // The bench's memory warning: which of the guard's conditions holds the spill back.
+            ChatPerfSignal.count("chat.pressureAsk")
+            ChatPerfSignal.count("chat.pressureWaitAbove", Double(steadyWaitingTurns))
+            ChatPerfSignal.count("chat.pressureWaitBelow", Double(steadyWaitingBelow))
+            if surface.holdsTranscript { ChatPerfSignal.count("chat.pressureHeld") }
+            if !loaded { ChatPerfSignal.count("chat.pressureNotLoaded") }
+            if turnsOnScreen() == nil, turnsBesideRoom() == nil { ChatPerfSignal.count("chat.pressureNoneSeen") }
+            if store.isLoadingEarlier || store.isLoadingNewer { ChatPerfSignal.count("chat.pressureLoading") }
+        }
+        #endif
         guard steady != nil, source.pagesHistory, loaded, !surface.following, !surface.holdsTranscript,
               keeping != nil || Self.spillWaitsForAll ? steadyWaitingTurns == 0 && steadyWaitingBelow == 0 : true,
               let seen = turnsOnScreen() ?? turnsBesideRoom() else { return }
