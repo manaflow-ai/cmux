@@ -57,8 +57,8 @@
 # dependency save), and record's removal left them a dangling link, so the darwin leg saved
 # neither (job 140189679068, 2026-11-26: "pool tree removed after record", then "cargo delta:
 # no cmux-tui/target ...; nothing packed" and "r2-cache: cmux-tui/target does not exist").
-# On a pool tree's first job the workflow's R2 restore has filled cmux-tui/target; restore
-# moves it into the empty tree instead of refusing, so the tree starts from R2 (kept only
+# After a pool probe misses, the workflow's R2 restore may fill cmux-tui/target; restore
+# replaces the missed tree with that checkout instead of refusing, so later jobs warm up (kept only
 # when MACHINE_CHANNEL_WARM_SEED_EXACT=true says the restore was an exact, same-stamp hit).
 # `probe` prints hit when DISK holds a recorded tree built with the current toolchain stamp
 # (the workflow skips the R2 restore then), else miss.
@@ -86,7 +86,13 @@ pool_runner() {
   [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]] \
     || elastic_runner
 }
-pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
+pool_namespace="${MACHINE_CHANNEL_WARM_POOL_NAMESPACE:-fat}"
+[[ "$pool_namespace" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid pool namespace: $pool_namespace" >&2; exit 2; }
+pool_root() {
+  local base="$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"
+  # Keep the historical fat path stable; new namespaces (thin) get an isolated tree.
+  if [[ "$pool_namespace" == fat ]]; then printf '%s' "$base"; else printf '%s/%s' "$base" "$pool_namespace"; fi
+}
 
 # A unit is gone only when systemd says so for both names it can have ("inactive" or "failed"); no systemctl, or
 # an answer it cannot give, keeps the tree where it is: a cold build, never a tree pulled from under a live job.
@@ -193,8 +199,10 @@ restore() {
     return 0
   fi
   pool_room || { echo "warm target: cold build"; return 0; }
-  # A pool tree's first job: the R2 restore filled cmux-tui/target; it seeds the empty tree.
-  if pool_disk && [[ -d "$link" && ! -L "$link" ]] && [[ ! -e "$target" || -z "$(ls -A "$target")" ]]; then
+  # A probe miss can leave a nonempty tree (an old toolchain or an interrupted record).
+  # Prefer the fallback restored into this checkout, then link and record it normally.
+  # Returning early because both exist would leave every later job cold as well.
+  if pool_disk && [[ -d "$link" && ! -L "$link" ]]; then
     rm -rf "$target"
     mv "$link" "$target"
     # An exact R2 hit's key carries this toolchain stamp, so its objects are this toolchain's;
