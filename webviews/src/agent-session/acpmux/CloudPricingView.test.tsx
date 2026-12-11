@@ -106,6 +106,20 @@ test("Pro is featured and focused first with three direct plan cards", async () 
   expect(planButton("next_plus").textContent).toContain("Get Plus");
   expect(planButton("next_pro").textContent).toContain("Get Pro");
   expect(planButton("next_max").textContent).toContain("Get Max");
+  expect(
+    [...dialog().querySelectorAll<HTMLElement>(".acpmux-pricing-card")].map(
+      (el) => el.querySelector(".acpmux-pricing-card__price")?.textContent,
+    ),
+  ).toEqual(["$20/mo", "$50/mo", "$200/mo"]);
+  expect(
+    [...dialog().querySelectorAll<HTMLElement>(".acpmux-pricing-card")].map((el) =>
+      Array.from(el.querySelectorAll(".acpmux-pricing-card__specs li"), (li) => li.textContent),
+    ),
+  ).toEqual([
+    ["4 vCPU, 16 GB RAM", "64 GB disk per VM", "Up to 8 machines", "30,000 machine minutes"],
+    ["8 vCPU, 32 GB RAM", "128 GB disk per VM", "Up to 32 machines", "75,000 machine minutes"],
+    ["32 vCPU, 64 GB RAM", "256 GB disk per VM", "Up to 64 machines", "300,000 machine minutes"],
+  ]);
 });
 
 test("arrow keys move focus and featured state across cards", async () => {
