@@ -220,7 +220,7 @@ final class ChatScrollBench: NSObject {
         /// What the shift recorder (`ChatShiftRecorder`) sent in the phase: its first events, and
         /// the largest shift in one frame.
         var truthEvents: [String] = []
-        var truthWorst = 0.0
+        var truthWorst = 0.0, truthInWorst = 0.0
         /// The `overpull` pass: the room above the rows as the pull began, how far into it the page
         /// went, frames it was there, and how long after the finger let go the offset was back at the rows.
         var pullRoom = 0.0, pullMost = 0.0, pullBackMs: Double?
@@ -283,6 +283,7 @@ final class ChatScrollBench: NSObject {
     private var memMaxMB = 0.0
     /// The shift recorder's count over the whole run, quiet steps too.
     private var truthFrames = 0.0, truthPt = 0.0, truthWorst = 0.0
+    private var truthInFrames = 0.0, truthInWorst = 0.0
     private var truthEvents: [String] = []
     private var letGoAt: CFTimeInterval?
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
@@ -419,6 +420,11 @@ final class ChatScrollBench: NSObject {
             truthPt += by
             truthWorst = max(truthWorst, by)
             stats.truthWorst = max(stats.truthWorst, by)
+        case "chat.shift.inFrames": truthInFrames += by
+        case "chat.shift.inPt":
+            // One post a frame in which rows on screen were pushed apart: by how much.
+            truthInWorst = max(truthInWorst, by)
+            stats.truthInWorst = max(stats.truthInWorst, by)
         default: break
         }
     }
@@ -1275,7 +1281,8 @@ final class ChatScrollBench: NSObject {
             line["pull"] = pull
         }
         line["truth"] = ["frames": Int(stats.counts["chat.shift.frames"] ?? 0), "totalPt": num(stats.counts["chat.shift.pt"] ?? 0, 1),
-                         "worstPt": num(stats.truthWorst, 1), "inPt": num(stats.counts["chat.shift.inPt"] ?? 0, 1),
+                         "worstPt": num(stats.truthWorst, 1), "inFrames": Int(stats.counts["chat.shift.inFrames"] ?? 0),
+                         "inPt": num(stats.counts["chat.shift.inPt"] ?? 0, 1), "inWorstPt": num(stats.truthInWorst, 1),
                          "animPt": num(stats.counts["chat.shift.animPt"] ?? 0, 1), "streamPt": num(stats.counts["chat.shift.streamPt"] ?? 0, 1),
                          "checked": Int(stats.counts["chat.shift.checked"] ?? 0), "dropped": Int(stats.counts["chat.shift.dropped"] ?? 0),
                          "events": stats.truthEvents] as [String: Any]
@@ -1362,7 +1369,8 @@ final class ChatScrollBench: NSObject {
         let worst: [[String: Any]] = allShifts.map { $0.json }
         summary["worstShifts"] = worst
         // The shift recorder over the whole run, the steps between phases too.
-        summary["truth"] = ["frames": Int(truthFrames), "totalPt": num(truthPt, 1), "worstPt": num(truthWorst, 1), "events": truthEvents] as [String: Any]
+        summary["truth"] = ["frames": Int(truthFrames), "totalPt": num(truthPt, 1), "worstPt": num(truthWorst, 1),
+                            "inFrames": Int(truthInFrames), "inWorstPt": num(truthInWorst, 1), "events": truthEvents] as [String: Any]
         summary["counts"] = runCounts.mapValues { num($0, 1) }
         summary["seedMissKinds"] = runMissKinds
         summary["seedMissRows"] = seedMissRows
