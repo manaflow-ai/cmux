@@ -3341,7 +3341,8 @@ def files_leg(simctl, udid, bundle_id, phone_env, root, mac_name, out, phone_sho
         "cut upload stored with the same size and SHA-256": os.path.isfile(stored) and sha256(stored) == want_upload,
         "both cuts happened": cut.get("cutsLeft") == 0 and len(resumed) >= 3,
         "each new link went on from what the Mac held": len(resumed) >= 3 and 0 < resumed[1] <= resumed[2] < want_upload[0],
-        "progress never went back": cut.get("forward") == 0,
+        # A new link starts at what the Mac holds, which is less than the phone had sent: the only steps back.
+        "progress went back only where a new link started": cut.get("forward", 99) <= max(len(resumed) - 1, 0),
         "one stored file, no part left": len(same_folder) == 1 and not parts,
         "after the sign-out hook the text is read again": opened("open-after-clear", second, True),
     }
