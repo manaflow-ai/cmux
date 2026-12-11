@@ -294,6 +294,25 @@ def file_entry(path: str, text: str | None):
         return f"unparsable {path}"
 
 
+def applied_text(text: str, entry: dict) -> str:
+    """The exception file TEXT with ENTRY's applied_sha added as one last line in the file's own indent. --update
+    keeps the rest verbatim: a reformat shows every line of the file (author and owner included) as the push's own
+    in its diff, where per-line guards such as private-names then read them. A file that does not read back as
+    ENTRY that way is written as JSON."""
+    head = text.rstrip()
+    if head.endswith("}") and "\n" in head:
+        body = head[:-1].rstrip()
+        last = body.splitlines()[-1]
+        indent = last[:len(last) - len(last.lstrip())] or "  "
+        out = f'{body},\n{indent}"applied_sha": {json.dumps(entry.get("applied_sha"))}\n}}\n'
+        try:
+            if json.loads(out) == entry:
+                return out
+        except ValueError:
+            pass
+    return json.dumps(entry, indent=2) + "\n"
+
+
 def exceptions_with_files(record: dict | None, files: list[tuple[str, str | None]]) -> dict | None:
     """RECORD with the entries of FILES ([(path, text)], EXCEPTIONS_DIR's files) after its `exceptions` list.
 
@@ -1427,7 +1446,7 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
     applied = {id(e) for e in pending}
     for file, entry in filed:
         if id(entry) in applied:
-            file.write_text(json.dumps(entry, indent=2) + "\n")
+            file.write_text(applied_text(file.read_text(), entry))
     for row in counts.ROWS:
         was, new = before.get(row.id), data["totals"][row.id]
         print(f"  {row.id:34} {was if was is not None else '-':>8} -> {new}")
