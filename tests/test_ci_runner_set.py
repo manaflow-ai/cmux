@@ -34,6 +34,10 @@ POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
 POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
+# Container-only guard jobs on the owned ctl-linux slots (#78308, Leo: "IDLE CAPACITY IS WASTED CAPACITY"); forks keep
+# ubuntu-24.04 and CI_CTL_LINUX is their overflow tail.
+CTL_JOBS = {("web-validation.yml", "changes")}
+CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
 TARGETS = {
     "app-platform.yml": {"check"},
     "cmux-next-terminal.yml": {"rust-terminal-linux", "swift-terminal-linux"},
@@ -134,6 +138,10 @@ class RunnerSetTests(unittest.TestCase):
                     direct = workflow == "web-validation.yml" and name == "web-validation"
                     if direct:
                         self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+                        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
+                        self.assertNotIn("needs.", runs_on)
+                    elif (workflow, name) in CTL_JOBS:
+                        self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
                         self.assertNotIn("needs.", runs_on)
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
