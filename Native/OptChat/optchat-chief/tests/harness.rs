@@ -560,6 +560,42 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
     assert_eq!(default_harness(&plain), "claude");
     let admitted = optchat_chief::harness_gate::admit(&plain, default_harness(&plain)).unwrap();
     assert_eq!(admitted.argv0, "/u/bin/claude");
+    // A host may keep the default profile name while wrapping Claude Code in
+    // its coordinator and subrouter launcher. The exact `claude` profile is
+    // still the default Claude adapter even though its argv0 is not `claude`.
+    let wrapped = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "family": "claude",
+            "argv": [
+                "/Users/cmux/.local/bin/claude-coord-cap",
+                "--autocompact", "/Users/cmux/bin/sr2", "claude2"
+            ]
+        },
+        "claude-sr2": {
+            "kind": "claude-stdio",
+            "family": "claude-sr2",
+            "argv": [
+                "/Users/cmux/.local/bin/claude-coord-cap",
+                "--autocompact", "/Users/cmux/bin/sr2", "claude2"
+            ]
+        }
+    }});
+    let admitted = optchat_chief::harness_gate::admit(&wrapped, "claude").unwrap();
+    assert_eq!(admitted.profile, "claude");
+    assert_eq!(admitted.argv0, "/Users/cmux/.local/bin/claude-coord-cap");
+    assert!(
+        optchat_chief::harness_gate::plan(&wrapped, "claude")
+            .admitted
+            .is_ok()
+    );
+    let renamed = json!({"harnesses": {
+        "wrapped-claude": {
+            "kind": "claude-stdio",
+            "argv": ["/Users/cmux/.local/bin/claude-coord-cap", "/Users/cmux/bin/sr2", "claude2"]
+        }
+    }});
+    assert!(optchat_chief::harness_gate::admit(&renamed, "claude").is_err());
     // A CodeRouter route acpmux still lists: never the default (Leo: "For
     // cmux next, just rip it out for now then"); asked for by name it runs.
     let routed = json!({"harnesses": {

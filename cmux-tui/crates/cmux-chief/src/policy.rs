@@ -43,8 +43,11 @@ pub fn spawn_floor(
 /// refused whatever its profile is named. `claude-sr` and `claude` are
 /// routes, not profile names: `claude-sr` asks for a `claude-stdio` profile
 /// whose command is `sr claude proxy` (or `claude` with the team subrouter as
-/// its base URL), `claude` for one whose command is `claude`. Any other name
-/// is a profile: a Claude-family one must still be `claude-stdio`.
+/// its base URL). `claude` asks for one whose command is `claude`, or for an
+/// exact `claude` profile override. Hosts use that override to route their
+/// plain Claude profile through a local coordinator wrapper while keeping the
+/// default harness name stable. Any other name is a profile: a Claude-family
+/// one must still be `claude-stdio`.
 pub mod harness {
     use serde_json::Value;
 
@@ -205,17 +208,22 @@ pub mod harness {
         let Some(route) = Route::of(requested) else {
             return admit_profile(answer, requested);
         };
-        let routed = |p: &Value| route == Route::Subrouter && routed_to_team_subrouter(p);
+        let routed = |name: &String, p: &Value| {
+            (route == Route::Subrouter && routed_to_team_subrouter(p))
+                || (route == Route::Direct && name == requested)
+        };
         let mut found: Vec<(&String, &Value)> = profiles(answer)
             .into_iter()
-            .filter(|(_, p)| {
+            .filter(|(name, p)| {
                 kind_of(p) == CLAUDE_STDIO
                     && p.get("unavailable").is_none()
-                    && (route.matches(&argv_of(p)) || routed(p))
+                    && (route.matches(&argv_of(p)) || routed(name, p))
             })
             .collect();
         // A real `sr claude proxy` first, then the reserved name's profile.
-        found.sort_by_key(|(name, p)| (routed(p), name.as_str() != requested, name.to_string()));
+        found.sort_by_key(|(name, p)| {
+            (routed(name, p), name.as_str() != requested, name.to_string())
+        });
         let Some((name, p)) = found.first() else {
             return Err(format!(
                 "the Chief runs Claude only through acpmux's own Claude Code adapter (kind {CLAUDE_STDIO}), and {requested} asks for one running {}; acpmux has none: {}",
