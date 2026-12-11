@@ -100,22 +100,23 @@ fn every_chief_prompt_opens_things_in_workspaces_and_links_them() {
 }
 
 #[test]
-fn every_agent_prompt_keeps_workspaces_ungrouped_unless_the_user_asks() {
-    // Lawrence 2026-12-10: Chief does not create a project topic group by
-    // default. An explicit group request still uses the direct workspace-group
-    // tools. Landing is the user's choice, learned once per repository; until
-    // then nothing is pushed.
+fn every_agent_prompt_keeps_workspaces_ungrouped_by_default() {
+    // Lawrence 2026-12-11: both Chief and subagents keep workspaces out of
+    // sidebar groups by default. An explicit group request still uses the
+    // direct workspace-group tools. Landing is the user's choice, learned
+    // once per repository; until then nothing is pushed.
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
             flat.contains("never make a sidebar group"),
             "{name}: no group rule"
         );
-        for topic in [
+        let forbidden_topics = [
             "sorted by topic",
             "workspace group create",
             "Agents & routing",
-        ] {
+        ];
+        for topic in forbidden_topics {
             assert!(
                 !flat.contains(topic),
                 "{name}: still groups by topic ({topic})"
