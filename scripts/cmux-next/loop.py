@@ -3039,6 +3039,15 @@ def onto_base(p, state, sha: str, out: dict) -> str:
             parent = run(["git", "-C", co, "rev-parse", f"{base}^1"], check=False, timeout=60).stdout.strip()
             if parent:
                 base = parent
+        else:
+            # Another lane's own commit (a branch built before branches merged onto the base): its fork point from
+            # feat-cmux-next, which differs from the slot's build by that lane's few files only. Before, such a slot
+            # built every later push at its bare head (cmuxs-mac-mini-6:b 2026-12-11, a one-line Swift edit 30
+            # commits behind: 577 files, cargo 565 s, build 675 s, 741 s in all).
+            fork = run(["git", "-C", co, "merge-base", base, f"refs/remotes/origin/{BASE_BRANCH}"], check=False,
+                       timeout=120).stdout.strip()
+            if fork:
+                base = fork
 
     if ok("merge-base", "--is-ancestor", base, sha):
         return sha
