@@ -1383,7 +1383,9 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            for ref in ('refs/heads/nightly-next',):
+            # decide also runs on main and rc pushes; every ref takes the same owned route, so check all three.
+            refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
+            for ref in refs:
                 expected = (CMUX_LINUX
                             if job in JIT_LINUX_JOBS or job in RESERVED_LINUX_CONTROLS
                             else NIGHTLY_ONLY)
