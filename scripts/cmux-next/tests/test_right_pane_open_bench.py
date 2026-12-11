@@ -65,5 +65,45 @@ class ClickProbeTests(unittest.TestCase):
         self.assertEqual(probe["query"]["elements"][0]["text"], "body")
 
 
+class LaunchSetupTests(unittest.TestCase):
+    def test_set_tunables_exposes_dom_header_controls(self):
+        bench = load_bench("--conditions", "light", "--surfaces", "terminal")
+
+        class Run:
+            def __init__(self):
+                self.calls = []
+
+            def rpc(self, method, params):
+                self.calls.append((method, params))
+                if params.get("action") == "activate":
+                    return {}
+                return {"value": params["value"]}
+
+        run = Run()
+        applied = bench.set_tunables(run)
+        self.assertEqual(run.calls, [
+            ("debug.tunables", {"action": "activate"}),
+            ("debug.tunables", {"action": "set", "key": "chrome.tabs.nativeRowTools", "value": False}),
+        ])
+        self.assertEqual(applied, [{"key": "chrome.tabs.nativeRowTools", "value": False}])
+
+    def test_target_wait_keeps_readiness_diagnostic(self):
+        bench = load_bench("--conditions", "light", "--surfaces", "terminal")
+
+        class Run:
+            def rpc(self, method, params):
+                if params["action"] == "readiness":
+                    return {"pane": "chat-pane", "body_text_length": 0}
+                return {"elements": []}
+
+        class Chat:
+            pane = "chat-pane"
+
+        result = bench.wait_for_target(Run(), Chat(), {"selector": '[data-quick-action="terminal"]'}, timeout=0)
+        self.assertEqual(result["error"], "target did not become ready in 0 s")
+        self.assertEqual(result["probe"]["readiness"]["body_text_length"], 0)
+        self.assertEqual(result["probe"]["query"]["elements"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

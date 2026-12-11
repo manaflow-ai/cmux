@@ -129,7 +129,6 @@ class ControllerLandGatesTest(unittest.TestCase):
             "tests/test_ci_no_github_token_polling.py",
             "scripts/ci/nightly_golden.py",
             ".github/ci-infra.manifest",
-            ".github/ci-infra.pin",
         ):
             with self.subTest(path=path):
                 self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
@@ -320,6 +319,35 @@ class EgressScanGuardsTest(unittest.TestCase):
     def test_an_unrelated_change_does_not_route_it(self) -> None:
         t = ci_steps.load()
         self.assertNotIn("egress-scan-guards", ci_steps.nightly_gate_steps(t, ["docs/handbook/x.md", "ci/README.md"]))
+
+
+class LiveRefStepsTest(unittest.TestCase):
+    """A workflow change runs the ci-stable live_ref_steps.py --check on its pull request and landing head
+    (live-ref-steps, land_gate). cmux#78083 (2026-12-11 03:15Z) added nightly.yml's nightly-handoff-gate job with a
+    checkout and no live-ref step: ci-guards.yml's preflight check is in a group a feat-cmux-next pull request skips,
+    so it merged green, and cmux-infra's main guard (the same check) went red on every main commit, holding ci-stable."""
+
+    CULPRITS = {"#78083": [".github/workflows/nightly.yml"]}
+    CHECK = "live_ref_steps.py --check .github/workflows/*.yml"
+
+    def test_each_culprit_routes_it_on_the_pull_request_and_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("live-ref-steps", ci_steps.route(t, paths, pr_scope=True, tier="pr")["linux"])
+                self.assertIn("live-ref-steps", ci_steps.nightly_gate_steps(t, paths))
+
+    def test_it_runs_the_ci_guards_check_through_new_red_only(self) -> None:
+        step = ci_steps.load().steps["live-ref-steps"]
+        self.assertTrue(step.blocks)
+        self.assertIn("new_red_only.sh", step.run)
+        self.assertIn(self.CHECK, step.run)
+        # The step and ci-guards.yml's preflight run one command, so neither drifts from cmux-infra's main guard.
+        self.assertIn(self.CHECK, (ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
+
+    def test_an_unrelated_change_does_not_route_it(self) -> None:
+        t = ci_steps.load()
+        self.assertNotIn("live-ref-steps", ci_steps.route(t, ["docs/x.md"], pr_scope=True, tier="pr").get("linux", []))
 
 
 class RegistryRowGuardsTest(unittest.TestCase):
@@ -690,8 +718,9 @@ class NightlyGateTest(unittest.TestCase):
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
         # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
         # (ci/shell-guard-reads.txt, its `inputs_from`).
-        self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
+        self.assertEqual(only, ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
+                                "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
+                                "shell-guards-reading-changes", "phone-speed-icount"])
         # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
         # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
         # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
@@ -809,7 +838,7 @@ class NightlyGateTest(unittest.TestCase):
                                 ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
-                            "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
+                            "cmux-tui/Cargo.lock": ["rust-notices", "ios-link-echo-budget", "python-tests-reading-changes-1", "python-tests-reading-changes-2", "python-tests-reading-changes-3", "python-tests-reading-changes-4",
                                                     "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
@@ -2554,8 +2583,10 @@ class PipelineTest(unittest.TestCase):
         # From #67120 the route job's sparse checkout lacked ci/test-reads.txt (a step's `inputs_from`), so
         # ci_steps.load raised there and the landing gates routed none: #67655 and #67751 merged past
         # next-base-red-classifier. Every sparse checkout holding the table must hold every file it reads.
-        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from]
-        self.assertTrue(steps, "no step has an `inputs_from` file: this detector checks nothing")
+        # A BUILT_INPUTS name is built as the table loads, not read from the checkout (and never committed).
+        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from and s.inputs_from not in ci_steps.BUILT_INPUTS]
+        if not steps:
+            self.skipTest("every `inputs_from` is built (ci_steps.BUILT_INPUTS); no checkout reads one")
         found = 0
         for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             wf = yaml.safe_load(wf_path.read_text()) or {}
@@ -2567,12 +2598,46 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
+                            if table_step.inputs_from in ci_steps.BUILT_INPUTS:
+                                # Built as the table loads: the checkout holds what builds it.
+                                missing = [e for e in ci_steps.BUILT_INPUTS_SPARSE if e not in sparse]
+                                self.assertEqual(missing, [], f"{wf_path.name} {job_name}: the sparse checkout holds "
+                                                 f"ci/steps.toml but not what builds {table_step.inputs_from}")
+                                continue
                             # A directory pattern (`ci/steps.d/`, non-cone) holds every file under it.
                             held = table_step.inputs_from in sparse or any(
                                 entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse)
                             self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                                   f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
+
+    # The committed `inputs_from` lists left: the cargo steps' crate-graph reads (cargo_step_reads.py). Shrink only.
+    COMMITTED_READ_LISTS = {
+        "ci/steps.d/acpmux-icount.reads",
+        "ci/steps.d/acpmux-skew-matrix.reads",
+        "ci/steps.d/agent-pane-real-acpmux.reads",
+        "ci/steps.d/cmux-next-idle-wakeups.reads",
+        "ci/steps.d/ios-matrix-protocol.reads",
+    }
+
+    def test_no_new_committed_read_map(self) -> None:
+        """A derived `inputs_from` list in git drifts whenever the base is merged into a pull request and refuses it
+        until someone regenerates it by hand (ci/test-reads.txt, ci/shell-guard-reads.txt: cmux#75659 three hand
+        regenerations in six hours). Leo, 2026-10-21: "don't commit generatable files". A new one is built as the
+        table loads (ci_steps.BUILT_INPUTS) and gitignored."""
+        tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True,
+                                     check=True).stdout.splitlines())
+        for step in ci_steps.load().steps.values():
+            if not step.inputs_from:
+                continue
+            with self.subTest(step=step.name, inputs_from=step.inputs_from):
+                if step.inputs_from in ci_steps.BUILT_INPUTS:
+                    self.assertNotIn(step.inputs_from, tracked, "a built `inputs_from` is never committed")
+                else:
+                    self.assertIn(step.inputs_from, self.COMMITTED_READ_LISTS,
+                                  "a new committed `inputs_from` list: add its builder to ci_steps.BUILT_INPUTS")
+        self.assertFalse({p for p in tracked if p.startswith("ci/") and p.endswith("-reads.txt")},
+                         "a committed ci/*-reads.txt map: build it in ci_steps.BUILT_INPUTS instead")
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))

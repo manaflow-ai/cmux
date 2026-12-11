@@ -4,6 +4,7 @@
 # The state file and signed DMG must come from the same recovery artifact.
 
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 usage() {
   cat >&2 <<'EOF'

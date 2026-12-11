@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""stepgraph.py's invariants on small jobs: each one fails the break it names and passes the fix."""
+from __future__ import annotations
+
+import sys
+import unittest
+
+import yaml
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import stepgraph as g  # noqa: E402
+import expr  # noqa: E402
+
+BB = "python3 scripts/ci/background_build.py"
+
+
+def job(*steps: tuple[str, str], env: dict | None = None) -> dict:
+    return {"jobs": {"j": {"env": env or {}, "steps": [{"name": n, "run": r} for n, r in steps]}}}
+
+
+def rules(wf: dict) -> list[str]:
+    return sorted({f["rule"] for f in g.check(g.steps_of(wf, "j", HERE))[0]})
+
+
+SYNC = [("Build", "make"), ("Notarize app ticket through final DMG", "bash scripts/ci/notarize-nightly-dmg.sh"),
+        ("Publish the nightly-next download to R2", "python3 scripts/ci/upload-r2-object.py x")]
+ASYNC_BAD = [("Build", "make"),
+             ("Notarize app ticket through final DMG",
+              f'{BB} start --state "$RUNNER_TEMP/n" notarize -- bash scripts/ci/notarize-nightly-dmg.sh'),
+             ("Publish the nightly-next download to R2", "python3 scripts/ci/upload-r2-object.py x"),
+             ("Wait for notarization", f'{BB} join --state "$RUNNER_TEMP/n" notarize || {BB} stop --state "$RUNNER_TEMP/n"')]
+ASYNC_GOOD = ASYNC_BAD[:2] + [("Verify", "true"), ASYNC_BAD[3], ASYNC_BAD[2]]
+
+
+class Invariants(unittest.TestCase):
+    def test_sync_notarize_then_publish_is_clean(self) -> None:
+        self.assertEqual(rules(job(*SYNC)), [])
+
+    def test_async_notarize_publishing_before_its_join_fails(self) -> None:
+        self.assertIn("publish-before-staple", rules(job(*ASYNC_BAD)))
+        self.assertNotIn("publish-before-staple", rules(job(*ASYNC_GOOD)))
+
+    def test_publish_with_no_staple_at_all_fails(self) -> None:
+        self.assertIn("publish-before-staple", rules(job(SYNC[0], SYNC[2])))
+
+    def test_background_never_joined_fails(self) -> None:
+        wf = job(("a", f'{BB} start --state "$RUNNER_TEMP/s" x -- sleep 1'), ("b", "true"))
+        self.assertIn("never-joined", rules(wf))
+        wf = job(("a", f'{BB} start --state "$RUNNER_TEMP/s" x -- sleep 1'), ("b", f'{BB} stop --state "$RUNNER_TEMP/s"'))
+        self.assertNotIn("never-joined", rules(wf))
+
+    def test_two_cargo_builds_on_one_target_dir_fail(self) -> None:
+        bg = f'{BB} start --state "$RUNNER_TEMP/s" tui -- env CARGO_TARGET_DIR=/v/target cargo build -p a'
+        wf = job(("start", bg), ("compile", "cargo build -p b"), ("join", f'{BB} join --state "$RUNNER_TEMP/s" tui'),
+                 env={"CARGO_TARGET_DIR": "/v/target"})
+        self.assertIn("shared-resource", rules(wf))
+        wf["jobs"]["j"]["steps"][1]["run"] = "CARGO_TARGET_DIR=/v/target-b cargo build -p b"
+        wf["jobs"]["j"]["env"] = {}
+        self.assertNotIn("shared-resource", rules(wf))
+
+    def test_strict_join_is_resume_unsafe_a_guarded_one_is_not(self) -> None:
+        start = ("a", f'{BB} start --state "$RUNNER_TEMP/s" x -- sleep 1')
+        self.assertIn("resume-unsafe", rules(job(start, ("b", "true"), ("c", f'{BB} join --state "$RUNNER_TEMP/s" x'))))
+        guarded = ("c", f'if [ -d "$RUNNER_TEMP/s" ] && {BB} join --state "$RUNNER_TEMP/s" x; then echo ok; fi')
+        self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
+
+
+class RcDmgDownloadBudget(unittest.TestCase):
+    def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        job = workflow["jobs"]["verify-final-dmg-nightly"]
+        step = next(s for s in job["steps"] if s.get("id") == "fetch-final-dmg")
+        # cmux-infra#5407 scales the default budget up to 900 seconds.
+        for track in ("rc", "nightly-next", "classic"):
+            for variant in ("arm64", "x86_64", "universal"):
+                with self.subTest(track=track, variant=variant):
+                    ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
+                    ev = expr.Evaluator(ctx, {})
+                    job_minutes = int(expr.render(job["timeout-minutes"], ev))
+                    step_minutes = int(expr.render(step["timeout-minutes"], ev))
+                    if track == "rc":
+                        self.assertGreaterEqual(step_minutes, 18)
+                        self.assertGreaterEqual(job_minutes - step_minutes, 25)
+                    else:
+                        self.assertEqual((job_minutes, step_minutes), (30, 5))
+
+
+if __name__ == "__main__":
+    unittest.main()
