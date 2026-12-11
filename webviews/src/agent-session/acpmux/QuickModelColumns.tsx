@@ -1667,7 +1667,8 @@ function Columns({
         apiKey: choice.kind === "direct-api-key",
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin =
+      email || signIn || (hasOtherRoutes && owner ? owner.name : (ownerFallbackName ?? t("picker.harnessLogin")));
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
