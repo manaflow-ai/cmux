@@ -501,7 +501,12 @@ export class TranscriptTail {
   constructor(
     readonly path: string,
     private readonly onLines: (lines: string[], mtimeMs: number) => void,
-    private readonly opts: { pollMs?: number; initialWindowBytes?: number; onReset?: () => void } = {},
+    private readonly opts: {
+      pollMs?: number;
+      initialWindowBytes?: number;
+      onReset?: () => void;
+      onInitialLoad?: () => void;
+    } = {},
   ) {}
 
   start() {
@@ -511,8 +516,18 @@ export class TranscriptTail {
     // A transcript that stops being readable between stat and open (deleted,
     // or a root-owned file) must not reject out of the timer: an unhandled
     // rejection ends the whole sidecar. The next poll tries again.
+    let initialLoad = true;
     const tick = () => {
-      if (this.ownsRead(generation)) void this.poll().catch(() => {});
+      if (!this.ownsRead(generation)) return;
+      const read = this.poll();
+      if (initialLoad) {
+        initialLoad = false;
+        void read.finally(() => {
+          if (this.ownsRead(generation)) this.opts.onInitialLoad?.();
+        }).catch(() => {});
+      } else {
+        void read.catch(() => {});
+      }
     };
     tick();
     this.timer = setInterval(tick, this.opts.pollMs ?? TRANSCRIPT_POLL_MS);
@@ -635,7 +650,7 @@ export function attachTranscript(
   agent: TranscriptAgent,
   path: string,
   onTitle?: (title: string) => void,
-  opts: { pollMs?: number; initialWindowBytes?: number; onTick?: () => void } = {},
+  opts: { pollMs?: number; initialWindowBytes?: number; onTick?: () => void; onInitialLoad?: () => void } = {},
 ): TranscriptTail {
   let parser = transcriptParser(agent);
   const refreshStatus = () => {
