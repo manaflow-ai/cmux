@@ -71,7 +71,7 @@ on:
 
 concurrency:
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-one-group-per-featcmuxnext-or-nightlynext.md
-  group: cmux-tui-artifacts-${{ github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
+  group: cmux-tui-artifacts-${{ github.event_name == 'workflow_dispatch' && (inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-dry-dispatch-{0}', github.sha) || github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
   cancel-in-progress: false
 
 permissions: {}
@@ -1745,7 +1745,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -1934,7 +1934,7 @@ jobs:
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -1983,10 +1983,21 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # The watch reads this attempt's jobs once a minute for up to 43 min, so it reads on a CI pool token (its
+      # own hourly budget), never github.token, whose budget every workflow in the repository shares
+      # (tests/test_ci_no_github_token_polling.py). No pool token over its floor: no watch this run, never a red.
+      - name: Take a CI pool token for the watch's reads
+        id: watch-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Watch for a build leg queued past its bound
         id: watch
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.watch-token.outputs.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -1995,6 +2006,10 @@ jobs:
           # The script comes from cmux-infra (its ci-stable overlay); until it reaches this run there is no watch.
           if [[ ! -f scripts/ci/cmux_tui_queued_leg_watch.py ]]; then
             echo "::notice title=queued-leg watch::scripts/ci/cmux_tui_queued_leg_watch.py is not in this run's scripts/ci yet; no watch"
+            exit 0
+          fi
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::notice title=queued-leg watch::no CI pool token over its floor; no watch this run (the shared github.token is not polled)"
             exit 0
           fi
           python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
@@ -2033,7 +2048,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2164,7 +2179,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2584,7 +2599,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -7143,6 +7158,16 @@ jobs:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
+
+      # try-upload, `payload --machine-path` and the try-file keep in cmux-machine-channel-point.sh live in
+      # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
+      # failed `invalid choice: 'try-upload'` (run 48798944253). tree-preflight needs ci-infra-overlay.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
