@@ -253,9 +253,8 @@ fn the_wire_reads_as_app_inputs() {
         HidInput::Swipe { from_x: 1.0, from_y: 2.0, to_x: 3.0, to_y: 4.0, seconds: 0.2 }
     );
     let mode: PointerMode =
-        serde_json::from_str(r#"{"mode":"relative","points_per_count":0.4,"max_step":120}"#)
-            .unwrap_or_default();
-    assert_eq!(mode, PointerMode::Relative { points_per_count: 0.4, max_step: 120 });
+        serde_json::from_str(r#"{"x":{"scale":1.01,"offset":-2.5}}"#).unwrap_or_default();
+    assert_eq!(mode, PointerMode { x: Axis { scale: 1.01, offset: -2.5 }, y: Axis::default() });
 }
 
 fn ask(request: serde_json::Value) -> serde_json::Value {
@@ -274,7 +273,7 @@ fn the_ops_answer_record_plan_and_fit() {
     }));
     assert_eq!(
         tap["steps"][1],
-        serde_json::json!({"report": "a1030100000000", "after_ms": CLICK_MS})
+        serde_json::json!({"report": "a1020100000000000000", "after_ms": CLICK_MS})
     );
     let outside = ask(serde_json::json!({
         "op": "bluetooth_hid_plan", "input": {"kind": "tap", "x": 900, "y": 0}, "screen": [400, 800]
@@ -291,7 +290,7 @@ fn the_ops_answer_record_plan_and_fit() {
     assert_eq!(
         fit["pointer"],
         serde_json::json!({
-            "mode": "absolute", "x": {"scale": 1.0, "offset": 2.0}, "y": {"scale": 2.0, "offset": 0.0}
+            "x": {"scale": 1.0, "offset": 2.0}, "y": {"scale": 2.0, "offset": 0.0}
         })
     );
 }
