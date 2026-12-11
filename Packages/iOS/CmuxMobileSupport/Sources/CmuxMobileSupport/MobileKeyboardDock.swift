@@ -257,22 +257,27 @@ public final class MobileKeyboardDock: NSObject {
         settleFrame = nil
     }
 
-    /// The view moved in its window with no layout pass (an ancestor's
-    /// transform): the keyboard's overlap is measured again, and the guide
-    /// moves with what is left of the keyboard's animation.
+    /// One display frame of the watch.
     @objc private func settleTick(_ link: CADisplayLink) {
         guard let view, let window = view.window else {
             stopSettling()
             return
         }
-        if CACurrentMediaTime() >= settleUntil {
-            // Past the window: keep watching, slowly, only while a transform holds the view off its place.
-            guard keyboard.isShown, heldOffItsPlace(view, in: window) else {
-                stopSettling()
-                return
-            }
+        // Past the window: keep watching, slowly, only while a transform holds the view off its
+        // place. The tick that finds it back in place still re-reads before it stops.
+        let past = CACurrentMediaTime() >= settleUntil
+        let keepWatching = !past || (keyboard.isShown && heldOffItsPlace(view, in: window))
+        if past, keepWatching {
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 4, maximum: 15, preferred: 10)
         }
+        reReadIfMoved(view, in: window)
+        if !keepWatching { stopSettling() }
+    }
+
+    /// The view moved in its window with no layout pass (an ancestor's
+    /// transform): the keyboard's overlap is measured again, and the guide
+    /// moves with what is left of the keyboard's animation.
+    private func reReadIfMoved(_ view: UIView, in window: UIWindow) {
         // A drag places the guide itself; its end and the next notification re-read the keyboard.
         guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag else { return }
         let frame = view.convert(view.bounds, to: window)
