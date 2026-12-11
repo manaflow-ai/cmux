@@ -944,3 +944,28 @@ class ReplayOwnCrateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StepNameAndPathLinesAreNotRunFiles(unittest.TestCase):
+    """A step's `name:` and an action's `path:` name no file the job runs (#78543's ci-stable overlay step put
+    `path: scripts/ci` in every cmux-tui job and made each read as running the whole scripts/ci tree)."""
+
+    BLOCK = "\n".join([
+        "    steps:",
+        "      - name: Lay ci-stable scripts/ci (RFD 0284)",
+        "        uses: actions/checkout@v4",
+        "        with:",
+        "          path: scripts/ci",
+        "      - path: tests/fixtures",
+        "      - name: Build",
+        "        run: bash scripts/ci/apt-retry.sh install foo && python3 tests/run_it.py",
+    ])
+
+    def test_only_run_lines_name_files(self):
+        self.assertEqual(sorted(set(jobs.JOB_REFERENCE.findall(jobs.command_lines(self.BLOCK)))),
+                         ["scripts/ci/apt-retry.sh", "tests/run_it.py"])
+
+    def test_every_name_and_path_line_is_dropped(self):
+        for line in ("name: scripts/ci", "  - name: x scripts/a.sh", "    path: scripts/ci", "- path: tests"):
+            with self.subTest(line=line):
+                self.assertEqual(jobs.command_lines(line), "")
