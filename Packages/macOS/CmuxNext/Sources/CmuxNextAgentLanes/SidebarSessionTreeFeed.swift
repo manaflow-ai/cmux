@@ -73,9 +73,10 @@ public final class SidebarSessionTreeFeed {
         var name: String?
     }
 
-    /// The joined chats of every listed workspace; nil while the pass does not run (setting off).
+    /// Every listed workspace's chats (nil: the pass does not run); the pass reads `withChats`, those showing an agent chat.
     @Observable @MainActor final class JoinedChats {
-        var chats: [WorkspaceChats]?
+        @ObservationIgnored var chats: [WorkspaceChats]?
+        var withChats: [WorkspaceChats]?
     }
 
     /// Follows the setting, the lanes and every machine's `workspaces` from now on. `localHost` is
@@ -109,7 +110,7 @@ public final class SidebarSessionTreeFeed {
                 guard let models = trigger.value else {
                     observed?.cancelAll()
                     listed = []
-                    if joined.chats != nil { joined.chats = nil }
+                    join(nil)
                     continue
                 }
                 listed = models
@@ -125,7 +126,7 @@ public final class SidebarSessionTreeFeed {
                 // Until acpmux's watch delivers its page (a launch, a gap) the lanes hold no `spawnedBy`: the lineage
                 // drawn last stands in, so no row un-nests now and nests again when the lanes land.
                 let lanesLive = lanes.live, held = lanesLive || !nests ? [:] : tree.savedParents
-                guard let listed = joined.chats else {
+                guard let listed = joined.withChats else {
                     guard !held.isEmpty else { return nil }
                     var pass = Self.shaped(Pass(state: SidebarSessionTreeState(parents: held), asks: []),
                                            sessionTree: sections.sessionTree, nests: nests, reads: false)
@@ -204,8 +205,7 @@ public final class SidebarSessionTreeFeed {
     /// keep the rest); the joined list is written only when it changed.
     func settle() {
         guard let observed else { return }
-        let chats = observed.items(for: listed, id: { "\(ObjectIdentifier($0))" })
-        if joined.chats != chats { joined.chats = chats }
+        join(observed.items(for: listed, id: { "\(ObjectIdentifier($0))" }))
     }
 
     /// The workspaces whose agent tab shows one of `sessions` (this Mac's acpmux sessions), with that
@@ -213,7 +213,7 @@ public final class SidebarSessionTreeFeed {
     /// (none while the pass does not run: the tray is the session tree's), never a tab; none while
     /// `sessions` is empty; nil host (before `start`, no install id) finds none.
     func workspaces(showing sessions: Set<String>) -> [SidebarWorkspaceID: String] {
-        guard !sessions.isEmpty, let localHost, let chats = joined.chats else { return [:] }
+        guard !sessions.isEmpty, let localHost, let chats = joined.withChats else { return [:] }
         return Self.workspaces(showing: sessions, in: chats.map { ($0.id, $0.refs) }, localHost: localHost)
     }
 
