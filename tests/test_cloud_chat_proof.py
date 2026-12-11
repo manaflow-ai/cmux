@@ -451,26 +451,33 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertIn(["bridge", "machines", "delete", "machine-proof", "--json"], calls)
 
     def test_browser_title_comes_from_the_completed_calls_terminal(self):
-        def events(url, tool_id="browser-1", status="completed"):
+        def events(url, tool_id="browser-1", status="completed", terminal_id="term-1", output_terminal_id=None):
+            output_terminal_id = output_terminal_id or terminal_id
             return [
                 {"t": "tool", "id": "browser-1", "status": "pending", "title": "Example Domain",
                  "input": {"command": f"agent-browser open {url}"}},
                 {"t": "tool", "id": "browser-1", "status": status,
-                 "content": [{"type": "terminal", "terminalId": "term-1"}]},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Example "},
-                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
+                 "content": [{"type": "terminal", "terminalId": terminal_id}]},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Example "},
+                {"t": "tool_output", "id": tool_id, "terminalId": output_terminal_id, "data": "Domain\r\n"},
             ]
 
         # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
         # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
-        for tool_id, status, passed in (("browser-1", "completed", True),
-                                        ("browser-1", "done", True),
-                                        ("other-1", "completed", False),
-                                        ("other-1", "done", False),
-                                        ("browser-1", "running", False),
-                                        ("browser-1", "failed", False)):
-            with self.subTest(tool_id=tool_id, status=status):
-                code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
+        for tool_id, status, terminal_id, output_terminal_id, passed in (
+                ("browser-1", "completed", "term-1", "term-1", True),
+                ("browser-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "term-1", True),
+                ("other-1", "done", "term-1", "term-1", True),
+                ("other-1", "completed", "term-1", "other-term", False),
+                ("other-1", "done", "term-1", "other-term", False),
+                ("browser-1", "running", "term-1", "term-1", False),
+                ("browser-1", "failed", "term-1", "term-1", False)):
+            with self.subTest(tool_id=tool_id, status=status, terminal_id=terminal_id,
+                              output_terminal_id=output_terminal_id):
+                code, evidence, _ = self.run_proof(
+                    browser_events=lambda url: events(url, tool_id, status, terminal_id, output_terminal_id)
+                )
                 proof = next(step["browser_proof"] for step in evidence["steps"]
                              if step["step"] == "cloud browser event proof")
                 self.assertEqual(code == 0, passed)
