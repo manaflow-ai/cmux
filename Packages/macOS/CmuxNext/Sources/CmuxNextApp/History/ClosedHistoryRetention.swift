@@ -2,7 +2,6 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSettings
 import CmuxNextWakeups
-import CmuxNextWindowRules
 import Foundation
 
 /// Recently closed retention (reopen-closed.md S1b): keeps each connected
@@ -77,11 +76,11 @@ final class ClosedHistoryRetention {
             guard daemon.store.servesStateResources, case .connected = daemon.store.connectionState else { continue }
             let machine = daemon.machineID
             let items = daemon.store.closedItems
-            let plan = WindowRules().closedRetentionPlan(limits, items, nowMs: nowMs)
-            guard let prune = plan.prune else {
+            guard let prune = limits.prune(items, nowMs: nowMs) else {
                 // Within the limits: check again when the oldest group gets too old.
-                if let afterMs = plan.afterMs {
-                    recheck(machine, after: .milliseconds(afterMs))
+                if limits.maxAgeDays > 0, let oldest = items.map(\.closedAtMs).min() {
+                    let due = oldest &+ UInt64(limits.maxAgeDays) * 86_400_000
+                    recheck(machine, after: .milliseconds(Int64(clamping: (due > nowMs ? due - nowMs : 0) &+ 1)))
                 } else {
                     deadlines[machine]?.cancel()
                 }

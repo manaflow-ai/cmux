@@ -1,13 +1,12 @@
 //! The smaller window handlers' ops (`window_notifications_*`,
 //! `window_history_*`, `window_remote_*`, `window_browser_*`,
 //! `window_files_*`, `window_appearance_*`, `window_launch_*`, `window_restore_*`,
-//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`, `window_closed_retention_*`): their tables and refusals.
+//! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`, `window_classic_import_*`): their tables and refusals.
 
 use cmux_window_rules::{
-    appearance, browser, closed_retention, cloud_pairing, crash_report, editors, files, history,
-    keybind_route, launch, launch_recovery, notification_policy, notifications, onboarding_classic,
-    remote, restore, run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag,
-    update_idle,
+    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
+    launch, launch_recovery, notification_policy, notifications, onboarding_classic, remote,
+    restore, run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -363,12 +362,6 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
         }
         // Whether the launch snapshot drawn before the daemon answered is stale (cmuxterm-hq#12660).
         // How this launch follows the previous run (`launch_recovery::plan`); no `previous`: none.
-        // One daemon's closed history against the retention limits (`closed_retention::plan`):
-        // the `closed.delete` to send, or, within them, when to look again.
-        b"window_closed_retention_plan" => {
-            let facts: closed_retention::Facts = read(request)?;
-            value(closed_retention::plan(&facts))?
-        }
         b"window_launch_recovery" => {
             #[derive(Deserialize)]
             struct Request {

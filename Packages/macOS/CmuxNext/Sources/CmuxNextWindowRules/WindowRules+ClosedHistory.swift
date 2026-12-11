@@ -25,17 +25,6 @@ extension WindowRules {
         }
     }
 
-    /// What one retention pass deletes, or how long until it looks again (cmux-window-rules
-    /// `closed_retention::plan`); neither when the FFI does not answer.
-    public struct ClosedRetentionPlan: Decodable, Sendable { public var prune: ClosedRetention.Prune?, afterMs: Int64? }
-
-    public func closedRetentionPlan(_ limits: ClosedRetention, _ items: [ClosedItem], nowMs: UInt64) -> ClosedRetentionPlan {
-        struct Facts: Encodable { var maxGroups, maxAgeDays, count: Int, full: Bool, oldestMs: UInt64?, nowMs: UInt64 }
-        let facts = Facts(maxGroups: limits.maxGroups, maxAgeDays: limits.maxAgeDays, count: items.count,
-                          full: items.count >= SessionStateMirror.closedLimit, oldestMs: items.map(\.closedAtMs).min(), nowMs: nowMs)
-        return call("window_closed_retention_plan", facts, as: ClosedRetentionPlan.self) ?? ClosedRetentionPlan(prune: nil, afterMs: nil)
-    }
-
     /// A user's close of `tabs` (id, place before the close) from `panes` in one gesture named `token`.
     /// Nil when the FFI does not answer (nothing waits).
     public func expectClose(_ state: UndoState, token: UInt64, tabs: [(id: String, index: Int)], panes: [String],
