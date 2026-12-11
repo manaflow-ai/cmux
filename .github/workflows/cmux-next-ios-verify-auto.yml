@@ -415,6 +415,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.resolve.outputs.go == 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
         continue-on-error: true
@@ -838,6 +845,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: main-floor/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "main-floor/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Read the GITHUB_TOKEN floor
         id: job-floor
         continue-on-error: true

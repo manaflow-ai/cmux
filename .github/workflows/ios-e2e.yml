@@ -105,6 +105,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -280,6 +286,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -530,6 +542,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
 
       - name: Join tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4

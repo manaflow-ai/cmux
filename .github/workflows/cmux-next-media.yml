@@ -176,6 +176,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Decide whether this pull request gets a tour
         id: decide
         env:
@@ -453,6 +459,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # BASE_SHA is the base branch tip when the event fired, which can be
       # ahead of where the pull request branched. The before app and the path
       # map use the merge base, so neither carries base changes the pull
@@ -562,6 +574,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .build/node-pin/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.scope.outputs.is_ui == 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".build/node-pin/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Restore pinned Node from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash

@@ -52,6 +52,8 @@ on:
   # that finds none dispatches this workflow as before.
   workflow_call:
     secrets:
+      CI_INFRA_DEPLOY_KEY:
+        required: false
       CMUX_BOT_APP_KEY:
         description: App key for posting the fast-gates status
         required: false
@@ -84,7 +86,22 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  # RFD 0284: this run's ci-stable scripts/ci for the "Lay ci-stable scripts/ci" steps below. Without this job a run of
+  # this workflow that is not called from one with an overlay (a push, a dispatch, a schedule) laid nothing and ran
+  # cmux's own scripts/ci (cmux-tui-spec.yml, run 48816414727). Called from a workflow with one, the caller's upload
+  # wins (one artifact name, 409 on the second). Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-fast-gates
+      # A pull request reaches this only through pr-router, whose overlay is laid first: a hosted runner keeps this
+      # one off the owned Linux queue every routed job would wait behind.
+      runner: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || '' }}
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   resolve:
+    needs: ci-infra-overlay
     name: resolve head and base
     # A draft is gated when it is marked ready; a dispatch always runs.
     if: ${{ (always() && !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -420,6 +437,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
       # judges only what the change adds in its inputs, so it would have passed. The push-time jobs each gate copies
@@ -624,7 +648,7 @@ jobs:
 
   fast-gates:
     name: fast gates
-    needs: [resolve]
+    needs: [resolve, ci-infra-overlay]
     # Skipped before it takes a runner when the change touches no gate input (resolve's route), or when a valid
     # local test receipt covers it and resolve's receipt steps posted its status (a receipt step that failed, the
     # status post included, runs everything), unless audited.
@@ -744,6 +768,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base
         id: prepare
         timeout-minutes: 8
@@ -933,6 +963,7 @@ jobs:
   # are additive: vars.CI_FAST_COMPILE=0 turns them off. compile-route reads only git (the merge commit's two
   # parents) and starts the Swift job for a macOS package's Swift change, the Rust job for a cmux-tui Rust change.
   compile-route:
+    needs: ci-infra-overlay
     name: compile route
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_COMPILE) != '0' && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -988,6 +1019,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1032,7 +1069,7 @@ jobs:
   # vars.CI_FAST_STATIC_CHECKS=0 turns it off.
   static-checks:
     name: static checks (changed inputs)
-    needs: compile-route
+    needs: [compile-route, ci-infra-overlay]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && format('{0}', vars.CI_FAST_STATIC_CHECKS) != '0' && !(needs.compile-route.result == 'success' && needs.compile-route.outputs.static == 'false') && !(github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
@@ -1066,6 +1103,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
       # This runner is already leased and has checked out the exact merge. On the first missing record,
@@ -1160,7 +1204,7 @@ jobs:
   # so a non-compiling PR can't merge."
   compile-swift:
     name: compile (Swift app, build fleet)
-    needs: [compile-route, resolve]
+    needs: [compile-route, resolve, ci-infra-overlay]
     # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
     if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1198,6 +1242,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
         env:
@@ -1258,7 +1308,7 @@ jobs:
   # ready-to-land compile judged it.
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
-    needs: [compile-route, resolve]
+    needs: [compile-route, resolve, ci-infra-overlay]
     # A pull request asks the build fleet (Linux, owned servers) to compile its Swift test targets again and hands the
     # wait to the controller (--handoff below), so it holds no Mac and a runner only for the submit. #72470 (2026-12-01)
     # skipped it on a pull request with the iPhone build and the package tests; after that, test files that no longer
@@ -1303,6 +1353,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
         id: plan
@@ -1467,7 +1524,7 @@ jobs:
   # every head again. post's COMPILE_DEFERRED repeats this expression (tests/test_cmux_next_fast_gates.py holds them equal).
   compile-rust:
     name: compile (changed cmux-tui crates)
-    needs: [compile-route, resolve]
+    needs: [compile-route, resolve, ci-infra-overlay]
     if: ${{ !cancelled() && (needs.compile-route.outputs.rust == 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && format('{0}', vars.CI_COMPILE_RUST_LAND_TIER) != '0') || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.rust == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The compile step sizes its own bound (compile-size: up to 60 min); the job's bound is only the backstop and must
@@ -1516,6 +1573,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -1983,7 +2047,7 @@ jobs:
   # Skipped (green) when the change reaches none of the workspace's inputs (scripts/ci/ios_rust_reach.py).
   compile-ios-rust:
     name: compile (iPhone Rust, merged with the base)
-    needs: [resolve]
+    needs: [resolve, ci-infra-overlay]
     # Runs under a valid lane receipt too: the lane's `produce fast-gates` never compiles cmux-next-ios/rust, so the
     # receipt skipped the only iPhone Rust compile and #69204 merged an E0027 into the base (main's App Review gate,
     # run 46374941196; fixed by #69489). The reach step below keeps a change outside the workspace's inputs cheap.
@@ -2023,6 +2087,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base
         id: merge
         timeout-minutes: 8
@@ -2103,7 +2173,7 @@ jobs:
   # level stuff you would've seen block scompiles and thereforeshouldnt merge".
   cargo-locks:
     name: cargo locks (every Cargo.lock matches its manifests)
-    needs: [compile-route, resolve]
+    needs: [compile-route, resolve, ci-infra-overlay]
     # A pull request push routes it on its merge ref; the landing dispatch on the head merged with the current tip, and
     # post folds its result into cmux-next/fast-gates (Leo, 2026-11-29: "thereforeshouldnt merge").
     if: ${{ !cancelled() && (needs.compile-route.outputs.locks == 'true' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.locks == 'true') }}
@@ -2138,6 +2208,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2170,7 +2247,7 @@ jobs:
   # off with the other compile jobs.
   compile-ts:
     name: compile typescript (the routed workspaces typecheck)
-    needs: [compile-route, resolve]
+    needs: [compile-route, resolve, ci-infra-overlay]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40  # setup about 5 min, then the typecheck step's own 28
@@ -2203,6 +2280,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2287,7 +2371,7 @@ jobs:
   # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
   panic-ratchet:
     name: panic ratchet (lowered baseline)
-    needs: [resolve, fast-gates]
+    needs: [resolve, fast-gates, ci-infra-overlay]
     # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
     if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((!cancelled() && needs.fast-gates.outputs.ratchet == 'true') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -2312,6 +2396,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Merge with the base
         env:
           PR: ${{ inputs.pr }}

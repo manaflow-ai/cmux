@@ -145,6 +145,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Grant the operator plan only
         if: inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'accounts-probe' && inputs.target != 'platform-production' && !inputs.id_only
         env:

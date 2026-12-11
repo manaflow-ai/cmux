@@ -100,6 +100,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Refuse a ref without the pair-e2e step
         run: |
           set -euo pipefail
@@ -127,6 +133,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .build/node-pin/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".build/node-pin/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # As cloud-chat-proof.yml's tagged build: the webviews build runs on node and the pinned bun.
       - name: Restore pinned Node from the CI cache bucket
         shell: bash

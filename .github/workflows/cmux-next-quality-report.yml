@@ -133,6 +133,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # The home below only reads the rows the gates wrote, so it gets its own build before the gates run. When the
       # gates spend their whole limit (run 45522943505: the core group alone ran past 85 minutes on a slow runner),
       # acpmux was never built under the gate profile, and the home spent its 17 minutes compiling and wrote nothing.

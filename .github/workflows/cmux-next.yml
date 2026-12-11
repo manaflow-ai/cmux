@@ -1162,6 +1162,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: needs.ci-infra-overlay.result != 'skipped'
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Why: 2026-12-11-overlay-inline.md
       - name: Lay ci-infra/stable scripts/ci here (pull request)
         id: ovl
@@ -1441,6 +1448,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - &keep-ci-stable-script-modes-rfd-0284-step
+        name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1617,6 +1631,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "(startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Take a CI pool token over the routing App (snapshot-read-token)
         id: snapshot-read-token-pool
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
@@ -1787,6 +1808,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-133
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2394,6 +2416,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-173
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -2624,6 +2647,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "(inputs.same_tree_sha != '' && inputs.same_tree_state || needs.path_route.outputs.tree_state) == 'failed'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Why: note-177 (a re-run reads the tree's publish record)
       - name: Report the unavailable same-tree cmux-tui
         id: unavailable
@@ -2683,6 +2713,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-34
       - name: Compile-check CmuxNext on the build fleet
         id: check
@@ -2748,6 +2779,7 @@ jobs:
           permission-organization-self-hosted-runners: read
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Place the app compile on an idle gateway runner
         id: place
         continue-on-error: true
@@ -2790,6 +2822,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-181
       - name: Compile-check the app at the pull request's head on the build fleet
         id: check
@@ -2867,6 +2900,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
 
@@ -2930,6 +2964,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-560
       - name: Read the build fleet's fast tier verdict
         id: read
@@ -2970,6 +3005,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
       - continue-on-error: true
         timeout-minutes: 3
@@ -3089,6 +3125,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report'"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       # Why: note-202
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -3330,6 +3373,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "startsWith(runner.name, 'fsr-')"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Stop on a Freestyle runner whose link cannot finish this job
         if: ${{ startsWith(runner.name, 'fsr-') }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-stop-on-a-freestyle-runner-whose-link-cannot-finish-this-job.sh
@@ -3746,6 +3796,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -3866,6 +3917,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-221
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -4303,6 +4355,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -4405,6 +4458,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-250
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -4817,6 +4871,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .base-red-src/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".base-red-src/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -4911,6 +4972,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *generated-files-linux-checkout
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
       - name: Trust workspace
@@ -5081,6 +5143,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-269
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5469,6 +5532,7 @@ jobs:
           persist-credentials: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-281
       - name: Run the fast fleet compile check
         id: compile
@@ -5546,6 +5610,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -5646,6 +5711,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-288
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5835,6 +5901,7 @@ jobs:
           fetch-depth: 1
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-293
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -5903,6 +5970,7 @@ jobs:
           permission-organization-self-hosted-runners: read
           permission-actions: read
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Place the DEV compile on the nearest cache
         id: place
         continue-on-error: true
@@ -5975,6 +6043,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - run: scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
@@ -6079,6 +6148,7 @@ jobs:
           submodules: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       # Why: note-304
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -6586,6 +6656,7 @@ jobs:
           permission-actions: read
           permission-checks: read
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Post the same-tree status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6625,6 +6696,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-same-tree-status-token-with
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Post the same-tree status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6691,6 +6763,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-owned-pool-read-token-with
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Place the compile
         id: place
         env:
@@ -6746,6 +6819,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
       - name: Select Xcode
@@ -7134,6 +7208,7 @@ jobs:
           permission-pull-requests: read
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Comment on the pull requests in the failing range
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7175,6 +7250,7 @@ jobs:
         with: *mint-the-cmux-bot-read-token-with-2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Find the one merge to revert
         id: find
         env:
@@ -7259,6 +7335,7 @@ jobs:
           permission-statuses: write
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Wait for the fleet Release compile and publish cmux-next/compile
         id: wait
         timeout-minutes: 56
@@ -7322,6 +7399,7 @@ jobs:
         with: *mint-the-cmux-bot-status-token-with
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - *keep-ci-stable-script-modes-rfd-0284-step
       - name: Publish the fallback's verdict as cmux-next/compile
         timeout-minutes: 56
         env:

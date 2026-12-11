@@ -117,6 +117,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .measure/scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: ".measure/scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: One harness for both legs
         run: |
           set -euo pipefail

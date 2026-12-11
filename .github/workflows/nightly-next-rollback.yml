@@ -58,6 +58,8 @@ on:
     # Named, never inherited: the caller passes only the feed's R2 token, and every job here
     # that reads it names environment release-next, whose branch policy still bounds it.
     secrets:
+      CI_INFRA_DEPLOY_KEY:
+        required: false
       NIGHTLY_NEXT_R2_ACCESS_KEY_ID:
         required: false
       NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY:
@@ -115,7 +117,22 @@ env:
   NIGHTLY_APPCAST: appcast-arm64.xml
 
 jobs:
+  # RFD 0284: this run's ci-stable scripts/ci for the "Lay ci-stable scripts/ci" steps below. Without this job a run of
+  # this workflow that is not called from one with an overlay (a push, a dispatch, a schedule) laid nothing and ran
+  # cmux's own scripts/ci (cmux-tui-spec.yml, run 48816414727). Called from a workflow with one, the caller's upload
+  # wins (one artifact name, 409 on the second). Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-next-rollback
+      # A pull request reaches this only through pr-router, whose overlay is laid first: a hosted runner keeps this
+      # one off the owned Linux queue every routed job would wait behind.
+      runner: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || '' }}
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   rollback:
+    needs: ci-infra-overlay
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next'
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: branch nightly-next).
@@ -168,6 +185,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Plan the pull from the live feed
         id: plan
         env:
@@ -332,7 +355,7 @@ jobs:
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   pulled-json:
-    needs: rollback
+    needs: [rollback, ci-infra-overlay]
     # Only when job rollback could not write pulled.json itself (and on Re-run failed jobs).
     if: needs.rollback.result == 'success' && needs.rollback.outputs.record != '' && needs.rollback.outputs.pulled_json != 'success' && !inputs.dry_run
     # The feed's R2 token, as in job rollback.
@@ -377,6 +400,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Record the pulled builds (pulled.json)
         id: record
         env:
@@ -427,7 +456,7 @@ jobs:
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   fix-forward:
-    needs: rollback
+    needs: [rollback, ci-infra-overlay]
     if: needs.rollback.result == 'success' && needs.rollback.outputs.changed == 'true' && !inputs.dry_run && !inputs.drill
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
@@ -479,6 +508,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Keep ci-stable script modes (RFD 0284)
+        continue-on-error: true
+        shell: bash
+        env:
+          LAID: "scripts/ci"
+        run: d="$GITHUB_WORKSPACE/$LAID"; [ ! -f "$d/.ci-stable-exec" ] || (cd "$d" && tr '\n' '\0' < .ci-stable-exec | xargs -0 chmod +x) || true
       - name: Start the fix-forward
         env:
           GH_TOKEN: ${{ github.token }}
