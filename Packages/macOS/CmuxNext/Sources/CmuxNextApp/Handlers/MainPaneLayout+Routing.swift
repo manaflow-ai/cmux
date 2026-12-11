@@ -135,11 +135,10 @@ extension MainPaneLayout {
             }
             guard let result = try? await pending.value(), await TabMirror.reaches(result.key, in: locate),
                   let tab = services.locateTab(result.key, onMachine: machineID)?.0, let controller else {
+                let docked = await docking.value
+                if docked { Self.restoreChat(chat, in: anchor, services: services) }
                 outbound?.finish(moved: false)
                 then?(false)
-                Task {
-                    if await docking.value { Self.restoreChat(chat, in: anchor, services: services) }
-                }
                 return "main pane: the new tab did not open"
             }
             created?(result.key)
