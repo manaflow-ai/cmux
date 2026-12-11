@@ -163,8 +163,7 @@ jobs:
     name: Archive AppStore configuration (unsigned, no secrets)
     needs: [stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # It reads the Sentry upload token, so it names an environment (tests/test_supplychain_security.py): release, as stamp and upload do.
-    environment: release
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90

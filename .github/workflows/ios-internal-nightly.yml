@@ -123,8 +123,7 @@ jobs:
     name: Archive (unsigned, no secrets)
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # It reads the Sentry upload token, so it names an environment (tests/test_supplychain_security.py): release, as stamp and upload do.
-    environment: release
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
     # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
     # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
