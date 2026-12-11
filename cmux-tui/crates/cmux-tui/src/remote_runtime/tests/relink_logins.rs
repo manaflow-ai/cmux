@@ -670,19 +670,28 @@ async fn a_first_connect_that_would_install_never_links_another_build() {
     let mut options = host.options();
     options.ssh_bootstrap.forced_command = false;
     options.ssh_bootstrap.auto_install = true;
-    let runtime = start(options).await;
-    // The bootstrap's own probe ran after the folded one, then its install was refused.
-    tokio::time::timeout(HANG_GUARD, async {
-        while host.count_since(0, "probe") < 2 || host.count_since(0, "refused-command") < 1 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
+    // The stand-in host refuses the install's steps, so the start fails at its bootstrap.
+    let started = tokio::time::timeout(
+        HANG_GUARD,
+        tokio::task::spawn_blocking(move || start_recovering_client_runtime(options, || true)),
+    )
     .await
-    .unwrap_or_else(|_| panic!("the bootstrap did not take over: {:?}", host.log()));
+    .expect("the start did not end")
+    .unwrap();
 
-    assert_eq!(host.count_since(0, "link"), 0, "a link to another build: {:?}", host.log());
-    assert_ne!(host.link_state().await, "connected");
-
-    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    let log = host.log();
+    // Each try (a recovering start may try again) is a folded probe, then the bootstrap's.
+    assert!(host.count_since(0, "probe") >= 2, "the folded probe, then the bootstrap's: {log:?}");
+    assert_eq!(host.count_since(0, "link"), 0, "a link to another build: {log:?}");
+    match started {
+        Ok(runtime) => {
+            assert_ne!(host.link_state().await, "connected");
+            tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+        }
+        Err(error) => {
+            let error = format!("{error:#}");
+            assert!(error.contains("SSH bootstrap failed"), "{error}");
+        }
+    }
     server.shutdown().await.unwrap();
 }

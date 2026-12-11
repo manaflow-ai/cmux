@@ -1684,7 +1684,9 @@ async fn authenticate_initial_ssh_route(
 /// with the bootstrap's install rule ([`ROUTING_SSH_PROBE_INSTALLED`]). Returns that rule as
 /// the routing value; when the probe finds another build, the caller runs the bootstrap after
 /// all ([`FoldedProbeWantsBootstrap`]). `None`: this route bootstraps as before (`--upgrade`
-/// installs first; a key's forced command runs the link whatever the client asks).
+/// installs first; a key's forced command runs the link whatever the client asks; with no
+/// shared connection nothing authenticates before the link, whose ssh would then ask a person
+/// for a password inside the attempt budget).
 async fn fold_initial_ssh_probe(
     endpoint: &Url,
     ssh: &SshProviderConfig,
@@ -1692,7 +1694,7 @@ async fn fold_initial_ssh_probe(
     upgrade: bool,
     shutdown: Option<watch::Receiver<bool>>,
 ) -> anyhow::Result<Option<String>> {
-    if upgrade || options.forced_command {
+    if upgrade || options.forced_command || ssh.connection_share.auth_clock().is_none() {
         return Ok(None);
     }
     let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
