@@ -49,6 +49,10 @@ final class KeyboardPinTrace: NSObject {
     /// The field's bottom edge as drawn, per frame: `jumps` counts frames
     /// where it moved without an animation (KeyboardToggleInterruptUITests).
     private var fieldSteps = FieldStepMeter()
+    /// Where the keyboard notifications since the last frame said the keyboard ends. A keyboard
+    /// read at one of them is its placeholder, which reports its end frame before its animation
+    /// attaches: `FieldStepMeter` takes the keyboard there from its neighbours instead.
+    private var announcedEnds: [CGFloat] = []
     /// The field's bottom edge as drawn on the latest frame, and where it rested when a demo's
     /// first step started. A composer pinned to the keyboard is never drawn below its resting
     /// place: `fbl` counts the frames it was since then, `fbmax` is the lowest it went
@@ -107,6 +111,7 @@ final class KeyboardPinTrace: NSObject {
                     let inherited = UIView.inheritedAnimationDuration
                     self.events.append(String(format: "%@@%.2f:%.2f/%.2f/%.0f", label, CACurrentMediaTime() - self.start, event.duration, inherited, event.end.minY))
                     if self.events.count > 24 { self.events.removeFirst(self.events.count - 24) }
+                    if label.hasPrefix("will") { self.announcedEnds.append(event.end.minY) }
                     self.write(String(format: "t=%.4f ", CACurrentMediaTime() - self.start)
                                + KeyboardPinTrace.keyboardLine(label, event, inherited: inherited, window: KeyboardPinTrace.keyWindow))
                 }
@@ -174,6 +179,7 @@ final class KeyboardPinTrace: NSObject {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        defer { announcedEnds.removeAll(keepingCapacity: true) }
         guard let window = Self.keyWindow else { return }
         if probe.window !== window { window.addSubview(probe) }
         var parts = [String(format: "t=%.4f", link.targetTimestamp - start)]
@@ -193,7 +199,8 @@ final class KeyboardPinTrace: NSObject {
             parts.append(Self.caretReading(field, in: window))
             // Timed when read: a late callback still carries its frame's timestamp.
             let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
-            fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: keyboardTop)
+            let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
+            fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
             lastFieldBottom = rect.maxY
             if let rest = fieldRest {
                 fieldLowest = max(fieldLowest ?? rect.maxY, rect.maxY)
@@ -660,31 +667,35 @@ final class KeyboardPinTrace: NSObject {
 /// the keyboard covered in the same interval, faster than any keyboard
 /// animation moves it (2500 pt/s): a constraint applied outside an animation
 /// moves the field in one frame while the keyboard is elsewhere. Riding the
-/// keyboard, even a keyboard that steps 100 pt in a frame, is never a jump. A
-/// one-frame keyboard excursion over 100 pt (the keyboard's placeholder
-/// reporting its end frame before its animation attaches) is read as the mean
-/// of its neighbours, so a step is judged one frame late.
+/// keyboard, even a keyboard that steps 100 pt in a frame, is never a jump.
+/// The keyboard's placeholder reports its end frame before its animation
+/// attaches. That reading is the mean of its neighbours, so a step is judged
+/// one frame late. It is either a one-frame keyboard excursion over 100 pt or
+/// a reading the caller passes as nil: the keyboard at the end a notification
+/// just announced. After a stalled main thread that reading can sit level with
+/// the frame before it, which the excursion rule cannot see.
 struct FieldStepMeter {
     private(set) var jumps = 0
     private(set) var largestJump: CGFloat = 0
     /// The latest jumps, `t:field step/keyboard step`.
     private(set) var log: [String] = []
-    private var readings: [(time: Double, field: CGFloat, keyboard: CGFloat)] = []
+    private var readings: [(time: Double, field: CGFloat, keyboard: CGFloat?)] = []
 
-    mutating func add(time: Double, bottom: CGFloat, keyboardTop: CGFloat) {
+    mutating func add(time: Double, bottom: CGFloat, keyboardTop: CGFloat?) {
         readings.append((time, bottom, keyboardTop))
         guard readings.count >= 3 else { return }
         if readings.count > 3 { readings.removeFirst() }
         let (a, b, c) = (readings[0], readings[1], readings[2])
-        var keyboard = b.keyboard
-        if abs(b.keyboard - a.keyboard) > 100, abs(b.keyboard - c.keyboard) > 100,
-           (b.keyboard - a.keyboard) * (b.keyboard - c.keyboard) > 0 {
-            keyboard = (a.keyboard + c.keyboard) / 2
-            readings[1].keyboard = keyboard
+        guard let before = a.keyboard else { return }
+        var keyboard = b.keyboard ?? (before + (c.keyboard ?? before)) / 2
+        if let after = c.keyboard, abs(keyboard - before) > 100, abs(keyboard - after) > 100,
+           (keyboard - before) * (keyboard - after) > 0 {
+            keyboard = (before + after) / 2
         }
+        readings[1].keyboard = keyboard
         let interval = max(b.time - a.time, 1.0 / 60)
         let fieldStep = b.field - a.field
-        let keyboardStep = keyboard - a.keyboard
+        let keyboardStep = keyboard - before
         if abs(fieldStep - keyboardStep) > 30, abs(fieldStep) / CGFloat(interval) > 2500 {
             record(b.time, fieldStep, keyboardStep)
         }
