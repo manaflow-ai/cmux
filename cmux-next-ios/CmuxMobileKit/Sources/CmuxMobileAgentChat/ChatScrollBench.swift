@@ -169,6 +169,9 @@ final class ChatScrollBench: NSObject {
     static let kindTaps = max(2, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_TAPS"] ?? "") ?? 12)
     /// How long the `kinds` pass taps beside the stream at most (`CMUX_MOBILE_CHAT_BENCH_KIND_SECONDS`).
     static let kindSeconds = max(20, Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_SECONDS"] ?? "") ?? 100)
+    /// `CMUX_MOBILE_CHAT_BENCH_KIND_HANDS=off`: the `kinds` pass taps nothing (`AgentWorkedLineTurnEndUITests`
+    /// taps with real touches while the pass streams turns).
+    static let kindHandsOff = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_HANDS"] == "off"
     /// The `sendturn` pass to the composer (`ChatComposer`): `text` puts a draft in the field; none sends it.
     static let composeNotification = Notification.Name("cmux.chat.bench.compose")
     /// The `retitle` pass to the shell (CmuxMobileShell `ChatBenchLaunch`): `kind` is `tabs` (the open
@@ -1995,6 +1998,8 @@ final class ChatScrollBench: NSObject {
                     watch = nil
                     kindWait = now
                 }
+            } else if Self.kindHandsOff {
+                // The step only streams turns for its seconds: the taps are a UI test's real ones.
             } else if now - kindWait >= 0.3 {
                 if stream, !surface.following, kindOpened.isEmpty {
                     // Back on the newest row before the next tap.

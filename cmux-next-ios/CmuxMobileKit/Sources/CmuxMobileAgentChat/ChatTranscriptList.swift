@@ -487,6 +487,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         guard holdsHeights else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
         prepareIfNeeded()
         if rowsSpring {
+            #if DEBUG
+            if ChatTranscriptList.springTries.contains("super") { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
+            #endif
             // The row's place before the change (`itemIndexPath` is from then).
             let was = itemIndexPath.item
             guard was < springOld.ids.count, was < springOld.tops.count, was < springOld.heights.count, !items.isEmpty else {
@@ -515,6 +518,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         guard holdsHeights, itemIndexPath.item < items.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
         prepareIfNeeded()
+        #if DEBUG
+        if rowsSpring, ChatTranscriptList.springTries.contains("super") { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
+        #endif
         let start = attributes(itemIndexPath.item)
         if rowsSpring {
             let id = items[itemIndexPath.item].id
@@ -1522,6 +1528,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// (`ChatTranscriptLayout.finalLayoutAttributesForDisappearingItem`). `CMUX_MOBILE_CHAT_PREFETCH=off`: the
     /// collection view makes no cell ahead.
     static let springKeepsPaths = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SPRING_PATHS"] == "item"
+    /// `CMUX_MOBILE_CHAT_SPRING_TRY` (comma separated), each one part of the disclosure spring taken away to see
+    /// which leaves another row's cell at a path: `super` (the collection view's own start and end attributes
+    /// for rows going in and out), `nolayout` (no layout pass inside the spring's block), `plain` (the
+    /// collection view's own animation of the difference, not inside a spring of ours), `nobatch` (no second
+    /// animated batch update while the rows' spring runs).
+    static let springTries: Set<String> = Set((ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SPRING_TRY"] ?? "").split(separator: ",").map(String.init))
     private static let prefetchOff = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PREFETCH"] == "off"
     #endif
     #if DEBUG
@@ -3655,13 +3667,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     UIView.setAnimationsEnabled(true)
                     layout.rowsSpring = true
                 }
-                UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
-                    self.dataSource.apply(snapshot, animatingDifferences: true)
-                    // Carried out now, inside the spring: left to the next layout pass (the
-                    // disclosure's own, which runs with animations off) the rows cut.
-                    if disclosed { self.collectionView.layoutIfNeeded() }
-                } completion: { [weak self] _ in
-                    self?.foldSpringEnded()
+                #if DEBUG
+                let tries = disclosed ? Self.springTries : []
+                #else
+                let tries: Set<String> = []
+                #endif
+                if tries.contains("plain") {
+                    // Bench experiment: the collection view's own animation of the difference, not inside a spring of ours.
+                    dataSource.apply(snapshot, animatingDifferences: true) { [weak self] in self?.foldSpringEnded() }
+                } else {
+                    UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                        self.dataSource.apply(snapshot, animatingDifferences: true)
+                        // Carried out now, inside the spring: left to the next layout pass (the
+                        // disclosure's own, which runs with animations off) the rows cut.
+                        if disclosed, !tries.contains("nolayout") { self.collectionView.layoutIfNeeded() }
+                    } completion: { [weak self] _ in
+                        self?.foldSpringEnded()
+                    }
                 }
                 if disclosed {
                     layout.rowsSpring = false
@@ -3880,6 +3902,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         // Nothing else to move: the rows' own spring ends the hold on the heights.
         if rowsSprang, !resized { return foldSpringEnded() }
+        #if DEBUG
+        // Bench experiment: no second animated batch update over the rows' own spring while it runs.
+        if rowsSprang, Self.springTries.contains("nobatch") {
+            layout.invalidateLayout()
+            return foldSpringEnded()
+        }
+        #endif
         let clipped = resized ? cells.filter { !$0.clipsToBounds } : []
         for cell in clipped { cell.clipsToBounds = true }
         if resized { layout.invalidateLayout() }
