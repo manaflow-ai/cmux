@@ -368,6 +368,10 @@ final class ChatScrollBench: NSObject {
             }
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
+        if name == "chat.waitRows" {
+            emit(Self.line(["phase": "waitRows", "rows": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                            "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
+        }
         // One page landing, start to end: its reloads and why, list changes, rows measured on the main thread, CPU.
         if name == "chat.landing" {
             var line: [String: Any] = ["phase": "landing", "step": stepIndex >= 0 ? steps[stepIndex].name : "",
@@ -630,7 +634,8 @@ final class ChatScrollBench: NSObject {
             stats.sampledRaw.append(raw)
         }
         // The page landing work in the frame (the main thread's CPU time for it).
-        if let landMs = frameCounts["chat.landCpuMs"], landMs > 0 {
+        // (Not the frame the chat's first rows went in: that is the chat opening, not a page.)
+        if let landMs = frameCounts["chat.landCpuMs"], landMs > 0, frameCounts["chat.opens"] == nil {
             stats.landFrameCount += 1
             if cpuMs > 12 { stats.landCpuOver12 += 1 }
             if cpuMs > 16 { stats.landCpuOver16 += 1 }

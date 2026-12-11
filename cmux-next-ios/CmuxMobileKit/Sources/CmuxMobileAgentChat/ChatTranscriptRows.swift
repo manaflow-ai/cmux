@@ -244,24 +244,30 @@ final class ChatTranscriptBuilder {
     /// keeps what it holds for them until they are in it.
     var ahead: Set<String> = []
 
-    /// Builds the rows of the first `count` turns of `turns` as `build` will find them once `turns`
-    /// is the transcript: a page of older turns about to go in front of the ones shown, built a few
-    /// turns a frame, so the reload that takes the page in builds none of them.
+    /// A turn built ahead shows an edit whose diff was still being computed when it was built: its
+    /// rows change once the diff is in (`diffs.version`), and the turn is built again then.
+    var aheadWaitsForDiff: Bool { ahead.contains { memos[$0]?.waitsForDiff ?? false } }
+
+    /// Builds the rows of `turns[range]` as `build` will find them once `turns` is the transcript: a
+    /// page of turns about to go in (older ones in front of those shown, or newer ones after them),
+    /// built a few turns a frame, so the reload that takes the page in builds none of them.
     ///
     /// Goes on from turn `from` for `budget` (one turn at least) and returns the rows of the turns it
-    /// reached. Each turn's context is made as `build` makes it; a turn whose context turns out
-    /// different when it goes in is simply built again there.
-    func buildAhead(turns: [AgentTurn], count: Int, from: Int, budget: Duration, earlierHistory: Bool,
-                    startLabels: [String: String] = [:], folds: (String) -> Bool? = { _ in nil }) -> [ChatTurnRows] {
+    /// reached. Each turn's context is made as `build` makes it (the other arguments are `build`'s);
+    /// a turn whose context turns out different when it goes in is simply built again there.
+    func buildAhead(turns: [AgentTurn], range: Range<Int>, from: Int, budget: Duration, pendingPermission: PermissionRecord?,
+                    askOpen: Bool, permissionBarHidden: Bool, earlierHistory: Bool, startLabels: [String: String] = [:],
+                    folds: (String) -> Bool? = { _ in nil }) -> [ChatTurnRows] {
         var out: [ChatTurnRows] = []
-        // Older turns only: none of them is the transcript's last.
-        guard from >= 0, from < count, count < turns.count else { return out }
+        guard range.contains(from), range.upperBound <= turns.count else { return out }
         let start = ContinuousClock.now
+        let choicesFor = permissionBarHidden ? pendingPermission?.request.id : nil
         assignSenderTones(turns)
         let lastCompleted = turns.lastIndex { $0.status == .completed } ?? -1
         var followsActions = from > 0 ? memos[turns[from - 1].id]?.rows.rows.last?.isActions ?? false : false
-        for index in from..<count {
+        for index in from..<range.upperBound {
             let turn = turns[index]
+            let isLast = index == turns.count - 1
             var turnFolds: [String: Bool] = [:]
             if mode == .chat, turn.status != .running {
                 for key in MacTurnFold.keys(turn) { turnFolds[key] = folds(key) }
@@ -270,9 +276,10 @@ final class ChatTranscriptBuilder {
                 let key = ChatRow.BackgroundLine.key(turnID: turn.id)
                 turnFolds[key] = folds(key)
             }
-            let context = ChatTurnContext(isFirst: index == 0, isLast: false, earlierHistory: index == 0 && earlierHistory,
-                                          followsActions: followsActions, askOpen: false, choicesFor: nil,
-                                          nextPrompt: Self.reply(turns[index + 1].prompt),
+            let context = ChatTurnContext(isFirst: index == 0, isLast: isLast, earlierHistory: index == 0 && earlierHistory,
+                                          followsActions: followsActions, askOpen: isLast && askOpen,
+                                          choicesFor: isLast ? choicesFor : nil,
+                                          nextPrompt: isLast ? nil : Self.reply(turns[index + 1].prompt),
                                           senderTones: turnTones(turn), folds: turnFolds, recovered: index < lastCompleted,
                                           startLabel: startLabels[turn.id])
             let rows: ChatTurnRows
