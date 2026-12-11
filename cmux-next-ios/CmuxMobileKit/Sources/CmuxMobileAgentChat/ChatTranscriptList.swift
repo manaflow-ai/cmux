@@ -334,6 +334,18 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         return low
     }
 
+    /// The rows between `top` and `bottom` of the content, in order (`ChatTranscriptList.picturesAhead`).
+    func ids(from top: CGFloat, to bottom: CGFloat) -> [String] {
+        prepareIfNeeded()
+        var out: [String] = []
+        var row = firstIndex(bottomAfter: top)
+        while row < items.count, tops[row] <= bottom {
+            out.append(items[row].id)
+            row += 1
+        }
+        return out
+    }
+
     override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
         prepareIfNeeded()
         var out: [UICollectionViewLayoutAttributes] = []
@@ -753,6 +765,31 @@ enum ChatRowCost {
     static let isEnabled = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_ROWCOST"] == "1"
     private static var totals: [String: (count: Int, total: Double, max: Double)] = [:]
     private static var samples = 0
+    /// The kind of the row being configured (its labels take it as theirs: `ChatTimedLabel`).
+    static var current = "?"
+
+    /// The calling thread's CPU time: what a loaded host cannot add to.
+    static func cpuSeconds() -> Double {
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+    }
+
+    /// Adds a plain number for `kind` (labels, pixels, characters), not a time.
+    static func note(_ kind: String, _ what: String, _ value: Double) {
+        guard isEnabled else { return }
+        var entry = totals["\(kind).\(what)"] ?? (0, 0, 0)
+        entry.count += 1
+        entry.total += value
+        entry.max = max(entry.max, value)
+        totals["\(kind).\(what)"] = entry
+    }
+
+    /// The totals so far, and a fresh start (the scroll bench reports them per step).
+    static func take() -> [String: [String: Double]] {
+        defer { totals = [:] }
+        return totals.mapValues { ["n": Double($0.count), "total": ($0.total * 100).rounded() / 100, "max": ($0.max * 100).rounded() / 100] }
+    }
 
     static func add(_ kind: @autoclosure () -> String, _ phase: String, _ seconds: Double) {
         guard isEnabled else { return }
@@ -1068,6 +1105,44 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if edgeWaits { placeEdgeSpinners() }
         steadyWarmNear()
         measureStreamIfNear()
+        if lookup.pictures != nil { picturesAhead() }
+    }
+
+    // MARK: Text drawn ahead (`chat.rowText` = picture)
+
+    private var picturesAt = -CGFloat.greatestFiniteMagnitude
+    private var picturesDown = true
+    private var picturesSeen: (offset: CGFloat, time: CFTimeInterval) = (0, 0)
+    /// The list's rows when the pictures were last asked for: how many, the first and the last.
+    private var picturesRows: (count: Int, first: String?, last: String?) = (0, nil, nil)
+
+    /// Has the text of the native rows the reader is about to reach drawn off the main thread
+    /// (`ChatRowPictures`): the screen, half a screen behind, and ahead as far as the list travels
+    /// in a third of a second, from a screen and a half up to four screens.
+    private func picturesAhead(again: Bool = false) {
+        guard let pictures = lookup.pictures else { return }
+        let offset = collectionView.contentOffset.y, screen = collectionView.bounds.height
+        guard screen > 0 else { return }
+        let now = CACurrentMediaTime()
+        let moved = offset - picturesSeen.offset
+        let speed = picturesSeen.time > 0 && now > picturesSeen.time ? abs(moved) / CGFloat(now - picturesSeen.time) : 0
+        let down = abs(moved) < 1 ? picturesDown : moved > 0
+        picturesSeen = (offset, now)
+        let ahead = min(max(speed * 0.33, screen * 1.5), screen * 4)
+        // Asked again once the reader moved half a screen (a third of what is drawn ahead, when that is more), or turned.
+        guard again || down != picturesDown || abs(offset - picturesAt) >= max(screen / 2, ahead / 3) else { return }
+        picturesAt = offset
+        picturesDown = down
+        picturesRows = (layout.items.count, layout.items.first?.id, layout.items.last?.id)
+        lookup.setPictureTraits(collectionView.traitCollection)
+        var ids = layout.ids(from: offset - (down ? screen / 2 : ahead), to: offset + screen + (down ? ahead : screen / 2))
+        // Nearest the reader first.
+        if !down { ids.reverse() }
+        // The running answer's last row changes before a picture of it could land: it is drawn as it shows.
+        if store.isRunning, let last = shownIDs.last { ids.removeAll { $0 == last } }
+        let asked = lookup.pictureWindow(ids)
+        pictures.want(asked.jobs, window: asked.window)
+        if !asked.missing.isEmpty { prepare(asked.missing, urgent: true) }
     }
 
     /// A row of the running answer that changed while the reader was far from it and has no height
@@ -1839,6 +1914,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let wasReloading = reloading
         reloading = true
         defer { reloading = wasReloading }
+        // Rows that came into the list around the reader (a page landed) have their text drawn at once.
+        defer {
+            if lookup.pictures != nil, !wasReloading, picturesRows != (layout.items.count, layout.items.first?.id, layout.items.last?.id) {
+                picturesAhead(again: true)
+            }
+        }
         defer {
             let spent = reloadStart.duration(to: .now)
             reloadTime += spent
@@ -2861,6 +2942,64 @@ final class ChatRowLookup {
     weak var layout: ChatTranscriptLayout?
     let layouts = ChatNativeLayouts()
     var showAll: (String) -> Void = { _ in }
+    /// `chat.rowText` = picture: the native rows' text drawn ahead (nil: labels draw it, as before).
+    let pictures: ChatRowPictures? = ChatRowText.mode == .picture ? ChatRowPictures() : nil
+    /// What the pictures are drawn for: the list's traits, and with the layouts' environment their
+    /// look, hashed once each time the list asks (`ChatTranscriptList.picturesAhead`).
+    private(set) var pictureTraits: UITraitCollection?
+    private var pictureLook: Int?
+
+    func setPictureTraits(_ traits: UITraitCollection) {
+        pictureTraits = traits
+        guard let environment = layouts.environment else {
+            pictureLook = nil
+            return
+        }
+        var hasher = Hasher()
+        hasher.combine(ChatRowText.look(traits))
+        hasher.combine(traits.displayScale)
+        hasher.combine(environment)
+        pictureLook = hasher.finalize()
+    }
+
+    /// The key of row `id`'s pictures as the row stands now.
+    func pictureKey(_ id: String) -> ChatRowPictures.Key? {
+        guard let look = pictureLook else { return nil }
+        return ChatRowPictures.Key(id: id, revision: revisions[id] ?? 0, expanded: expanded(id), look: look)
+    }
+
+    /// The native rows among `ids` (nearest the reader first) whose text is drawn ahead: as many as
+    /// the pictures' budget holds (`window`), those of them not drawn yet (`jobs`), and the rows
+    /// with no layout yet, which are laid out first (`missing`).
+    func pictureWindow(_ ids: [String]) -> (window: [ChatRowPictures.Key], jobs: [ChatRowPictures.Job], missing: [String]) {
+        guard let pictures, let traits = pictureTraits else { return ([], [], []) }
+        let scale = max(traits.displayScale, 1)
+        var window: [ChatRowPictures.Key] = [], jobs: [ChatRowPictures.Job] = [], missing: [String] = []
+        var bytes = 0
+        for id in ids {
+            guard let key = pictureKey(id) else { continue }
+            // Drawn or on its way: only its place in the window is noted.
+            if let known = pictures.bytes(key) {
+                bytes += known
+                guard bytes <= ChatRowPictures.budget * 85 / 100 else { break }
+                window.append(key)
+                continue
+            }
+            guard let row = rows[id], eligible(row) else { continue }
+            guard layouts.has(id, revision: key.revision, expanded: key.expanded) else {
+                missing.append(id)
+                continue
+            }
+            guard let layout = layouts.made(id) else { continue }
+            let texts = layout.pictureTexts
+            bytes += texts.reduce(0) { $0 + ChatRowPictures.bytes($1.frame.size, scale: scale) }
+            guard bytes <= ChatRowPictures.budget * 85 / 100 else { break }
+            window.append(key)
+            jobs.append(ChatRowPictures.Job(key: key, texts: texts, scale: scale, traits: traits))
+        }
+        return (window, jobs, missing)
+    }
+
     /// The cell type each row was last configured in (true: native).
     var shownNative: [String: Bool] = [:]
     /// The reuse pool each row's cell came from (a reconfigure must use the same one).
@@ -2965,8 +3104,19 @@ final class ChatRowLookup {
         shownPool[id] = "N:" + row.nativeReuseKey
         #if DEBUG
         let start = CACurrentMediaTime()
-        if ChatRowCost.isEnabled { cell.costKind = row.costKind }
-        defer { ChatRowCost.add(row.costKind, "config", CACurrentMediaTime() - start) }
+        let cpu = ChatRowCost.isEnabled ? ChatRowCost.cpuSeconds() : 0
+        if ChatRowCost.isEnabled {
+            cell.costKind = row.costKind
+            ChatRowCost.current = row.costKind
+            let texts = native.pictureTexts
+            ChatRowCost.note(row.costKind, "labels", Double(texts.count))
+            ChatRowCost.note(row.costKind, "chars", Double(texts.reduce(0) { $0 + $1.text.length }))
+            ChatRowCost.note(row.costKind, "kpt2", Double(texts.reduce(0) { $0 + $1.frame.width * $1.frame.height }) / 1000)
+        }
+        defer {
+            ChatRowCost.add(row.costKind, "config", CACurrentMediaTime() - start)
+            if ChatRowCost.isEnabled { ChatRowCost.add(row.costKind, "configCpu", ChatRowCost.cpuSeconds() - cpu) }
+        }
         #endif
         let context = context
         var actions = ChatNativeActions()
@@ -2977,7 +3127,7 @@ final class ChatRowLookup {
         ChatNativeRowActions.configure(&actions, row: row, context: context)
         if case .editedFiles(let changes) = row.kind { viewedShown[id] = actions.viewed }
         cell.shown = layout?.shownState(of: id)
-        cell.apply(native, actions: actions)
+        cell.apply(native, actions: actions, pictures: pictures.flatMap { pictures in pictureKey(id).map { ChatRowPictures.Ref(pictures: pictures, key: $0) } })
         cell.setFindMarked(id == findMarked)
         #if DEBUG
         ChatAccessibilityLog.log(kind: row.hostedReuseKey == "block" ? row.nativeReuseKey : row.hostedReuseKey, cell: cell)
@@ -3005,8 +3155,20 @@ final class ChatRowLookup {
         cell.setFindMarked(id == findMarked)
         #if DEBUG
         let start = CACurrentMediaTime()
+        let cpu = ChatRowCost.isEnabled ? ChatRowCost.cpuSeconds() : 0
         if ChatRowCost.isEnabled { cell.costKind = row.costKind }
-        defer { ChatRowCost.add(row.costKind, "config", CACurrentMediaTime() - start) }
+        defer {
+            ChatRowCost.add(row.costKind, "config", CACurrentMediaTime() - start)
+            if ChatRowCost.isEnabled {
+                ChatRowCost.add(row.costKind, "configCpu", ChatRowCost.cpuSeconds() - cpu)
+                // What the frame's commit would do for this row, done here to be counted under its
+                // kind: SwiftUI builds the row's views and lays them out.
+                let host = ChatRowCost.cpuSeconds()
+                cell.contentView.setNeedsLayout()
+                cell.contentView.layoutIfNeeded()
+                ChatRowCost.add(row.costKind, "hostCpu", ChatRowCost.cpuSeconds() - host)
+            }
+        }
         #endif
         let context = context
         let keepsState = row.keepsViewState

@@ -1,0 +1,497 @@
+#if os(iOS)
+import CmuxMobileModel
+import QuartzCore
+import UIKit
+
+/// How a native transcript row puts its text on screen (`devswitch.chat.rowText`).
+///
+/// A native row's text is laid out off the main thread for its height (`ChatNativeLayout`), and
+/// then typeset and drawn again by a `UILabel` when the row shows, inside the frame's commit: the
+/// label measures the text for its place, draws it, and its layer's backing store is made (and,
+/// on a layer that draws asynchronously, waited for) there. None of it is in the list's counters.
+/// `picture` draws each text run off the main thread before its row shows, from the text and the
+/// frame its layout made, and the label shows that picture: the commit only hands it over.
+enum ChatRowText {
+    static let switchName = "chat.rowText"
+
+    enum Mode: String {
+        case label, sync, picture
+    }
+
+    /// Every build runs `label` unless the switch says otherwise; only developer builds (Debug,
+    /// Demo) have the switch.
+    static var mode: Mode {
+        UserDefaults.standard.string(forKey: DevSwitches.key(switchName)).flatMap(Mode.init(rawValue:)) ?? .label
+    }
+
+    /// A label for a native row's text, made for the mode in force (a cell keeps the labels it made).
+    @MainActor
+    static func makeLabel() -> UILabel {
+        switch mode {
+        case .label, .sync:
+            #if DEBUG
+            let label: UILabel = ChatRowCost.isEnabled ? ChatTimedLabel() : UILabel()
+            #else
+            let label = UILabel()
+            #endif
+            // Text is drawn on a background thread at commit, as the Feed's rows do.
+            if mode == .label { label.layer.drawsAsynchronously = true }
+            return label
+        case .picture:
+            return ChatPictureLabel()
+        }
+    }
+
+    /// The largest picture drawn ahead for one text run, in pixels (about three screens of text at
+    /// 3x), and the largest a label draws on the spot: a taller run shows that much of itself.
+    static let pictureLimit = 9_000_000
+    static let spotLimit = 16_000_000
+
+    /// What a picture's colors depend on: light or dark, the contrast setting, the elevation.
+    static func look(_ traits: UITraitCollection) -> Int {
+        traits.userInterfaceStyle.rawValue | traits.accessibilityContrast.rawValue << 4 | traits.userInterfaceLevel.rawValue << 8
+    }
+
+    /// `text` as a `UILabel` `labelHeight` tall with no line limit draws it, the top `size` of it:
+    /// lines at their glyphs' own heights (no font leading), the block centered in the label's
+    /// height, text without a color or a font in the label's own. Any thread.
+    static func draw(_ text: NSAttributedString, size: CGSize, labelHeight: CGFloat, scale: CGFloat, traits: UITraitCollection,
+                     top fixed: CGFloat? = nil, options: NSStringDrawingOptions = [.usesLineFragmentOrigin]) -> ChatTextPicture? {
+        guard text.length > 0, size.width >= 1, size.height >= 1 else { return nil }
+        var text = text
+        var bare = false
+        let all = NSRange(location: 0, length: text.length)
+        text.enumerateAttributes(in: all) { attributes, _, stop in
+            if attributes[.foregroundColor] == nil || attributes[.font] == nil {
+                bare = true
+                stop.pointee = true
+            }
+        }
+        if bare {
+            let filled = NSMutableAttributedString(attributedString: text)
+            filled.enumerateAttributes(in: all) { attributes, range, _ in
+                if attributes[.foregroundColor] == nil { filled.addAttribute(.foregroundColor, value: UIColor.label, range: range) }
+                if attributes[.font] == nil { filled.addAttribute(.font, value: UIFont.systemFont(ofSize: 17), range: range) }
+            }
+            text = filled
+        }
+        let format = UIGraphicsImageRendererFormat(for: traits)
+        format.scale = scale
+        format.opaque = false
+        format.preferredRange = .standard
+        var image: CGImage?
+        traits.performAsCurrent {
+            image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                let bounds = text.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude),
+                                               options: [.usesLineFragmentOrigin], context: nil)
+                // Centered as the label centers it. Not yet to the pixel on every line: of eleven ways to
+                // place it, this came nearest a UILabel's own drawing (0.11% of a screen's pixels differ:
+                // some lines sit one pixel lower). `ChatTextProbe` compares the two per label.
+                let top = fixed ?? max(0, labelHeight - bounds.height) / 2
+                let bounded = options.contains(.truncatesLastVisibleLine)
+                text.draw(with: CGRect(x: 0, y: top, width: size.width, height: bounded ? labelHeight - top : max(labelHeight - top, bounds.height) + 4),
+                          options: options, context: nil)
+            }.cgImage
+        }
+        guard let image else { return nil }
+        return ChatTextPicture(contents: image, width: image.width, height: image.height, look: look(traits))
+    }
+}
+
+/// One text run drawn: what a layer shows, its size in pixels and the look it was drawn for.
+struct ChatTextPicture: @unchecked Sendable {
+    let contents: CGImage
+    let width: Int
+    let height: Int
+    let look: Int
+
+    var bytes: Int { contents.bytesPerRow * height }
+
+    /// Drawn for a label of `size` with this look.
+    func fits(_ size: CGSize, scale: CGFloat, look: Int) -> Bool {
+        look == self.look && abs(CGFloat(width) - size.width * scale) < 1.01 && abs(CGFloat(height) - size.height * scale) < 1.01
+    }
+}
+
+/// A native row's text shown from a picture drawn ahead (`ChatRowPictures`). The label keeps its
+/// text and frame, so selection, links and VoiceOver read it as they read any label; only its
+/// drawing differs: UIKit makes no backing store for it and never calls its `draw(_:)`. With no
+/// picture (the row showed before its picture was ready, the run is over the limit, the look
+/// changed) it draws the same picture on the spot, so a row is never blank.
+@MainActor
+final class ChatPictureLabel: UILabel {
+    /// The picture, on its own layer: its frame is the picture's, whatever layers the label keeps.
+    private let shown = CALayer()
+    private var ref: ChatRowPictures.Ref?
+    private var index = 0
+    /// What `shown` holds: the text and size it was drawn for (nil: nothing).
+    private var shownText: NSAttributedString?
+    private var shownPicture: CGImage?
+    private var shownSize = CGSize.zero
+    private var shownLook = -1
+    #if DEBUG
+    private var costKind = "?"
+    #endif
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        shown.anchorPoint = .zero
+        shown.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        layer.addSublayer(shown)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitUserInterfaceLevel.self]) { (label: ChatPictureLabel, _: UITraitCollection) in
+            label.layer.setNeedsDisplay()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Where the picture of the text this label was just given comes from: its row's pictures, and
+    /// which of them (nil: none are drawn ahead for it).
+    func take(_ ref: ChatRowPictures.Ref?, _ index: Int) {
+        self.ref = ref
+        self.index = index
+        #if DEBUG
+        costKind = ChatRowCost.current
+        #endif
+        layer.setNeedsDisplay()
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            // A label its row does not use keeps no picture.
+            guard isHidden, !oldValue else { return }
+            ref = nil
+            show(nil, .zero)
+            shownText = nil
+        }
+    }
+
+    // The label's layers get nothing from UIKit: the picture goes on `shown`.
+    override func display(_ layer: CALayer) {
+        layer.contents = nil
+        guard layer === self.layer else { return }
+        let scale = max(traitCollection.displayScale, 1)
+        let look = ChatRowText.look(traitCollection)
+        let text = attributedText
+        guard let text, text.length > 0, bounds.width >= 1, bounds.height >= 1 else {
+            show(nil, .zero)
+            shownText = nil
+            return
+        }
+        #if DEBUG
+        ChatTextProbe.check(self, text: text)
+        #endif
+        if let ref, let picture = ref.pictures.picture(ref.key, index), picture.fits(bounds.size, scale: scale, look: look) {
+            if shownPicture !== picture.contents || shown.bounds.size != bounds.size { show(picture, bounds.size) }
+            shownText = text
+            shownSize = bounds.size
+            shownLook = look
+            ChatPerfSignal.count("chat.textPicture")
+            return
+        }
+        // Drawn on the spot before for this text, size and look: it stands.
+        if shownPicture != nil, shownLook == look, shownSize == bounds.size, let shownText, shownText === text || shownText.isEqual(to: text) { return }
+        let began = CACurrentMediaTime()
+        #if DEBUG
+        let cpu = ChatRowCost.cpuSeconds()
+        #endif
+        var size = bounds.size
+        let most = (CGFloat(ChatRowText.spotLimit) / (size.width * scale * scale)).rounded(.down)
+        if size.height > most { size.height = most }
+        let picture = ChatRowText.draw(text, size: size, labelHeight: bounds.height, scale: scale, traits: traitCollection)
+        show(picture, size)
+        shownText = text
+        shownSize = bounds.size
+        shownLook = look
+        ChatPerfSignal.count("chat.textSpot")
+        ChatPerfSignal.count("chat.textSpotMs", (CACurrentMediaTime() - began) * 1000)
+        // Why no picture was ready: over the limit, still on its way, never asked for, or drawn for another size.
+        ChatPerfSignal.count("chat.textSpot" + (ref.map { $0.pictures.missing($0.key, index) } ?? "NoRow"))
+        #if DEBUG
+        ChatRowCost.add(costKind, "draw", ChatRowCost.cpuSeconds() - cpu)
+        #endif
+    }
+
+    private func show(_ picture: ChatTextPicture?, _ size: CGSize) {
+        shownPicture = picture?.contents
+        shown.contents = picture?.contents
+        shown.frame = CGRect(origin: .zero, size: size)
+    }
+}
+
+#if DEBUG
+/// `CMUX_MOBILE_CHAT_ROWCOST=1`: a native row's label that reports what its drawing takes on the
+/// main thread (UIKit calls it inside the frame's commit), by row kind.
+@MainActor
+final class ChatTimedLabel: UILabel {
+    private var costKind = "?"
+
+    override var attributedText: NSAttributedString? {
+        didSet { costKind = ChatRowCost.current }
+    }
+
+    override func drawText(in rect: CGRect) {
+        let cpu = ChatRowCost.cpuSeconds()
+        super.drawText(in: rect)
+        ChatRowCost.add(costKind, "draw", ChatRowCost.cpuSeconds() - cpu)
+    }
+}
+#endif
+
+#if DEBUG
+/// `CMUX_MOBILE_CHAT_TEXT_PROBE=1`: how far `ChatRowText.draw` is from a `UILabel`'s own drawing,
+/// per label the chat shows (the first 200): the label's text is drawn by a real `UILabel` into a
+/// picture, and by `draw` at 17 places around the centered one (a quarter pixel apart) with three
+/// sets of options; a line says where the two agree row for row. The scroll bench reports the lines.
+@MainActor
+enum ChatTextProbe {
+    static let isEnabled = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_TEXT_PROBE"] == "1"
+    private static var seen: Set<Int> = []
+    private static var lines: [[String: Any]] = []
+
+    static func take() -> [[String: Any]] {
+        defer { lines = [] }
+        return lines
+    }
+
+    static func check(_ label: UILabel, text: NSAttributedString) {
+        guard isEnabled, seen.count < 200 else { return }
+        let size = label.bounds.size, traits = label.traitCollection, scale = max(traits.displayScale, 1)
+        guard size.width * size.height * scale * scale < 700_000 else { return }
+        var hasher = Hasher()
+        hasher.combine(text.string)
+        hasher.combine(size.width)
+        hasher.combine(size.height)
+        guard seen.insert(hasher.finalize()).inserted else { return }
+        let reference = UILabel()
+        reference.numberOfLines = label.numberOfLines
+        reference.lineBreakMode = label.lineBreakMode
+        reference.lineBreakStrategy = label.lineBreakStrategy
+        reference.attributedText = text
+        reference.frame = CGRect(origin: .zero, size: size)
+        let format = UIGraphicsImageRendererFormat(for: traits)
+        format.scale = scale
+        format.opaque = false
+        format.preferredRange = .standard
+        var want: CGImage?
+        traits.performAsCurrent {
+            want = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                reference.drawText(in: CGRect(origin: .zero, size: size))
+            }.cgImage
+        }
+        guard let want, let wantData = want.dataProvider?.data else { return }
+        let bounds = text.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+        let center = max(0, size.height - bounds.height) / 2
+        let textRect = reference.textRect(forBounds: reference.bounds, limitedToNumberOfLines: 0)
+        var line: [String: Any] = ["text": String(text.string.prefix(28)), "chars": text.length, "w": Double(size.width), "H": Double(size.height),
+                                   "h": Double(bounds.height), "center": Double(center), "textRectY": Double(textRect.minY),
+                                   "textRectH": Double(textRect.height), "rows": want.height]
+        let variants: [(String, NSStringDrawingOptions)] = [
+            ("plain", [.usesLineFragmentOrigin]), ("leading", [.usesLineFragmentOrigin, .usesFontLeading]),
+            ("bounded", [.usesLineFragmentOrigin, .truncatesLastVisibleLine]),
+        ]
+        for (name, options) in variants {
+            var exact: [Int] = []
+            var best = (rows: Int.max, step: 0)
+            for step in -8...8 {
+                guard let got = ChatRowText.draw(text, size: size, labelHeight: size.height, scale: scale, traits: traits,
+                                                 top: center + CGFloat(step) / 12, options: options),
+                      let gotData = got.contents.dataProvider?.data else { continue }
+                let differ = differingRows(wantData, gotData, bytesPerRow: want.bytesPerRow, otherBytesPerRow: got.contents.bytesPerRow,
+                                           rows: min(want.height, got.height))
+                guard differ >= 0 else { continue }
+                if differ == 0 { exact.append(step) }
+                if differ < best.rows { best = (differ, step) }
+            }
+            line[name] = ["exact": exact, "bestRows": best.rows == .max ? -1 : best.rows, "bestStep": best.step] as [String: Any]
+        }
+        lines.append(line)
+    }
+
+    private static func differingRows(_ a: CFData, _ b: CFData, bytesPerRow: Int, otherBytesPerRow: Int, rows: Int) -> Int {
+        guard bytesPerRow == otherBytesPerRow, let first = CFDataGetBytePtr(a), let second = CFDataGetBytePtr(b),
+              CFDataGetLength(a) >= bytesPerRow * rows, CFDataGetLength(b) >= bytesPerRow * rows else { return -1 }
+        var count = 0
+        for row in 0..<rows where memcmp(first + row * bytesPerRow, second + row * bytesPerRow, bytesPerRow) != 0 { count += 1 }
+        return count
+    }
+}
+#endif
+
+/// Pictures of native rows' text, drawn off the main thread for the rows a reader is about to
+/// reach (`ChatTranscriptList.picturesAhead`) and kept while they are near: by row, revision,
+/// state and look, one picture per text run in `ChatNativeLayout.pictureTexts`' order.
+@MainActor
+final class ChatRowPictures {
+    struct Key: Hashable, Sendable {
+        var id: String
+        var revision: Int
+        var expanded: Bool
+        /// The layout's environment and the colors' look (`ChatRowLookup.pictureLook`).
+        var look: Int
+    }
+
+    /// A row's pictures, for the labels that show them.
+    struct Ref {
+        var pictures: ChatRowPictures
+        var key: Key
+    }
+
+    /// What one row's pictures are drawn from, handed to a background task.
+    struct Job: @unchecked Sendable {
+        var key: Key
+        var texts: [ChatNativeLayout.Text]
+        var scale: CGFloat
+        var traits: UITraitCollection
+    }
+
+    private struct Made: Sendable {
+        var key: Key
+        var pictures: [ChatTextPicture?]
+        var bytes: Int
+        /// What drawing them took, off the main thread.
+        var seconds: Double
+    }
+
+    private struct Entry {
+        var pictures: [ChatTextPicture?]
+        var bytes: Int
+        var used: Int
+    }
+
+    /// The most the pictures kept may take (their pixels' bytes): about eight screens of text at 3x.
+    static let budget = 96 << 20
+
+    /// What the picture of a text run of `size` takes (0: over the limit, drawn on the spot).
+    nonisolated static func bytes(_ size: CGSize, scale: CGFloat) -> Int {
+        let pixels = Int(size.width * scale) * Int(size.height * scale)
+        return pixels > 0 && pixels <= ChatRowText.pictureLimit ? pixels * 4 : 0
+    }
+
+    private var entries: [Key: Entry] = [:]
+    /// Rows wanted and not drawn yet, nearest the reader first, and the ones being drawn now.
+    private var queue: [Job] = []
+    private var queued: Set<Key> = []
+    private var drawing: [Key: Int] = [:]
+    private var working = false
+    /// The rows around the reader and how near each is (0: nearest), as last asked (`want`).
+    private var rank: [Key: Int] = [:]
+    private var bytes = 0
+    private var clock = 0
+
+    /// Text run `index` of row `key`, if drawn.
+    func picture(_ key: Key, _ index: Int) -> ChatTextPicture? {
+        guard let entry = entries[key], index < entry.pictures.count else { return nil }
+        if entry.used != clock {
+            clock += 1
+            entries[key]?.used = clock
+        }
+        return entry.pictures[index]
+    }
+
+    func has(_ key: Key) -> Bool { entries[key] != nil || drawing[key] != nil }
+
+    /// What row `key`'s pictures take, when they are drawn or being drawn (nil: neither).
+    func bytes(_ key: Key) -> Int? { entries[key]?.bytes ?? drawing[key] }
+
+    /// Why text run `index` of row `key` has no picture to show (the bench's `textSpot…` counts).
+    func missing(_ key: Key, _ index: Int) -> String {
+        if let entry = entries[key] { return index < entry.pictures.count && entry.pictures[index] == nil ? "Big" : "Misfit" }
+        if drawing[key] != nil { return "Drawing" }
+        return queued.contains(key) ? "Queued" : "Unasked"
+    }
+
+    /// `jobs` are the rows wanted now, nearest the reader first: those not drawn yet are drawn off
+    /// the main thread in that order, a few at a time, and rows asked for before and no longer
+    /// wanted are let go. `window`: every row around the reader, nearest first (drawn or not): what
+    /// is kept when the pictures are over their budget.
+    func want(_ jobs: [Job], window: [Key]) {
+        rank = [:]
+        for (index, key) in window.enumerated() where rank[key] == nil { rank[key] = index }
+        queue = jobs.filter { !has($0.key) }
+        queued = Set(queue.map(\.key))
+        guard !working, !queue.isEmpty else { return }
+        working = true
+        Task { [weak self] in
+            while let batch = self?.next() {
+                let made = await Task.detached(priority: .userInitiated) { batch.map { ChatRowPictures.make($0) } }.value
+                self?.land(made)
+            }
+            self?.working = false
+        }
+    }
+
+    /// Whether row `key` is on its way or drawn.
+    func wants(_ key: Key) -> Bool { has(key) || queued.contains(key) }
+
+    /// The next rows to draw: about a screen's worth of text.
+    private func next() -> [Job]? {
+        var batch: [Job] = []
+        var pixels = 0.0
+        while let job = queue.first, batch.isEmpty || pixels < 3_000_000 {
+            queue.removeFirst()
+            queued.remove(job.key)
+            guard !has(job.key) else { continue }
+            let bytes = job.texts.reduce(0) { $0 + Self.bytes($1.frame.size, scale: job.scale) }
+            drawing[job.key] = bytes
+            batch.append(job)
+            pixels += Double(bytes / 4)
+        }
+        return batch.isEmpty ? nil : batch
+    }
+
+    nonisolated private static func make(_ job: Job) -> Made {
+        var total = 0
+        let began = CACurrentMediaTime()
+        let pictures = job.texts.map { text -> ChatTextPicture? in
+            guard ChatRowPictures.bytes(text.frame.size, scale: job.scale) > 0 else { return nil }
+            let picture = ChatRowText.draw(text.text, size: text.frame.size, labelHeight: text.frame.height, scale: job.scale, traits: job.traits)
+            total += picture?.bytes ?? 0
+            return picture
+        }
+        return Made(key: job.key, pictures: pictures, bytes: total, seconds: CACurrentMediaTime() - began)
+    }
+
+    private func land(_ made: [Made]) {
+        for item in made {
+            drawing[item.key] = nil
+            clock += 1
+            bytes += item.bytes - (entries[item.key]?.bytes ?? 0)
+            entries[item.key] = Entry(pictures: item.pictures, bytes: item.bytes, used: clock)
+        }
+        ChatPerfSignal.count("chat.textPicturesMade", Double(made.count))
+        ChatPerfSignal.count("chat.textPicturesOffMainMs", made.reduce(0) { $0 + $1.seconds } * 1000)
+        // Over the budget: rows no longer around the reader go first (the ones used longest ago
+        // before the rest), then the farthest of those around it, and those only down to the budget.
+        if bytes > Self.budget {
+            let far = entries.filter { rank[$0.key] == nil }.sorted { $0.value.used < $1.value.used }
+            for (key, entry) in far {
+                guard bytes > Self.budget * 3 / 4 else { break }
+                bytes -= entry.bytes
+                entries[key] = nil
+            }
+            if bytes > Self.budget {
+                for (key, entry) in entries.sorted(by: { (rank[$0.key] ?? 0) > (rank[$1.key] ?? 0) }) {
+                    guard bytes > Self.budget else { break }
+                    bytes -= entry.bytes
+                    entries[key] = nil
+                    ChatPerfSignal.count("chat.textPicturesDroppedNear")
+                }
+            }
+        }
+        ChatPerfSignal.gauge("chat.textPictureMB", Double(bytes) / Double(1 << 20))
+    }
+}
+
+extension ChatNativeLayout {
+    /// The row's text runs in the order its cell gives them labels: what `ChatRowPictures` draws.
+    var pictureTexts: [Text] {
+        switch content {
+        case .drawn(let drawn): drawn.texts + drawn.scrollers.map(\.text)
+        case .code(let code): [Text(text: code.body, frame: CGRect(origin: .zero, size: code.bodySize), isHeader: false)]
+        case .table(let table): table.cells
+        }
+    }
+}
+#endif

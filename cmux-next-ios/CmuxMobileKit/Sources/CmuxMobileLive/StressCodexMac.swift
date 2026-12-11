@@ -105,6 +105,8 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    /// `CMUX_MOBILE_STRESS_RICH`: `1` or `hosted` (see `StressRichMarkdown`); unset: the recorded turns alone.
+    private static let richMode: String? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_RICH"].flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
     /// it (a second `user_message` under another prompt id, the row a phone's first-show check
@@ -671,6 +673,21 @@ public actor StressCodexMac {
                         "text": .string(Self.steerTexts[(index / Self.steerEvery) % Self.steerTexts.count]),
                     ]), at: at, notify: false)
                 }
+            }
+            // `CMUX_MOBILE_STRESS_RICH` (`1`, or `hosted` for display math too): one more answer with the
+            // markdown a real chat holds (`StressRichMarkdown`), so the list has the rows a real chat has.
+            if let rich = Self.richMode {
+                at += 400
+                let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index, hosted: rich == "hosted")
+                let update: JSONValue = .object([
+                    "content": .object(["text": .string(message), "type": .string("text")]),
+                    "messageId": .string("\(tag)-rich-\(sessionID)"), "sessionUpdate": .string("agent_message_chunk"),
+                ])
+                let msg: JSONValue = .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": update]),
+                ])
+                append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000

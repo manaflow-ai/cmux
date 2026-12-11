@@ -224,6 +224,13 @@ final class ChatScrollBench: NSObject {
         /// frame over 8 ms of it misses a 120 Hz frame, over 16 ms a 60 Hz one.
         var cpuOver8 = 0, cpuOver12 = 0, cpuOver16 = 0
         var worstCpuMs = 0.0
+        /// The frame's two halves on the main thread, in ms over the step: the display link's tick (the
+        /// bench's write, and the list's layout pass with its cells) and what follows it until the run
+        /// loop sleeps (the frame's commit: drawing, backing stores, SwiftUI's update). Wall time and
+        /// the thread's own CPU time: wall over CPU is time the thread waited inside its work.
+        var tickMs = 0.0, tickCpuMs = 0.0, afterMs = 0.0, afterCpuMs = 0.0
+        var afterOver4 = 0, afterOver8 = 0, afterOver16 = 0, afterWorstMs = 0.0
+        var afterCpuOver4 = 0, afterCpuOver8 = 0, afterCpuWorstMs = 0.0
         var cpuFrames: [[String: Any]] = []
         /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
         var sampledFrames: [[String: Any]] = []
@@ -359,6 +366,11 @@ final class ChatScrollBench: NSObject {
             }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        // Last before the run loop sleeps, after the frame's commit: the end of what followed the tick.
+        let last = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, CFIndex.max) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.noteAfterTick() }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), last, .commonModes)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -371,7 +383,28 @@ final class ChatScrollBench: NSObject {
         gauges[name] = value
     }
 
+    /// What the main thread did from the last tick's end to now goes to the step's `after` numbers:
+    /// called as the run loop goes to sleep, and by the next tick if it never slept between the two.
+    private func noteAfterTick() {
+        guard tickEnded > 0 else { return }
+        let wall = (CACurrentMediaTime() - tickEnded) * 1000
+        let cpu = (Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - tickEndedCpu) * 1000
+        tickEnded = 0
+        stats.afterMs += wall
+        stats.afterCpuMs += cpu
+        if wall > 4 { stats.afterOver4 += 1 }
+        if wall > 8 { stats.afterOver8 += 1 }
+        if wall > 16 { stats.afterOver16 += 1 }
+        if cpu > 4 { stats.afterCpuOver4 += 1 }
+        if cpu > 8 { stats.afterCpuOver8 += 1 }
+        stats.afterWorstMs = max(stats.afterWorstMs, wall)
+        stats.afterCpuWorstMs = max(stats.afterCpuWorstMs, cpu)
+    }
+
     private var frameCounts: [String: Double] = [:]
+    /// When the last tick returned (0: what followed it is counted already), and the thread's CPU time then.
+    private var tickEnded: CFTimeInterval = 0
+    private var tickEndedCpu = 0.0
     private var frameCpuStart = 0.0
     private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
@@ -525,6 +558,15 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "pauseAfterJumpToTop", drive: .rest, seconds: 2),
                     Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                ]
+                continue
+            }
+            if name == "still" || name == "stilltop" {
+                // At rest on the chat's newest rows (or its first): the screen the run ends on is the
+                // same every run, for a pixel comparison of two ways to draw the rows.
+                steps += [
+                    Step(pass: name, name: "toEdge", drive: .jump(toTop: name == "stilltop"), seconds: 12, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 2, quiet: true),
                 ]
                 continue
             }
@@ -701,6 +743,14 @@ final class ChatScrollBench: NSObject {
         let interval = lastTimestamp > 0 ? now - lastTimestamp : 0
         lastTimestamp = now
         guard stepIndex >= 0 else { return waitUntilLoaded(scrollView, list, now) }
+        noteAfterTick()
+        let tickBegan = CACurrentMediaTime(), tickBeganCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+        defer {
+            tickEnded = CACurrentMediaTime()
+            tickEndedCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
+            stats.tickMs += (tickEnded - tickBegan) * 1000
+            stats.tickCpuMs += (tickEndedCpu - tickBeganCpu) * 1000
+        }
 
         // What is pending is laid out first, as the frame's commit would: rows and offset agree.
         let layoutBegan = CACurrentMediaTime()
@@ -1580,6 +1630,15 @@ final class ChatScrollBench: NSObject {
                                 }
                                 return frame
                             }] as [String: Any]
+        line["span"] = ["tickMs": num(stats.tickMs, 1), "tickCpuMs": num(stats.tickCpuMs, 1),
+                        "afterMs": num(stats.afterMs, 1), "afterCpuMs": num(stats.afterCpuMs, 1),
+                        "afterOver4": stats.afterOver4, "afterOver8": stats.afterOver8, "afterOver16": stats.afterOver16,
+                        "afterCpuOver4": stats.afterCpuOver4, "afterCpuOver8": stats.afterCpuOver8,
+                        "afterWorstMs": num(stats.afterWorstMs, 1), "afterCpuWorstMs": num(stats.afterCpuWorstMs, 1)] as [String: Any]
+        if ChatRowCost.isEnabled { line["rowCost"] = ChatRowCost.take() }
+        if ChatTextProbe.isEnabled { line["textProbe"] = ChatTextProbe.take() }
+        line["rowText"] = ChatRowText.mode.rawValue
+        if let pictures = gauges["chat.textPictureMB"] { line["textPictureMB"] = num(pictures, 1) }
         if !stats.sampledFrames.isEmpty {
             line["sampledFrames"] = zip(stats.sampledFrames, stats.sampledRaw).map { frame, raw -> [String: Any] in
                 var frame = frame
