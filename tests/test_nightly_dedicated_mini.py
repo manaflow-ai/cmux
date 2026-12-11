@@ -20,12 +20,10 @@ VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
 BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
 EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
-# The early controls decide no longer places: the two that read the routing App key stay on the
-# reservation pool. The two resolvers read NIGHTLY_HELPER_LOOKUP_TOKEN in the ci-routing-agent environment since
-# #60803, so they are credentialed controls on that pool too, never cmux-linux, which pull request jobs share
-# (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
-RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
-LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
+# The routing-key controls and Ghostty helper lookup stay on the isolated nightly pool. The cmux-tui
+# client's first attempt still takes the GCP nightly pool, then falls back to the isolated pool.
+RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner", "resolve-nightly-ghostty-cli-helper")
+LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client",)
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 
 

@@ -145,12 +145,22 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
-CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews",
-                   # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
-                   "nightly-next-hedge-verdict",
-                   # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
-                   "place-nightly-next-hedge")
+CMUX_LINUX_JOBS = (
+    "runner-preflight", "decide", "pick-nightly-next-signer", "await-release-surface-ack",
+    "retry-nightly-next", "close-nightly-failure-issue", "pick-nightly-build-runner",
+    "build-nightly-inputs", "find-nightly-next-recovery", "route-visual-gate-nightly",
+    "attest-nightly-remote-daemon", "fixit-handoff", "visual-gate-nightly-verdict",
+    "report-visual-gate-nightly", "report-nightly-failure", "report-nightly-fix-forward",
+    "report-nightly-shelf-red", "republish-nightly-next", "supersede-queued-nightly-next",
+    "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client",
+    "published-build",
+    "prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
+    "check-nightly-webviews", "early-nightly-webviews",
+    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
+    "nightly-next-hedge-verdict",
+    # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
+    "place-nightly-next-hedge",
+)
 # A read-only lookup token a control may hold (#60803: quota-goblin's one-repo read token), job -> secrets.
 # None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes the owned Linux control route
 # (test_nightly_trusted_routing.py: no credential on cmux-linux, which pull request jobs share).
