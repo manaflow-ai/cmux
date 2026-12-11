@@ -198,6 +198,7 @@ env:
 jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-29
   runner-preflight:
+    needs: nightly-handoff-gate
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
       contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
@@ -399,6 +400,30 @@ jobs:
           CI_NIGHTLY_ONLY_RUNNER: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
           NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
         run: python3 scripts/ci/nightly_runner_preflight.py
+
+  nightly-handoff-gate:
+    permissions:
+      contents: read
+    runs-on: *nightly-control-runner
+    timeout-minutes: 2
+    steps:
+      - *github-token-for-git
+      - name: Check out the handoff gate
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout: /scripts/ci/nightly_handoff_gate.py
+          sparse-checkout-cone-mode: false
+      - name: Require the classic NIGHTLY handoff for publication-capable main events
+        env:
+          CLASSIC_NIGHTLY_HANDOFF: ${{ vars.CLASSIC_NIGHTLY_HANDOFF }}
+          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
+          NIGHTLY_BUILD_ONLY: ${{ inputs.build_only && 'true' || 'false' }}
+          NIGHTLY_SEED_ONLY: ${{ inputs.seed_only && 'true' || 'false' }}
+          NIGHTLY_FAST: ${{ inputs.fast && 'true' || 'false' }}
+        run: python3 scripts/ci/nightly_handoff_gate.py
 
   decide:
     needs: runner-preflight
@@ -2174,7 +2199,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
       - &x46-mint
-        name: Mint the tree request's dispatch token
+        name: Mint dispatch token
         id: tree-dispatch-token
         if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -2835,23 +2860,7 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
-            echo "shelf: this workspace already holds a build; kept"
-            exit 0
-          fi
-          # shellcheck disable=SC1091
-          source scripts/ci/fleet-rust-cache.sh
-          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
-          mkdir -p "$dir/target" "$dir/cargo-home"
-          # An empty target dir left in the workspace would take the link inside it.
-          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
-            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          fi
-          ln -sfn "$dir/target" cmux-tui/target
-          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
-          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
+        run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
