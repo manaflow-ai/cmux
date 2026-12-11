@@ -353,7 +353,9 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
         ("/npm/opencode-ai/latest", json!({"version": "0.15.0"})),
         ("/npm/pi-acp/latest", json!({"version": "1.0.0"})),
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/brew/formula/gemini-cli.json", json!({"versions": {"stable": "0.10.1"}})),
         (antigravity_manifest(), json!({"version": "1.5.24", "url": "https://x.test/agy.tar.gz"})),
     ]);
@@ -734,7 +736,9 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
     profile(&user, "codex", &format!("command = \"{}\"\n", codex.display()));
 
     let (port, _asked) = latest_server(vec![
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/npm/opencode-ai/latest", json!({"version": "0.16.0"})),
         ("/npm/@zed-industries%2Fcodex-acp/latest", json!({"version": "0.4.0"})),
     ]);
@@ -873,7 +877,9 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
     profile(&user, "opencode", &format!("command = \"{}\"\n", opencode.display()));
 
     let (port, _asked) = latest_server(vec![
-        ("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version": "2.0.9"})),
+        // A native Claude install reads its installer's release bucket (see claude_native_latest).
+        ("/claude/latest", json!("2.0.9")),
+        ("/claude/stable", json!("2.0.9")),
         ("/npm/opencode-ai/latest", json!({"version": "0.16.0"})),
     ]);
     let hub = hub_for(&root, &user, &home);
