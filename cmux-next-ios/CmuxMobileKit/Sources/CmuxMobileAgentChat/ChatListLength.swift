@@ -234,6 +234,8 @@ extension ChatTranscriptList {
         if willDecelerate { collectionView.letGoInRoom = true } else { glideBack(to: edge) }
     }
 
+    /// Called with animations off (a write of the list's own, inside `performWithoutAnimation`), the
+    /// rows are back in that frame, as without the switch.
     private func glideBack(to edge: CGFloat) {
         collectionView.letGoInRoom = false
         collectionView.endFling()

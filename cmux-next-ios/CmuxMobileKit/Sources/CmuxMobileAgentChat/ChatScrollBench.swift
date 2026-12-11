@@ -31,8 +31,9 @@ import UIKit
 /// rows turned back on the way (`turns`), and when they last moved (`lastMoveMs`); with `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1` the tap is UIKit's
 /// own scroll to the top, as before the fix;
 /// `overpull` is a finger that pulls the page past the top of the rows held, into the room the `length`
-/// indicator keeps for older turns, and lets go while it still moves, six times (run it with
-/// `CMUX_MOBILE_CHAT_INDICATOR=length`): its `pull` says how deep the page went and how the rows came back).
+/// indicator keeps for older turns, and lets go while it still moves, six times, then once more letting go
+/// at rest (run it with `CMUX_MOBILE_CHAT_INDICATOR=length`): its `pull` says how deep the page went and how
+/// long the rows took to come back, as drawn).
 ///
 /// Each phase's `truth` is what the shift recorder (`ChatShiftRecorder`) saw in it: the rows as each
 /// frame left them, against what the bench meant to move. `shift` is the bench's own, older measure,
@@ -108,8 +109,8 @@ final class ChatScrollBench: NSObject {
         /// (the `length` indicator), or to the chat's first turn.
         case flingToRows
         /// A finger pulls the page at `velocity` for a tenth of a second and lets go, the page
-        /// still moving (the `overpull` pass).
-        case flick(velocity: CGFloat)
+        /// still moving, or (`rests`) holds it still for a fifth of a second first (the `overpull` pass).
+        case flick(velocity: CGFloat, rests: Bool)
     }
 
     private struct Step {
@@ -457,13 +458,14 @@ final class ChatScrollBench: NSObject {
                 // A finger pulls the page past the top of the rows held, into the room kept for older
                 // turns, and lets go while it still moves (Aziz's recording of 2026-12-09 21:42, at
                 // 72.7 s: the room showed, up to 506 pt of it, and the rows were back in one frame).
-                steps += [
-                    Step(pass: name, name: "flingUpToRowsTop", drive: .flingToRows, seconds: edgeSeconds, quiet: true),
-                    Step(pass: name, name: "settleAtRowsTop", drive: .rest, seconds: 0.5, quiet: true),
-                ]
+                // Each pull starts at the rows' top (a page that landed since the last one put it a page away).
                 for pull in 1...6 {
-                    steps.append(Step(pass: name, name: "pullPastRows\(pull)", drive: .flick(velocity: -5000), seconds: 1))
+                    steps.append(Step(pass: name, name: "flingUpToRowsTop", drive: .flingToRows, seconds: edgeSeconds, quiet: true))
+                    steps.append(Step(pass: name, name: "pullPastRows\(pull)", drive: .flick(velocity: -5000, rests: false), seconds: 1))
                 }
+                // And one let go with the page standing still in the room.
+                steps.append(Step(pass: name, name: "flingUpToRowsTop", drive: .flingToRows, seconds: edgeSeconds, quiet: true))
+                steps.append(Step(pass: name, name: "pullPastRowsAndRest", drive: .flick(velocity: -5000, rests: true), seconds: 1.5))
                 continue
             }
             if name == "reopen" {
@@ -891,26 +893,28 @@ final class ChatScrollBench: NSObject {
                 stats.reachedEdge = room > 0
                 done = true
             }
-        case .flick(let v):
+        case .flick(let v, let rests):
             let room = list.layout.room.before
             if stepFrames == 0 {
                 beginDrag(scrollView, list)
                 stats.pullRoom = Double(room)
                 letGoAt = nil
-            } else if scrollView.benchTracking, elapsed >= 0.1 {
-                release(scrollView, list, decelerate: true)
+            } else if scrollView.benchTracking, elapsed >= (rests ? 0.3 : 0.1) {
+                release(scrollView, list, decelerate: !rests)
                 letGoAt = now
             }
-            // How far past the rows' top the page is: that much of the room shows above them.
-            let past = room > 0 ? Double(room - scrollView.adjustedContentInset.top - offset) : 0
+            // How far past the rows' top the page is, as drawn: that much of the room shows above them.
+            let drawnOffset = (scrollView.layer.presentation() ?? scrollView.layer).bounds.minY
+            let past = room > 0 ? Double(room - scrollView.adjustedContentInset.top - drawnOffset) : 0
             if past > 0.5 {
                 stats.pullFrames += 1
                 stats.pullMost = max(stats.pullMost, past)
             } else if let letGoAt, stats.pullBackMs == nil {
                 stats.pullBackMs = (now - letGoAt) * 1000
             }
-            // The list ends the glide itself when it brings the rows back on a spring (`endFling`).
-            if scrollView.benchTracking || scrollView.benchDecelerating { velocity = v }
+            // The finger moves for a tenth of a second; the glide goes on until the list ends it
+            // (`holdFlingAtRows`, or `endFling` when it brings the rows back on a spring).
+            if scrollView.benchTracking ? elapsed < 0.1 : scrollView.benchDecelerating { velocity = v }
         }
         if done {
             stats.endFromTopPt = Double(offset - minOffset)
@@ -924,7 +928,13 @@ final class ChatScrollBench: NSObject {
             if abs(target - offset) > 0.01 {
                 // What the bench means to move: the shift recorder takes any other move as a shift.
                 ChatShiftRecorder.driven(by: target - offset)
-                UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
+                if case .flick = step.drive {
+                    // Animations stay on, as under UIKit's own glide: the list may answer this write
+                    // with a spring of its own (`ChatTranscriptList.glideBack`).
+                    scrollView.contentOffset.y = target
+                } else {
+                    UIView.performWithoutAnimation { scrollView.contentOffset.y = target }
+                }
                 applied = scrollView.contentOffset.y - offset
                 stats.traveled += Double(abs(applied))
             }

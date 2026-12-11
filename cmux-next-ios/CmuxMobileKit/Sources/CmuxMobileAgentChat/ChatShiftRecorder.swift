@@ -5,16 +5,18 @@ import CmuxMobileModel
 import QuartzCore
 import UIKit
 
-/// The chat transcript's truth recorder: each frame the app hands the display, where the rows the
-/// reader sees are on screen, and every move of them that neither the reader's finger nor the list's
-/// own glide explains.
+/// The chat transcript's truth recorder: each frame the display takes, where the rows the reader
+/// sees are on screen, and every move of them that neither the reader's finger nor the list's own
+/// glide explains.
 ///
 /// The scroll bench (`ChatScrollBench`) asks the same question, but it moves the offset itself, on a
 /// fixture, and reads 0 where a phone shifts. This reads the real list under real touches:
 ///
-/// - A frame is the rows and the offset as the main run loop leaves them when it goes idle, after
-///   Core Animation's commit has laid the list out: what is drawn next, never a state between a
-///   write to the offset and the layout pass that goes with it.
+/// - A frame is the rows and the offset as the main run loop last left them before a display
+///   refresh: read each time the loop goes idle, after Core Animation's commit has laid the list
+///   out, and kept at the next tick of the display link. A state the loop left and changed again
+///   before the display took it is not a frame (`chat.shift.subFramePt` counts those: a row put
+///   back by a later pass of the same refresh, which shows if the refresh falls between the two).
 /// - The reader's row is the first row that started under the header in the frame before. Its move
 ///   on screen from one frame to the next is `m`.
 /// - What explains a move: at rest, nothing; under a finger, the finger's own move since the frame
@@ -32,7 +34,7 @@ import UIKit
 /// It runs only while something listens (`isWanted`): the performance dashboard's sampler, the
 /// performance monitor, or the scroll bench. Otherwise no observer, no display link, and every
 /// hook below returns at once. On, a pass of the run loop in which nothing was laid out costs two
-/// compares; the display link runs only while a move drawn as an animation is followed.
+/// compares; the display link is asked for only while rows move.
 ///
 /// The events go the way every `ChatPerfSignal.event` goes: the dashboard's sampler
 /// (`PerfDashboardSampler`) posts them to the Mac's collector with the second they happened in.
@@ -112,9 +114,22 @@ final class ChatShiftRecorder {
         var roomBefore: CGFloat
         var insetTop: CGFloat
         var insetBottom: CGFloat
+        /// The lowest and highest offset in range.
+        var lowest: CGFloat
+        var highest: CGFloat
         /// The pan's travel so far, while a finger drags the page.
         var finger: CGFloat?
         var dragging: Bool
+        var tracking: Bool
+        var decelerating: Bool
+        var following: Bool
+        /// The controller moves the transcript on purpose (`Port.moving`), or the reader asked for a jump.
+        var mode: String?
+        /// What the bench meant to move the offset by since the frame before.
+        var driven: CGFloat?
+        /// The offset, or these rows' places, are in an animation.
+        var scrollAnimates: Bool
+        var animated: Set<String>
     }
 
     private struct Run {
@@ -150,11 +165,18 @@ final class ChatShiftRecorder {
     private let port: Port
     private var observer: CFRunLoopObserver?
     private var token: FrameClock.Token?
-    private var last: Frame?
+    /// The frame the display last took, and the list as laid out since (the next one, unless a later
+    /// pass of the run loop changes it before the display's next tick).
+    private var shown: Frame?
+    private var pending: Frame?
+    private var idleTicks = 0
     private var seenPasses = -1
     /// The rows' explained speed on screen in the frame before (points a second), while they moved.
     private var velocity: CGFloat?
     private var drivenDelta: CGFloat?
+    /// Within one display frame: the unexplained moves of each pass of the run loop, summed, and their sizes summed.
+    private var passSum: CGFloat = 0
+    private var passSize: CGFloat = 0
     private var run: Run?
     private var drawn: Drawn?
     private var causes: [(time: CFTimeInterval, text: String)] = []
@@ -183,6 +205,7 @@ final class ChatShiftRecorder {
         if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         observer = nil
         finishDrawn()
+        unsubscribe()
         flush()
         postChecked()
         if Self.current === self { Self.current = nil }
@@ -195,92 +218,157 @@ final class ChatShiftRecorder {
         if causes.count > 12 { causes.removeFirst(causes.count - 12) }
     }
 
-    /// The run loop goes idle: what it leaves is the next frame.
+    /// The run loop goes idle: what it leaves is the next frame, unless a later pass changes it first.
     private func committed() {
         guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0 else {
             // Off screen: the next frame seen starts fresh.
-            last = nil
+            shown = nil
+            pending = nil
             velocity = nil
             drivenDelta = nil
+            passSum = 0
+            passSize = 0
             finishDrawn()
             flush()
             return
         }
         // The transcript on screen is the one the list's and the controller's notes are about.
         Self.current = self
-        let offset = scroll.contentOffset.y
-        if let last, scroll.layoutPasses == seenPasses, offset == last.offset, drivenDelta == nil {
-            // Nothing was laid out and the offset is where it was: the frame before, again.
-            if run != nil || checked > 0, CACurrentMediaTime() - last.time > 0.05 {
-                flush()
-                postChecked()
-            }
-            if !scroll.isDecelerating, !scroll.isTracking { velocity = nil }
-            return
-        }
+        let before = pending ?? shown
+        if let before, scroll.layoutPasses == seenPasses, scroll.contentOffset.y == before.offset, drivenDelta == nil { return }
         seenPasses = scroll.layoutPasses
-        let frame = snapshot(scroll, list, time: CACurrentMediaTime())
+        var frame = snapshot(scroll, list)
         let driven = drivenDelta
         drivenDelta = nil
-        defer { last = frame }
-        guard let before = last else { return }
-        compare(before, frame, driven: driven, scroll: scroll, list: list)
+        if let before { notePass(before, frame, driven: driven) }
+        if let pending {
+            // The same display frame: what the bench drove and what the controller did in it add up.
+            if driven != nil || pending.driven != nil { frame.driven = (pending.driven ?? 0) + (driven ?? 0) }
+            if frame.mode == nil { frame.mode = pending.mode }
+        } else {
+            frame.driven = driven
+        }
+        pending = frame
+        idleTicks = 0
+        if token == nil { token = FrameClock.shared.subscribe { [weak self] tick in self?.displayed(tick) } }
     }
 
-    private func snapshot(_ scroll: ChatTranscriptCollectionView, _ list: ChatTranscriptList, time: CFTimeInterval) -> Frame {
+    /// The display's tick: what was laid out since the last one is the frame it takes.
+    private func displayed(_ tick: FrameClock.Tick) {
+        if var frame = pending {
+            pending = nil
+            frame.time = tick.timestamp
+            if let before = shown, let list = port.list {
+                compare(before, frame, list: list)
+                // Moves that a later pass of the same frame took back: not drawn, unless the display's
+                // refresh fell between the two.
+                let undone = (passSize - abs(passSum)) / 2
+                if undone > Self.least { ChatPerfSignal.count("chat.shift.subFramePt", Double(undone)) }
+            }
+            passSum = 0
+            passSize = 0
+            shown = frame
+        } else {
+            idleTicks += 1
+            if idleTicks == 3 {
+                // The rows stand still.
+                flush()
+                postChecked()
+                if let scroll = port.scrollView, !scroll.isDecelerating, !scroll.isTracking { velocity = nil }
+            }
+        }
+        if drawn != nil { drawnFrame() }
+        if idleTicks > 30, drawn == nil { unsubscribe() }
+    }
+
+    private func unsubscribe() {
+        if let token { FrameClock.shared.unsubscribe(token) }
+        token = nil
+    }
+
+    /// One pass of the run loop inside a display frame, where nothing but the list moved the rows
+    /// (at rest, or under the bench, whose own move is known): how far the reader's row went.
+    private func notePass(_ before: Frame, _ frame: Frame, driven: CGFloat?) {
+        guard frame.mode == nil, !frame.following, benched || (!frame.tracking && !frame.decelerating),
+              let move = rowMove(before, frame) else { return }
+        let low = min(0, -(driven ?? 0)) - 0.5, high = max(0, -(driven ?? 0)) + 0.5
+        let left = move - min(max(move, low), high)
+        passSum += left
+        passSize += abs(left)
+    }
+
+    /// The reader's row in `before` (the first that started under the header and is in `frame` too, else
+    /// the nearest above it), and how far it moved on screen.
+    private func readerRow(_ before: Frame, _ frame: Frame) -> (was: Row, now: Row, seen: [Row], under: Int)? {
+        let seen = before.rows.filter { $0.top - before.offset < before.bandBottom && $0.top + $0.height - before.offset > before.bandTop }
+        let under = seen.firstIndex { $0.top - before.offset >= before.bandTop - 0.5 } ?? 0
+        for was in Array(seen[under...]) + seen[..<under].reversed() {
+            if let now = frame.rows.first(where: { $0.id == was.id }) { return (was, now, seen, under) }
+        }
+        return nil
+    }
+
+    private func rowMove(_ before: Frame, _ frame: Frame) -> CGFloat? {
+        readerRow(before, frame).map { ($0.now.top - frame.offset) - ($0.was.top - before.offset) }
+    }
+
+    private func snapshot(_ scroll: ChatTranscriptCollectionView, _ list: ChatTranscriptList) -> Frame {
+        func moves(_ layer: CALayer) -> Bool {
+            layer.animationKeys()?.contains { $0.hasPrefix("bounds") || $0.hasPrefix("position") } ?? false
+        }
         var rows: [Row] = []
+        var animated: Set<String> = []
         for id in list.visibleRowIDs {
             guard let cell = list.cell(for: id), !cell.isHidden else { continue }
             rows.append(Row(id: id, top: cell.frame.minY, height: cell.frame.height))
+            if moves(cell.layer) { animated.insert(id) }
         }
         let pan = scroll.panGestureRecognizer
         let finger: CGFloat? = pan.state == .began || pan.state == .changed ? pan.translation(in: scroll.window).y : nil
-        return Frame(time: time, offset: scroll.contentOffset.y, rows: rows,
+        let lowest = -scroll.contentInset.top
+        return Frame(time: CACurrentMediaTime(), offset: scroll.contentOffset.y, rows: rows,
                      bandTop: port.headerBottom() - scroll.frame.minY, bandBottom: port.stackTop() - scroll.frame.minY,
                      contentHeight: list.layout.contentHeight, roomBefore: list.layout.room.before,
                      insetTop: scroll.contentInset.top, insetBottom: scroll.contentInset.bottom,
-                     finger: finger, dragging: scroll.isDragging)
+                     lowest: lowest, highest: max(lowest, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height),
+                     finger: finger, dragging: scroll.isDragging, tracking: scroll.isTracking, decelerating: scroll.isDecelerating,
+                     following: port.surface?.following ?? false,
+                     mode: CACurrentMediaTime() < askedUntil ? "jump" : port.moving(), driven: nil,
+                     scrollAnimates: moves(scroll.layer), animated: animated)
     }
 
     // MARK: A frame against the one before
 
-    private func compare(_ before: Frame, _ frame: Frame, driven: CGFloat?, scroll: ChatTranscriptCollectionView, list: ChatTranscriptList) {
+    private func compare(_ before: Frame, _ frame: Frame, list: ChatTranscriptList) {
         checked += 1
         if checked >= 60 { postChecked() }
-        let dt = CGFloat(max(frame.time - before.time, 1.0 / 240))
+        let dt = CGFloat(min(max(frame.time - before.time, 1.0 / 240), 0.25))
         var now: [String: Row] = [:]
         for row in frame.rows { now[row.id] = row }
-        // Rows of the frame before that were on screen, top first.
-        let seen = before.rows.filter { $0.top - before.offset < before.bandBottom && $0.top + $0.height - before.offset > before.bandTop }
-        // The reader's row: the first that started under the header and is still there, else the
-        // nearest one above it that is.
-        let under = seen.firstIndex { $0.top - before.offset >= before.bandTop - 0.5 } ?? 0
-        let order = Array(seen[under...]) + seen[..<under].reversed()
-        let asked = CACurrentMediaTime() < askedUntil
-        var mode = asked ? "jump" : port.moving()
+        var mode = frame.mode
         if mode == nil, abs(frame.insetBottom - before.insetBottom) > 0.5 || abs(frame.insetTop - before.insetTop) > 0.5 { mode = "inset" }
-        let following = port.surface?.following ?? false
-        guard let was = order.first(where: { now[$0.id] != nil }), let row = now[was.id] else {
+        let following = frame.following
+        let driven = frame.driven
+        guard let reader = readerRow(before, frame) else {
             // No row of the frame before is left: the page was cut to another place.
             velocity = nil
-            guard !seen.isEmpty, !frame.rows.isEmpty, mode == nil, !following, driven == nil, !scroll.isTracking, !scroll.isDecelerating else {
-                return flush()
-            }
+            let seen = before.rows.filter { $0.top - before.offset < before.bandBottom && $0.top + $0.height - before.offset > before.bandTop }
+            guard let first = seen.first(where: { $0.top - before.offset >= before.bandTop - 0.5 }) ?? seen.first, !frame.rows.isEmpty,
+                  mode == nil, !following, driven == nil, !frame.tracking, !frame.decelerating else { return flush() }
             flush()
-            run = Run(began: before.time, state: "rest", row: String(seen[under].id.prefix(2)), y: seen[under].top - before.offset - before.bandTop,
+            run = Run(began: before.time, state: "rest", row: String(first.id.prefix(2)), y: first.top - before.offset - before.bandTop,
                       frames: 1, offsetDelta: frame.offset - before.offset, heightDelta: frame.contentHeight - before.contentHeight,
                       roomDelta: frame.roomBefore - before.roomBefore, cut: true)
             ChatPerfSignal.count("chat.shift.frames")
             flush()
             return
         }
+        let (was, row, seen) = (reader.was, reader.now, reader.seen)
         let wasY = was.top - before.offset
         let move = (row.top - frame.offset) - wasY
         let offsetDelta = frame.offset - before.offset
         let topDelta = row.top - was.top
-        let lowest = -frame.insetTop
-        let highest = max(lowest, scroll.contentSize.height + frame.insetBottom - scroll.bounds.height)
-        let over = max(0, lowest - before.offset, before.offset - highest, lowest - frame.offset, frame.offset - highest)
+        let over = max(0, before.lowest - before.offset, before.offset - before.highest, frame.lowest - frame.offset, frame.offset - frame.highest)
 
         // What the finger or the glide explains: any move from `low` to `high`, or none (`stops`).
         var state = "rest"
@@ -292,9 +380,9 @@ final class ChatShiftRecorder {
         }
         if benched {
             // The bench moves the offset itself: what it meant to move explains a move, nothing else does.
-            state = scroll.isTracking ? "drag" : (scroll.isDecelerating ? "glide" : "rest")
+            state = frame.tracking ? "drag" : (frame.decelerating ? "glide" : "rest")
             span(0, -(driven ?? 0), slack: 0.5)
-        } else if scroll.isTracking {
+        } else if frame.tracking {
             if let from = before.finger, let to = frame.finger {
                 state = "drag"
                 let finger = to - from
@@ -306,13 +394,19 @@ final class ChatShiftRecorder {
                 state = "scrub"
                 span(move, move, slack: 0)
             }
-        } else if scroll.isDecelerating {
+        } else if frame.decelerating {
             let step = velocity.map { $0 * dt }
             if over >= 0.5 {
                 // Past an end the bounce slows, turns and comes back, faster the further out it is.
                 state = "bounce"
                 let most = abs(step ?? 0) + max(8, 0.2 * over)
                 span(-most, most, slack: 0)
+            } else if before.tracking {
+                // The finger just let go: the glide starts at the finger's speed over its last touches,
+                // which one frame's travel under it only hints at. Up to a fast flick, the finger's way.
+                state = "glide"
+                let most = max(abs(step ?? 0) * 1.35 + 3, 9600 * dt)
+                if let step, abs(step) > 0.5 { span(0, step > 0 ? most : -most, slack: 0) } else { span(-most, most, slack: 0) }
             } else if let step {
                 state = "glide"
                 // A glide does a little less each frame. Rows that went in above leave it as it was.
@@ -342,12 +436,15 @@ final class ChatShiftRecorder {
         if abs(within) > Self.least, streams { ChatPerfSignal.count("chat.shift.streamPt", Double(abs(within))) }
 
         // The controller's own motion: only a snap counts, by the newest row when it follows it.
+        let lowestSeen = seen.last { now[$0.id] != nil }
         let ours = mode != nil || (state == "rest" && following)
         if ours {
             var by = move
-            if following, let end = seen.last(where: { now[$0.id] != nil }), let then = now[end.id] {
+            if following, let end = lowestSeen, let then = now[end.id] {
                 by = (then.top - frame.offset) - (end.top - before.offset)
             }
+            // Less what a finger or the bench moved in the same frame.
+            by -= min(max(by, low), high)
             shift = mode == "jump" || mode == "top" || abs(by) <= Self.snap ? 0 : by
             state = mode ?? "follow"
             within = 0
@@ -357,9 +454,9 @@ final class ChatShiftRecorder {
         guard abs(shift) > Self.least || abs(within) > Self.least else { return flush() }
 
         // Drawn as an animation (a spring to the new place): not a jump on screen.
-        if animates(scroll, list, [row.id, seen.last { now[$0.id] != nil }?.id ?? row.id]) {
+        if frame.scrollAnimates || frame.animated.contains(row.id) || lowestSeen.map({ frame.animated.contains($0.id) }) == true {
             ChatPerfSignal.count("chat.shift.animPt", Double(max(abs(shift), abs(within))))
-            if drawn == nil, abs(shift) >= Self.snap { followDrawn(Drawn(row: row.id, began: before.time, pt: shift, state: state)) }
+            if drawn == nil, abs(shift) >= Self.snap { drawn = Drawn(row: row.id, began: before.time, pt: shift, state: state, y: wasY) }
             return flush()
         }
 
@@ -387,25 +484,13 @@ final class ChatShiftRecorder {
         if open.frames >= Self.runFrames { flush() }
     }
 
-    /// The offset, or the place of one of the rows `ids`, is in an animation (UIKit's keys for one:
-    /// `bounds.origin`, `position`, ...).
-    private func animates(_ scroll: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ ids: [String]) -> Bool {
-        func moves(_ layer: CALayer?) -> Bool {
-            layer?.animationKeys()?.contains { $0.hasPrefix("bounds") || $0.hasPrefix("position") } ?? false
-        }
-        return moves(scroll.layer) || ids.contains { moves(list.cell(for: $0)?.layer) }
-    }
-
     /// A move drawn as an animation: each display frame until it ends, how far the row went on screen.
-    private func followDrawn(_ move: Drawn) {
-        drawn = move
-        guard token == nil else { return }
-        token = FrameClock.shared.subscribe { [weak self] _ in self?.drawnFrame() }
-    }
-
     private func drawnFrame() {
-        guard var following = drawn, let scroll = port.scrollView, let list = port.list, let cell = list.cell(for: following.row),
-              animates(scroll, list, [following.row]), following.frames < 240 else { return finishDrawn() }
+        func moves(_ layer: CALayer) -> Bool {
+            layer.animationKeys()?.contains { $0.hasPrefix("bounds") || $0.hasPrefix("position") } ?? false
+        }
+        guard var following = drawn, let scroll = port.scrollView, let cell = port.list?.cell(for: following.row),
+              moves(scroll.layer) || moves(cell.layer), following.frames < 240 else { return finishDrawn() }
         let y = (cell.layer.presentation() ?? cell.layer).frame.minY - (scroll.layer.presentation() ?? scroll.layer).bounds.minY
         if let before = following.y { following.worst = max(following.worst, abs(y - before)) }
         following.y = y
@@ -414,8 +499,6 @@ final class ChatShiftRecorder {
     }
 
     private func finishDrawn() {
-        if let token { FrameClock.shared.unsubscribe(token) }
-        token = nil
         guard let done = drawn else { return }
         drawn = nil
         send("chat.shift.anim", String(format: "pt=%.0f n=%d step=%.0f st=%@ row=%@", Double(done.pt), done.frames, Double(done.worst),
