@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture documents and links, not shipped UI.
 // Session Info's Outputs (Claude Code desktop's): each artifact the chat produced by its title with an
-// Artifact tag, opening in the side panel beside the chat; the gallery; the files, each opening its
-// diff. Never the links its replies gave: those are not things it made. Every row opens what it names.
+// Artifact tag, opening in the side panel beside the chat; reply links; the gallery; the files, each
+// opening its diff. Every row opens what it names.
 // Every section in view (`setSessionInfoMore(true)`): the panel's compact default view is
 // session-info-compact-default.test.tsx's.
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -105,9 +105,10 @@ test("the chat's artifacts: each render card once by its title, then each docume
   expect(found[2]!.artifact.render).toBeUndefined();
 });
 
-test("every Outputs row opens what it names: artifacts in the side panel, made files through the host; no code edits, no links", async () => {
+test("every Outputs row opens what it names: artifacts, reply links, and made files", async () => {
   const container = installDom();
   const opened: Artifact[] = [];
+  const openedUrls: string[] = [];
   const host: Array<[string, Record<string, unknown>]> = [];
   setChipHost(async (method, params) => void host.push([method, params]));
   const base = chat(rows);
@@ -122,7 +123,9 @@ test("every Outputs row opens what it names: artifacts in the side panel, made f
           machineName="cosmic-gray"
           rows={made}
           documents={outputArtifacts(made)}
+          links={outputLinks(made)}
           onOpenDocument={(artifact) => opened.push(artifact)}
+          onOpenUrl={(url) => openedUrls.push(url)}
           sections={{ ...DEFAULT_SECTIONS, outputs: true }}
         />,
       );
@@ -131,20 +134,23 @@ test("every Outputs row opens what it names: artifacts in the side panel, made f
     const buttons = [...outputs.querySelectorAll<HTMLButtonElement>("button.acpmux-session-info-row")];
     const artifactTag = translate("sessionInfo.outputs.artifact");
     expect(buttons.map((button) => button.textContent)).toEqual([
+      "cmux.com/docs/session-info",
       `Leo's Asks Ledger${artifactTag}`,
       `Chart${artifactTag}`,
       `Session Info rollout${artifactTag}`,
       "hello-world.pdf/tmp/hello-pdf",
     ]);
     await act(async () => buttons[0]!.click());
-    await act(async () => buttons[2]!.click());
+    expect(openedUrls).toEqual(["https://cmux.com/docs/session-info"]);
+    await act(async () => buttons[1]!.click());
+    await act(async () => buttons[3]!.click());
     expect(opened.map((artifact) => artifact.kind)).toEqual(["html", "markdown"]);
     expect(opened[0]!.code).toContain("v2");
-    await act(async () => buttons[3]!.click());
+    await act(async () => buttons[4]!.click());
     expect(host.filter(([method]) => method === "link.openPath")).toEqual([
       ["link.openPath", { path: "/tmp/hello-pdf/hello-world.pdf" }],
     ]);
-    // The links the replies gave are not outputs.
+    // The link row uses the host URL opener instead of an anchor in the panel.
     expect(outputs.querySelector("a")).toBeNull();
   } finally {
     setChipHost(undefined);
@@ -283,9 +289,7 @@ test("five Outputs show, then a whole-row Show 3 more opens the rest and Show le
   expect(fold()).toBeNull();
 });
 
-// Outputs lists what the chat made, never the links its replies gave (Lucas, 2026-11-05: "outputs
-// should be images, files, ect generate directly through that chat").
-test("a chat whose replies only gave links has no Outputs", async () => {
+test("a chat whose replies only gave links lists them as Outputs", async () => {
   const container = installDom();
   const base = chat(rows);
   await act(async () => {
@@ -295,10 +299,12 @@ test("a chat whose replies only gave links has no Outputs", async () => {
         summary={base.summary}
         rows={rows}
         made={{ outputs: [], pullRequests: [], scheduled: [] }}
+        links={outputLinks(rows)}
         sections={{ ...DEFAULT_SECTIONS, outputs: true }}
       />,
     );
   });
   expect(outputLinks(rows).length).toBeGreaterThan(0);
-  expect(container.querySelector('[data-section="outputs"]')).toBeNull();
+  expect(container.querySelector('[data-section="outputs"]')).not.toBeNull();
+  expect(container.querySelector('[data-section="outputs"]')?.textContent).toContain("cmux.com/docs/session-info");
 });
