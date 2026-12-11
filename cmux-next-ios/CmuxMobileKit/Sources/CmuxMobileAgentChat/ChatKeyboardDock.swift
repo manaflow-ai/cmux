@@ -133,8 +133,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// dismisses the keyboard, its drawn frame every display frame.
     private static var layoutGuideStalls = false
     private var lastOffsetY: CGFloat = 0
-    /// The newest rows as the follow last placed them, and the offset then (`chat.foldLand` at `rise`).
-    private var placedTail: (offset: CGFloat, at: CFTimeInterval, rows: [(id: String, top: CGFloat)])?
     /// The jump button's rule (clamped distance, hysteresis; see
     /// `JumpToBottomVisibility`).
     private var jumpVisibility: JumpToBottomVisibility
@@ -812,7 +810,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
         #endif
         var y = scrollView.contentOffset.y
-        var heldFold = false
         if let placedY, abs(placedY - y) <= 0.5 / max(1, view.traitCollection.displayScale) + 0.001 { y = placedY }
         // The keyboard's own animation (it was let go after an interactive dismissal, or it shows):
         // the finger may still be down for this pass, but it no longer moves the stack, so the
@@ -829,13 +826,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // Inside the keyboard's animation the newest turn rides the stack frame by frame and the
             // top of the transcript is covered; room the follow holds and a running chase ride too.
             y += bottomDelta
-            if let kept = heldUnderFold(), kept + bottomDelta < bottomOffset.y - 0.5 {
-                #if DEBUG
-                ChatShiftRecorder.cause(String(format: "fold kept %.0f was %.0f t=%.0f", Double(kept + bottomDelta), Double(y), Double(bottomOffset.y)))
-                #endif
-                y = kept + bottomDelta
-                heldFold = true
-            }
             y = follow(from: y)
         } else if positionedInitially {
             // A reader scrolled up keeps what sits right above the stack right above it
@@ -857,8 +847,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
         lastOffsetY = scrollView.contentOffset.y
-        // A fold's hold is taken again by any other pass of this frame; the chase's next frame notes it.
-        if !heldFold { noteTail() }
         updateJump()
         // Room held from any pass goes once the content is still (`transcriptLaidOut` restarts the wait).
         if heldRoomRelease == nil, holdsRoom { holdRoomUntilStill() }
@@ -915,36 +903,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if chase?.mode == .rise { stopChase() }
             return y
         }
-    }
-
-    /// `chat.foldLand` at `rise`: the offset that leaves the newest rows where the follow placed them
-    /// in the last frame, when rows above them gave back more than a snap since (a turn's work folded
-    /// into "Worked for" at its end). The follow goes on rising from there to what is under the
-    /// stack; landed on in the same frame, that came up in one step. Nil: no such fold.
-    private func heldUnderFold() -> CGFloat? {
-        guard ChatEventSwitches.foldRises, surface.following, positionedInitially, !foldHolding, !scrollView.isTracking,
-              !scrollView.isDecelerating, let placed = placedTail, CACurrentMediaTime() - placed.at < 0.1 else { return nil }
-        for row in placed.rows {
-            guard let top = list.layout.top(of: row.id) else { continue }
-            return row.top - top > 40 ? placed.offset + (top - row.top) : nil
-        }
-        return nil
-    }
-
-    /// The newest row and the one above it as placed now (`heldUnderFold`).
-    private func noteTail() {
-        guard ChatEventSwitches.foldRises else { return }
-        guard surface.following, positionedInitially else {
-            placedTail = nil
-            return
-        }
-        let layout = list.layout
-        var rows: [(id: String, top: CGFloat)] = []
-        if let tail = layout.firstRow(below: max(0, layout.liveContentHeight - 1)) {
-            rows.append(tail)
-            if let above = layout.firstRow(below: tail.top - 60), above.id != tail.id { rows.append(above) }
-        }
-        placedTail = (scrollView.contentOffset.y, CACurrentMediaTime(), rows)
     }
 
     /// Draws the transcript at offset `y`: the pinned insets, with room enough that UIKit keeps `y`
@@ -1043,9 +1001,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         let dt = chaseTime.map { link.targetTimestamp - $0 } ?? (link.targetTimestamp - link.timestamp)
         chaseTime = link.targetTimestamp
-        let target = bottomOffset.y
+        // `chat.foldLand` at `rise`: toward the newest row by the list's height now. A reload earlier in
+        // this frame (a turn's work folding into "Worked for" at its end) has already moved the offset
+        // with its rows; by the height of the transcript's last layout pass the offset then looked most
+        // of a screen short of the newest row, the excess over `maxLagShare` went at once, and the
+        // pass that followed landed the rest (the scroll bench, 2026-12-11: 106 to 222 pt in one frame).
+        let target = ChatEventSwitches.foldRises
+            ? max(-pinnedTop, list.layout.liveContentHeight + pinnedBottom - view.bounds.height) : bottomOffset.y
         let maxLag = chase.mode == .jump ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
-        let from = heldUnderFold().flatMap { $0 < target - 0.5 ? $0 : nil } ?? scrollView.contentOffset.y
+        let from = scrollView.contentOffset.y
         let y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
         chaseStepped?(min(max(dt, 0), ChatFollowChase.maxFrameSeconds), y - from)
         self.chase = chase
@@ -1069,7 +1033,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         default:
             break
         }
-        noteTail()
     }
 
     /// Room the rows gave back stays until the content has been still for

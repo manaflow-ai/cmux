@@ -1,14 +1,15 @@
 import Foundation
 
 extension DevSwitch {
-    /// A following chat as rows above its newest ones give back more than a quarter of the screen
-    /// in one pass (a turn's work folding into "Worked for" at its end) while its newest rows are
-    /// still under the composer. `once`: the newest row lands on the composer in that frame, so
-    /// what was still to rise goes in one step (the scroll bench, 2026-12-11: 106 to 222 pt at the
-    /// end of a turn that asked for an approval). `rise`: the rows under the change stay where they
-    /// were drawn and the follow goes on rising to the rest (`ChatTranscriptController.keptUnderFold`).
-    /// Read once a launch.
+    /// What the follow's chase rises to in a frame where the list reloaded before it (a turn's work
+    /// folding into "Worked for" at its end, under a following chat). `once`: the newest row by the
+    /// height of the transcript's last layout pass: after such a reload the offset looks most of a
+    /// screen short of it, the excess goes at once and the next pass lands the rest, so the rows
+    /// under the fold move 106 to 222 pt in one frame (the scroll bench, 2026-12-11: the end of a
+    /// turn that asked for an approval). `rise`: the newest row by the list's height now, so the
+    /// rows stay where the reload left them and the chase rises to what came in under the composer
+    /// (`ChatTranscriptController.chaseFrame`). Read once a launch.
     public static let chatFoldLand = DevSwitch("chat.foldLand", title: "Chat Fold Land", default: "once", [
-        "once": "Land on the newest row in one frame", "rise": "Keep the rows under the fold and rise to the rest",
+        "once": "Chase by the last layout pass's height", "rise": "Chase by the list's height now",
     ])
 }
