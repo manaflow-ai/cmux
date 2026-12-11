@@ -9,6 +9,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 import Observation
 import OSLog
@@ -34,6 +35,8 @@ extension LiveCoordinator {
                 self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             case .kept:
                 self.linkKept(session)
+            case .standbyEnded:
+                self.refocusIfFocusedLinkLost(session)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -1833,6 +1836,7 @@ extension LiveCoordinator {
         // shows in its own section header.
         guard session === focused else { return }
         updateBanner(session)
+        refocusIfFocusedLinkLost(session)
     }
 
     /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying
@@ -1845,6 +1849,7 @@ extension LiveCoordinator {
         bannerTask?.cancel()
         bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        if SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", LinkBannerTimeline.cause(phase, macID: session.macID)) }
         let next: ConnectionBannerState?
         switch phase {
         case .idle:

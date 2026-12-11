@@ -15,7 +15,8 @@ use cmux_mobile_host::pairing::{
 };
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
 use cmux_mobile_link::{
-    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, SignalingClient, TransportKind,
+    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, LinkError, SignalingClient,
+    TransportKind,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -586,6 +587,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         Some(ChannelEvent::Data(data)) => {
             let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
             assert_eq!(value["echo"]["method"], "initialize");
+            // A phone draws no time breakdown: the host asks acpmux for none (`acpmux_lean.rs`).
+            assert_eq!(value["echo"]["params"]["_meta"]["acpmux"]["omitTimeBreakdown"], true);
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -606,7 +609,9 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     let echoed: serde_json::Value = serde_json::from_slice(&echoed).unwrap();
     assert_eq!(echoed["echo"]["params"]["data"].as_str().map(str::len), Some(600_000));
-    let expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    // The host adds what it asks acpmux for on a phone's behalf (`acpmux_lean.rs`), nothing else.
+    let mut expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    expected["params"]["_meta"] = serde_json::json!({"acpmux": {"omitTimeBreakdown": true}});
     assert!(echoed["echo"] == expected, "fragmented ACP payload changed");
 
     // daemon: a phone's agent tab gets this Mac's host.
@@ -1363,7 +1368,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
 
 /// Another of the person's Macs pairs through the same `auth`, is asked about as a Mac (never
 /// pre-approved by a pairing code, never matched by a phone's record), and then opens only what
-/// the app granted it; a removed machine loses its link's services at the next open.
+/// the app granted it; a removed machine's link is closed and the revocation recorded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mac_opens_only_what_this_mac_granted_it() {
     use cmux_mobile_host::peer::{Grant, PeerKind};
@@ -1446,10 +1451,16 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     echo.send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(echo.recv().await, Some(ChannelEvent::Data(Bytes::from_static(b"hi"))));
 
-    // Removed: nothing opens any more on the live link.
+    // Removed: the host ends the live link itself (#78035: a trust change closes it), so a
+    // removed Mac opens nothing on it.
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust::default()));
-    let mut gone = link.open("machine", serde_json::json!({})).await.unwrap();
-    assert_eq!(drain(&mut gone).await.1, "revoked");
+    tokio::time::timeout(Duration::from_secs(10), link.closed())
+        .await
+        .expect("the removed Mac's link closes");
+    assert!(
+        matches!(link.open("machine", serde_json::json!({})).await, Err(LinkError::Closed(_))),
+        "a removed Mac opens nothing on its closed link"
+    );
 
     // Activity has every pairing attempt and every request, allowed or refused.
     let logged: Vec<(String, String)> = fixture
@@ -1464,7 +1475,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     assert!(has("auth", "allowed"), "{logged:?}");
     assert!(has("file-preview", "not_granted"), "{logged:?}");
     assert!(has("machine", "allowed"), "{logged:?}");
-    assert!(has("machine", "revoked"), "{logged:?}");
+    assert!(has("link", "revoked"), "the revocation that closed the link is recorded: {logged:?}");
 }
 
 fn keys_like(keys: &PhoneKeys) -> PhoneKeys {

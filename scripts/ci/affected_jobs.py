@@ -514,6 +514,10 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
 
 # A script or local action a job's steps run: an input of the job that its crates do not name.
 JOB_REFERENCE = re.compile(r"(?<![\w/.-])(?:\./)?((?:scripts|\.github/actions|\.github/scripts|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+STEP_START = re.compile(r"(?m)(?=^      - )")
+STEP_NAME = re.compile(r"(?m)^(?:      - |        )name:[^\n]*")
+DOWNLOAD_ARTIFACT = re.compile(r"(?m)^(?:      - |        )uses: actions/download-artifact@")
+DOWNLOAD_PATH = re.compile(r"(?m)^          path:[^\n]*")
 ROUTED_IF = "outputs.{key} != 'false'"
 # A job another router decides reads that router's output (Job.router_output).
 ROUTER_IF = "outputs.{key} == 'true'"
@@ -572,6 +576,25 @@ def tree_result_problems(job: Job, block: str) -> list[str]:
 
 
 BATCH_SHORT = "its post-merge batch suite's paths (.github/post-merge-batch.json)"
+
+
+def job_references(block: str) -> set[str]:
+    """Return source scripts and actions named by a job, excluding downloaded overlay paths."""
+    steps = STEP_START.split(block)
+    downloaded = set()
+    for step in steps:
+        if not DOWNLOAD_ARTIFACT.search(step):
+            continue
+        for line in DOWNLOAD_PATH.findall(step):
+            downloaded.add(line.split(":", 1)[1].strip().strip("'\"").rstrip("/"))
+
+    references = set()
+    for step in steps:
+        for named in JOB_REFERENCE.findall(STEP_NAME.sub("", step)):
+            if any(under(named, destination) for destination in downloaded):
+                continue
+            references.add(named)
+    return references
 
 
 def add_workflow_paths(text: str, event: str, globs: list[str]) -> str:
@@ -709,7 +732,7 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(set(JOB_REFERENCE.findall(command_lines(block)))):
+        for named in sorted(job_references(block)):
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
             if any(under(named, step) for step in job.routed_elsewhere):

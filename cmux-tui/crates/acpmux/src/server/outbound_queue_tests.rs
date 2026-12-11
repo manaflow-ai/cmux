@@ -802,7 +802,7 @@ async fn many_hidden_pages_receive_no_list_pushes_and_one_catchup_on_show() {
     use std::sync::Arc;
 
     let tmp = tempfile::tempdir().unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
