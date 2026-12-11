@@ -6889,7 +6889,7 @@ jobs:
         name: Point the signing steps at the build products
         if: ${{ !env.LEFT_SLOT }}
         env:
-          VARIANTS: ${{ needs.decide.outputs.variants }}
+          VARIANTS: '["arm64"]'
           APP_NAME: ${{ needs.decide.outputs.app_name }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
       - *x55

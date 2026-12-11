@@ -136,6 +136,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
+    def test_paths_step_uses_the_one_job_arm64_variant_contract(self) -> None:
+        paths = next(step for step in self.job["steps"]
+                     if step.get("name") == "Point the signing steps at the build products")
+        self.assertEqual((paths.get("env") or {}).get("VARIANTS"), '["arm64"]')
+        self.assertEqual(paths.get("run"), 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths')
+
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
