@@ -211,17 +211,18 @@ jobs:
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: .ci-sparse/pr-router-route/scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-tests-*
           merge-multiple: true
-          path: tests
+          path: .ci-sparse/pr-router-route/tests
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
       # (cmux-tui-artifacts.yml coalesce-failed, cmux-next.yml pure-checks-coalesce), and from 19:08Z 2026-11-25 every
@@ -237,6 +238,7 @@ jobs:
       # (a cheap head), so it never ran. Here it runs on every head that touches .github/, whatever its tier: it
       # fails only on an actionlint finding the change adds.
       - name: A change to a workflow adds no actionlint syntax finding
+        id: workflow-start-lint
         working-directory: .ci-sparse/pr-router-route
         env:
           ACTIONLINT_VERSION: "1.7.12-manaflow.1"
@@ -597,6 +599,28 @@ jobs:
           fi
           echo "::error::cmux/land-tier ($STATE) was not posted at $SHA (last: $last): its land waits on the last state posted there until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
           exit 1
+      # A head the workflow start lint refuses never reaches the route, so nothing posted cmux/land-tier: the cheap
+      # tier's `pending` stayed, each ready-to-land pulse started the same failing run, and land-judge waited on it
+      # (cmux#79035 at 4a1fee466346, 2026-12-11: a base merge left duplicate `environment:` keys, four router runs
+      # failed here, 22+ min land_tier_pending; #79788 the same). The finding is the head's own, so the land tier
+      # goes red with the reason and land-judge refuses at once; the fixed head's router run posts over it (RFD 0045).
+      - name: Post the land tier red when the workflow start lint refuses the head
+        working-directory: .ci-sparse/pr-router-route
+        if: ${{ failure() && steps.workflow-start-lint.outcome == 'failure' && github.event.pull_request.head.repo.full_name == github.repository }}
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          APP_TOKEN: ""
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          JOB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          STATE: failure
+          DESC: "A workflow here does not parse (workflow start lint, see the run): fix it; the next router run posts the tier"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LAND_STATUS_RETRY_S: '20'
+          LAND_STATUS_ROUNDS: '2'
+        run: *land-tier-post
       # `cmux/ios-fast` (pr_router.py ios_status): success at once on a head that touches nothing iOS builds, so a
       # ruleset can require it; pending on an iOS-affecting head until ios-fast-status posts its verdict. Leo,
       # 2026-11-26 22:32Z: "how can those breaks be prevented in the future?"
@@ -1265,17 +1289,18 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: .ci-sparse/pr-router-ios-fast-status/scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-tests-*
           merge-multiple: true
-          path: tests
+          path: .ci-sparse/pr-router-ios-fast-status/tests
       - name: Post the verdict
         working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
