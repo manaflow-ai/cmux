@@ -82,8 +82,11 @@ fn upgrade_plans_migrate_snapshots_every_byte_and_commit_keeps_counts() {
     assert!(!copied.keys().any(|k| k.ends_with("Preferences") || k == "Local State"));
 
     let locked = migrating.commit().map_err(|e| e.1).unwrap();
-    assert_eq!(locked.last_plan(), Some(&LaunchPlan::Open));
-    assert!(!dir.path().join("Chromium Lifecycle/migration.json").exists());
+    assert_eq!(
+        locked.last_plan(),
+        Some(&LaunchPlan::Open),
+        "a committed, not yet opened migration plans open"
+    );
     let stamp = locked.stamp().unwrap();
     assert_eq!(stamp.chromium_major, CR159);
     assert_eq!(stamp.app_version, "2.0.0.200");
@@ -159,6 +162,52 @@ fn crash_mid_migration_is_recovered_at_the_next_acquire() {
     assert_eq!(tree(&root), before);
     // Planned again: the migration runs once more, from a whole store.
     assert!(matches!(locked.last_plan(), Some(LaunchPlan::Migrate { from_major: CR154, .. })));
+}
+
+#[test]
+fn crash_after_commit_inside_chromiums_own_migration_is_recovered_with_its_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = seed_root(dir.path(), &["Profile-a"], CR154, "v10", 60);
+    session(&root, "1", CR154, "v10", "k1");
+    let before = tree(&root);
+    let stamp_path = dir.path().join("Chromium Lifecycle/stamp.json");
+    let journal = dir.path().join("Chromium Lifecycle/migration.json");
+    {
+        let mut locked =
+            ProfileRoot::new(&root, BUNDLE, "2").acquire().map_err(|e| e.error).unwrap();
+        locked.plan(engine(CR159, "v11", "k1"));
+        let locked =
+            locked.begin_migration().map_err(|e| e.1).unwrap().commit().map_err(|e| e.1).unwrap();
+        assert!(journal.is_file(), "kept past commit");
+        let open = locked.open().map_err(|e| e.1).unwrap();
+        // Chromium loads the stores and dies inside its own schema migration: no check_after_open, no close.
+        drop_cookies_to(&root.join("Profile-a/Network/Cookies"), 3);
+        drop(open);
+    }
+    let mut locked = ProfileRoot::new(&root, BUNDLE, "2").acquire().map_err(|e| e.error).unwrap();
+    let plan = locked.plan(engine(CR159, "v11", "k1"));
+    assert!(
+        matches!(
+            plan,
+            LaunchPlan::CorruptRecovering { reason: RecoveryReason::InterruptedMigration, .. }
+        ),
+        "{plan:?}"
+    );
+    locked.recover().unwrap();
+    assert_eq!(tree(&root), before, "stores back");
+    let stamp::StampRead::Read(stamp) = stamp::read(&stamp_path) else { panic!("stamp") };
+    assert_eq!(
+        (stamp.chromium_major, stamp.key_tag.as_str()),
+        (CR154, "v10"),
+        "stamp back with them"
+    );
+    assert!(matches!(locked.last_plan(), Some(LaunchPlan::Migrate { from_major: CR154, .. })));
+    // This time the first check after open ends the migration.
+    let locked =
+        locked.begin_migration().map_err(|e| e.1).unwrap().commit().map_err(|e| e.1).unwrap();
+    let open = locked.open().map_err(|e| e.1).unwrap();
+    assert!(open.check_after_open(&BTreeMap::from([("Profile-a".to_string(), 60)])).is_none());
+    assert!(!journal.exists(), "ended by the first check");
 }
 
 #[test]
@@ -387,6 +436,8 @@ fn a_corrupt_store_after_an_unclean_close_is_restored_from_the_newest_snapshot()
         locked.begin_migration().map_err(|e| e.1).unwrap().commit().map_err(|e| e.1).unwrap();
     let good = std::fs::read(root.join("Profile-a/Network/Cookies")).unwrap();
     let open = locked.open().map_err(|e| e.1).unwrap();
+    // Chromium loaded the stores (the first check ends the migration), then the app crashed: no close.
+    assert!(open.check_after_open(&BTreeMap::from([("Profile-a".to_string(), 40)])).is_none());
     drop(open);
     // The crash tore the cookie file.
     let mut torn = good.clone();

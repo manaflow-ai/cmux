@@ -101,6 +101,22 @@ struct MigrationJournal {
     from_major: u32,
     to_major: u32,
     started_at: String,
+    /// `commit` ran. The journal stays until the first `check_after_open` (or `close`): Chromium migrates its own
+    /// schemas when it loads the stores after open, so a crash there is still a migration's crash.
+    #[serde(default)]
+    committed: bool,
+    /// The stamp before the migration, put back with the snapshot.
+    #[serde(default)]
+    previous_stamp: Option<Stamp>,
+}
+
+fn read_journal(path: &Path) -> Option<MigrationJournal> {
+    std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+}
+
+fn write_journal(path: &Path, journal: &MigrationJournal) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(journal).map_err(io::Error::other)?;
+    stamp::write_atomic(path, &bytes)
 }
 
 /// A profile root in state `S`.
@@ -308,12 +324,14 @@ impl ProfileRoot<Locked> {
             downgrade_path: self.paths.downgrade(engine.chromium_major),
             ..DiskView::default()
         };
-        if let Ok(bytes) = std::fs::read(self.paths.migration_journal())
-            && let Ok(journal) = serde_json::from_slice::<MigrationJournal>(&bytes)
+        let unclean = self.s.stamp.as_ref().is_some_and(|s| !s.clean_close);
+        if let Some(journal) = read_journal(&self.paths.migration_journal())
+            // A committed migration whose root was not opened since (a clean stamp) is done; one that Chromium
+            // opened and that did not reach its first check (an unclean stamp) died in Chromium's own migration.
+            && (!journal.committed || unclean)
         {
             view.interrupted_migration = Some(journal.snapshot.unwrap_or_default());
         }
-        let unclean = self.s.stamp.as_ref().is_some_and(|s| !s.clean_close);
         for profile in store::profile_dirs(root) {
             let dir = root.join(&profile);
             let files = store::present_store_files(&dir);
@@ -384,11 +402,10 @@ impl ProfileRoot<Locked> {
             from_major,
             to_major,
             started_at: rfc3339(now_ms()),
+            committed: false,
+            previous_stamp: self.s.stamp.clone(),
         };
-        let written = serde_json::to_vec_pretty(&journal)
-            .map_err(io::Error::other)
-            .and_then(|bytes| stamp::write_atomic(&self.paths.migration_journal(), &bytes));
-        if let Err(e) = written {
+        if let Err(e) = write_journal(&self.paths.migration_journal(), &journal) {
             return Err((self, e.into()));
         }
         let (root, locked) = self.to(());
@@ -416,6 +433,15 @@ impl ProfileRoot<Locked> {
                     Some(snap) => snapshot::restore(&snap, &self.paths.root, None)?,
                     None => Vec::new(),
                 };
+                // The stores are the old engine's again: so is the stamp.
+                let previous =
+                    read_journal(&self.paths.migration_journal()).and_then(|j| j.previous_stamp);
+                match &previous {
+                    Some(stamp) => stamp::write(&self.paths.stamp(), stamp)?,
+                    None => remove_if_present(&self.paths.stamp())?,
+                }
+                self.s.stamp = previous.clone();
+                self.s.baseline = previous;
                 remove_if_present(&self.paths.migration_journal())?;
                 restored
             }
@@ -579,7 +605,11 @@ impl ProfileRoot<Migrating> {
                     count_from_disk(root, profile).or(record.persistent_cookies);
             }
             stamp::write(&self.paths.stamp(), &stamp)?;
-            remove_if_present(&self.paths.migration_journal())?;
+            let journal_path = self.paths.migration_journal();
+            if let Some(mut journal) = read_journal(&journal_path) {
+                journal.committed = true;
+                write_journal(&journal_path, &journal)?;
+            }
             Ok(stamp)
         })();
         match staged {
@@ -698,7 +728,12 @@ impl ProfileRoot<Open> {
 
     /// The worst cookie drop of `counts_now` (persistent cookies per profile folder, as Chromium loaded them)
     /// against the last clean close. None in Refused or DowngradeCopy mode.
+    /// The first check after a migration also ends it: Chromium loaded the stores, so its own schema migration
+    /// is past (the journal goes; a crash before this call is recovered from the snapshot at the next acquire).
     pub fn check_after_open(&self, counts_now: &BTreeMap<String, u64>) -> Option<CookieDrop> {
+        if self.s.mode == OpenMode::Normal {
+            let _ = remove_if_present(&self.paths.migration_journal());
+        }
         if self.s.mode != OpenMode::Normal {
             return None;
         }
@@ -741,6 +776,9 @@ impl ProfileRoot<Open> {
     ) -> (ProfileRoot<Closed>, io::Result<()>) {
         let now = now_ms();
         let mode = self.s.mode;
+        if mode == OpenMode::Normal {
+            let _ = remove_if_present(&self.paths.migration_journal());
+        }
         let mut stamp = self.s.current.clone();
         let written = match mode {
             OpenMode::DowngradeCopy => Ok(()),
