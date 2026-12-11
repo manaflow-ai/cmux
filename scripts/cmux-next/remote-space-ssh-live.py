@@ -725,7 +725,9 @@ def write_harness():
     """The stand-in harness profile on the host, once."""
     if "harness_written" in S:
         return
-    wrote = ssh(f"mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
+    # umask 022 first: the profile is never group-writable, not even between its write and the chmod (acpmux refuses a
+    # profile another user can change, and a chmod alone did not reload its catalog).
+    wrote = ssh(f"umask 022 && mkdir -p ~/.config/cmux/harnesses && test ! -e {HARNESS_FILE} && printf '%s\\n' 'id = \"{HARNESS}\"' "
                 f"'name = \"rs-proof stand-in\"' 'family = \"rs-proof\"' 'command = \"/usr/bin/python3\"' 'args = [\"{REMOTE_DIR}/agent.py\"]' > {HARNESS_FILE} && chmod go-w {HARNESS_FILE} {REMOTE_DIR}/agent.py {REMOTE_DIR}/fake_agent.py")
     S["harness_written"] = not wrote.startswith("ERROR")
     note("the stand-in harness profile on the host", written=S["harness_written"], reply=wrote,
