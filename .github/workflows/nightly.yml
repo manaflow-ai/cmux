@@ -2566,13 +2566,19 @@ jobs:
         run: bash scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh
       - name: Keep the SSH daemon provenance bundle
         if: steps.sign_daemon.outcome == 'success'
+        id: daemon-provenance-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-prov
           name: cmux-nightly-remote-daemon-provenance
           path: ${{ runner.temp }}/cmuxd-remote.sigstore.json
           if-no-files-found: error
           retention-days: 3  # retention-class: report
           overwrite: true
+      - name: Keep the SSH daemon provenance bundle (retry)
+        if: "!cancelled() && steps.daemon-provenance-upload.outcome == 'failure' && (steps.sign_daemon.outcome == 'success')"
+        uses: *a-upload
+        with: *w-prov
 
       - name: Store the daemon attestation (one try, no budget wait)
         id: store_daemon
@@ -4247,13 +4253,20 @@ jobs:
 
       - name: Hand the final DMG to the macOS matrix job
         if: &shared-if-8 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
+        id: matrix-dmg-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-mdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: &s-path-47 final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.matrix-dmg-upload.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64')"
+        uses: *a-upload
+        with: *w-mdmg
 
       - name: Bundle size budget
         if: *shared-if-8
@@ -4516,13 +4529,20 @@ jobs:
         run: bash scripts/ci/nightly-steps/launch-smoke-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
       - name: Hand the final DMG to the macOS matrix job
+        id: recovered-matrix-dmg-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-rdmg
           name: macos-matrix-dmg-recovered-${{ github.run_attempt }}
           path: recovered/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.recovered-matrix-dmg-upload.outcome == 'failure'"
+        uses: *a-upload
+        with: *w-rdmg
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7326,7 +7346,7 @@ jobs:
           if-no-files-found: error
           retention-days: *s-retention-days-5
       - name: Retry unsigned app upload for signer shadow
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !cancelled() && steps.signer-shadow-upload.outcome == 'failure' && !env.LEFT_SLOT
+        if: "!cancelled() && steps.signer-shadow-upload.outcome == 'failure' && (vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT)"
         uses: *a-upload
         with:
           name: *s-name-42
@@ -7450,13 +7470,20 @@ jobs:
       # macos-matrix-nightly checks it while this job goes on.
       - name: Hand the final DMG to the macOS matrix job
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
+        id: final-dmg-matrix-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-fdmg
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: *s-path-47
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+          overwrite: true
+      - name: Hand the final DMG to the macOS matrix job (retry)
+        if: "!cancelled() && steps.final-dmg-matrix-upload.outcome == 'failure' && (!env.LEFT_SLOT)"
+        uses: *a-upload
+        with: *w-fdmg
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Start the bundle size budget
         if: ${{ !env.LEFT_SLOT }}
@@ -7763,8 +7790,8 @@ jobs:
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
       manifest: ${{ steps.prebuild-pack.outputs.manifest }}
-      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
-      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id || steps.up_app_retry.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest || steps.up_app_retry.outputs.artifact-digest }}
     env: *one-env
     steps: &prebuild-steps
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-overlay-runs-once-after-the.md
@@ -7888,19 +7915,26 @@ jobs:
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-pre
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
           path: prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
           compression-level: 0
           if-no-files-found: error
           retention-days: *s-retention-days-5
+          overwrite: true
+      - name: Upload the prebuilt app (retry)
+        if: "!cancelled() && steps.up_app.outcome == 'failure' && (!env.LEFT_SLOT)"
+        id: up_app_retry
+        uses: *a-upload
+        with: *w-pre
       - name: Seed the direct LAN handoff
-        if: ${{ !env.LEFT_SLOT && steps.up_app.outcome == 'success' }}
+        if: ${{ !env.LEFT_SLOT && (steps.up_app.outcome == 'success' || steps.up_app_retry.outcome == 'success') }}
         continue-on-error: true
         env:
-          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || '1' }}
-          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || steps.up_app_retry.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.up_app_retry.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
           EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
           CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
           CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
@@ -7926,8 +7960,8 @@ jobs:
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
       manifest: ${{ steps.prebuild-pack.outputs.manifest }}
-      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
-      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id || steps.up_app_retry.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest || steps.up_app_retry.outputs.artifact-digest }}
     env: *one-env
     steps: *prebuild-steps
 
@@ -8115,12 +8149,19 @@ jobs:
         run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_verdict.py
       - name: Upload the signer rows
         if: always()
+        id: hedge-rows-upload
+        continue-on-error: true
         uses: *a-upload
-        with:
+        with: &w-rows
           name: nightly-next-hedge-rows
           path: ${{ runner.temp }}/nightly-next-hedge-rows.jsonl
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
+          overwrite: true
+      - name: Upload the signer rows (retry)
+        if: "!cancelled() && steps.hedge-rows-upload.outcome == 'failure' && (always())"
+        uses: *a-upload
+        with: *w-rows
 
   nightly-next-deltas:
     needs: [decide, pick-nightly-next-signer, nightly-next-one, nightly-next-variant-from-r2]
@@ -8647,7 +8688,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3  # retention-class: report
       - name: Upload the record (retry)
-        if: "!cancelled() && steps.readback.outputs.published == 'true' && steps.upload-record.outcome == 'failure'"
+        if: "!cancelled() && steps.upload-record.outcome == 'failure' && (steps.readback.outputs.published == 'true')"
         uses: *a-upload
         with:
           name: nightly-published-build-${{ github.run_attempt }}
