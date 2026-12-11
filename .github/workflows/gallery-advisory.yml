@@ -102,6 +102,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:')))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: gallery-advisory
