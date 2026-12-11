@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +80,31 @@ class Take(unittest.TestCase):
 
     def test_compile_when_api_down(self):
         self.assertEqual(self.run_take(fetcher(fail=True))[0], "compile")
+
+    def test_r2_handoff_wins_when_github_answers_403(self):
+        calls = []
+
+        def refused(path):
+            calls.append(path)
+            raise urllib.error.HTTPError(path, 403, "rate limited", {}, None)
+
+        class ReadyR2:
+            def ready(self):
+                return True
+
+        self.assertEqual(pb.take_wait(refused, REPO, RUN, r2=ReadyR2()), ("ready", ""))
+        self.assertEqual(calls, [])
+
+    def test_github_artifact_is_the_fallback_when_r2_readiness_fails(self):
+        class BrokenR2:
+            def ready(self):
+                raise OSError("cache unavailable")
+
+        self.assertEqual(self.run_take(fetcher(artifact=True))[0], "ready")
+        now = [0.0]
+        self.assertEqual(pb.take_wait(fetcher(artifact=True), REPO, RUN, r2=BrokenR2(),
+                                     sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+                                     clock=lambda: now[0])[0], "ready")
 
     def test_wait_is_bounded(self):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
@@ -179,6 +205,87 @@ class SignerOnly(unittest.TestCase):
                 self.assertEqual(pb.main(["take"]), 1)
             self.assertIn("the signer does not compile", log.getvalue())
             self.assertEqual(output.read_text(), "hit=false\n")
+
+
+class R2Take(unittest.TestCase):
+    SOURCE = "a" * 40
+
+    def test_publish_writes_archive_manifest_and_digest_to_one_immutable_prefix(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            handoff = Path(tmp)
+            for name in (pb.ARCHIVE_NAME, pb.MANIFEST_NAME, pb.ARCHIVE_DIGEST_NAME):
+                (handoff / name).write_bytes(b"handoff")
+            with (
+                patch.dict(os.environ, {"CI_CACHE_R2_ENDPOINT": "https://account.r2.cloudflarestorage.com",
+                                        "CI_CACHE_R2_BUCKET": "cmux-ci-cache"}, clear=False),
+                patch.object(pb.subprocess, "run") as run,
+            ):
+                r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
+                r2.publish(handoff / pb.ARCHIVE_NAME)
+            self.assertEqual(run.call_count, 3)
+            keys = [call.args[0][call.args[0].index("--key") + 1] for call in run.call_args_list]
+            self.assertEqual(keys, [f"{r2.prefix}/{name}" for name in
+                                    (pb.ARCHIVE_NAME, pb.ARCHIVE_DIGEST_NAME, pb.MANIFEST_NAME)])
+
+    def test_take_downloads_and_verifies_r2_before_a_403_github_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            handoff = root / "handoff"
+            handoff.mkdir()
+            archive = handoff / pb.ARCHIVE_NAME
+            archive.write_bytes(b"unsigned app bytes")
+            with patch.dict(os.environ, {"GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1",
+                                         "GITHUB_REPOSITORY": REPO, "GITHUB_REF": "refs/heads/nightly-next",
+                                         "NIGHTLY_BUILD_SHA": self.SOURCE, "CMUX_BUILD_CLEAN_ENV": "trusted-only-runner",
+                                         "CMUX_CI_FLEET_CACHE_OFF": "1"}):
+                manifest = pb.write_manifest(archive)
+            (handoff / pb.ARCHIVE_DIGEST_NAME).write_text(f"{manifest['sha256']}  {pb.ARCHIVE_NAME}\n")
+
+            class ReadyR2:
+                def __init__(self):
+                    self.ready_calls = 0
+                    self.downloaded = False
+                    self.prefix = "nightly-prebuild/v1/o/r/7/1"
+
+                def ready(self):
+                    self.ready_calls += 1
+                    return True
+
+                def size(self):
+                    return archive.stat().st_size
+
+                def download(self, destination, timeout):
+                    self.downloaded = True
+                    for path in handoff.iterdir():
+                        (destination / path.name).write_bytes(path.read_bytes())
+
+            r2 = ReadyR2()
+            calls = []
+
+            def refused(path):
+                calls.append(path)
+                raise urllib.error.HTTPError(path, 403, "rate limited", {}, None)
+
+            output, github_env = root / "output", root / "env"
+            with (
+                patch.dict(os.environ, {"GITHUB_OUTPUT": str(output), "GITHUB_ENV": str(github_env),
+                                        "GITHUB_RUN_ID": RUN, "GITHUB_RUN_ATTEMPT": "1",
+                                        "GITHUB_REPOSITORY": REPO, "GITHUB_REF": "refs/heads/nightly-next",
+                                        "NIGHTLY_BUILD_SHA": self.SOURCE, "CI_CACHE_R2_PUBLIC_URL": "https://cache"},
+                               clear=False),
+                patch.object(pb, "R2Handoff") as r2_type,
+                patch.object(pb, "api_fetch", side_effect=refused),
+                patch.object(pb, "sign_only", return_value=False),
+                patch.object(pb, "STAGING", root / "staging"),
+                patch("nightly_release_product_reuse.unpack"),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                r2_type.from_env.return_value = r2
+                self.assertEqual(pb.main(["take", "--workdir", str(root / "downloads")]), 0)
+            self.assertTrue(r2.downloaded)
+            self.assertGreater(r2.ready_calls, 0)
+            self.assertEqual(calls, [])
+            self.assertEqual(output.read_text(), "hit=true\n")
 
 
 class SignOnlyDownload(unittest.TestCase):
