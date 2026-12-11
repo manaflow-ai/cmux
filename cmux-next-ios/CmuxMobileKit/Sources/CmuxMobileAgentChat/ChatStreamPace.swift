@@ -42,6 +42,9 @@ final class ChatStreamPace {
     static var isOn: Bool {
         #if DEBUG
         if NSClassFromString("XCTestCase") != nil { return false }
+        // A bench launch picks an arm without storing a switch in the simulator (`off` is what
+        // every build but a developer's runs).
+        if let benchPace { return benchPace != "off" }
         return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "off"
         #else
         return false
@@ -58,6 +61,7 @@ final class ChatStreamPace {
         return UIAccessibility.isReduceMotionEnabled
     }
     #if DEBUG
+    private static let benchPace = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PACE"]
     private static let benchMotion = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_MOTION"] == "1"
     #endif
 

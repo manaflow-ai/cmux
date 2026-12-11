@@ -71,5 +71,7 @@ extension DevSwitches {
         .chatCellFit,
         .chatOpenLand,
         .chatLanding,
+        .chatStreamEnd,
+        .chatStreamTail,
     ]
 }
