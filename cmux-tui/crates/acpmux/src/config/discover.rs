@@ -605,3 +605,7 @@ mod kiro_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]
 mod discoverable_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_pi_tests.rs"]
+mod pi_tests;
