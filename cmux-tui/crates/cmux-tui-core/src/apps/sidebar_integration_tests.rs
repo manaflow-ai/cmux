@@ -52,6 +52,8 @@ impl Session {
             extra: Vec::new(),
             local: Some(self.0.join("local")),
             customize: Some(self.0.join("customize")),
+            setups: None,
+            saved_prompts: None,
             defaults: Some(Vec::new()),
         }
     }
@@ -67,6 +69,8 @@ impl Session {
                 idle_stop: Duration::from_secs(60),
                 provider_deadline: Duration::from_secs(1),
                 provider_user_deadline: Duration::from_secs(1),
+                safe_mode_file: None,
+                safe_mode_env: false,
             },
             Box::new(MuxRouter::new(mux)),
             Box::new(HttpFetcher),
@@ -177,8 +181,8 @@ fn change_section(mux: &Mux, operation: &str, fields: Value) {
 fn first_party_defaults_never_place_sections_on_fresh_or_existing_installs() {
     for already_installed in [false, true] {
         let session = Session::new();
-        let app = "cmux/coderouter";
-        write_app(&session.0.join("first-party/coderouter"), app, "1.0.0");
+        let app = "cmux/notes";
+        write_app(&session.0.join("first-party/notes"), app, "1.0.0");
         if already_installed {
             session.write_legacy_install(app, Source::Default, true, false);
         }
@@ -618,6 +622,161 @@ fn an_uninstalled_or_hidden_local_app_is_placed_only_when_shown() {
     assert_eq!(shown[0].region, Region::Bottom);
     assert!(matches!(&shown[0].kind, SectionKind::App { contribution }
         if contribution == "local/panel#cmux.section/1"));
+    drop(supervisor);
+    mux.shutdown();
+}
+
+/// The customize app installs with the read scopes of its first save. A later
+/// save that declares a new read scope (the person copies the
+/// sidebar-section template over the starter) gets it too, the way a first
+/// install would; other scopes still wait for the person (base red: the
+/// record kept the first save's grants, so the new view showed "this app
+/// cannot call workspace.list").
+#[test]
+fn a_customize_save_that_declares_a_new_read_scope_gets_it() {
+    let session = Session::new();
+    let mux = session.open();
+    let supervisor = session.supervisor(&mux);
+    let customize = session.0.join("customize");
+    write_app(&customize, "local/customize", "1.0.0");
+    let prints = supervisor.reload_local_apps(&HashMap::new());
+    let grants = |supervisor: &Supervisor| {
+        supervisor.inner.lock().unwrap().mirror.apps["local/customize"].grants.clone()
+    };
+    assert!(grants(&supervisor).is_empty());
+    let path = customize.join("cmux-app.v2.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["version"] = json!("1.0.1");
+    manifest["scopes"] = json!({"workspace:read": "r", "workspace:write": "w"});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    supervisor.reload_local_apps(&prints);
+    assert_eq!(
+        grants(&supervisor).into_iter().collect::<Vec<_>>(),
+        vec!["workspace:read".to_string()]
+    );
+    drop(supervisor);
+    mux.shutdown();
+}
+
+/// A customize folder that appears while cmux runs (a shared collection
+/// imported with `--on`, a profile, a first save) installs as it would at
+/// start: its read scopes and the sandbox. Write scopes and `actions:run`
+/// wait for the person's grant (base red: the live path seeded every
+/// required scope unsandboxed, so a shared link's views could write to
+/// terminals and run actions with no card).
+#[test]
+fn a_customize_folder_that_appears_while_running_gets_only_its_reads() {
+    let session = Session::new();
+    let mux = session.open();
+    let supervisor = session.supervisor(&mux);
+    let customize = session.0.join("customize");
+    write_app(&customize, "local/customize", "1.0.0");
+    let path = customize.join("cmux-app.v2.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["scopes"] = json!({
+        "workspace:read": "r", "workspace:write": "w",
+        "terminal:read": "r", "terminal:write": "w", "actions:run": "run"
+    });
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    supervisor.reload_local_apps(&HashMap::new());
+    let record = supervisor.inner.lock().unwrap().mirror.apps["local/customize"].clone();
+    assert!(record.installed);
+    assert_eq!(
+        record.grants.into_iter().collect::<Vec<_>>(),
+        vec!["terminal:read".to_string(), "workspace:read".to_string()],
+        "a customize folder that appeared live was granted more than its reads"
+    );
+    assert!(record.sandboxed, "a customize folder that appeared live runs unsandboxed");
+    drop(supervisor);
+    mux.shutdown();
+}
+
+/// A read scope the person turned off stays off through a broken save and a
+/// save that drops and re-adds it (base red: the scopes declared before came
+/// from the last catalog, which a broken save empties, so the next good
+/// save granted the read again).
+#[test]
+fn a_read_the_person_turned_off_stays_off_through_a_broken_save() {
+    let session = Session::new();
+    let mux = session.open();
+    let supervisor = session.supervisor(&mux);
+    let customize = session.0.join("customize");
+    write_app(&customize, "local/customize", "1.0.0");
+    let path = customize.join("cmux-app.v2.json");
+    let good: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let save = |version: &str, scopes: Value| {
+        let mut manifest = good.clone();
+        manifest["version"] = json!(version);
+        manifest["scopes"] = scopes;
+        std::fs::write(&path, manifest.to_string()).unwrap();
+    };
+    save("1.0.1", json!({"workspace:read": "r"}));
+    let mut prints = supervisor.reload_local_apps(&HashMap::new());
+    let grants = |supervisor: &Supervisor| {
+        supervisor.inner.lock().unwrap().mirror.apps["local/customize"].grants.clone()
+    };
+    assert!(grants(&supervisor).contains("workspace:read"));
+    // The person turns it off in Settings > Apps > My views.
+    supervisor.inner.lock().unwrap().mirror.apps.get_mut("local/customize").unwrap().grants.clear();
+    std::fs::write(&path, "{ half a save").unwrap();
+    prints = supervisor.reload_local_apps(&prints);
+    save("1.0.2", json!({"workspace:read": "r"}));
+    prints = supervisor.reload_local_apps(&prints);
+    assert!(grants(&supervisor).is_empty(), "after a broken save");
+    save("1.0.3", json!({}));
+    prints = supervisor.reload_local_apps(&prints);
+    save("1.0.4", json!({"workspace:read": "r"}));
+    supervisor.reload_local_apps(&prints);
+    assert!(grants(&supervisor).is_empty(), "after dropping and re-adding it");
+    drop(supervisor);
+    mux.shutdown();
+}
+
+/// A setup's views layer (`cmux setup install`, `Sources::setups`) that
+/// appears while cmux runs installs as the person's own customize folder
+/// does: its read scopes and the sandbox, nothing more until they allow it.
+/// Turned off (its row gone from `layers.json`), it is no longer loaded;
+/// the person's own `local/customize` stays loaded throughout.
+#[test]
+fn a_setup_layer_that_appears_while_running_installs_with_its_reads_and_turns_off() {
+    let session = Session::new();
+    let mux = session.open();
+    let setups = session.0.join("setups");
+    let sources = Sources { setups: Some(setups.clone()), ..session.sources() };
+    let supervisor = session.supervisor_with_sources(&mux, sources);
+    write_app(&session.0.join("customize"), "local/customize", "1.0.0");
+    let layer = setups.join("setup-leo-dusk");
+    write_app(&layer, "local/setup-leo-dusk", "1.0.0");
+    let path = layer.join("cmux-app.v2.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["scopes"] = json!({"workspace:read": "r", "terminal:write": "w"});
+    std::fs::write(&path, manifest.to_string()).unwrap();
+    let index = |layers: Value| {
+        let index = json!({"cmuxSetupLayers": 1, "layers": layers});
+        std::fs::write(setups.join("layers.json"), index.to_string()).unwrap();
+    };
+    index(json!([{"id": "leo/dusk", "app": "local/setup-leo-dusk", "dir": "setup-leo-dusk"}]));
+    let prints = supervisor.reload_local_apps(&HashMap::new());
+    let record = supervisor.inner.lock().unwrap().mirror.apps["local/setup-leo-dusk"].clone();
+    assert!(record.installed);
+    assert_eq!(record.grants.into_iter().collect::<Vec<_>>(), vec!["workspace:read".to_string()]);
+    assert!(record.sandboxed);
+    assert_eq!(
+        supervisor.inner.lock().unwrap().catalog.setup_layers,
+        vec!["local/setup-leo-dusk".to_string()]
+    );
+
+    index(json!([]));
+    let mut unread = prints;
+    unread.values_mut().for_each(|print| *print = u64::MAX);
+    supervisor.reload_local_apps(&unread);
+    let inner = supervisor.inner.lock().unwrap();
+    assert!(!inner.catalog.packages.contains_key("local/setup-leo-dusk"), "off: not loaded");
+    assert!(inner.catalog.packages.contains_key("local/customize"));
+    drop(inner);
     drop(supervisor);
     mux.shutdown();
 }

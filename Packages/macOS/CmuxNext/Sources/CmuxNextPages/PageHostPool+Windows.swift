@@ -5,6 +5,8 @@ extension PageHostPool {
     public func follow(_ window: NSWindow) {
         guard window !== target else { return }
         target = window
+        // No spare while a projection is open (``projectionIsOpen``): parked there it would load the worktree.
+        if projectionIsOpen() { dropSpare() }
         if let spare, let content = window.contentView { park(spare, in: content) }
         scheduleBuild()
     }
@@ -53,7 +55,7 @@ extension PageHostPool {
             parking.autoresizingMask = [.width, .height]
             content.addSubview(parking, positioned: .below, relativeTo: nil)
         }
-        if host.window?.firstResponder === host.webKitView { host.window?.makeFirstResponder(nil) }
+        if let wk = host.webKitViewIfLoaded, host.window?.firstResponder === wk { host.window?.makeFirstResponder(nil) }
         host.frame = parking.bounds
         host.autoresizingMask = [.width, .height]
         if host.superview !== parking { parking.addSubview(host) }

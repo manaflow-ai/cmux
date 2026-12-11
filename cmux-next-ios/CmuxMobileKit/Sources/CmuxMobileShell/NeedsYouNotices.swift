@@ -32,7 +32,12 @@ enum NeedsYouNotices {
     static func closed(_ delivered: [(identifier: String, payload: PushPayload)], in store: FeedStore) -> [String] {
         delivered.compactMap { notification in
             let payload = notification.payload
-            guard payload.kind.isAsk, let permission = payload.permissionId,
+            guard payload.kind.isAsk else { return nil }
+            // A request of the Mac app's own Feed (a PR held for trial, #33818): `feed-<id>`.
+            if let event = payload.eventId, store.isClosedMacRequest(eventID: event, mac: payload.mac) {
+                return notification.identifier
+            }
+            guard let permission = payload.permissionId,
                   store.isClosedAsk(permissionID: permission, mac: payload.mac) else { return nil }
             return notification.identifier
         }
@@ -42,6 +47,8 @@ enum NeedsYouNotices {
     /// an ask it has not reloaded yet is not closed.
     static func sync(_ store: FeedStore) async {
         guard store.syncState == .live else { return }
+        // Only an app has a notification center: a test hosting the shell has none, and asking it throws.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let center = UNUserNotificationCenter.current()
         let delivered: [(identifier: String, payload: PushPayload)] = await center.deliveredNotifications().compactMap { notification in
             let identifier = notification.request.identifier

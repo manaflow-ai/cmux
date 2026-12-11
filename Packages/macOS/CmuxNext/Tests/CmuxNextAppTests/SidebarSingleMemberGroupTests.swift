@@ -120,17 +120,19 @@ import Testing
         #expect(layout.row(for: .group(GroupID("g-coord"))) != nil)
     }
 
-    /// A collapsed group of one same-named member draws as on base: its header alone, unless the member is kept shown
-    /// in it (the active workspace), and then that member's one row.
-    @Test func aCollapsedSameNameGroupFoldsAsBefore() throws {
+    /// A collapsed group of one same-named member draws its header alone, whether or not that member is the active
+    /// workspace: a collapsed group hides every member (user, 2026-12-08: "no exceptions, not even the active
+    /// workspace"), so the member's row never takes the header's place there.
+    @Test func aCollapsedSameNameGroupDrawsItsHeaderAlone() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", isCollapsed: true, workspaces: [ws("w-coord", "release-coord")])
         #expect(layout([.group(group)]).rows.map(\.key) == [.group(GroupID("g-coord"))], "folded: the header alone")
         var options = SidebarLayoutOptions()
         options.activeWorkspaceID = WorkspaceID("w-coord")
-        let kept = layout([.group(group)], options: options)
-        #expect(kept.row(for: .group(GroupID("g-coord"))) == nil)
-        let row = try #require(kept.row(for: .workspace(WorkspaceID("w-coord"))))
-        #expect(row.standsForGroup)
+        let active = layout([.group(group)], options: options)
+        #expect(active.rows.map(\.key) == [.group(GroupID("g-coord"))], "folded with its member active: the header alone")
+        let header = try #require(active.row(for: .group(GroupID("g-coord"))))
+        #expect(header.isCollapsed)
+        #expect(!header.standsForGroup)
     }
 
     /// Astra review: with Done folding on, a same-named member marked Done goes into the group's "Done (1)" row, exactly
@@ -268,7 +270,7 @@ import Testing
             default: nil
             }
         }, section: { _ in "sec" }, begin: { _ in [:] }, drop: { _, _ in })
-        let (geometry, rows) = doc.geometry(layout, width: 240, acceptance: [:])
+        let geometry = doc.geometry(layout, width: 240, acceptance: [:])
         let one = try #require(layout.row(for: .workspace(WorkspaceID("w-coord"))))
         let span = one.height
         func target(_ fraction: CGFloat) -> SidebarDocTarget? { geometry.hit(CGPoint(x: 100, y: one.y + span * fraction))?.target }
@@ -276,7 +278,7 @@ import Testing
         #expect(target(0.5) == SidebarDocTarget(section: "sec", parent: "g_g-coord"), "middle: into the group")
         #expect(target(0.9) == SidebarDocTarget(section: "sec", after: "g_g-coord"), "bottom band: after the group")
         let hit = try #require(geometry.hit(CGPoint(x: 100, y: one.y + span / 2)))
-        #expect(rows[hit.slot.key].map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
+        #expect(geometry.row(for: hit.slot).map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
     }
 
     /// Sol review: opening a folded same-named single-member group draws its one row, as a full layout does (the
@@ -297,7 +299,37 @@ import Testing
         #expect(try #require(open.row(for: .workspace(WorkspaceID("w-coord")))).standsForGroup)
     }
 
-    /// The group's line runs along the one row, at the header bar's left edge, in the group's color.
+    /// F1 of #36457 (ask-71821f1cda, Leo 2026-11-05: "when you're collapsing a group, the text needs to fade faster"):
+    /// collapsing a group drawn as its one row hides that row under the header that takes its place, so it fades on
+    /// `fadeOut` and slides under the header like any collapsed member (`SidebarRowTransition.isFolded`), not over the
+    /// whole `.move` spring as a closed workspace.
+    @Test func collapsingASameNameGroupFoldsItsOneRowUnderTheHeader() throws {
+        func nodes(collapsed: Bool) -> [SidebarNode] {
+            [.workspace(ws("w-loose", "loose")),
+             .group(SidebarGroup(id: GroupID("g-coord"), name: "release-coord", isCollapsed: collapsed, workspaces: [ws("w-coord", "release-coord")])),
+             .workspace(ws("w-below", "below"))]
+        }
+        let open = layout(nodes(collapsed: false)), closed = layout(nodes(collapsed: true))
+        let row = try #require(open.row(for: .workspace(WorkspaceID("w-coord"))))
+        try #require(row.standsForGroup && open.row(for: .group(GroupID("g-coord"))) == nil, "open: the one row, no header")
+        let header = try #require(closed.row(for: .group(GroupID("g-coord"))))
+        try #require(closed.row(for: .workspace(WorkspaceID("w-coord"))) == nil, "collapsed: the header alone")
+        #expect(SidebarRowTransition.isFolded(row, from: open, to: closed), "the collapse hides the one row")
+        #expect(SidebarRowTransition.foldedY(row, from: open, to: closed) == header.y, "it folds under the header")
+        let end = SidebarRowTransition.removeFrame(row, current: CGRect(x: 0, y: row.y, width: 200, height: row.height),
+                                                   runTop: row.y, from: open, to: closed)
+        #expect(end.minY == header.y)
+        #expect(end.height == row.height, "it slides under the header, not shut to nothing")
+        let below = try #require(open.row(for: .workspace(WorkspaceID("w-below"))))
+        #expect(!SidebarRowTransition.isFolded(below, from: open, to: layout(Array(nodes(collapsed: false).dropLast()))),
+                "a closed loose workspace still closes its slot")
+        // Opening it again unfolds the one row where the header was, at full height.
+        let target = CGRect(x: 0, y: row.y, width: 200, height: row.height)
+        let start = SidebarRowTransition.insertFrame(row, target: target, runTop: row.y, from: closed, to: open)
+        #expect(start == CGRect(x: 0, y: header.y, width: 200, height: row.height))
+    }
+
+    /// The group's line runs along the one row, inside its pill edge (where a header bar's would be), in the group's color.
     @Test func theOneRowCarriesTheGroupsLine() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", color: .purple, workspaces: [ws("w-coord", "release-coord")])
         let layout = layout([.group(group)])
@@ -309,7 +341,7 @@ import Testing
         #expect(line.group == group.id)
         #expect(line.frame.minY == frame.minY)
         #expect(line.frame.maxY == frame.maxY)
-        #expect(line.frame.minX == SidebarStyle.groupBarX(membersMinX: frame.minX))
+        #expect(line.frame.minX == frame.minX + SidebarStyle.groupRailOffset())
         #expect(line.frame.width == SidebarStyle.groupBarWidth)
     }
 }

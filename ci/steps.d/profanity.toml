@@ -1,0 +1,39 @@
+# No profanity (scripts/check-profanity.py, CLAUDE.md): the lines the pull request adds (the merge commit's diff from
+# the base tip, HEAD^1), its title (the squash commit's subject, from the event) and the messages of all its commits
+# (the API; with no token or no answer, only the head commit the depth-2 checkout holds, HEAD^1..HEAD^2), plus the
+# check's own tests. On the push tier (a feat-cmux-next tip) only the added lines: a landed message cannot be
+# reworded, and a base merge's second parent is another pull request's commit. Every path is an input: any added
+# line may hold a word. A false positive goes in scripts/profanity/allowlist.txt with a reason; the pull request's
+# own allowlist applies to it.
+[step.profanity]
+job = "linux"
+pr_scope = false
+timeout = 120
+title = "No profanity in added lines, commit messages and the title"
+about = "scripts/check-profanity.py --diff HEAD^1 --head HEAD (the merge commit's added lines); on a pull request also its title and every commit message; and its tests"
+inputs = [
+  "**",
+]
+run = '''
+status=0
+python3 -I scripts/check-profanity.py --diff HEAD^1 --head HEAD || status=1
+if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
+  title="$(python3 -I -c 'import json, os; print(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]["title"])')"
+  number="$(python3 -I -c 'import json, os; print(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]["number"])')"
+  python3 -I scripts/check-profanity.py --title="$title" || status=1
+  messages="$(mktemp)"
+  if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null \
+    && gh api "repos/$GITHUB_REPOSITORY/pulls/$number/commits?per_page=100" --paginate \
+      --jq '.[] | .commit.message + "\n"' > "$messages"; then
+    python3 -I scripts/check-profanity.py --text "$messages" --label "commit messages" || status=1
+  else
+    echo "::notice title=profanity::the pull request's commits could not be listed; checking the head commit's message only"
+    if git rev-parse -q --verify HEAD^2 >/dev/null; then
+      python3 -I scripts/check-profanity.py --commits HEAD^1..HEAD^2 || status=1
+    fi
+  fi
+  rm -f "$messages"
+fi
+python3 tests/test_check_profanity.py || status=1
+exit "$status"
+'''

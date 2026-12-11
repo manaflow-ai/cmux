@@ -9,11 +9,38 @@ mod agent_revive;
 #[path = "auto_resume_capacity.rs"]
 mod capacity;
 
+#[path = "auto_resume_capacity_failover.rs"]
+mod capacity_failover;
+
+#[path = "auto_resume_context.rs"]
+mod context;
+
+#[path = "auto_resume_rate_hold.rs"]
+mod rate_hold;
+
+#[path = "auto_resume_exit_429.rs"]
+mod exit_429;
+
+#[path = "auto_resume_429_storm.rs"]
+mod storm_429;
+
+#[path = "auto_resume_overload_storm.rs"]
+mod overload_storm;
+
+#[path = "auto_resume_529_chaos.rs"]
+mod chaos_529;
+
 #[path = "auto_resume_limits.rs"]
 mod limits;
 
 #[path = "auto_resume_retry.rs"]
 mod retry;
+
+#[path = "auto_resume_refused.rs"]
+mod refused;
+
+#[path = "auto_resume_race.rs"]
+mod race;
 
 /// Every event kind of a session, oldest first.
 fn kinds(hub: &Hub, id: &str) -> Vec<String> {
@@ -82,6 +109,30 @@ async fn a_turn_a_connection_error_cut_off_goes_on_by_itself() {
     assert!(text.contains("stream disconnected"), "{text}");
     let summary = hub.session_summary(&hub.resolve(&id).unwrap());
     assert_eq!(summary["lastTurn"]["status"], "completed", "{summary}");
+}
+
+#[tokio::test]
+async fn a_codex_terminal_502_is_resumed_from_its_structured_status() {
+    let env = BTreeMap::from([(String::from("FAKE_CODEX_STEER"), String::from("1"))]);
+    let (hub, mut c) =
+        setup_family(PermissionPolicy::ApproveAll, env, BTreeMap::new(), false, Some("codex"))
+            .await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![20]);
+    let id = new_session(&mut c, "codex-502").await;
+    let r = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "codex-502-once: recover"}], "_meta": {"acpmux": {"promptId": "p-codex-502"}}}),
+        )
+        .await;
+    assert!(r.unwrap_err().contains("upstream request failed"));
+
+    let k = until(&hub, &id, |k| k.iter().filter(|k| *k == "turn_result").count() == 2).await;
+    assert!(k.iter().any(|k| k == "auto_resume_scheduled"), "{k:?}");
+    let messages = user_messages(&hub, &id);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[1]["promptId"], "p-codex-502~resume-1");
+    assert_eq!(hub.session_summary(&hub.resolve(&id).unwrap())["lastTurn"]["status"], "completed");
 }
 
 #[tokio::test]
@@ -189,18 +240,16 @@ async fn a_turn_stopped_mid_stream_is_not_continued_when_it_ends_in_a_connection
     let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
     hub.config.write().await.auto_resume_delays_ms = Some(vec![20]);
     let id = new_session(&mut c, "stopped").await;
+    // Attached here, so the agent's stream reaches `c`: the Stop must come mid-stream, after
+    // the agent has the prompt. A turn that only started (`session.turn()`) may not have
+    // written its prompt yet; a Stop then ends it before the agent sees it ("stopped before
+    // this prompt reached the agent"), with no connection error at all.
+    c.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await.unwrap();
     let mut other = connect(&hub).await;
     let params =
         json!({"sessionId": id, "prompt": [{"type": "text", "text": "net-fail-on-cancel"}]});
     let turn = tokio::spawn(async move { other.request(method::SESSION_PROMPT, params).await });
-    let session = hub.resolve(&id).unwrap();
-    for _ in 0..400 {
-        if session.turn().is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(session.turn().is_some(), "the turn never started");
+    c.wait_for(method::SESSION_UPDATE, |p| p["update"]["content"]["text"] == "running").await;
     c.request(method::SESSION_CANCEL, json!({"sessionId": id})).await.unwrap();
     let r = turn.await.unwrap();
     assert!(r.unwrap_err().contains("stream disconnected"));
@@ -246,36 +295,47 @@ async fn a_chat_being_moved_is_not_continued() {
 
 /// Stop lands after the turn has ended but before its continuation is scheduled. The test holds
 /// the config lock, so the failed turn waits in `route_failure` (a refused connection is a
-/// route-class failure) after it has given up its turn.
+/// route-class failure) after it has given up its turn. The lock is taken only once the agent has
+/// the prompt (it opened the FIFO): the turn reads the config on its way to the prompt
+/// (`repo_sync::wait` and the team and silence settings), and a lock held from the turn's start
+/// stops it there, so its agent never answers. The agent answers once the test closes the FIFO.
 #[tokio::test]
 async fn stop_between_the_failure_and_its_scheduling_still_prevents_the_continuation() {
     let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
     hub.config.write().await.auto_resume_delays_ms = Some(vec![20]);
     let id = new_session(&mut c, "gap").await;
+    let gate = std::env::temp_dir().join(format!("acpmux-gap-{}", uuid::Uuid::now_v7()));
+    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
     let mut other = connect(&hub).await;
-    let params =
-        json!({"sessionId": id, "prompt": [{"type": "text", "text": "net-refused-later"}]});
+    let text = format!("net-refused-gate: {}", gate.display());
+    let params = json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
     let turn = tokio::spawn(async move { other.request(method::SESSION_PROMPT, params).await });
+    // Opening the FIFO for writing returns once the agent opened it: it has the prompt.
+    let path = gate.clone();
+    let writer =
+        tokio::task::spawn_blocking(move || std::fs::OpenOptions::new().write(true).open(path));
+    let writer = tokio::time::timeout(Duration::from_secs(20), writer)
+        .await
+        .expect("the agent never got the prompt")
+        .unwrap()
+        .unwrap();
     let session = hub.resolve(&id).unwrap();
-    for _ in 0..400 {
-        if session.turn().is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(session.turn().is_some(), "the turn never started");
+    assert!(session.turn().is_some(), "the turn is running");
     let config = hub.config.write().await;
+    // The agent answers: the turn ends, then waits on the config to schedule its continuation.
+    drop(writer);
     for _ in 0..400 {
         if session.turn().is_none() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(session.turn().is_none(), "the turn never ended");
+    assert!(session.turn().is_none(), "the turn never ended: {:?}", kinds(&hub, &id));
     hub.cancel(&session).await.unwrap();
     drop(config);
     let r = turn.await.unwrap();
     assert!(r.unwrap_err().contains("connection refused"));
+    let _ = std::fs::remove_file(&gate);
     tokio::time::sleep(Duration::from_millis(300)).await;
     let k = kinds(&hub, &id);
     assert!(!k.iter().any(|k| k == "auto_resume_scheduled"), "{k:?}");

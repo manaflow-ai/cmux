@@ -156,8 +156,9 @@ struct SidebarOptimisticSaveTests {
         await launched.stop()
     }
 
-    /// Group rename on the personal path already held as a pending edit; its failed save now also says so.
-    @Test func groupRenameRollsBackWithAnError() async throws {
+    /// Group rename on the personal path, with no daemon to answer: an unanswered save is not a refusal, so the new
+    /// name stays and no error shows while it is sent again (Leo, 2026-11-03: "THEN WE UNDO IT!!! WHICH IS BAD!!!").
+    @Test func groupRenameWithNoAnswerKeepsTheNameAndShowsNoError() async throws {
         let window = try Self.window()
         let bridge = window.bridge
         let group = try #require(bridge.model.sections.flatMap(\.nodes).compactMap { node -> GroupID? in
@@ -166,9 +167,10 @@ struct SidebarOptimisticSaveTests {
         bridge.handle(.renameGroup(group, "Renamed"))
         bridge.resync()
         #expect(Self.groups(bridge) == ["Renamed"], "Rename did not hold through a recompute")
-        await RapidWorkspaceCreateTests.wait(within: .seconds(10)) { !window.notices.shown.isEmpty }
-        #expect(Self.groups(bridge) == ["Work"], "the name stayed after its save failed")
-        #expect(window.notices.shown.count == 1, "the failed rename showed no error: \(window.notices.shown)")
+        await RapidWorkspaceCreateTests.wait(within: .seconds(3)) { !window.notices.shown.isEmpty }
+        bridge.resync()
+        #expect(Self.groups(bridge) == ["Renamed"], "an unanswered save undid the rename")
+        #expect(window.notices.shown.isEmpty, "an unanswered save showed an error: \(window.notices.shown)")
         withExtendedLifetime(window.state) {}
     }
 }
@@ -301,5 +303,77 @@ struct SidebarDocOptimisticGroupTests {
         await RapidWorkspaceCreateTests.wait(within: .seconds(10)) { !refusals.shown.isEmpty }
         #expect(Self.groups(store)["g_g-work"]?.name == "Work", "the refused rename stayed")
         #expect(refusals.shown.count == 1, "the refused rename showed no error")
+    }
+
+    /// Committing an inline group rename on the sidebar document path updates the shown header in the commit turn
+    /// without flashing back to the previous name while off-main reprojection runs, holds across an intervening
+    /// resync, and rolls back cleanly when the daemon refuses the rename.
+    @Test func inlineGroupRenameDoesNotFlashPreviousNameAndRollsBackOnRefusal() async throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let daemonStore = services.machines.local.store
+        let json = #"{"app":"cmux-tui","protocol":1,"session":"s1","generation":"g1","capabilities":["sidebar-doc-v1"]}"#
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
+        daemonStore.noteHandshake(identity)
+        daemonStore.connectionState = .connected(identity)
+        let keys = ["scratch", "docs", "web", "api", "deploy"]
+        let tree = DaemonTree(registryID: "s1", workspaces: keys.enumerated().map { index, key in
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: UInt64(index + 1)), key: WorkspaceKey(rawValue: key),
+                              resourceID: ResourceID(rawValue: key), name: key)
+        })
+        daemonStore.apply(snapshot: tree)
+        let docStore = try await Self.store(refuses: true)
+        let refusals = SidebarOptimisticSaveTests.Notices()
+        docStore.onRefused = { refusals.shown.append($0) }
+        docStore.show(live: Self.live)
+        services.sidebarDoc.store = docStore
+        let record = try JSONDecoder().decode(WindowRecord.self, from: Data(#"{"id":"doc-rename","workspace_key":"doc-rename-home"}"#.utf8))
+        let state = WindowState(record: record)
+        services.windows.registry.provisional[state.id] = keys
+        let bridge = SidebarBridge(services: services, state: state)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 600), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            bridge.container.sidebarView.list.inlineRename.end(commit: false)
+            bridge.teardown()
+            window.close()
+        }
+        bridge.container.frame = NSRect(x: 0, y: 0, width: 260, height: 600)
+        window.contentView?.addSubview(bridge.container)
+        window.orderFrontRegardless()
+        bridge.resync()
+        let list = bridge.container.sidebarView.list
+        list.reload(animated: false)
+        list.layoutSubtreeIfNeeded()
+
+        let group = GroupID("g_g-work")
+        let header = try #require(list.rowViews[.group(group)] as? GroupHeaderRowView, "group header not realized")
+        try #require(header.name.stringValue == "Work")
+
+        list.inlineRename.begin(.group(group), inPlace: true)
+        let field = try #require(list.inlineRename.session?.field, "inline rename did not open")
+        field.stringValue = "Work Renamed"
+        list.inlineRename.end(commit: true, byKeyboard: true)
+
+        // Immediately in the commit turn (before any async showOffMain hop), the revealed label shows the new name.
+        #expect(!header.name.isHidden, "group title stayed hidden after commit")
+        #expect(header.name.stringValue == "Work Renamed", "group header flashed back to '\(header.name.stringValue)' on commit")
+        #expect(bridge.model.group(group)?.name == "Work Renamed")
+        #expect(docStore.shown?.machines["s1"]?.contains { if case let .group(g) = $0 { g.id == group.rawValue && g.name == "Work Renamed" } else { false } } == true,
+                "store.shown still held the old name before showOffMain")
+
+        // An intervening resync before showOffMain lands must also keep the new name.
+        bridge.resync()
+        list.reload(animated: false)
+        #expect(header.name.stringValue == "Work Renamed", "an intervening resync flashed the old name")
+
+        // Once the refusing remote rejects the rename and the projection refreshes, the name rolls back cleanly.
+        await RapidWorkspaceCreateTests.wait(within: .seconds(10)) { !refusals.shown.isEmpty }
+        docStore.show(live: Self.live)
+        bridge.resync()
+        list.reload(animated: false)
+        #expect(header.name.stringValue == "Work", "refused rename did not roll back to original name")
+        withExtendedLifetime(state) {}
     }
 }

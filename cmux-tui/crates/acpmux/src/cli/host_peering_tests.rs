@@ -89,7 +89,7 @@ impl Io for Fake {
     fn ssh(&self, argv: &[String]) -> Ran {
         self.scripts.borrow_mut().push(argv.to_vec());
         let command = argv.last().map(String::as_str).unwrap_or("");
-        let unwrapped = crate::cli::hosts::script_of(command);
+        let unwrapped = crate::hosts::script_of(command);
         let script = unwrapped.as_deref().unwrap_or(command);
         if script.contains(BACK_OK) {
             match self.back {
@@ -136,7 +136,7 @@ impl Fake {
     fn mutated_there(&self) -> bool {
         self.scripts.borrow().iter().any(|argv| {
             argv.last()
-                .and_then(|s| crate::cli::hosts::script_of(s))
+                .and_then(|s| crate::hosts::script_of(s))
                 .is_some_and(|s| s.contains("host add"))
         })
     }
@@ -186,7 +186,7 @@ fn the_probe_is_a_fixed_script_with_the_destination_quoted() {
     );
     assert_eq!(argv[9], "huge-blue");
     assert_eq!(
-        crate::cli::hosts::script_of(&argv[10]).unwrap(),
+        crate::hosts::script_of(&argv[10]).unwrap(),
         format!(
             "if ssh -o BatchMode=yes -o ConnectTimeout=8 -- 'leo@cosmic-gray.tail9.ts.net' true </dev/null; then echo {BACK_OK}; else echo {BACK_FAILED}; fi"
         )
@@ -315,7 +315,7 @@ async fn peer_never_overwrites_a_name_taken_by_another_url() {
         let r = peer_with(&fake, &target(None), fix).await;
         assert_eq!(r.state, StepState::Fail);
         assert!(r.detail.contains("already the peer at ssh://other-box"), "{}", r.detail);
-        assert!(r.fix.as_deref().unwrap_or("").contains("host rm hb"));
+        assert!(r.fix.as_deref().unwrap_or("").contains("machine rm hb"));
     }
     assert!(!fake.mutated_here());
     // The same destination spelled with the default port is the same peer.
@@ -367,7 +367,7 @@ async fn peer_back_never_overwrites_a_name_taken_there() {
         let r = peer_back_with(&fake, &target(None), fix).await;
         assert_eq!(r.state, StepState::Fail);
         assert!(r.detail.contains("already has a peer named cosmic at ssh://somewhere-else"));
-        assert!(r.fix.as_deref().unwrap_or("").contains("host rm cosmic"));
+        assert!(r.fix.as_deref().unwrap_or("").contains("machine rm cosmic"));
     }
     assert!(!fake.mutated_there());
 }

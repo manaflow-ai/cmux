@@ -6,6 +6,7 @@ import { useT } from "./i18n";
 import { ContextRing } from "./ComposerPickers";
 import { openPicker } from "./pickerOpeners";
 import { compactingUsage } from "./usageStats";
+import { contextRingLook } from "./contextRingLook.experiment";
 
 type Props = {
   used?: number;
@@ -13,7 +14,12 @@ type Props = {
   setup?: number;
   breakdown?: unknown;
   details?: boolean;
+  /// The agent offers /compact: the card shows Compact conversation above Details.
+  compact?: boolean;
+  /// A turn or a compaction runs: the row stays, disabled.
+  compactDisabled?: boolean;
   wheel?: "compact" | "standard" | "minimal";
+  material?: "before" | "quieter" | "standard" | "denser";
   /// The prompt cache's time left (ms; 0 or less: expired), on a pinned clock.
   cacheLeftMs?: number;
 };
@@ -29,6 +35,7 @@ function GalleryContextRing(props: Props) {
     <div
       className={`context-ring-gallery context-ring-gallery--${props.wheel ?? "compact"}`}
       data-context-automation={requested ? "requested" : "idle"}
+      data-context-material={props.material}
     >
       <ContextRing
         used={props.used}
@@ -39,6 +46,9 @@ function GalleryContextRing(props: Props) {
         now={galleryNow}
         // The chat's Session Info reveal (App.tsx); the gallery has no Session Info to open.
         onOpenDetails={props.details ? () => {} : undefined}
+        // The chat's /compact (App.tsx compactChat); the gallery sends nothing.
+        onCompact={props.compact ? () => {} : undefined}
+        compactDisabled={props.compactDisabled}
       />
       <button
         type="button"
@@ -89,6 +99,39 @@ const detailsRow: Play = async (ctx) => {
   if (delta > 0.5) throw new Error(`The Details chevron is ${delta.toFixed(2)} px off the label's centre`);
 };
 
+// Compact conversation is a full-bleed row directly above Details, with nothing between them.
+const compactRow =
+  (emphasis: boolean, disabled: boolean): Play =>
+  async (ctx) => {
+    await hoverCard(ctx);
+    const rows = [...ctx.document.querySelectorAll<HTMLButtonElement>(".acpmux-context-card-foot button")];
+    const [compact, details] = rows;
+    if (!compact?.classList.contains("acpmux-context-card-compact") || !details)
+      throw new Error("Compact conversation is not the row above Details");
+    if (compact.hasAttribute("data-emphasis") !== emphasis)
+      throw new Error(`Compact conversation emphasis is not ${emphasis}`);
+    if (compact.disabled !== disabled) throw new Error(`Compact conversation disabled is not ${disabled}`);
+    const gap = details.getBoundingClientRect().top - compact.getBoundingClientRect().bottom;
+    if (Math.abs(gap) > 0.5) throw new Error(`Compact conversation and Details are ${gap.toFixed(2)} px apart`);
+  };
+
+/// Leo's 2026-11-25 screenshot: 98% · 154.1K / 157.1K, Messages, MCP tools and Agent setup.
+const LEO_NEAR_FULL = {
+  used: 154_100,
+  size: 157_100,
+  details: true,
+  compact: true,
+  breakdown: {
+    maxTokens: 157_100,
+    categories: [
+      { name: "Messages", kind: "used", tokens: 118_600 },
+      { name: "MCP tools", kind: "used", tokens: 9_400 },
+      { name: "System prompt", kind: "used", tokens: 26_100 },
+      { name: "Free space", kind: "free", tokens: 3_000 },
+    ],
+  },
+} satisfies Props;
+
 export default componentEntry<Props>({
   id: "agent-pane.context-ring",
   title: "Context usage ring",
@@ -118,7 +161,32 @@ export default componentEntry<Props>({
     },
   },
   load: async () => GalleryContextRing,
+  // Leo (2026-11-03) read the ring at 68% as a loading spinner. Compare its looks at 25, 68 and 95%
+  // (variants gauge-*); `track` shipped: a visible remaining-share track and flat arc ends.
+  experiment: {
+    definition: contextRingLook,
+    script: [{ name: "Rest", run: async () => {} }],
+  },
   variants: {
+    ...Object.fromEntries(
+      (["before", "quieter", "standard", "denser"] as const).map((material) => [
+        `material-${material}`,
+        {
+          note: `${material}: the actual context ring opens its actual hover card. Only material changes; capture in both appearances. Standard reuses the shared transient token.`,
+          props: { used: 111_000, size: 475_000, setup: 21_000, details: true, material },
+          play: hoverCard,
+        },
+      ]),
+    ),
+    ...Object.fromEntries(
+      ([25, 68, 95] as const).map((percent) => [
+        `gauge-${percent}`,
+        {
+          note: `${percent}% used, the quiet row's resting ring: the remaining share is a visible track, so the circle reads as a gauge and never as a spinner (compare the context-ring-look arms).`,
+          props: { used: percent * 2_000, size: 200_000 },
+        },
+      ]),
+    ),
     "unknown-usage": {
       note: "Before the first usage report the ring keeps its place, and automation cannot open an empty 0% surface.",
       props: {},
@@ -218,6 +286,21 @@ export default componentEntry<Props>({
         },
       ]),
     ),
+    "compact-row-near-full": {
+      note: 'Leo (2026-11-25: "honestly do we want a compact button here or..."): his 98% card with Compact conversation above Details, in the accent from 80% used. It sends /compact, as typing it does; the chat starts straight in "Compacting conversation".',
+      props: LEO_NEAR_FULL,
+      play: compactRow(true, false),
+    },
+    "compact-row-plain": {
+      note: "Under 80% used the same row reads in the muted ink, as Details does: always there where the agent offers /compact, never loud.",
+      props: { used: 60_000, size: 200_000, details: true, compact: true },
+      play: compactRow(false, false),
+    },
+    "compact-row-mid-turn": {
+      note: "While a turn or a compaction runs the row keeps its place, disabled, so the card never resizes under the pointer.",
+      props: { ...LEO_NEAR_FULL, compactDisabled: true },
+      play: compactRow(true, true),
+    },
     "popover-near-limit": {
       note: "A near-full context window keeps the usage track legible without expanding the popover or changing the composer row.",
       props: { used: 810_000, size: 1_000_000, details: true },
@@ -236,19 +319,19 @@ export default componentEntry<Props>({
       props: { used: 111_000, size: 475_000, wheel: "minimal" },
     },
     "usage-empty": {
-      note: "A fresh chat: usage is known but nothing is used, so only the 1px track shows.",
+      note: "A fresh chat: usage is known but nothing is used, so only the track shows.",
       props: { used: 0, size: 200000 },
     },
     "usage-30": {
-      note: "About a third used: a filled wedge from twelve o'clock, read as a share rather than a spinner.",
+      note: "About a third used: an arc from twelve o'clock over the visible track, read as a share rather than a spinner.",
       props: { used: 60000, size: 200000 },
     },
     "usage-75": {
-      note: "Three quarters used: the wedge covers most of the disc, still in the quiet text color.",
+      note: "Three quarters used: the arc runs most of the way round, the rest of the circle still drawn as track.",
       props: { used: 150000, size: 200000 },
     },
     "usage-full": {
-      note: "The window is full: the wedge is a whole disc inside the track.",
+      note: "The window is full: the arc is the whole ring.",
       props: { used: 200000, size: 200000 },
     },
   },

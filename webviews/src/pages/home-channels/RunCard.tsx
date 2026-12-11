@@ -8,13 +8,13 @@ import { RunTranscript } from "./RunTranscript";
 import { usePageNow } from "../../ui/pageClock";
 import { runBlocks } from "./runBlocks";
 export { runBlocks } from "./runBlocks";
-import type { Presentation } from "./presentation";
+import type { ChatDetail } from "./presentation";
 import { RunMessage } from "./RunMessage";
 import { RunMessageCache } from "./runMessages";
 export { stepActivity } from "./runMessages";
 import { AgentNamesContext } from "../../agent-session/acpmux/conversation/agentNames";
 import { ChevronRight } from "../../agent-session/acpmux/conversation/icons";
-import { ToolRows } from "../../agent-session/acpmux/conversation/TurnRows";
+import { HomeToolGroup } from "./HomeToolGroup";
 import { formatDuration } from "../../agent-session/acpmux/conversation/turns";
 import type { Strings } from "../shared/i18n";
 import { liveReply, tail, useLiveRun, type LiveBook } from "./live";
@@ -99,6 +99,7 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
     [messageCache, steps, run.conversation, run.author, run.id],
   );
   const shown = useMemo(() => (open ? runBlocks(run, work.slice(-CARD_STEPS)) : []), [open, run, work]);
+  const stepsById = useMemo(() => new Map(steps.map((step) => [step.id, step])), [steps]);
   const count = run.stepCount;
   // Tokens, not dollars: most runs go through a subscription or a router, where the harness's dollar
   // figure (pay-per-token API prices) is not what anyone pays. The run sheet keeps it, labelled.
@@ -121,7 +122,7 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
               {tokens && <span className="lg-run-meta">{strings.format("run.tokens", tokens)}</span>}
             </span>
           )}
-          <ChevronRight size={14} strokeWidth={1.2} className={`lg-run-chevron cv-rotor${open ? " is-open" : ""}`} />
+          <ChevronRight size={14} className={`lg-run-chevron cv-rotor${open ? " is-open" : ""}`} />
         </button>
         <button type="button" className="lg-link-button lg-run-open" onClick={() => onOpen(run)}>
           {strings.t("run.open")}
@@ -153,9 +154,16 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
           {count > shown.length && <p className="lg-run-more">{strings.t("run.earlier")}</p>}
           {shown.map((block) =>
             block.kind === "tools" ? (
-              <AgentNamesContext.Provider key={block.key} value={agentNames ?? EMPTY_AGENT_NAMES}>
-                <ToolRows row={block.row} />
-              </AgentNamesContext.Provider>
+              <HomeToolGroup
+                key={block.key}
+                row={block.row}
+                steps={(block.row.items ?? []).flatMap((item) => {
+                  const step = item.tool ? stepsById.get(item.tool.id) : undefined;
+                  return step ? [step] : [];
+                })}
+                agentNames={agentNames ?? EMPTY_AGENT_NAMES}
+                collapsed
+              />
             ) : null,
           )}
         </div>
@@ -171,7 +179,8 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
 
 /** What a message row needs to show runs: the page's run book and the sheet's actions. */
 export interface RunsContextValue {
-  presentation?: Presentation;
+  /** The open conversation's place on the detail ladder (presentation.tsx). */
+  detail?: ChatDetail;
   book: RunBook;
   strings: Strings;
   /** The participants by id: a card shows its author's picture. */
@@ -197,10 +206,10 @@ export function MessageRuns({
 }) {
   const context = useContext(RunsContext);
   const reply = useRunEntry(context?.book, (book) => book.forReply(message));
-  const live = useLiveRuns(context?.book, message, context?.presentation === "transcript");
+  const live = useLiveRuns(context?.book, message, context?.detail !== undefined && context.detail !== "messages");
   const names = useMemo(() => participantNames(context?.people), [context?.people]);
   if (!context || (!reply && live.length === 0)) return null;
-  const transcript = context.presentation === "transcript";
+  const transcript = context.detail !== undefined && context.detail !== "messages";
   if (placement === "before" && !transcript) return null;
   const card = (entry: RunEntry) =>
     transcript ? (
@@ -210,6 +219,7 @@ export function MessageRuns({
         strings={context.strings}
         onLoad={context.onLoad}
         agentNames={names}
+        detail={context.detail}
       />
     ) : (
       <RunCard

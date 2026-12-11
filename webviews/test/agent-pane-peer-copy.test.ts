@@ -38,9 +38,16 @@
 //     the chat read again, with none of the session before's live records.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
-import { keptTail, rememberTail, resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
+const { keptTail, rememberTail, resetKeptTailsForTests } = await importWithDom(
+  () => import("../src/agent-session/acpmux/tailCache"),
+);
 
 const START = Date.UTC(2026, 9, 25, 9, 0, 0);
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
@@ -52,7 +59,8 @@ beforeAll(() => {
   scope.document = dom.window.document;
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   if (saved.had) Object.assign(scope, { window: saved.window, document: saved.document });
   else {
     delete scope.window;
@@ -420,10 +428,12 @@ class Daemon {
         : [];
       return this.reply(message.id, { result: { events, hasMore: false, lastSeq: seq } });
     }
+    // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
+    const ofKinds = eventKindsFilter(p.kinds);
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
       // An older page: the newest records before `beforeSeq`, as many as the limit takes.
       const before = Number(p.beforeSeq);
-      const older = this.log.filter((r) => r.seq < before);
+      const older = this.log.filter((r) => r.seq < before && ofKinds(r));
       const events = older.slice(-Number(p.limit ?? 400));
       return this.reply(message.id, {
         result: {
@@ -435,7 +445,7 @@ class Daemon {
     }
     if (message.method === "_acpmux/events") {
       const after = Number(p.afterSeq ?? 0);
-      const events = this.log.filter((r) => r.seq > after);
+      const events = this.log.filter((r) => r.seq > after && ofKinds(r));
       return this.reply(message.id, {
         result: { events, hasMore: false, lastSeq: this.log.at(-1)?.seq ?? 0 },
       });
@@ -800,6 +810,26 @@ test("a row naming a recreated session the Mac has a copy of draws that copy, of
   await flush();
   expect(text(tab.last())).toContain("fresh 3.");
   expect(tab.last()!.peerCopy).toBeUndefined();
+});
+
+test("a copy redrawn for a session recreated as its machine returns never draws as read from it", async () => {
+  const daemon = new Daemon();
+  daemon.copy = { events: turn(1, 4, "old"), generation: 100, lastSeq: 4 };
+  const tab = open(daemon);
+  live.push(await tab.client);
+  await flush();
+  const from = tab.drawn.length;
+  // Recreated, and its row says the machine is back: the Mac's copy of the new session is drawn
+  // offline, then the machine is read.
+  daemon.createdAt = 200;
+  daemon.copy = { events: turn(1, 2, "fresh"), generation: 200, lastSeq: 2 };
+  daemon.log = turn(1, 3, "fresh");
+  daemon.comeBack();
+  await flush();
+  expect(text(tab.last())).toContain("fresh 3.");
+  // A copy on screen is offline until the machine's page replaces it: never a frame of the copy
+  // marked as if it were read from the machine.
+  expect(tab.drawn.slice(from).filter((snapshot) => snapshot.peerCopy?.offline === false)).toEqual([]);
 });
 
 test("a machine whose page was read before its newest records replaces a copy past it", async () => {

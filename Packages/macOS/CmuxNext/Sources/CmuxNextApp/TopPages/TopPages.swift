@@ -3,7 +3,10 @@ import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextPages
+import CmuxNextSettings
 import CmuxNextSidebar
 import Foundation
 
@@ -33,28 +36,25 @@ enum TopPages {
         return controller.topPages.key(for: route)
     }
 
-    /// Actions on an existing tab (Close Tab, Cmd-W) refuse while the active
-    /// window shows a top page and the run names no tab: pages have no tabs
-    /// and do not close (TOP-SECTION-ITEMS-ARE-PAGES Q1). The refusal makes
-    /// `perform` report the run as not ran, so debug.key and menus agree.
-    static func installTabTargetReasons(_ services: AppServices) {
-        let registry = services.registry
-        for descriptor in registry.descriptors where descriptor.targets == [.tab] {
-            let previous = registry.action(for: descriptor.id)?.targetUnavailableReason
-            ActionTargetReasons.set(descriptor.id, in: registry) { [weak services] invocation in
-                if let reason = previous?(invocation) { return reason }
-                guard invocation.target == nil, invocation["tab"] == nil,
-                      services?.windows.active?.shownTopPage != nil else { return nil }
-                return RefusalStrings.topPageHasNoTabs
-            }
-        }
+    /// The registry's top-page rules (`ActionTopPageRules`): a run on an existing tab that names
+    /// none refuses while the active window shows a page (TOP-SECTION-ITEMS-ARE-PAGES Q1); a
+    /// person's New Tab, New Terminal Tab or split leaves the page and runs in the workspace.
+    static func installActionRules(_ services: AppServices) {
+        services.registry.install(ActionTopPageRules(isShowing: { [weak services] in services?.windows.active?.shownTopPage != nil },
+                                                     canLeave: { [weak services] in services?.windows.active?.leavingShowsWorkspace == true },
+                                                     leave: { [weak services] in _ = services?.windows.active?.leaveTopPage() },
+                                                     noTabs: { RefusalStrings.topPageHasNoTabs }, noPanes: { RefusalStrings.topPageHasNoPanes }))
     }
 
     /// Leaves the active window's top page for its workspace at once (a
     /// History or Bookmarks row opens there). True when a page was left.
     @discardableResult
-    static func leave(_ services: AppServices) -> Bool {
-        services.windows.active?.leaveTopPage() ?? false
+    static func leave(_ services: AppServices) -> Bool { services.windows.active?.leaveTopPage() ?? false }
+
+    private static func registerFlagged(_ provider: WebPageTab, action: ActionID, services: AppServices, reason: String, shows: @escaping (CmuxConfigSnapshot) -> Bool) {
+        services.pages.register(provider)
+        services.registry.addSettingOffReason([action]) { [weak services] in services?.settings.map { shows($0.snapshot) } == true ? nil : reason }
+        _ = services.registry.bindEffect(action, effect: { [weak services, page = provider.page] _ in _ = services.map { TopPages.show(.page(page), services: $0) }; return .done })
     }
 
     /// The pages History and Bookmarks show on top (Q3).
@@ -62,17 +62,22 @@ enum TopPages {
         services.pages.register(HistoryTopPage(services: services))
         services.pages.register(BookmarksTopPage(services: services))
         services.pages.register(StashTopPage(services: services))
+        // Forum and Feed (experiments.forum, experiments.feed, off by default; the Feed: every update, ask c-9f58e14079): `action` opens it, hidden and refused with `reason` while `shows` is false.
+        registerFlagged(WebPageTab(.forum, symbol: SidebarBuiltIn.forum.symbol, icon: SidebarBuiltIn.forum.icon, title: SidebarBuiltIn.forum.title) { [weak services] in services.flatMap { s in
+            PageWebView(descriptor: .forum, routes: [PageRoute(prefix: "cmux.forum.", provider: DaemonPageRelay(services: s))], route: nil).map { page -> PageWebView in PageConnectionWatch(page: page, store: s.machines.local.store).start(); return page } } }, action: "forum.show", services: services, reason: CmuxConfigSnapshot.forumHiddenReason) { $0.showsForum }
+        registerFlagged(WebPageTab(.feed, symbol: SidebarBuiltIn.feed.symbol, title: SidebarBuiltIn.feed.title) { [weak services] in services.flatMap { PageFactory(services: $0).feedWebPage(route: "#/inbox") } }, action: "feed.show", services: services, reason: CmuxConfigSnapshot.feedHiddenReason) { $0.showsFeed }
         // Automations (docs/automations-platonic-ideal.md section 8): this Mac's store through the bundled CLI, Cloud through cloud.automation.
-        let automations = AutomationsPageHost(local: { [bundled = services.bundledCLI] in
-            guard let cli = await bundled.resolve() else { throw AutomationsPageHost.SourceError(code: "no_cli", message: "") }
-            let listed = try await ProcessRunner.run(executable: cli, arguments: ["--json", "automation", "list"], environment: nil, timeout: .seconds(10), clock: ContinuousClock())
-            guard listed.status == 0 else { throw AutomationsPageHost.SourceError(code: "cli_failed", message: String(decoding: listed.stderr, as: UTF8.self)) }
-            return listed.stdout
-        }, cloud: { [relay = CloudAutomationRelay.signedIn(services.cloud.auth)] in
-            try AutomationsPageHost.cloudValue(await relay.forward(Data(#"{"op":"automation.list","params":{"limit":100}}"#.utf8))) })
+        let automations = AutomationsPageHost(bundled: services.bundledCLI, cloud: { [forward = CloudCLICall(cli: services.bundledCLI).automationRelay(signedIn: services.cloud.auth)] in
+            try AutomationsPageHost.cloudValue(await forward(Data(#"{"op":"automation.list","params":{"limit":100}}"#.utf8))) })
+        automations.openChat = { [weak services] session, title in // a prompt run's chat, found by its name
+            _ = services?.registry.perform("agent.openSessionWorkspace", invocation: .init(arguments: ["session": .string(session), "name": .string(title)], origin: .user))
+        }
+        // Signed out, the page's Cloud line offers the app's one cmux sign-in (msg 3790), saying what it signs in to.
+        automations.signIn = { [weak services] in services.map { app in CmuxSignInOffer(registry: app.registry, isSignedIn: { app.cloud.isSignedIn }).signIn() } }
+        automations.signInBackend = services.cloud.configuration.signInBackendLine
         services.pages.register(WebPageTab(.automations, symbol: "clock.badge.checkmark", icon: .automation, title: SidebarBuiltIn.automations.title,
                                            view: { [weak services] _ in let scope = services?.windows.active?.themeScope ?? .app; return automations.makeView(tokens: { [weak scope] in scope?.tokens ?? ThemeScope.app.tokens }) }))
-        _ = services.registry.bindEffect("automations.show", effect: { [weak services] _ in _ = services.map { TopPages.show(.page(.automations), services: $0) }; return .done })
+        _ = services.registry.bindEffect("automations.show", effect: { [weak services] i in _ = services.map { TopPages.show(.page(.automations), services: $0) }; automations.show(named: i.arguments["name"]?.stringValue); return .done })
     }
 
     /// The bookmarks profile of a Bookmarks top page: the browser profile
@@ -99,10 +104,9 @@ enum TopPages {
     }
 
     /// The provider of internal page `id`: a registered one, else an app's
-    /// page registered on first use (CodeRouter, `app:<id>` pages).
+    /// page registered on first use (`app:<id>` pages).
     static func provider(_ id: InternalPageID, services: AppServices) -> (any InternalPageProvider)? {
         if let provider = services.pages.provider(id) { return provider }
-        if id == .coderouter { return services.apps.pageProvider(appID: CodeRouterPageTab.appID) }
         let prefix = AppPanePage.pageID("").rawValue
         guard id.rawValue.hasPrefix(prefix) else { return nil }
         return services.apps.pageProvider(appID: String(id.rawValue.dropFirst(prefix.count)))

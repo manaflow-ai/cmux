@@ -20,6 +20,9 @@ SOURCE = 'schemas/layout-grid/layout-grid.json'
 CSS_FILE = 'webviews/src/pages/shared/desktop.css'
 SWIFT_FILE = 'Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/LayoutGrid.swift'
 SETTLED = 'schemas/layout-grid/settled-spacing.json'
+# What this check reads. scripts/web_lint_prepush.py runs it alone when a push touches one (declared_inputs()).
+# A settled pin's own `file` is read too; every one is under webviews/, which the webviews check's triggers cover.
+INPUTS = (SOURCE, CSS_FILE, SWIFT_FILE, SETTLED)
 SETTLED_FIELDS = ('id', 'what', 'value', 'source', 'date', 'words', 'spec')
 # A file pin's comment sits on its line or at most this many lines above it.
 SETTLED_COMMENT_REACH = 3
@@ -116,8 +119,10 @@ def swift_drift(data, source):
     declared = {name: float(value) for name, value in re.findall(
         r'public static let (\w+): CGFloat = (-?\d+(?:\.\d+)?)\s*(?://[^\n]*)?$', source, re.MULTILINE)}
     wanted = {swift_name(name): pt for name, pt, _, _ in lengths(data)}
-    return [f'{name} is {declared.get(name, "missing")}, expected {pt:g}'
-            for name, pt in wanted.items() if declared.get(name) != pt] + [
+    # Swift declares only the tokens it reads (#62038 deleted the unread ones). A token Swift lacks cannot drift:
+    # a use of it fails to compile. So only a declared token's value is checked, and a declared name the schema lacks.
+    return [f'{name} is {declared[name]:g}, expected {pt:g}'
+            for name, pt in wanted.items() if name in declared and declared[name] != pt] + [
                 f'{name} has no schema token' for name in declared.keys() - wanted.keys()]
 
 

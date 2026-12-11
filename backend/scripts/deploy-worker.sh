@@ -65,6 +65,13 @@ case "$target" in
     trap 'rm -f "$secrets" "$preview_config"' EXIT
     sed "s/\"cmux-automation-run-development\"/\"cmux-automation-run-${target}\"/" wrangler.jsonc > "$preview_config"
     grep -q "cmux-automation-run-${target}" "$preview_config" || { echo "preview workflow rename failed" >&2; exit 1; }
+    # CMUX_PREVIEW_PLATFORM_WORKER=cmux-platform-preview-<n>: this preview's PLATFORM service and CLOUD_DO go to a
+    # cmux-platform preview instead of cmux-platform-development, so a platform PR is checked the way the app reaches it.
+    if [ -n "${CMUX_PREVIEW_PLATFORM_WORKER:-}" ]; then
+      case "$CMUX_PREVIEW_PLATFORM_WORKER" in cmux-platform-preview-*[!a-z0-9-]*|cmux-platform-preview-) echo "CMUX_PREVIEW_PLATFORM_WORKER must be cmux-platform-preview-<a-z0-9->" >&2; exit 2 ;; cmux-platform-preview-[a-z0-9]*) ;; *) echo "CMUX_PREVIEW_PLATFORM_WORKER must be cmux-platform-preview-<name>" >&2; exit 2 ;; esac
+      sed -i.bak "s/\"cmux-platform-development\"/\"${CMUX_PREVIEW_PLATFORM_WORKER}\"/g" "$preview_config" && rm -f "$preview_config.bak"
+      grep -q "\"${CMUX_PREVIEW_PLATFORM_WORKER}\"" "$preview_config" || { echo "preview platform rebind failed" >&2; exit 1; }
+    fi
     config=(--config "$preview_config") ;;
 esac
 # Release rails (plans/cmux-next/release-rails.md): staging and production record the serving
@@ -119,6 +126,18 @@ if [ -n "$no_secrets" ]; then
 else
   ./node_modules/.bin/wrangler deploy "${config[@]}" --env "$env_name" "${extra[@]}" "${off[@]}" "${tag[@]}" --secrets-file "$secrets"
 fi
+# The front Worker (wrangler.front.jsonc, src/front.ts): the small Worker for the root, the wire ticket and the
+# wire sockets; it reaches this Worker over a service binding and binds its Durable Objects by script_name (no
+# class, migration or data moves). It is deployed after this Worker so its bindings resolve, and it owns the API's
+# public hostname (front-config.ts FRONT_ROUTES). It holds no private secret: it verifies install tokens with this
+# Worker's public keys and reads Stack teams through this Worker's FrontLink entrypoint (src/front-link.ts), so it
+# gets no secrets file. Previews have no front.
+case "$target" in
+  preview-*) ;;
+  *)
+    bun scripts/front-config.ts --check
+    ./node_modules/.bin/wrangler deploy --config wrangler.front.jsonc --env "$env_name" "${tag[@]}" ;;
+esac
 if [ -n "$worker" ] && [ "${CMUX_RELEASE_VERIFY_STEP:-}" != 1 ]; then
   bun "$rails" verify --worker "$worker" --url "$origin" --routes release-smoke.json --previous-file "$previous" \
     --changed-since "${CMUX_RELEASE_CHANGED_SINCE:-}" --source-dir . --wrangler ./node_modules/.bin/wrangler

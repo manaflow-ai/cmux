@@ -29,6 +29,7 @@ mod blocks;
 pub(crate) use blocks::place_block;
 mod public_ids;
 mod reopen_saved;
+mod sizing;
 pub(crate) use public_ids::{is_pinned, pane_by_public_id, pane_public_id, tab_public_id};
 
 /// One contiguous group run in a pane's tab strip, as frontends see it.
@@ -47,7 +48,12 @@ pub enum TabGroupDestination {
     /// index `index` among that pane's other tabs (default: the end).
     Strip { pane: PaneId, index: Option<usize> },
     /// Into a new split beside `pane`.
-    Split { pane: PaneId, edge: TabDropEdge, ratio: Option<f32> },
+    Split {
+        pane: PaneId,
+        edge: TabDropEdge,
+        ratio: Option<f32>,
+        sizing: Option<crate::SplitSizingPolicy>,
+    },
     /// Into a new strip column on `pane`'s screen.
     Column { pane: PaneId, after_column: Option<SplitId>, width: Option<f32> },
     /// Into a new workspace, optionally in a sidebar group at an index.
@@ -586,23 +592,10 @@ impl Mux {
                         move_members_into(mux, state, &members, pane, index)?;
                         pane
                     }
-                    TabGroupDestination::Split { pane, edge, ratio } => {
-                        apply_tab_drag(
-                            mux,
-                            state,
-                            members[0],
-                            TabDragDestination::Split {
-                                pane,
-                                edge,
-                                ratio,
-                                keep_focus: false,
-                                around: None,
-                            },
-                            &ids,
-                            false,
-                        )?;
-                        move_members_into(mux, state, &members, ids.pane, 0)?;
-                        ids.pane
+                    TabGroupDestination::Split { pane, edge, ratio, sizing } => {
+                        sizing::apply_tab_group_split_move(
+                            mux, state, &members, pane, edge, ratio, sizing, &ids,
+                        )?
                     }
                     TabGroupDestination::Column { pane, after_column, width } => {
                         let width = width.unwrap_or(crate::layout::DEFAULT_VIEWPORT_PANE_WIDTH);
@@ -624,15 +617,12 @@ impl Mux {
                             },
                             &ids,
                             false,
+                            None,
                         )?;
                         move_members_into(mux, state, &members, ids.pane, 0)?;
                         ids.pane
                     }
                     TabGroupDestination::NewWorkspace { .. } => {
-                        anyhow::ensure!(
-                            state.workspaces.len() < WORKSPACE_REGISTRY_LIMIT,
-                            "workspace limit reached"
-                        );
                         let position = resource_topology::new_workspace_position(
                             state,
                             &presentation,
@@ -655,20 +645,12 @@ impl Mux {
                             name: mux.default_workspace_name(state),
                             name_source: crate::resource_name::NameSource::Auto,
                             name_revision: 0,
-                            screens: vec![Screen {
-                                id: screen_id,
-                                public_id: ScreenPublicId::random()?,
-                                name: None,
-                                root: Node::Leaf(ids.pane),
-                                active_pane: ids.pane,
-                                zoomed_pane: None,
-                                creation_order_auto_layout: Some(vec![ids.pane]),
-                                viewport_splits: Default::default(),
-                                viewport_base_width: None,
-                                layout_columns: Vec::new(),
-                                layout_revision: 0,
-                                layout_undo: Default::default(),
-                            }],
+                            screens: vec![Screen::with_one_pane(
+                                screen_id,
+                                ScreenPublicId::random()?,
+                                None,
+                                ids.pane,
+                            )],
                             active_screen: 0,
                         });
                         let last = state.workspaces.len() - 1;
@@ -730,60 +712,6 @@ impl Mux {
             Ok(())
         })?;
         Ok(commit)
-    }
-
-    /// Close a group: close every member placement in one commit. Terminal
-    /// processes keep running (closing a view never ends a terminal);
-    /// browsers close with their only tab. A linked saved group remains.
-    pub fn close_tab_group_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        group: &str,
-    ) -> anyhow::Result<Vec<SurfaceId>> {
-        let (closed, _) =
-            self.tab_group_close(StripRequest::local(actor, "tab.group.close"), group)?;
-        closed.context("tab group close committed no result")
-    }
-
-    pub(crate) fn tab_group_close(
-        self: &Arc<Self>,
-        request: StripRequest,
-        group: &str,
-    ) -> anyhow::Result<(Option<Vec<SurfaceId>>, ResourcePatchCommit)> {
-        let group_id = group.to_string();
-        let mut removed_surfaces = Vec::new();
-        let (closed, commit) =
-            self.commit_tab_strip_change(request, None, |mux, state, edit| {
-                let members = group_members(state, &edit.groups, &group_id);
-                if members.is_empty() {
-                    return Err(crate::state::commit::state_not_found("tab_group", &group_id));
-                }
-                let tabs = members
-                    .iter()
-                    .map(|surface| tab_public_id(state, *surface))
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                let panes = members
-                    .iter()
-                    .filter_map(|surface| state.pane_of(*surface))
-                    .collect::<Vec<_>>();
-                fence_layout_undo_for_tab_membership(state, &panes);
-                for surface in &members {
-                    if let (Some(runtime), _) = remove_surface(mux, state, *surface) {
-                        removed_surfaces.push(runtime);
-                    }
-                }
-                edit.groups.groups.remove(&group_id);
-                edit.groups.members.retain(|_, member| member != &group_id);
-                edit.result = StripResult::Release { group: group_id.clone(), tabs };
-                Ok(members)
-            })?;
-        for runtime in removed_surfaces {
-            self.purge_surface_side_tables(runtime.id);
-            if runtime.kind() == SurfaceKind::Browser {
-                runtime.kill();
-            }
-        }
-        Ok((closed, commit))
     }
 
     /// v2 `tab_group.move` into a strip: `pane` (default: the group's own

@@ -63,7 +63,7 @@ class ManifestTests(unittest.TestCase):
             root = Path(directory)
             (root / "raw.log").write_text("machine and assistant reply")
             (root / "cloud-ui-proof.json").write_text("{\"reply_copied_from_assistant\":true}\n")
-            success = subprocess.run(["python3", str(module), "--export-out", directory, "--status", "0"], capture_output=True)
+            success = subprocess.run(["python3", str(module), "--export-out", directory, "--status", "0"], capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(success.returncode, 0)
             import zipfile
             with zipfile.ZipFile(root / "evidence.zip") as archive:
@@ -72,7 +72,7 @@ class ManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "raw.log").write_text("machine and assistant reply")
-            failure = subprocess.run(["python3", str(module), "--export-out", directory, "--status", "143"], capture_output=True)
+            failure = subprocess.run(["python3", str(module), "--export-out", directory, "--status", "143"], capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(failure.returncode, 1)
             with zipfile.ZipFile(root / "evidence.zip") as archive:
                 self.assertEqual(archive.namelist(), ["SUMMARY.md"])
@@ -141,14 +141,14 @@ class ManifestTests(unittest.TestCase):
 class UIProofTests(unittest.TestCase):
     def test_simulator_export_boundary_allowlists_cloud_mode(self):
         script = (Path(__file__).resolve().parents[1] / "scripts/ci/cmux-next-ios-sim.sh").read_text()
-        self.assertIn('if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" ]]; then', script)
+        self.assertIn('if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" || "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" == 1 ]]; then', script)
         self.assertIn('cmux_next_cloud_pair_proof.py --export-out "$out" --status', script)
-        self.assertIn('if [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" ]]; then', script)
+        self.assertIn('if [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then', script)
         self.assertIn('else\n  # The app log goes through the pairing redactor', script)
 
     def test_simulator_script_parses(self):
         script = Path(__file__).resolve().parents[1] / "scripts/ci/cmux-next-ios-sim.sh"
-        subprocess.run(["bash", "-n", str(script)], check=True)
+        subprocess.run(["bash", "-n", str(script)], check=True, stdin=subprocess.DEVNULL)
 
     def test_offscreen_copy_is_excluded_and_partial_control_is_visible(self):
         bounds = {"x": 0, "y": 0, "width": 400, "height": 800}

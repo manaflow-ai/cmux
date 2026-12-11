@@ -22,9 +22,21 @@
 //! credential-shaped files (`.env`, keys, `.npmrc`, ...) never sync, and the
 //! local environment is never sent: no credential reaches the VM.
 //!
+//! The network: the API makes a VM private unless its create asks for egress
+//! (`initialNetwork`), and asking needs `vm:network`, which an agent key (a
+//! `token create` key) never holds. A private VM has no DNS and no route out,
+//! so `git clone`, a package install or a download fails with "Could not
+//! resolve host". The "created" line says which network the VM has, so that
+//! failure is explained before the command's own output; `--public-egress` and
+//! `--egress-allow` ask for one, and a key without `vm:network` is refused
+//! before any VM exists. A create that does not confirm the asked network
+//! (in its answer, or in its creation receipt when the answer was lost) runs
+//! nothing and deletes its VM, with `--keep` too.
+//!
 //! The exit status is the command's; 124 when `--timeout` killed it and 130
-//! when the run was interrupted. The last stderr line names the VM and what
-//! happened to it (`deleted` or `paused`).
+//! when the run was interrupted. A stderr line names the VM and what happened
+//! to it (`deleted` or `paused`): the last one, unless an error ended the run,
+//! whose message follows it.
 
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -35,6 +47,7 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use clap::Args;
+use cmux_lifeline::vm::{Observed, Provisioning, Running, Status, Unallocated, Vm};
 use cmux_vm_client::raw::{Client, types};
 use serde_json::{Value, json};
 
@@ -108,8 +121,9 @@ const CREDENTIAL_DIRS: &[&str] = &[
 ];
 
 /// Directories whose `auth.json` is a coding agent's auth store
-/// (`~/.codex/auth.json`, `~/.local/share/opencode/auth.json`).
-const AGENT_AUTH_DIRS: &[&str] = &[".codex", "opencode"];
+/// (`~/.codex/auth.json`, `~/.local/share/opencode/auth.json`, xAI's grok CLI
+/// `~/.grok/auth.json`).
+const AGENT_AUTH_DIRS: &[&str] = &[".codex", "opencode", ".grok"];
 
 /// Credential directories under `.config` (`.config/gcloud`, `.config/gh`).
 const CREDENTIAL_CONFIG_DIRS: &[&str] = &["gcloud", "gh", "op", "doctl", "hub"];
@@ -145,6 +159,19 @@ pub struct RunArgs {
     /// Minimum memory in MiB
     #[arg(long, value_name = "MIB")]
     memory_mib: Option<u32>,
+    /// Give the VM the public internet (DNS included). Without it or --egress-allow the VM's
+    /// network is private: no DNS, no internet, so `git clone`, package installs and downloads
+    /// fail. Needs a key that holds vm:network; a `token create` key never does
+    #[arg(long)]
+    public_egress: bool,
+    /// Let the VM reach only these HTTPS names: a preset (github, npm, pypi, rust, anthropic,
+    /// openai, openrouter, opencode) or an exact host name; repeatable. Needs vm:network
+    #[arg(
+        long = "egress-allow",
+        value_name = "PRESET|HOST",
+        conflicts_with = "public_egress"
+    )]
+    egress_allow: Vec<String>,
     /// The command. One word is a shell command line (`'bun test && bun run build'`);
     /// several are quoted one by one (`bun test foo.test.ts`)
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
@@ -156,6 +183,15 @@ enum Outcome {
     Exited(i32),
     TimedOut,
     Interrupted,
+}
+
+type ProvisioningVm = Vm<Provisioning, String>;
+type RunningVm = Vm<Running, String>;
+
+/// The allocation remains owned outside cancellable work futures.
+enum RunVm {
+    Provisioning(ProvisioningVm),
+    Running(RunningVm),
 }
 
 pub async fn run(
@@ -232,27 +268,43 @@ pub async fn run(
     let mut interrupted = false;
     let created = create(client, &args, &local);
     tokio::pin!(created);
-    let vm_id = loop {
+    let (vm, network) = loop {
         tokio::select! {
             result = &mut created => break result?,
             () = &mut signal, if !interrupted => interrupted = true,
         }
     };
-    note(stderr, &format!("vm {vm_id} created"));
+    let vm_id = vm.payload().clone();
+    note(stderr, &format!("vm {vm_id} created{}", network.describe()));
     // Set once an archive may be on the guest, so every exit path below
     // (a failure or an interrupt included) removes it.
     let staged = AtomicBool::new(false);
     // From here every exit path ends the VM: a boot failure or timeout too.
-    let outcome = if interrupted {
-        Ok(Outcome::Interrupted)
+    let wait = if interrupted {
+        None
+    } else if network == Network::Unconfirmed {
+        // The command may need the network it asked for: never run it
+        // on a VM whose network the API did not confirm.
+        Some(Err(CliError::unexpected(format!(
+            "the cmux VM API did not confirm the network --public-egress or --egress-allow asked for VM {vm_id} (its answer had no matching initialNetwork), so the command did not run and the VM is not kept, even with --keep"
+        ))))
     } else {
         tokio::select! {
-            result = async {
-                wait_running(client, &vm_id).await?;
-                work(client, &vm_id, &args, archive.as_deref(), &command, &local, &staged, stdout, stderr).await
-            } => result,
-            () = &mut signal => Ok(Outcome::Interrupted),
+            result = wait_running(client, &vm) => Some(result),
+            () = &mut signal => None,
         }
+    };
+    let (outcome, vm) = match wait {
+        Some(Ok(())) => {
+            let running = vm.running();
+            let outcome = tokio::select! {
+                result = work(client, &running, &args, archive.as_deref(), &command, &local, &staged, stdout, stderr) => result,
+                () = &mut signal => Ok(Outcome::Interrupted),
+            };
+            (outcome, RunVm::Running(running))
+        }
+        Some(Err(error)) => (Err(error), RunVm::Provisioning(vm)),
+        None => (Ok(Outcome::Interrupted), RunVm::Provisioning(vm)),
     };
     if matches!(outcome, Ok(Outcome::Interrupted)) {
         note(stderr, "interrupted");
@@ -260,14 +312,23 @@ pub async fn run(
     if staged.load(Ordering::SeqCst) {
         remove_archives(client, &vm_id, args.keep, stderr).await;
     }
-    let ended = finish(client, &vm_id, args.keep).await;
+    // A VM whose network was not confirmed never ran the command, so there is
+    // nothing to keep: it is deleted even with --keep (a kept one would sit
+    // "starting", unpaused, until the service's run cap).
+    let keep = args.keep && network != Network::Unconfirmed;
+    let ended = finish(client, vm, keep).await;
     let p = crate::error::program();
+    let recovery = if keep {
+        format!("{p} pause {vm_id}")
+    } else {
+        format!("{p} delete {vm_id} --yes")
+    };
     match &ended {
         Ok(state) => note(stderr, &format!("vm {vm_id} {state}")),
         Err(error) => note(
             stderr,
             &format!(
-                "vm {vm_id} was not cleaned up: {}; run `{p} delete {vm_id} --yes`",
+                "vm {vm_id} was not cleaned up: {}; run `{recovery}`",
                 error.message()
             ),
         ),
@@ -310,7 +371,107 @@ fn idle_seconds(text: &str) -> Result<i64, String> {
     }
 }
 
-async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<String, CliError> {
+/// The network a run's VM was made with, as its create answered it.
+#[derive(Debug, PartialEq, Eq)]
+enum Network {
+    /// No `initialNetwork` asked: the API's private default, no DNS and no
+    /// route out.
+    Private,
+    /// `--public-egress`, confirmed.
+    Public,
+    /// `--egress-allow`, confirmed: the exact HTTPS names the VM reaches.
+    Allowlist(Vec<String>),
+    /// Asked for, and the answer did not confirm it (an API that ignores the
+    /// field, or a create recovered by its key, whose answer was lost).
+    Unconfirmed,
+}
+
+impl Network {
+    /// What follows "vm ID created" on stderr.
+    fn describe(&self) -> String {
+        match self {
+            Self::Private => format!(
+                " on a private network: no DNS, no internet (see --public-egress in `{} run --help`)",
+                crate::error::program()
+            ),
+            Self::Public => " with public internet access".to_owned(),
+            Self::Allowlist(names) => {
+                let mut shown = names.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                if names.len() > 5 {
+                    shown.push_str(&format!(" and {} more", names.len() - 5));
+                }
+                format!(" reaching only {} HTTPS names: {shown}", names.len())
+            }
+            Self::Unconfirmed => {
+                " without the network it asked for confirmed; the command will not run".to_owned()
+            }
+        }
+    }
+}
+
+fn network_requested(args: &RunArgs) -> bool {
+    args.public_egress || !args.egress_allow.is_empty()
+}
+
+/// The network a create's answer confirms for what `args` asked.
+fn confirmed_network(args: &RunArgs, created: &Value) -> Network {
+    if !network_requested(args) {
+        return Network::Private;
+    }
+    if args.public_egress {
+        return match created
+            .pointer("/initialNetwork/publicEgress")
+            .and_then(Value::as_bool)
+        {
+            Some(true) => Network::Public,
+            _ => Network::Unconfirmed,
+        };
+    }
+    if created
+        .pointer("/initialNetwork/publicEgress")
+        .and_then(Value::as_bool)
+        != Some(false)
+    {
+        return Network::Unconfirmed;
+    }
+    let names: Vec<String> = created
+        .pointer("/initialNetwork/allowedDomains")
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(|name| name.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if names.is_empty() {
+        Network::Unconfirmed
+    } else {
+        Network::Allowlist(names)
+    }
+}
+
+/// A create refused because the key cannot ask for a network: says which keys
+/// can, since the stored token never can.
+fn explain_network_refusal(error: CliError, args: &RunArgs) -> CliError {
+    if network_requested(args)
+        && error.status() == Some(403)
+        && error.message().contains("vm:network")
+    {
+        let p = crate::error::program();
+        error.with_recovery(&format!(
+            "--public-egress and --egress-allow need a key that holds vm:network, and a `{p} token create` key never does (it holds vm:read, vm:write and vm:exec); no VM was created. Run without them (the VM then has no internet), or with a key its issuer granted vm:network (CMUX_VM_API_KEY)"
+        ))
+    } else {
+        error
+    }
+}
+
+async fn create(
+    client: &Client,
+    args: &RunArgs,
+    local: &Path,
+) -> Result<(ProvisioningVm, Network), CliError> {
     let name = local
         .file_name()
         .and_then(|name| name.to_str())
@@ -326,40 +487,54 @@ async fn create(client: &Client, args: &RunArgs, local: &Path) -> Result<String,
         // then, unless kept, deletes it) on its own.
         "maxRunSeconds": max_run_seconds(args.timeout),
         "resources": resources.map(drop_nulls),
+        "initialNetwork": crate::initial_network(args.public_egress, &args.egress_allow),
         "labels": { "cmux.run": "1" },
     }))?;
     let key_text = new_idempotency_key();
     let key = parse_key::<types::VmsCreateVmIdempotencyKey>(&key_text)?;
-    let created = match retrying(|| fetch_body(client.vms_create_vm(Some(&key), None, &body))).await
-    {
-        Ok(created) => created,
-        Err(error) if unconfirmed(&error) => {
-            return match recover_creation(client, &key_text).await {
-                // The create committed and only its answer was lost: run on
-                // that VM, which every exit path below then ends.
-                Recovered::Vm(id) => Ok(id),
-                Recovered::Settled(what) => Err(error.with_recovery(what)),
-                Recovered::Open(what) => Err(error.with_recovery(&what)),
-            };
-        }
-        Err(error) => return Err(error),
+    // A VM read back by its key: its creation status's receipt says which
+    // network the create was accepted with.
+    let recovered = |id: String, receipt: Value| {
+        let network = confirmed_network(args, &receipt);
+        (provisioning_vm(id), network)
     };
-    let id = serde_json::from_slice::<Value>(&created)
-        .ok()
-        .and_then(|vm| vm["id"].as_str().map(str::to_owned));
-    match id {
-        Some(id) => Ok(id),
+    let created =
+        match retrying(|| fetch_body(client.vms_create_vm(Some(&key), None, None, None, &body)))
+            .await
+        {
+            Ok(created) => created,
+            Err(error) if unconfirmed(&error) => {
+                return match recover_creation(client, &key_text).await {
+                    // The create committed and only its answer was lost: run on
+                    // that VM, which every exit path below then ends.
+                    Recovered::Vm(id, receipt) => Ok(recovered(id, receipt)),
+                    Recovered::Settled(what) => Err(error.with_recovery(what)),
+                    Recovered::Open(what) => Err(error.with_recovery(&what)),
+                };
+            }
+            Err(error) => return Err(explain_network_refusal(error, args)),
+        };
+    let answer = serde_json::from_slice::<Value>(&created).unwrap_or(Value::Null);
+    match answer["id"].as_str() {
+        Some(id) => Ok((
+            provisioning_vm(id.to_owned()),
+            confirmed_network(args, &answer),
+        )),
         // A 2xx whose body names no VM may still have allocated one: read it
         // back by its key, as for a lost answer.
         None => {
             let error = CliError::unexpected("the create response named no VM");
             match recover_creation(client, &key_text).await {
-                Recovered::Vm(id) => Ok(id),
+                Recovered::Vm(id, receipt) => Ok(recovered(id, receipt)),
                 Recovered::Settled(what) => Err(error.with_recovery(what)),
                 Recovered::Open(what) => Err(error.with_recovery(&what)),
             }
         }
     }
+}
+
+fn provisioning_vm(id: String) -> ProvisioningVm {
+    Vm::<Unallocated, _>::new(id).provision()
 }
 
 /// A create that failed without a definite answer (the connection dropped, or
@@ -378,8 +553,10 @@ fn unconfirmed(error: &CliError) -> bool {
 /// What an unconfirmed create left behind, read back by its idempotency key.
 #[derive(Debug, PartialEq, Eq)]
 enum Recovered {
-    /// The create committed: this VM exists and the run goes on with it.
-    Vm(String),
+    /// The create committed: this VM exists and the run goes on with it. The
+    /// second field is the creation's receipt (`initialNetwork` included), or
+    /// null when the status carried none.
+    Vm(String, Value),
     /// Nothing is left running (never created, cancelled or deleted).
     Settled(&'static str),
     /// Cleanup is not confirmed; the text names the command that finishes it.
@@ -446,7 +623,9 @@ async fn recover_creation(client: &Client, key_text: &str) -> Recovered {
 /// A creation state that needs nothing more: committed (with its VM), or gone.
 fn settled(status: &Value) -> Option<Recovered> {
     match status["state"].as_str() {
-        Some("committed") => status["id"].as_str().map(|id| Recovered::Vm(id.to_owned())),
+        Some("committed") => status["id"]
+            .as_str()
+            .map(|id| Recovered::Vm(id.to_owned(), status["receipt"].clone())),
         Some("cancelled") => Some(Recovered::Settled(
             "the create was not confirmed, and its VM was cancelled",
         )),
@@ -457,23 +636,23 @@ fn settled(status: &Value) -> Option<Recovered> {
     }
 }
 
-async fn wait_running(client: &Client, vm_id: &str) -> Result<(), CliError> {
+/// `wait_running` by id, for callers outside this module that hold only the id (guest.rs).
+pub(crate) async fn wait_running_id(client: &Client, vm_id: &str) -> Result<(), CliError> {
+    wait_running(client, &provisioning_vm(vm_id.to_owned())).await
+}
+
+async fn wait_running(client: &Client, vm: &ProvisioningVm) -> Result<(), CliError> {
+    let vm_id = vm.payload();
     let start = Instant::now();
     loop {
         let body = retrying(|| fetch_body(client.vms_get_vm(vm_id, None))).await?;
-        let vm: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        match vm["state"].as_str() {
-            Some("running") => return Ok(()),
-            Some("starting" | "unknown") => {}
-            None => {
+        let state = parse_vm_state(&body, vm_id)?;
+        match state.bind(vm_id.to_owned()) {
+            Observed::Running(_) => return Ok(()),
+            Observed::Starting(_) | Observed::Unknown(_) => {}
+            _ => {
                 return Err(
-                    CliError::unexpected("the VM API answered without the new VM's state")
-                        .for_vm(vm_id, "run"),
-                );
-            }
-            Some(other) => {
-                return Err(
-                    CliError::unexpected(format!("the new VM is {other}, not running"))
+                    CliError::unexpected(format!("the new VM is {state:?}, not running"))
                         .for_vm(vm_id, "run"),
                 );
             }
@@ -488,10 +667,28 @@ async fn wait_running(client: &Client, vm_id: &str) -> Result<(), CliError> {
     }
 }
 
+fn parse_vm_state(body: &[u8], vm_id: &str) -> Result<Status, CliError> {
+    #[derive(serde::Deserialize)]
+    struct Observation {
+        id: String,
+        state: Status,
+    }
+    let vm: Observation = serde_json::from_slice(body).map_err(|_| {
+        CliError::unexpected("the VM API answered with an invalid identity or state")
+            .for_vm(vm_id, "run")
+    })?;
+    if vm.id != vm_id {
+        return Err(
+            CliError::unexpected("the VM API answered for a different VM").for_vm(vm_id, "run"),
+        );
+    }
+    Ok(vm.state)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn work(
     client: &Client,
-    vm_id: &str,
+    vm: &RunningVm,
     args: &RunArgs,
     archive: Option<&[u8]>,
     command: &str,
@@ -500,6 +697,7 @@ async fn work(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<Outcome, CliError> {
+    let vm_id = vm.payload();
     if archive.is_some() {
         staged.store(true, Ordering::SeqCst);
     }
@@ -826,20 +1024,61 @@ async fn pull_archive(
 }
 
 /// Ends the VM: paused when kept, else deleted. Returns what happened.
-async fn finish(client: &Client, vm_id: &str, keep: bool) -> Result<&'static str, CliError> {
-    if keep {
-        retrying(|| fetch_body(client.vms_pause_vm(vm_id, None))).await?;
-        Ok("paused")
-    } else {
-        retrying(|| crate::call(client.vms_delete_vm(vm_id, None))).await?;
-        Ok("deleted")
+async fn finish(client: &Client, vm: RunVm, keep: bool) -> Result<&'static str, CliError> {
+    if !keep {
+        let deleting = match vm {
+            RunVm::Provisioning(vm) => vm.delete(),
+            RunVm::Running(vm) => vm.delete(),
+        };
+        let vm_id = deleting.payload().clone();
+        retrying(|| crate::call(client.vms_delete_vm(&vm_id, None))).await?;
+        let _deleted = deleting.deleted();
+        return Ok("deleted");
+    }
+    // An interruption or failed boot wait may leave any provider state. Read
+    // once on this exceptional path; never delete a kept allocation or invent
+    // a running capability to send an otherwise invalid pause.
+    let running = match vm {
+        RunVm::Running(vm) => vm,
+        RunVm::Provisioning(vm) => {
+            let id = vm.payload().clone();
+            let body = retrying(|| fetch_body(client.vms_get_vm(&id, None))).await?;
+            let state = parse_vm_state(&body, &id)?;
+            match vm.uncertain().observed(state) {
+                Observed::Running(vm) => vm,
+                Observed::Paused(_) => return Ok("paused"),
+                Observed::Stopped(_) => return Ok("stopped"),
+                _ => {
+                    return Err(CliError::unexpected(format!(
+                        "kept VM remains {}; pause was not sent",
+                        state.as_str()
+                    ))
+                    .for_vm(&id, "run"));
+                }
+            }
+        }
+    };
+    pause_kept(client, running).await
+}
+
+async fn pause_kept(client: &Client, vm: RunningVm) -> Result<&'static str, CliError> {
+    let vm_id = vm.payload().clone();
+    let pausing = vm.pause();
+    let body = retrying(|| fetch_body(client.vms_pause_vm(&vm_id, None, None))).await?;
+    match parse_vm_state(&body, &vm_id)? {
+        Status::Paused => {
+            let _paused = pausing.paused();
+            Ok("paused")
+        }
+        Status::Pausing => Ok("pausing"),
+        _ => Err(CliError::unexpected("the VM API did not confirm a pause").for_vm(&vm_id, "run")),
     }
 }
 
-struct ExecResult {
-    code: Option<i32>,
-    stdout: Vec<u8>,
-    stderr: String,
+pub(crate) struct ExecResult {
+    pub(crate) code: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: String,
 }
 
 async fn exec(
@@ -883,7 +1122,7 @@ async fn exec_stdin(
     Ok(())
 }
 
-async fn send_exec(
+pub(crate) async fn send_exec(
     client: &Client,
     vm_id: &str,
     body: &types::ExecRequest,
@@ -914,7 +1153,7 @@ async fn send_exec(
 /// Retries a call the server refused for load (429, 503) with backoff. Only
 /// for calls that are safe to repeat: reads, and creates under one
 /// idempotency key.
-async fn retrying<T, F, Fut>(call: F) -> Result<T, CliError>
+pub(crate) async fn retrying<T, F, Fut>(call: F) -> Result<T, CliError>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<T, CliError>>,
@@ -1104,7 +1343,7 @@ pub(crate) fn credential_path(path: &Path) -> bool {
                 .collect()
         })
         .unwrap_or_default();
-    // Codex's and opencode's auth stores have a generic name; their
+    // Codex's, opencode's and grok's auth stores have a generic name; their
     // directory makes them credentials.
     let agent_auth = name.eq_ignore_ascii_case("auth.json")
         && parts
@@ -1686,6 +1925,88 @@ fn note(stderr: &mut dyn Write, message: &str) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn interrupted_kept_allocations_are_reconciled_and_never_deleted() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        for state in [
+            "running", "paused", "stopped", "starting", "unknown", "deleted", "failed",
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/v1/vms/vm_1"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"id":"vm_1", "state":state})),
+                )
+                .expect(1)
+                .mount(&server)
+                .await;
+            Mock::given(method("DELETE"))
+                .respond_with(ResponseTemplate::new(204))
+                .expect(0)
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1/vms/vm_1/pause"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"id":"vm_1", "state":"paused"})),
+                )
+                .expect(if state == "running" { 1 } else { 0 })
+                .mount(&server)
+                .await;
+            let vm = RunVm::Provisioning(provisioning_vm("vm_1".to_owned()));
+            let result = finish(&Client::new(&server.uri()), vm, true).await;
+            match state {
+                "running" | "paused" => assert_eq!(result.unwrap(), "paused"),
+                "stopped" => assert_eq!(result.unwrap(), "stopped"),
+                _ => assert!(result.is_err(), "{state} is not a completed pause"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn unkept_provisioning_is_deleted_without_a_read_or_pause() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/v1/vms/vm_1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let vm = RunVm::Provisioning(provisioning_vm("vm_1".to_owned()));
+        assert_eq!(
+            finish(&Client::new(&server.uri()), vm, false)
+                .await
+                .unwrap(),
+            "deleted"
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn accepted_pause_is_not_reported_as_completed() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/vms/vm_1/pause"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"id":"vm_1", "state":"pausing"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let vm = RunVm::Running(Vm::observed_running("vm_1".to_owned()));
+        assert_eq!(
+            finish(&Client::new(&server.uri()), vm, true).await.unwrap(),
+            "pausing"
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
     #[test]
     fn a_poll_never_waits_past_the_deadline() {
         let now = Instant::now();
@@ -1735,7 +2056,15 @@ mod tests {
             429,
             br#"{"_tag":"QuotaExceeded","budget":"capacity","message":"VM capacity is exhausted for now; retry later"}"#
         )));
-        for budget in ["rate", "vms", "agent_vms", "agent_usd_per_hour"] {
+        for budget in [
+            "rate",
+            "vms",
+            "agent_vms",
+            "agent_usd_per_hour",
+            "agent_running_vms",
+            "agent_usd_per_day",
+            "agent_usd_per_month",
+        ] {
             let body = format!(r#"{{"_tag":"QuotaExceeded","budget":"{budget}","message":"no"}}"#);
             assert!(
                 !unconfirmed(&CliError::from_status(429, body.as_bytes())),
@@ -1750,7 +2079,14 @@ mod tests {
     fn a_recovered_creation_is_run_on_or_reported_by_its_state() {
         assert_eq!(
             settled(&json!({"state": "committed", "id": "vm_1"})),
-            Some(Recovered::Vm("vm_1".to_owned()))
+            Some(Recovered::Vm("vm_1".to_owned(), Value::Null))
+        );
+        // The receipt comes along: it confirms (or not) the network the create asked for.
+        let receipt =
+            json!({"id": "vm_1", "initialNetwork": {"publicEgress": true, "httpsProxyHosts": []}});
+        assert_eq!(
+            settled(&json!({"state": "committed", "id": "vm_1", "receipt": receipt})),
+            Some(Recovered::Vm("vm_1".to_owned(), receipt))
         );
         assert!(matches!(
             settled(&json!({"state": "cancelled", "id": "vm_1"})),
@@ -1763,6 +2099,17 @@ mod tests {
         assert_eq!(settled(&json!({"state": "cancelling", "id": "vm_1"})), None);
         assert_eq!(settled(&json!({"state": "pending", "id": "vm_1"})), None);
         assert_eq!(settled(&json!({"state": "committed"})), None);
+    }
+
+    #[test]
+    fn the_run_state_boundary_rejects_unknown_wire_words() {
+        assert_eq!(
+            parse_vm_state(br#"{"id":"vm_1","state":"running"}"#, "vm_1").unwrap(),
+            Status::Running
+        );
+        assert!(parse_vm_state(br#"{"id":"vm_1","state":"runing"}"#, "vm_1").is_err());
+        assert!(parse_vm_state(br#"{}"#, "vm_1").is_err());
+        assert!(parse_vm_state(br#"{"id":"vm_2","state":"running"}"#, "vm_1").is_err());
     }
 
     #[test]
@@ -2178,10 +2525,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         // A pull that is past its fence check but has not opened its
-        // archive yet.
+        // archive yet. It waits far longer than the cleanup's /proc walk can
+        // take on a loaded runner: with `sleep 1` the walk sometimes outlasted
+        // it, the pull wrote and exited 0, and the test read "the pull was not
+        // stopped" (feat-cmux-next runs 47640186367, 47673134445). Killed, it
+        // costs no wall time.
         let mut late_opener = std::process::Command::new("sh")
             .arg("-c")
-            .arg(fenced(&guard, &format!("sleep 1; echo pulled > {pulled}")))
+            .arg(fenced(&guard, &format!("sleep 30; echo pulled > {pulled}")))
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
@@ -2344,6 +2695,7 @@ mod tests {
             "agents/.CODEX/auth.json",
             ".local/share/opencode/auth.json",
             ".gemini/oauth_creds.json",
+            ".grok/auth.json",
         ] {
             assert!(credential_path(Path::new(path)), "{path}");
         }

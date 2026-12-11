@@ -32,6 +32,18 @@ pub mod tag {
     pub const READY: u16 = 5;
     pub const FINISH: u16 = 6;
     pub const CONTINUATION: u16 = 7;
+    /// One screen's Kitty images and placements, before READY (ghostty-next
+    /// `kitty.zig`, upstream c7f68a7f4). Optional.
+    pub const KITTY_IMAGE_STORAGE: u16 = 8;
+    /// The pixels of one Kitty image or animation frame, after READY.
+    /// Optional.
+    pub const KITTY_IMAGE_PAYLOAD: u16 = 9;
+    /// The Kitty placements pinned to one history page, after its PAGE.
+    /// Optional.
+    pub const KITTY_IMAGE_PAGE_PLACEMENTS: u16 = 10;
+    /// The prompt clear a resize put off until the shell's next byte
+    /// (ghostty-next `prompt_redraw.zig`). Optional.
+    pub const PROMPT_REDRAW: u16 = 11;
 }
 
 /// Which part of a snapshot to encode. Matches the surface-side phases of
@@ -223,31 +235,54 @@ fn encode_raw(raw: sys::GhosttyTerminal, phase: SnapshotPhase) -> Result<Vec<u8>
 /// declare the history extent the source had, while the restored terminal
 /// holds no history until HISTORY pages arrive.)
 pub fn reencode_ready(complete: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder: sys::GhosttySnapshotDecoder = std::ptr::null_mut();
-    check(unsafe {
-        sys::ghostty_snapshot_decoder_new_buf(
-            std::ptr::null(),
-            &mut decoder,
-            complete.as_ptr(),
-            complete.len(),
-        )
-    })?;
-    let retain = true;
-    let mut restored: sys::GhosttyTerminal = std::ptr::null_mut();
-    let result = check(unsafe {
-        sys::ghostty_snapshot_decoder_set(
-            decoder,
-            sys::GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,
-            (&retain as *const bool).cast(),
-        )
-    })
-    .and_then(|()| check(unsafe { sys::ghostty_snapshot_decoder_decode(decoder, &mut restored) }))
-    .and_then(|()| encode_raw(restored, SnapshotPhase::Ready));
-    unsafe {
-        sys::ghostty_snapshot_decoder_free(decoder);
-        sys::ghostty_terminal_free(restored);
+    encode_raw(DecodedTerminal::decode(complete)?.raw(), SnapshotPhase::Ready)
+}
+
+/// A terminal restored from a COMPLETE snapshot (with its unfinished escape
+/// sequence retained), freed on drop. It has no callbacks; callers read it,
+/// change an option on it, or (`alternate_replay`) write one mode reset to
+/// it in the ground state, never program output.
+pub(crate) struct DecodedTerminal(sys::GhosttyTerminal);
+
+impl DecodedTerminal {
+    pub(crate) fn decode(complete: &[u8]) -> Result<Self> {
+        let mut decoder: sys::GhosttySnapshotDecoder = std::ptr::null_mut();
+        check(unsafe {
+            sys::ghostty_snapshot_decoder_new_buf(
+                std::ptr::null(),
+                &mut decoder,
+                complete.as_ptr(),
+                complete.len(),
+            )
+        })?;
+        let retain = true;
+        let mut restored: sys::GhosttyTerminal = std::ptr::null_mut();
+        let result = check(unsafe {
+            sys::ghostty_snapshot_decoder_set(
+                decoder,
+                sys::GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,
+                (&retain as *const bool).cast(),
+            )
+        })
+        .and_then(|()| {
+            check(unsafe { sys::ghostty_snapshot_decoder_decode(decoder, &mut restored) })
+        });
+        unsafe { sys::ghostty_snapshot_decoder_free(decoder) };
+        // The decoder hands the terminal over only on success; free one it
+        // left behind on a failure too (freeing null is a no-op).
+        let decoded = Self(restored);
+        result.map(|()| decoded)
     }
-    result
+
+    pub(crate) fn raw(&self) -> sys::GhosttyTerminal {
+        self.0
+    }
+}
+
+impl Drop for DecodedTerminal {
+    fn drop(&mut self) {
+        unsafe { sys::ghostty_terminal_free(self.0) };
+    }
 }
 
 /// One HISTORY page of the primary screen with the rows it covers.
@@ -340,6 +375,72 @@ impl Terminal {
         check(result).ok()?;
         Some(HistoryDigest { rows, digest })
     }
+}
+
+impl Terminal {
+    /// The screen digest of the active screen (libghostty-vt
+    /// `ghostty_terminal_screen_digest`, version [`SCREEN_DIGEST_VERSION`]):
+    /// which screen is active, its grid, the cursor in the active area and
+    /// one hash per active row over codepoints, width markers and wrap
+    /// flags, with no colors, styles or cursor style. A mirror that applies
+    /// its own color and cursor policy computes the same values for the same
+    /// bytes (`ghostty_surface_screen_digest`), so it can compare this with
+    /// its own screen and name the rows that differ. `None` when it fails.
+    pub fn screen_digest(&self) -> Option<ScreenDigest> {
+        // SAFETY: an all-zero GhosttyTerminalScreenDigest is valid plain
+        // data; `size` is set before the call (the sized-struct ABI).
+        let mut header: sys::GhosttyTerminalScreenDigest = unsafe { std::mem::zeroed() };
+        header.size = size_of::<sys::GhosttyTerminalScreenDigest>();
+        let mut rows = vec![0u64; usize::from(self.rows())];
+        for _ in 0..2 {
+            // The pointers are valid for the call and `rows.len()` is the
+            // slice's length; the caller owns the terminal (`&self`).
+            let result = unsafe {
+                sys::ghostty_terminal_screen_digest(
+                    self.raw(),
+                    &mut header,
+                    rows.as_mut_ptr(),
+                    rows.len(),
+                )
+            };
+            if result == sys::GHOSTTY_OUT_OF_SPACE {
+                // The active screen has more rows than the terminal reports
+                // (never expected): retry once with the header's count.
+                rows = vec![0u64; usize::from(header.rows)];
+                continue;
+            }
+            check(result).ok()?;
+            rows.truncate(usize::from(header.rows));
+            return Some(ScreenDigest {
+                version: header.version,
+                alternate: header.alternate,
+                cols: header.cols,
+                rows: header.rows,
+                cursor_x: header.cursor_x,
+                cursor_y: header.cursor_y,
+                row_hashes: rows,
+            });
+        }
+        None
+    }
+}
+
+/// The screen digest algorithm version of [`Terminal::screen_digest`].
+pub const SCREEN_DIGEST_VERSION: u32 = sys::GHOSTTY_TERMINAL_SCREEN_DIGEST_VERSION;
+
+/// [`Terminal::screen_digest`]: the active screen's header and row hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenDigest {
+    pub version: u32,
+    /// The active screen is the alternate screen.
+    pub alternate: bool,
+    pub cols: u16,
+    pub rows: u16,
+    /// The cursor within the active area (not the viewport).
+    pub cursor_x: u16,
+    pub cursor_y: u16,
+    /// One hash per active row, top to bottom (`rows` entries).
+    pub row_hashes: Vec<u64>,
 }
 
 /// The history digest algorithm version of [`Terminal::history_digest`].

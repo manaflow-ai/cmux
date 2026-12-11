@@ -3,9 +3,9 @@
 // "Running in background · …" header, or open) and the composer, with synthetic data: several
 // subagents in the background and one chat waiting on you.
 // test/agent-pane-bottom-stack-edges.test.ts measures every card's left and right edge and the
-// gaps between them here, and the recap card's edges in the `recap` variant.
+// gaps between them here.
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
-import { assistant, chat, row, session, SESSION_ID, summary, user } from "../../gallery/fixtures/acpmux";
+import { assistant, chat, row, session, SESSION_ID, user } from "../../gallery/fixtures/acpmux";
 import { minutesAgo } from "../../gallery/clock";
 import type { PlayContext } from "../../gallery/play";
 import { SUBAGENTS, type Subagent } from "./subagents/subagentFold";
@@ -118,7 +118,7 @@ export default agentPaneEntry({
   area: "Agent pane",
   height: 620,
   widths: { narrow: 420, normal: 760, wide: 1100 },
-  covers: ["agent-session/acpmux/bottomStack.css"],
+  covers: ["agent-session/acpmux/bottomStack.css", "agent-session/acpmux/composerLocation.css"],
   variants: {
     collapsed: variant(
       "Selected: the turn ended, the tray folded to its Running in background header. The tray and the composer are one glass stack on the card's two edges.",
@@ -126,23 +126,25 @@ export default agentPaneEntry({
     ),
     "no-tray": variant("Selected, no subagents: nothing stands over the composer.", false, { tray: false }),
     expanded: variant("Selected, the turn running: the tray open, a line each.", true),
-    recap: {
-      note: "The turn ended on a question (the agent.sessionStatus Debug toggle on): the recap card over the composer, on the card's two edges at every width.",
-      sessionStatus: true,
-      snapshot: chat([
-        user("Fan out on the picker and the composer", 14),
-        assistant("The picker and the composer checks are done.\n\nShould I open a PR for this?", 2),
-        summary(2, { status: "completed", durationMs: 48_000, toolCount: 2 }),
-      ]),
-      play: async (ctx: PlayContext) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-recap__card"));
-        await settled(ctx);
-      },
-    },
     cards: variant(
       "Alternative stack look (separate cards): the tray keeps its own rounded card on the composer's two edges, one 4px step apart.",
       false,
       { documentAttributes: { "bottom-stack": "cards" } },
+    ),
+    "edge-before": variant(
+      "Before: the tray and composer both use the full-strength edge and floating elevation, making the joined glass read as a doubled rim.",
+      true,
+      { documentAttributes: { "composer-edge": "before" } },
+    ),
+    "edge-chosen": variant(
+      "Chosen: the joined tray and composer share one quiet hairline, with a lighter edge and shadow on the composer.",
+      true,
+      { documentAttributes: { "composer-edge": "chosen" } },
+    ),
+    "edge-minimal": variant(
+      "Alternative: an even quieter edge and shadow; the seam loses too much separation at narrow widths.",
+      true,
+      { documentAttributes: { "composer-edge": "minimal" } },
     ),
   },
 });

@@ -167,16 +167,17 @@ public struct ChiefTurnFailure: Equatable, Sendable {
                "529", "overloaded", "at capacity") {
             return .modelBusy
         }
-        if has("401", "403", "unauthorized", "forbidden", "authentication", "invalid api key", "invalid x-api-key",
-               "oauth", "not logged in", "please run /login", "credential") {
-            return .modelSignIn
-        }
         if has("api error: 5", "status 5", " 500", " 502", " 503", " 504", "server-side issue",
                "server error", "internal server", "bad gateway", "service unavailable", "gateway timeout",
                "inference gateway", "connection error", "connection refused", "econnrefused", "econnreset",
                "etimedout", "enotfound", "ehostunreach", "fetch failed", "socket hang up", "network", "timed out",
                "timeout", "could not connect", "couldn't connect", "unable to connect", "failed to connect") {
             return .modelUnreachable
+        }
+        if has("401", "403", "unauthorized", "forbidden", "authentication", "failed to authenticate",
+               "invalid api key", "invalid x-api-key", "oauth", "not logged in",
+               "please run /login", "credential") {
+            return .modelSignIn
         }
         return .other
     }
@@ -283,10 +284,11 @@ public final class ChiefFailureLog: @unchecked Sendable {
     }
 }
 
-/// What the bar over the Chief conversation shows: Chief's open question,
-/// else Try Again for Chief's newest turn when it failed.
+/// What the bar over the Chief conversation shows: Try Again for Chief's
+/// newest turn when it failed, why Chief is unavailable, or the Mac away.
+/// Chief's open questions get no bar (Aziz 2026-11-10: "get rid of this
+/// toast"): Chief asks in its message, and a reply in the chat answers it.
 public enum ChiefBarItem: Equatable, Sendable {
-    case question(AgentQuestion)
     /// `id` is the failed message's id.
     case failure(id: String, ChiefTurnFailure)
     /// The Mac's Chief can't be reached: why, and whether Try Again is running.

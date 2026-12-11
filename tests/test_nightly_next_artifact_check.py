@@ -17,6 +17,7 @@ import os
 import plistlib
 import re
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,10 +25,10 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("nightly_next_artifact_check",
-                                              ROOT / "scripts" / "ci" / "nightly_next_artifact_check.py")
-check = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(check)
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_next_artifact_check as check  # noqa: E402
 
 # RFC 8032 section 7.1, TEST 2: a one-byte message (0x72), its key and signature.
 PUBLIC = base64.b64encode(bytes.fromhex("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")).decode()
@@ -284,7 +285,7 @@ class CanaryWiringTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "nightly-next-canary.yml").read_text())["jobs"]
+        cls.jobs = workflow_jobs.jobs(ROOT / ".github" / "workflows" / "nightly-next-canary.yml")
 
     def test_the_pick_resolves_the_source_commit_and_the_signature(self) -> None:
         pick = self.jobs["pick"]
@@ -306,8 +307,9 @@ class CanaryWiringTests(unittest.TestCase):
 
     def test_the_artifact_step_checks_the_bytes_and_the_commit(self) -> None:
         canary = self.jobs["canary"]
-        self.assertEqual(canary["env"]["SOURCE_COMMIT"], "${{ needs.pick.outputs.source_commit }}")
-        self.assertEqual(canary["env"]["DMG_ED_SIGNATURE"], "${{ needs.pick.outputs.ed_signature }}")
+        env = workflow_jobs.resolve(canary, "canary").env
+        self.assertEqual(env["SOURCE_COMMIT"], "${{ needs.pick.outputs.source_commit }}")
+        self.assertEqual(env["DMG_ED_SIGNATURE"], "${{ needs.pick.outputs.ed_signature }}")
         app = next(step for step in canary["steps"] if step.get("id") == "app")
         self.assertNotIn("continue-on-error", app)
         self.assertIn("nightly_next_artifact_check.py dmg", app["run"])

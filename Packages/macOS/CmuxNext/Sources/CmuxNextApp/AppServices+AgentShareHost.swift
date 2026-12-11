@@ -1,9 +1,11 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextWakeups
+import CmuxNextFeedClient
 
 // Share with Guest (design chat-multiplayer.md 6): one-line forwards to the App's owners.
 extension AppServices: AgentShareHost {
@@ -14,10 +16,16 @@ extension AppServices: AgentShareHost {
     func shareConnection(holding tab: TabModel) -> DaemonConnection? { locateTab(tab.id).map(\.1).map(daemon(for:))?.connection }
     func shareIsOnThisMac(_ tab: TabModel) -> Bool { machines.local.store.tab(idOrResource: tab.id) === tab }
     var shareLocalConnection: DaemonConnection? { machines.local.connection }
+    func shareCloudOwner(_ tab: TabModel) -> (@MainActor @Sendable () async -> Bool)? { nil }
     func shareOwnerToken(api: URL?) async -> String? { await cloud.shareOwnerToken(api: api) }
+    func shareLinkOpener() async -> (connection: DaemonConnection?, token: String?) { (await machines.local.connectionOnceStarted(), await cloud.auth.restoredAccessToken()) }
     func shareCopy(_ text: String) { AppActionContext(services: self).copy(text) }
     func shareNotice(_ message: String) { BrowserFileImport.toast(self, id: "agent-share", message) }
     func shareAskOwner(_ ask: AgentShareConsentAsk) async -> Bool { await AgentShareConsentSheet.ask(ask, feed: feed) }
+    func shareShowInvites(_ model: AgentShareInviteSheetModel) { AgentShareInviteSheetPresenter.present(model, services: self) }
+    func shareChanges(_ changed: @escaping @MainActor (String) -> Void) -> @MainActor () -> Void { machines.local.store.sideEvents.agentSessionShareChanges(changed) }
+    func shareOpenSettings(route: String) { try? settingsWindow.show(section: nil, route: route) }
+    func shareTitle(of tab: TabModel) -> String { TabTitleResolver(services: self).title(tab) }
 }
 
 /// The owner's consent sheet for a guest link a run they did not start asks for (#30263): a cmux
@@ -25,13 +33,13 @@ extension AppServices: AgentShareHost {
 /// decline before the caller's person deadline, so the waiting CLI or agent always gets an answer.
 @MainActor
 enum AgentShareConsentSheet {
-    /// The sheet closes early enough that an Allow at its last second still has the daemon's create
-    /// (``AgentShareActions/createDeadline``) and a margin inside the caller's person deadline.
-    static let answerWithin: Duration = ActionDescriptor.personDeadline - AgentShareActions.createDeadline - .seconds(10)
+    /// The sheet's dialog id: the Debug dialog driver never answers it (``DebugDialog/userOnly``).
+    static let identifier = AgentShareActions.consentDialogIdentifier
 
-    /// Only the person answers it (`DebugDialog.userOnly`): the debug socket's press would let the
-    /// asking script approve its own link.
-    static let identifier = "cmux.dialog.agentShareConsent"
+    /// The Feed request while the sheet waits: its "Show on Mac" brings the app forward, never allows.
+    static func feedRequest(_ ask: AgentShareConsentAsk) -> FeedPendingConfirm.Request {
+        .init(title: ask.title, statement: ask.lines.joined(separator: " "), confirmLabel: ask.showOnMacTitle, cancelLabel: ask.declineTitle)
+    }
 
     static func spec(_ ask: AgentShareConsentAsk) -> CmuxDialogSpec {
         CmuxDialogSpec(title: ask.title, lines: ask.lines,
@@ -39,13 +47,12 @@ enum AgentShareConsentSheet {
                        identifier: identifier)
     }
 
-    /// `feed`: while the sheet waits it is also an open Feed request (Needs you), withdrawn when the
-    /// sheet ends; a Feed answer only declines the sheet or brings the app forward
-    /// (``AgentShareConsentFeed``).
-    static func ask(_ ask: AgentShareConsentAsk, center: CmuxDialogCenter = .shared, within limit: Duration = answerWithin,
+    /// `feed`: while the sheet waits it is also an open Feed request (``FeedPendingConfirm``), which only
+    /// declines the sheet or brings the app forward.
+    static func ask(_ ask: AgentShareConsentAsk, center: CmuxDialogCenter = .shared, within limit: Duration = AgentShareActions.consentAnswerWithin,
                     feed: FeedService? = nil) async -> Bool {
         let timeout = DemandTimer(owner: "AgentShareConsentSheet.ask")
-        let request = feed.flatMap { feed in feed.isSignedIn ? AgentShareConsentFeed(owner: { try await feed.call($0, $1) }) : nil }
+        let request = feed.flatMap { feed in feed.isSignedIn ? FeedPendingConfirm(owner: { try await feed.call($0, $1) }) : nil }
         return await withCheckedContinuation { continuation in
             // The center calls this once: the owner's press, or the dismissal below.
             let id = center.present(spec(ask), in: .app) { answer in
@@ -61,12 +68,11 @@ enum AgentShareConsentSheet {
             // answer at most until the sheet's own `limit`; ends with the sheet (close) or the deadline.
             Task { @MainActor in
                 let deadline = ContinuousClock.now + limit
-                guard let item = await request.open(ask, key: "share-consent:\(UUID().uuidString)",
+                guard let item = await request.open(feedRequest(ask), key: "share-consent:\(UUID().uuidString)",
                                                     expiresInMs: Int(limit.components.seconds) * 1000) else { return }
-                await feed.waitClosed(item, until: deadline)
-                switch feed.model.item(item).flatMap(AgentShareConsentFeed.answer(of:)) {
-                case .decline: center.dismiss(id)
-                case .show: NSApp.activate()
+                switch await feed.waitClosed(item, until: deadline).flatMap(FeedPendingConfirm.confirmed) {
+                case false?: center.dismiss(id)
+                case true?: FocusRoute(.system, "share consent ask").activateApp()
                 case nil: break
                 }
             }

@@ -26,7 +26,7 @@ nonisolated extension AcpmuxEnvironment {
         guard let build, build.kind == .dev, build.bundleID?.hasPrefix(attachBundlePrefix) == true,
               let raw = environment[attachKey]?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
         let path = raw == "~" ? userHome.path
-            : raw.hasPrefix("~/") ? userHome.appendingPathComponent(String(raw.dropFirst(2))).path : raw
+            : raw.hasPrefix("~/") ? userHome.appending(path: String(raw.dropFirst(2)), directoryHint: .isDirectory).path : raw
         guard path.hasPrefix("/") else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
     }
@@ -43,5 +43,14 @@ nonisolated extension AcpmuxEnvironment {
         attached.childEnvironment["ACPMUX_SOCKET"] = attached.socketPath
         attached.isAttached = true
         return attached
+    }
+
+    /// This environment in a second copy of `build` (`SingleInstanceGuard`'s `.launchBeside`): on the build's own home it
+    /// is attached, since the copy that runs first owns that daemon, and two copies that each start, hand off and
+    /// enroll a person key in one daemon take it from each other; a home of its own (`ACPMUX_HOME` from a harness) it
+    /// still owns.
+    public func forSecondCopy(build: BuildIdentity?, userHome: URL = FileManager.default.homeDirectoryForCurrentUser) -> AcpmuxEnvironment {
+        guard let build, home.standardizedFileURL == build.acpmuxHome(userHome: userHome).standardizedFileURL else { return self }
+        return attached(to: home)
     }
 }

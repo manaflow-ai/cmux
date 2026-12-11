@@ -159,7 +159,7 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
         await hub.bind(try await Self.acpmux().openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
@@ -491,6 +491,21 @@ import Testing
         #expect((lines[0]["agent_session"] as? [String: Any])?["session"] as? String == "sess-f")
         #expect(lines[1]["surface"] as? Int == 41 && lines[1]["pane"] as? Int == 1 && lines[1]["edge"] as? String == "right")
         #expect(lines[3]["surface"] as? Int == 41)
+    }
+
+    /// The Mac's Fork Conversation to New Column Right: the copy opens beside the chat, then
+    /// goes to a new column right of the chat's pane (`move-tab-to-column`).
+    @Test func forkToANewColumnRight() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        let copy = try await backend.forkAgentChat(chat, to: .column, in: workspace)
+        #expect(copy.id == "s41")
+        let lines = seen.mutations
+        #expect(seen.commands == ["new-conversation-tab", "move-tab-to-column"])
+        #expect(lines[1]["surface"] as? Int == 41)
+        #expect(ChatForkDestination.column.macTitle == "Fork Conversation to New Column Right")
+        #expect(ChatForkDestination.column.splitEdge == nil)
     }
 
     @Test func theMacsForkTitles() {

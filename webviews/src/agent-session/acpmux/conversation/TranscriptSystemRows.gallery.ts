@@ -1,7 +1,10 @@
 // l10n-allow-file: gallery fixtures (sample lanes, messages and commands), not shipped UI.
 // The system and tool rows of Leo's 2026-11-02 capture of a Claude chat, in order (Leo: "these are
 // all so stupid looking"): the end of a reply, another agent's received line, a reply that said only
-// ".", a quiet "Scheduled check", an opened "Ran 2 commands" and "Compacting the conversation…".
+// ".", a quiet "Scheduled check", an opened "Ran 2 commands" and a compaction's note. The capture's
+// compaction still ran; a running or just completed one is now the running turn's live line
+// (Thinking.tsx), so the note here is one whose end was never heard, "Compaction ended", which
+// keeps its own row.
 // The one-line rows sit flush on the tool rows' 22 pitch with no gap between any two of them, the
 // "." reply draws nothing, and every row's words start on the tool rows' text column
 // (leo-workspace design/transcript-spacing.md rule 3; design/chat-transcript.md "One frame").
@@ -21,11 +24,12 @@ import {
 } from "../../../gallery/fixtures/acpmux";
 import type { AcpmuxActivity } from "../model";
 import { BACKGROUND_TURN, backgroundTurnRowId } from "./backgroundTurns";
+import { backgroundTurnLook, drawsBackgroundTurnLines } from "./backgroundTurnLook.experiment";
 
 const run = (description: string, command: string): AcpmuxActivity =>
   tool(command, "execute", "completed", { description, command, output: "ok\n", exitCode: 0 });
 
-const SENDER = "gcp-agent-lane-2/cloud-clouddo";
+const SENDER = "box-agent-lane-2/cloud-clouddo";
 const RECEIVED = "cloud-clouddo: backend.yml is green at 4f2a91c, the candidate is ready to promote.";
 
 const rows = () => [
@@ -64,7 +68,10 @@ const rows = () => [
     4,
     { id: "system-rows-run" },
   ),
-  row("compaction", 2, { compaction: { state: "running" } }),
+  row("compaction", 2, { compaction: { state: "failed", inferred: true } }),
+  // The stretch ended with its summary while the chat works on: under the live-turn-work
+  // `line` a stretch still running draws none of its runs, only the live line (turns.ts `codexRuns`).
+  summary(1.9, { status: "completed", durationMs: 9_000, toolCount: 3 }),
 ];
 
 /// Opens "Ran 2 commands", as Leo's capture shows it.
@@ -93,7 +100,7 @@ const snapshot = () => {
 
 export default agentPaneEntry({
   id: "agent-pane.transcript-system-rows",
-  title: "Transcript system rows: received line, Scheduled check, a run and a compaction on one pitch",
+  title: "Transcript system rows: received line, a run and a compaction on one pitch",
   area: "Agent pane",
   height: 700,
   covers: [
@@ -104,9 +111,23 @@ export default agentPaneEntry({
   ],
   variants: {
     "leo-capture": {
-      note: 'Leo\'s capture in order: a reply\'s end, a received line, a "." reply (draws nothing), "Scheduled check", "Ran 2 commands" opened and "Compacting the conversation…", flush on the 22 pitch.',
+      note: 'Leo\'s capture in order: a reply\'s end, a received line, a "." reply (draws nothing), "Ran 2 commands" opened and "Compaction ended", flush on the 22 pitch. The quiet "Scheduled check" folds into its turn\'s Worked for and draws no line of its own (#53268).',
       snapshot: snapshot(),
       play: openRun,
     },
+    "scheduled-check-hover": {
+      note: 'Was: "Scheduled check" under the pointer, its words lit all the way through as "Ran 2 commands" does (Leo, 2026-11-09: "this scheduled check thing isn\'t highlighted all the way through like other tool calls are"). Since #53268 the quiet line folds into its turn\'s Worked for and draws no line, so the play has nothing to hover.',
+      snapshot: snapshot(),
+      play: async (ctx) => {
+        // The line look's line (backgroundTurnLook.experiment.ts); the inline look draws none.
+        if (!drawsBackgroundTurnLines()) return;
+        await ctx.hover({ selector: "button.cv-background-turn .cv-agent-activity__sentence" });
+      },
+    },
+  },
+  // Compare arms: the turn's calls inline (default, Leo 2026-11-11) and the line look these variants first drew.
+  experiment: {
+    definition: backgroundTurnLook,
+    script: [{ name: "hover the first row", run: async (ctx) => ctx.hover({ selector: ".cv-tool" }) }],
   },
 });

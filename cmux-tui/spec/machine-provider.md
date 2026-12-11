@@ -84,6 +84,7 @@ V1 implements these requests:
 | `acknowledge_notice` | Confirm the exact delivered notice after it was painted when `durable-notices-v1` is advertised |
 | `invoke_action` | Revision plus optional notice, URL, and selected scope or machine |
 | `close_machine` | Revision after idempotently closing one provider connection |
+| `lane_vm_create`, `lane_vm_suspend`, `lane_vm_resume`, `lane_vm_move`, `lane_vm_delete` | Version-fenced lane microVM lifecycle when `lane-microvm-v1` is advertised (below) |
 
 `create_machine`, `create_workspace`, `invoke_action`, and every rename,
 delete, restore, or purge request carry a provider-opaque `mutation_id`. A
@@ -96,6 +97,20 @@ lost successful response remains recoverable. The successful response is the
 durability boundary. A later snapshot refresh failure must not turn an
 accepted mutation into a failed mutation or cause the client to issue it
 again.
+
+The client keeps a mutation's `mutation_id` until it sees a definite answer:
+success or a non-retryable provider failure. After a timeout, disconnect,
+protocol error, or retryable failure the outcome is unknown, so the next
+identical request, such as a second click on `new machine` in the same scope,
+replays the same id and receives the one committed result instead of creating
+a second machine.
+The client never forgets an unsettled `mutation_id` to make room. It keeps up
+to 32 at once; while 32 wait for an answer, a request with a new intent fails
+with a clear error before it reaches the provider, and a retry of a waiting
+request still replays its id. A definite answer frees that request's slot.
+Every mutation, `connect_external_machine` included, takes this one path. A
+first attempt that fails before its frame is written (the provider does not
+advertise the capability, or the client is not authenticated) holds no slot.
 
 The provider emits `snapshot_changed`, `connection_closed`, `notice`, and `connection_progress` events. Snapshot changes are invalidations: the client fetches the latest snapshot instead of applying deltas. A bounded full subscriber queue may coalesce invalidations without unsubscribing. Provider disconnect cancels pending requests and closes subscribers.
 
@@ -122,9 +137,33 @@ scoped per-frontend or per-operation capabilities.
 
 A provider-authorized mux starts in provider-managed mode before accepting its first control connection. Ordinary rename and close commands are blocked immediately. The provider frontend includes the authority only in the private mirror handshake and post-provider rename or close commit; the mux compares it in constant time. This prevents an ordinary control-socket client from claiming ownership or forging a mirror commit after a provider mutation succeeds.
 
-Control requests time out after 30 seconds. Machine open may wait up to five minutes for provisioning or wake. Control frames are limited to 1 MiB, while machine transport frames are limited to 64 MiB for browser and scrollback payloads. Opaque ids, external-machine specifiers, and bearer values are bounded. Bearer, external-machine specifier, and mux-authority debug output is redacted. Their owned allocations and serialized control buffers are overwritten when no longer needed.
+Control requests time out after 30 seconds. `create_machine` and `create_workspace` wait up to 150 seconds, above a cloud create's 120 second reservation, so a slow create finishes instead of showing an error while the machine is still coming up. Machine open may wait up to five minutes for provisioning or wake. Each request kind names its bound in the client, and a test fails when a request carrying a `mutation_id` stays on the 30 second bound without a listed reason. Control frames are limited to 1 MiB, while machine transport frames are limited to 64 MiB for browser and scrollback payloads. Opaque ids, external-machine specifiers, and bearer values are bounded. Bearer, external-machine specifier, and mux-authority debug output is redacted. Their owned allocations and serialized control buffers are overwritten when no longer needed.
 
 On Linux, a mux with `CMUX_PROVIDER_WORKSPACE_AUTHORITY` must set `PR_SET_DUMPABLE=0` before retaining the authority, overwrite the value in the original environment block, and unset the variable before spawning terminals or helpers. Startup fails closed when the non-dumpable state cannot be established. This blocks same-UID host-workspace shells from reading the authority through `/proc/<pid>/environ`, `/proc/<pid>/mem`, or ptrace. The VM's root user remains trusted and can replace or inspect the mux process.
+
+### Lane microVMs (`lane-microvm-v1`)
+
+[RFD 0202](https://github.com/manaflow-ai/cmuxterm-hq/blob/main/docs/rfd/0202-microvm-lane-placement.md) decided that a lane microVM is one more machine behind this contract, not a second protocol. A microVM host's provider lists its lane VMs as ordinary machines, and a session is placed on one by `open_machine` as on any other. The provider advertises `lane-microvm-v1` on `hello`; a client sends none of the requests below unless it saw that capability for the current control generation.
+
+| Request | Carries | Answer |
+| --- | --- | --- |
+| `lane_vm_create` | `scope_id`, `image` (`kernel_digest`, `rootfs_digest`), `vcpus`, `mem_mib`, `free_page_reporting` (default false) | `machine_id`, `version`, `revision`, `boot_ms` |
+| `lane_vm_suspend` | `scope_id`, `machine_id`, `expected_version`, `reason` (`idle`, `move` or `drain`) | `snapshot_id`, `version`, `revision`, `pause_ms`, `create_ms`, `mem_bytes`, `state_digest` |
+| `lane_vm_resume` | `scope_id`, `machine_id`, `snapshot_id`, optional `target_host` (default: the host holding the snapshot), `expected_version` | `version`, `revision`, `restore_ms`, `first_guest_line_ms`, `state_digest` |
+| `lane_vm_move` | `scope_id`, `machine_id`, `target_host`, `expected_version` | `move_id`, `version`, `revision`, `pause_ms`, `ship_ms`, `restore_ms`, `state_digest` |
+| `lane_vm_delete` | `scope_id`, `machine_id`, `expected_version` | the `delete_machine` result shape |
+
+Every one carries a `mutation_id` and follows the replay and fence rules above; each answer may also carry a `notice`. Results accept unknown fields. `reason` is a closed set: a new reason needs a new capability, because an older provider refuses a value it does not know.
+
+A suspended lane VM stays in `snapshot` as a `sleeping` machine, the status every v1 decoder already reads, so a client without `lane-microvm-v1` sees a machine that wakes on `open_machine` (which resumes it) and no lane VM actions. `machine_lifecycle_snapshot` keeps its two statuses.
+
+Only one host owns a lane at a time. `lane_vm_move` is suspend, ship and resume as one mutation, not live migration: the source host keeps the lease and the snapshot until the target's resume answers with the same `state_digest`. Only then does the source drop them. A ship or restore that fails leaves the source suspended and resumable, and the request fails, so no lane ever runs twice. `lane_vm_resume` with a `target_host` follows the same rule.
+
+`lane-microvm-v1` is also a client capability. Only after the provider accepts it in `negotiate_client_capabilities` may it send `lane_vm_move_progress` events (`move_id`, `machine_id`, `stage`: `suspending`, `shipping`, `resuming`, `done` or `failed`, and optional `bytes_shipped` and `bytes_total`). Like `connection_progress`, these are advisory: the move's answer is its outcome. A stage the client does not know reads as in progress.
+
+Bounds: `lane_vm_create`, `lane_vm_suspend` and `lane_vm_resume` wait the 150 second create bound. A full snapshot takes about 7.5 s per GiB of guest, past 30 s at 4 GiB, and a resume may first fetch its snapshot from another host. `lane_vm_move` waits the five minute open bound. `lane_vm_delete` stays on the control bound because the VM stops after the answer and the request replays after a timeout. Each answer's timings feed the RFD's measurements: cold restore p95 under 150 ms, and pause under 5 ms.
+
+Inside the guest, the holder learns about a snapshot through its own wire version 5 (`SUSPEND_NOTICE` and `RESUMED`; RFD 0202). This contract does not carry those frames.
 
 A cloud implementation may authenticate at the SSH edge, project a team-scoped catalog, create or wake a VM, and proxy `cmux relay` from that VM. The app must receive only descriptors, capabilities, action results, and an opened message transport. Cloud credentials, billing decisions, and provider API objects must not enter `App`, `RemoteSession`, or the shared rail renderer.
 

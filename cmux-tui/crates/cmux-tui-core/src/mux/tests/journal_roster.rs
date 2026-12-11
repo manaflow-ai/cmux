@@ -36,7 +36,7 @@ fn agent_roster_rederives_from_the_journal_head_without_its_snapshot() {
         };
         append("SessionStart", "rederive-1");
         append("UserPromptSubmit", "rederive-2");
-        let entries = mux.agent_roster.lock().unwrap().roster.entries.clone();
+        let entries = settled(&mux).agent_roster.lock().unwrap().roster.entries.clone();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[terminal_id.as_str()].state, "working");
         mux.shutdown();
@@ -57,7 +57,7 @@ fn agent_roster_rederives_from_the_journal_head_without_its_snapshot() {
         true,
     )
     .unwrap();
-    let rederived = reopened.agent_roster.lock().unwrap().roster.entries.clone();
+    let rederived = settled(&reopened).agent_roster.lock().unwrap().roster.entries.clone();
     assert_eq!(rederived, live_entries);
 
     // Folding the tail after an ended session removes the entry, and
@@ -70,9 +70,8 @@ fn agent_roster_rederives_from_the_journal_head_without_its_snapshot() {
     )
     .unwrap();
     reopened.append_journal_ingress(&ingress, "test", "rederive-3").unwrap();
-    assert!(reopened.agent_roster.lock().unwrap().roster.entries.is_empty());
-    reopened.shutdown();
-    drop(reopened);
+    assert!(settled(&reopened).agent_roster.lock().unwrap().roster.entries.is_empty());
+    stop_test_daemon(reopened);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let final_mux = Mux::from_workspace_registry(
@@ -83,9 +82,8 @@ fn agent_roster_rederives_from_the_journal_head_without_its_snapshot() {
         true,
     )
     .unwrap();
-    assert!(final_mux.agent_roster.lock().unwrap().roster.entries.is_empty());
-    final_mux.shutdown();
-    drop(final_mux);
+    assert!(settled(&final_mux).agent_roster.lock().unwrap().roster.entries.is_empty());
+    stop_test_daemon(final_mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -107,7 +105,7 @@ fn assert_agent_views(
 ) {
     assert_eq!(public_agent_state(mux, terminal_id).as_deref(), expected, "public agent row");
     assert_eq!(roster_agent_state(mux, terminal_id).as_deref(), expected, "agent roster");
-    let listed = mux
+    let listed = settled(mux)
         .list_agents(Some(surface), None)
         .into_iter()
         .map(|record| record.state.as_str().to_owned())
@@ -160,8 +158,7 @@ fn journal_roster_resumed_session_id_starts_a_new_incarnation() {
     append_journal_hook_at(&mux, &terminal_id, "SessionStart", "a", 1_700);
     assert_agent_views(&mux, surface.id, &terminal_id, Some("idle"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -189,8 +186,7 @@ fn journal_roster_rejects_late_events_of_the_ended_incarnation_after_resume() {
     append_journal_hook_at(&mux, &terminal_id, "UserPromptSubmit", "a", 1_400);
     assert_agent_views(&mux, surface.id, &terminal_id, Some("working"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -217,8 +213,7 @@ fn journal_roster_new_session_event_after_an_end_takes_the_terminal_without_a_st
     append_journal_hook_at(&mux, &terminal_id, "Stop", "new", 1_500);
     assert_agent_views(&mux, surface.id, &terminal_id, Some("idle"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -249,8 +244,7 @@ fn journal_roster_resume_boundary_survives_restart_and_replay() {
     assert_eq!(roster_agent_state(&reopened, &terminal_id).as_deref(), Some("idle"));
     append_journal_hook_at(&reopened, &terminal_id, "UserPromptSubmit", "a", 1_150);
     assert_eq!(roster_agent_state(&reopened, &terminal_id).as_deref(), Some("idle"));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 
     // Re-folding the journal without the snapshot rebuilds the boundary.
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
@@ -262,8 +256,7 @@ fn journal_roster_resume_boundary_survives_restart_and_replay() {
     assert_eq!(roster_agent_state(&replayed, &terminal_id).as_deref(), Some("idle"));
     append_journal_hook_at(&replayed, &terminal_id, "UserPromptSubmit", "a", 1_400);
     assert_eq!(roster_agent_state(&replayed, &terminal_id).as_deref(), Some("working"));
-    replayed.shutdown();
-    drop(replayed);
+    stop_test_daemon(replayed);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -300,8 +293,7 @@ fn journal_roster_ignores_late_hook_events_from_an_ended_session() {
     append_journal_hook(&mux, &terminal_id, "UserPromptSubmit", Some("new"));
     assert_agent_views(&mux, surface.id, &terminal_id, Some("working"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -336,8 +328,7 @@ fn journal_roster_keeps_the_owning_session_when_sessions_overlap() {
     append_journal_hook(&mux, &terminal_id, "Stop", Some("b"));
     assert_agent_views(&mux, surface.id, &terminal_id, Some("idle"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -361,8 +352,7 @@ fn journal_roster_direct_hook_restart_fences_the_ended_session() {
     append_journal_hook(&mux, &terminal_id, "Stop", Some("new"));
     assert_agent_views(&mux, surface.id, &terminal_id, Some("idle"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -389,8 +379,7 @@ fn journal_roster_session_fence_survives_restart_and_replay() {
     assert_eq!(roster_agent_state(&reopened, &terminal_id).as_deref(), Some("idle"));
     append_journal_hook(&reopened, &terminal_id, "UserPromptSubmit", Some("old"));
     assert_eq!(roster_agent_state(&reopened, &terminal_id).as_deref(), Some("idle"));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
 
     // Re-folding the whole journal without the snapshot rebuilds the same
     // fence, so replay also ignores the late event.
@@ -403,8 +392,7 @@ fn journal_roster_session_fence_survives_restart_and_replay() {
     assert_eq!(roster_agent_state(&replayed, &terminal_id).as_deref(), Some("idle"));
     append_journal_hook(&replayed, &terminal_id, "UserPromptSubmit", Some("new"));
     assert_eq!(roster_agent_state(&replayed, &terminal_id).as_deref(), Some("working"));
-    replayed.shutdown();
-    drop(replayed);
+    stop_test_daemon(replayed);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -438,13 +426,12 @@ fn invalid_agent_roster_snapshot_replays_from_the_journal_head() {
         )
         .unwrap();
         mux.append_journal_ingress(&ingress, "test", "invalid-snapshot-1").unwrap();
-        let cursor = mux.agent_roster.lock().unwrap().cursor;
+        let cursor = settled(&mux).agent_roster.lock().unwrap().cursor;
         assert_eq!(
-            mux.agent_roster.lock().unwrap().roster.entries[terminal_id.as_str()].state,
+            settled(&mux).agent_roster.lock().unwrap().roster.entries[terminal_id.as_str()].state,
             "working"
         );
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         (terminal_id, cursor)
     };
 
@@ -479,8 +466,7 @@ fn invalid_agent_roster_snapshot_replays_from_the_journal_head() {
         .expect("invalid snapshots must replay the retained journal");
     assert_eq!(entry.state, "working");
     assert_eq!(entry.source, "hook");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -511,9 +497,8 @@ fn invalid_empty_agent_roster_snapshot_is_repaired_on_restart() {
         true,
     )
     .unwrap();
-    assert!(mux.agent_roster.lock().unwrap().roster.entries.is_empty());
-    mux.shutdown();
-    drop(mux);
+    assert!(settled(&mux).agent_roster.lock().unwrap().roster.entries.is_empty());
+    stop_test_daemon(mux);
 
     let registry = WorkspaceRegistry::open(&root, session).unwrap();
     let (version, cursor, snapshot) = registry
@@ -557,8 +542,7 @@ fn agent_roster_replays_when_persisted_cursor_is_ahead_of_journal() {
         )
         .unwrap();
         mux.append_journal_ingress(&ingress, "test", "ahead-cursor-1").unwrap();
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         terminal_id
     };
 
@@ -612,8 +596,7 @@ fn agent_roster_replays_when_persisted_cursor_is_ahead_of_journal() {
     assert_eq!(cursor, journal_head);
     assert!(live_head >= cursor);
     assert!(crate::journal_reducers::AgentRoster::restore(&snapshot).is_some());
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -634,7 +617,7 @@ fn failed_raw_agent_report_rolls_back_projection_memory_revision_and_event() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("forced resource patch failure"));
-    assert!(mux.list_agents(None, None).is_empty());
+    assert!(settled(&mux).list_agents(None, None).is_empty());
     assert_eq!(mux.resource_agent_projection_count_for_test().unwrap(), 0);
     assert_eq!(mux.with_state(|state| state.resource_revision), revision);
     assert_eq!(mux.resource_event_epoch(), epoch);
@@ -657,7 +640,7 @@ fn agent_reports_require_a_terminal_and_never_create_a_default_projection() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("is not a terminal"));
-    assert!(mux.list_agents(None, None).is_empty());
+    assert!(settled(&mux).list_agents(None, None).is_empty());
     assert_eq!(mux.resource_agent_projection_count_for_test().unwrap(), 0);
     assert_eq!(mux.with_state(|state| state.resource_revision), revision);
     assert_eq!(mux.resource_event_epoch(), epoch);

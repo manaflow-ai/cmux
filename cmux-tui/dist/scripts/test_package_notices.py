@@ -30,7 +30,7 @@ class ComposeTest(unittest.TestCase):
         self.assertIn((pn.NOTICES / "texts/musl-1.2.5/COPYRIGHT").read_text(), text)
         self.assertIn("rustc 1.95.0", text)
         self.assertIn("COPYRIGHT-library.html", text)
-        self.assertIn("Zig 0.16.0", text)
+        self.assertIn(f"Zig {self.inputs.toolchains.zig_for('ghostty-next').version}", text)
         self.assertIn("Copyright (c) Zig contributors", text)
         for name in ("highway", "wuffs", "uucode", "simdutf"):
             self.assertIn(name, text)
@@ -57,6 +57,32 @@ class ComposeTest(unittest.TestCase):
                     self.assertIn("Copyright (c) 2017 Ryan Caloras and contributors", text)
                     self.assertIn("based on Kitty", text)
 
+    def test_unix_notices_cover_the_agent_screen_detection_plugin(self) -> None:
+        # npm and wheel packages for macOS and Linux ship bin/cmux-agent-screen-detection
+        # (GPL-3.0-or-later AND Apache-2.0); the herdr Apache-2.0 text must ship with it.
+        apache = pn.SCREEN_DETECTION_APACHE.read_text(encoding="utf-8")
+        for target in ("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+            with self.subTest(target=target):
+                text = pn.compose("cmux-tui", target, CRATES, self.inputs)
+                self.assertIn("bin/cmux-agent-screen-detection", text.splitlines()[0])
+                self.assertIn("herdr agent-detection material", text)
+                self.assertIn(apache.rstrip("\n"), text)
+        for kind, target in (("cmux-tui", "x86_64-pc-windows-gnu"), ("relay", "aarch64-unknown-linux-musl")):
+            with self.subTest(kind=kind, target=target):
+                text = pn.compose(kind, target, CRATES, self.inputs)
+                self.assertNotIn("cmux-agent-screen-detection", text)
+
+    def test_linux_notices_name_the_terminal_host(self) -> None:
+        # npm and wheel packages for Linux ship bin/cmux-tui-host beside bin/cmux-tui (CMUX-571).
+        for target in ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"):
+            with self.subTest(target=target):
+                text = pn.compose("cmux-tui", target, CRATES, self.inputs)
+                self.assertIn("bin/cmux-tui-host", text.splitlines()[0])
+        for kind, target in (("cmux-tui", "aarch64-apple-darwin"), ("relay", "aarch64-unknown-linux-musl")):
+            with self.subTest(kind=kind, target=target):
+                text = pn.compose(kind, target, CRATES, self.inputs)
+                self.assertNotIn("bin/cmux-tui-host", text.splitlines()[0])
+
     def test_relay_notice_names_its_binaries(self) -> None:
         text = pn.compose("relay", "aarch64-unknown-linux-musl", CRATES, self.inputs)
         self.assertIn("bin/chatmux-relay", text)
@@ -79,7 +105,7 @@ class ComposeTest(unittest.TestCase):
         self.assertIn("Version 3.1, 31 March 2009", text)
         self.assertIn("musl as a whole is licensed under the following standard MIT license", text)
         self.assertIn("rustc 1.95.0", text)
-        self.assertIn("Zig 0.16.0", text)
+        self.assertIn(f"Zig {self.inputs.toolchains.zig_for('ghostty-next').version}", text)
         for name in ("highway", "wuffs", "uucode", "simdutf"):
             self.assertIn(name, text)
         self.assertNotIn("musl libc 1.2.5", text)  # no musl libc on Windows, only musl-derived math
@@ -132,6 +158,38 @@ class WindowsToolchainTest(unittest.TestCase):
         self.assertEqual(pn.windows_binary_problems(b"MZ no C objects", self.inputs), [])
         [problem] = pn.windows_binary_problems(reviewed + b"GCC: (Rev8, Built by MSYS2 project) 15.2.0\x00", self.inputs)
         self.assertIn("MSYS2", problem)
+
+    def test_the_cross_build_archive_is_the_reviewed_one(self) -> None:
+        url, sha = pn.windows_toolchain_archive(self.inputs)
+        self.assertTrue(url.endswith("x86_64-15.2.0-release-posix-seh-ucrt-rt_v13-rev1.7z"), url)
+        self.assertEqual(sha, "029bd02b5bce7c10fd9476165b3fe178239fe1838ad62516b5c3e0921bb283cf")
+
+    def _sysroot(self, root: Path, gcc: str = "15.2.0") -> Path:
+        (root / "lib/gcc/x86_64-w64-mingw32" / gcc).mkdir(parents=True)
+        for name in ("libgcc.a", "libgcc_eh.a"):
+            (root / "lib/gcc/x86_64-w64-mingw32" / gcc / name).write_bytes(b"!<arch>\n")
+        (root / "x86_64-w64-mingw32/lib").mkdir(parents=True)
+        for name in ("crt2.o", "libmingw32.a", "libmingwex.a", "libucrt.a"):
+            (root / "x86_64-w64-mingw32/lib" / name).write_bytes(b"x")
+        return root
+
+    def test_the_reviewed_sysroot_passes(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._sysroot(Path(tmp))
+            self.assertEqual(pn.windows_sysroot_problems(root, self.REVIEWED_MACROS, self.inputs), [])
+
+    def test_a_sysroot_of_another_gcc_or_mingw_fails(self) -> None:
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._sysroot(Path(tmp), gcc="14.2.0")
+            problems = pn.windows_sysroot_problems(root, self.REVIEWED_MACROS.replace("MAJOR 13", "MAJOR 12"), self.inputs)
+            self.assertTrue(any("12.0.0" in p for p in problems), problems)
+            self.assertTrue(any("libgcc.a is missing" in p for p in problems), problems)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._sysroot(Path(tmp))
+            [problem] = pn.windows_sysroot_problems(root, self.REVIEWED_MACROS.replace("#define _UCRT 1\n", ""), self.inputs)
+            self.assertIn("UCRT", problem)
 
 
 class DataTest(unittest.TestCase):
@@ -196,9 +254,9 @@ class DarwinBinaryTest(unittest.TestCase):
 
     def test_the_review_records_the_real_package_evidence(self) -> None:
         darwin = self.inputs.data["darwin"]
-        self.assertEqual(darwin["zig"], "0.16.0")
-        self.assertIn("37295065948", darwin["review"]["artifact"])
-        self.assertEqual(sorted(darwin["compiler_rt_modules"]), ["floattidf", "floatuntidf", "powiXf2", "ssp", "udivmod"])
+        self.assertEqual(darwin["zig"], self.inputs.toolchains.zig_for("ghostty-next").version)
+        self.assertIn("41861545663", darwin["review"]["artifact"])
+        self.assertEqual(sorted(darwin["compiler_rt_modules"]), ["float_from_int", "powiXf2", "ssp", "udivmod"])
 
     def test_a_binary_without_zig_code_passes(self) -> None:
         self.assertEqual(self.problems([("_main", True), ("_pow", False)]), [])
@@ -236,10 +294,16 @@ class DarwinBinaryTest(unittest.TestCase):
 
     def test_a_new_zig_needs_a_new_review(self) -> None:
         inputs = pn.load_inputs()
-        inputs.data = copy.deepcopy(inputs.data)
-        inputs.data["darwin"]["zig"] = "0.15.2"
-        problems = pn.data_problems(inputs)
-        self.assertTrue(any("darwin" in p and "0.16.0" in p for p in problems), problems)
+        shipped = inputs.toolchains.zig_for("ghostty-next").version
+        # Another reviewed Zig (one CI may install, whose LICENSE is bundled) is not
+        # the Zig libghostty-vt builds with, so its Darwin review does not count.
+        others = [z.version for z in inputs.toolchains.zig if z.version != shipped]
+        for version in [*others, "0.15.2"]:
+            with self.subTest(version=version):
+                inputs.data = copy.deepcopy(inputs.data)
+                inputs.data["darwin"]["zig"] = version
+                problems = pn.data_problems(inputs)
+                self.assertTrue(any("darwin" in p and shipped in p for p in problems), problems)
 
 
 class PublishProvenanceTest(unittest.TestCase):

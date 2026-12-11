@@ -26,13 +26,13 @@ import Testing
                 let last = try #require(list.rowViews[.workspace(SidebarGroupLineLayoutTests.members[2])])
                 #expect(rail.minX == header.frame.minX)
                 #expect(rail.minY == header.frame.maxY)
-                #expect(rail.width == 4)
+                #expect(rail.width == 3.5)
                 #expect(rail.maxY == last.frame.maxY)
                 let bottomLeft: CACornerMask = header.pill.contentsAreFlipped() ? .layerMinXMaxYCorner : .layerMinXMinYCorner
                 #expect(!header.pill.maskedCorners.contains(bottomLeft), "the chip continues into the rail")
                 for id in SidebarGroupLineLayoutTests.members {
                     let row = try #require(list.rowViews[.workspace(id)])
-                    #expect(rail.maxX <= row.frame.minX)
+                    #expect(row.frame.minX == header.frame.minX, "a member's pill shares its chip's left edge, the rail over its fill")
                 }
                 let folded = try #require(list.rowViews[.group(SidebarGroupLineLayoutTests.closed)] as? GroupHeaderRowView)
                 #expect(list.groupLineViews.shown[SidebarGroupLineLayoutTests.closed] == nil)
@@ -51,7 +51,8 @@ import Testing
             rail.layoutSubtreeIfNeeded()
             let layer = try #require(rail.layer)
             #expect(layer.cornerRadius == 2)
-            #expect(layer.maskedCorners == SidebarGroupLineShape.corners, "both caps round, top and bottom")
+            #expect(layer.maskedCorners == SidebarGroupLineShape.capCorners(flipped: layer.contentsAreFlipped(), joined: GroupLineView.joinsBar),
+                    "the bottom cap rounds; a rail joined to its bar keeps its top square, any other rounds it too")
             #expect(layer.masksToBounds)
             #expect(layer.bounds.height == 80)
             #expect(rail.railShape.frame.height >= 5000, "the body still covers the spring's previous presentation height")
@@ -68,10 +69,12 @@ import Testing
             #expect(rail.alpha == 1)
             #expect(rail.frame.minX == header.frame.minX)
             #expect(rail.frame.minY == header.frame.maxY)
-            #expect(rail.frame.width == 4)
+            #expect(rail.frame.width == 3.5)
             #expect(rail.frame.maxY == last.frame.maxY)
             for row in list.displayed.rows where row.y >= rail.frame.minY && row.y < rail.frame.maxY {
-                #expect(rail.frame.maxX <= list.frame(for: row).minX, "the parent rail must remain clear of every member and nested header")
+                let edge = list.frame(for: row).minX
+                #expect(edge == rail.frame.minX || edge >= rail.frame.maxX,
+                        "a member shares the parent's edge (the rail over its fill); a nested row steps clear of the rail")
             }
             #expect(list.groupLineViews.shown[GroupID("g-design")] == nil, "only the collapsed group omits its rail")
         }
@@ -105,7 +108,7 @@ import Testing
                 return nil
             }
             #expect(ids == [SidebarGroupLineLayoutTests.looseID] + SidebarGroupLineLayoutTests.members)
-            #expect(SidebarStyle.groupBarWidth == (style == .band ? 4 : 2))
+            #expect(SidebarStyle.groupBarWidth == (style == .band ? 3.5 : 2))
         }
     }
 }
