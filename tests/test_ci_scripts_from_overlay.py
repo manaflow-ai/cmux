@@ -40,6 +40,10 @@ GUARD = "[deterministic guard]"
 WORKFLOWS = ROOT / ".github" / "workflows"
 ACTIONS = ROOT / ".github" / "actions"
 ANCHOR = "Run cmux-infra's CI scripts at ci-stable"
+# nightly.yml's zero-network early gates (#80391): the host's cmux-infra copy (install, tool cache or git mirror at
+# ci-infra/stable) laid over each checkout whose scripts/ci exists, so like ANCHOR its checkout must carry the marker.
+# NIGHTLY 48818665228 (2026-12-11): "local tool-cache, zero network: laid over 1 checkout(s)" on the fleet runners.
+LOCAL = "Use local cmux-infra scripts/ci"
 # The step after each lay: an artifact keeps no file modes, so every laid script is 0644 until it runs.
 RUNNABLE = "Make the laid scripts/ci runnable (RFD 0284)"
 # The token-free lay for jobs that cannot need ci-infra-overlay (no needs allowed, or no secret on the path).
@@ -334,7 +338,7 @@ def findings(name: str, text: str) -> list[str]:
             if str(step.get("uses", "")) == PUBLIC:
                 lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
                 continue
-            if str(step.get("name", "")).startswith(ANCHOR):
+            if str(step.get("name", "")).startswith((ANCHOR, LOCAL)):
                 for at, spec in checkouts.items():
                     if covers_marker(spec):
                         lay(trees, at, cond(step))
