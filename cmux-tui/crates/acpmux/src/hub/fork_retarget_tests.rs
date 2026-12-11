@@ -1199,6 +1199,15 @@ async fn an_unfinished_fork_cannot_start_or_be_forked_until_complete() {
     );
     assert!(child.child.lock().await.is_none());
 
+    // Clearing an explicit account is also a mutation. It cannot race with
+    // inheritance and then be silently undone by the unfinished fork.
+    let refused = hub.set_chat_route(&child, None, false).await.err()
+        .expect("unfinished child must not change its account");
+    assert_eq!(
+        refused.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some("fork.incomplete")
+    );
+
     // The guard must not obstruct ordinary starts, sends or later forks.
     child.fork_made();
     hub.child_for(&child).await.unwrap();
@@ -1211,4 +1220,5 @@ async fn an_unfinished_fork_cannot_start_or_be_forked_until_complete() {
         .await
         .unwrap();
     assert_eq!(fork.meta().parent_id.as_deref(), Some(child.id.as_str()));
+    hub.shutdown_all().await;
 }

@@ -460,6 +460,7 @@ impl Hub {
         now: bool,
     ) -> Result<Value, RpcError> {
         let meta = session.meta();
+        super::fork_start::require_complete(&meta)?;
         let (dir, state, profile) = {
             let config = self.config.read().await;
             let (dir, state) = routes::places(&config);
