@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   redirect:
-    runs-on: ubuntu-latest # github-hosted-required: a one-line message, no checkout and no secret
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     steps:
       - name: Point at feat-cmux-next
