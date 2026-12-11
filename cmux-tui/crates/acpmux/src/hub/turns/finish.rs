@@ -467,6 +467,11 @@ impl Hub {
                         if let Some(to) = carried_to() {
                             o.insert("carriedTo".into(), to);
                         }
+                        // Who or what stopped it (`stop_cause.rs`): "You stopped" is the person's alone.
+                        if stopped {
+                            let cause = self.take_stop_cause(session, turn_id, carries_on);
+                            o.insert("stopCause".into(), Value::from(cause.as_str()));
+                        }
                     }
                     self.write_turn_result(session, msg, git);
                     if status == "completed"
@@ -741,7 +746,8 @@ impl Hub {
                 "turn_end",
                 json!({"stopReason": stop, "turnId": turn_id, "turnSeq": 0}),
             );
-            let mut msg = json!({"status": "cancelled", "stopReason": stop, "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
+            let cause = self.take_stop_cause(session, turn_id, false);
+            let mut msg = json!({"status": "cancelled", "stopReason": stop, "stopCause": cause.as_str(), "turnSeq": 0, "turnId": turn_id, "promptId": prompt_id, "turnCount": turn, "trigger": trigger});
             Self::stamp_turn_harness(session, &mut msg);
             self.record_last_turn(session, &msg);
             self.append(session, "mux", "turn_result", msg);

@@ -1,6 +1,8 @@
 //! A link's port forwards over its own socket (`PATH.admin`): the app's Forward Port… action for
 //! an SSH machine. A real daemon and link, a TCP target on the machine's loopback, and
-//! `port-forward`, `port-list` and `port-close` asked the way the app asks them.
+//! `port-forward`, `port-list` and `port-close` asked the way the app asks them. The admin socket
+//! is Unix-only.
+#![cfg(unix)]
 
 use std::path::Path;
 use std::sync::Arc;

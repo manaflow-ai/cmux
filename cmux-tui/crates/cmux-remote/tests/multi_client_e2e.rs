@@ -1,3 +1,6 @@
+// Its one test serves a Unix socket; on Windows the helpers would be unused.
+#![cfg(unix)]
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;

@@ -89,7 +89,8 @@ else
   echo "no app at '$app'" > "$out/live-probe.log"; rc=1
 fi
 echo "patched_function_runs_in_app_s $((SECONDS - t)) rc=$rc" >> "$res"
-grep "^live_probe" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+grep -E "^(live_probe|patch.py)" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+[ -f "$out/live-probe-live-code.log" ] && tail -n 5 "$out/live-probe-live-code.log" | sed "s/^/live-code.log: /" >> "$res"
 git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift
 cat "$res"
 exit "$rc"

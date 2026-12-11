@@ -164,10 +164,12 @@ pub enum NetworkPeer {
 /// Kernel credentials verified to belong to the daemon's effective user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifiedKernelPeer {
+    #[cfg(unix)]
     uid: u32,
 }
 
 impl VerifiedKernelPeer {
+    #[cfg(unix)]
     pub fn uid(&self) -> u32 {
         self.uid
     }
@@ -203,6 +205,7 @@ pub enum InboundAuthEvidence {
 }
 
 impl InboundAuthEvidence {
+    #[cfg(unix)]
     pub(crate) fn verified_same_owner_kernel_peer(
         peer_uid: u32,
         effective_uid: u32,

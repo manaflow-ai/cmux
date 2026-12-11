@@ -357,6 +357,7 @@
       "picker_followup": "CI v2 R2 (RFD 0106): cmux-mac, which the fleet scheduler places; the pool picker is deleted (#75690)."
     },
     "cmux-next-fast-tier-seed.yml#seed": "apple-app-build",
+    "cmux-next-live-code-seed.yml#seed": "apple-app-build",
     "cmux-next-frame-pacing.yml#bench": "apple-gui",
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
     "cmux-next-ios-energy-nightly.yml#bench": {
@@ -956,11 +957,7 @@
     "nightly.yml#macos-matrix-dmg": "macos-runtime-tests",
     "nightly.yml#macos-matrix-vm": "macos-runtime-tests",
     "nightly.yml#macos-matrix-retry-route": "macos-runtime-tests",
-    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests",
-    "signer-key-handoff.yml#handoff": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    }
+    "nightly.yml#macos-matrix-vm-fallback": "macos-runtime-tests"
   },
   "hosted_light_jobs": {
     "$comment": [

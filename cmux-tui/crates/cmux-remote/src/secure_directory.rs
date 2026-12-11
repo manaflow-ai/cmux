@@ -34,13 +34,55 @@ pub fn ensure_secure_directory(path: &Path, access: DirectoryAccess) -> io::Resu
     {
         unix::ensure_secure_directory(path, access)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        windows::ensure_secure_directory(path, access)
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, access);
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "secure state directories require platform owner-access enforcement",
         ))
+    }
+}
+
+/// Windows: the final directory gets the owner-only protected DACL of the
+/// local socket transport (`cmux::local_socket::private_directory`: our token
+/// user is the owner and the only principal, nothing inherited), for every
+/// access mode. That is stricter than `OwnerControlled` on Unix, which only
+/// forbids other writers. An existing directory with a wider owner or access
+/// list is refused, never widened or silently reused. Missing ancestors are
+/// created with their inherited ACL and are not checked (the Unix walk checks
+/// them): under the default `%LOCALAPPDATA%` the per-user profile denies other
+/// users, and a caller under another parent makes each directory of its chain
+/// owner-only in turn (a Windows host's `remote-link`).
+#[cfg(windows)]
+mod windows {
+    use std::io;
+    use std::path::Path;
+
+    use super::DirectoryAccess;
+
+    pub(super) fn ensure_secure_directory(path: &Path, access: DirectoryAccess) -> io::Result<()> {
+        let _ = access;
+        if path.as_os_str().is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "empty directory path"));
+        }
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent)?;
+        }
+        let metadata = std::fs::symlink_metadata(path);
+        if let Ok(metadata) = &metadata
+            && (metadata.file_type().is_symlink() || !metadata.is_dir())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("refused: {} is not a plain directory", path.display()),
+            ));
+        }
+        cmux::local_socket::private_directory(path)
     }
 }
 

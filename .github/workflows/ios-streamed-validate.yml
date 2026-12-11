@@ -101,12 +101,14 @@ jobs:
         run: |
           set -euo pipefail
           command -v bun >/dev/null 2>&1 || curl -fsSL https://bun.sh/install | bash
-          command -v postgres >/dev/null 2>&1 || brew install postgresql@16 || true
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users (tests/test_ci_workflow_fleet_mac_brew.py).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          command -v postgres >/dev/null 2>&1 || { brew_own && brew install postgresql@16; } || true
           # idb_companion lives in the facebook/fb tap, not core (bare
           # "idb-companion" => "No available formula"). The python `idb` client
           # auto-spawns it from the hardcoded /usr/local/bin/idb_companion, but
           # arm64 brew installs to /opt/homebrew/bin, so symlink it there.
-          command -v idb_companion >/dev/null 2>&1 || brew install facebook/fb/idb-companion || true
+          command -v idb_companion >/dev/null 2>&1 || { brew_own && brew install facebook/fb/idb-companion; } || true
           COMP="$(command -v idb_companion || true)"
           if [ -n "$COMP" ] && [ ! -e /usr/local/bin/idb_companion ]; then
             sudo mkdir -p /usr/local/bin && sudo ln -sf "$COMP" /usr/local/bin/idb_companion || \
@@ -122,7 +124,7 @@ jobs:
             uv python install 3.15 >/dev/null 2>&1 || true
             IDB_PY="$(uv python find 3.15 2>/dev/null || true)"
           fi
-          [ -n "$IDB_PY" ] || { brew install python@3.15 || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
+          [ -n "$IDB_PY" ] || { { brew_own && brew install python@3.15; } || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
           [ -x "$IDB_PY" ] || IDB_PY="python3"
           echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
           "$IDB_PY" -m venv /tmp/idbvenv

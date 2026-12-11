@@ -248,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done")
             }
         }
-        // At idle after the first terminal frame: the palette panel (native), the icon catalog (off the main actor), then the hover card. The icon picker and
+        // At idle after the first terminal frame: the palette's command model, the icon catalog (off the main actor), then the hover card. The native palette panel is made on first open. The icon picker and
         // group editor (WebKit, ~60 MB of processes) wait for a menu or palette open, where every Set Icon and Rename Group is,
         // and are freed again once their idle limit passes with no open or menu (IconPickerService/GroupEditorService.idleLimit);
         // each menu or palette open makes them again or pushes that limit back.

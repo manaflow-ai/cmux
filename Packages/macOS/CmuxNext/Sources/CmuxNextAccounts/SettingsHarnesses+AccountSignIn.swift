@@ -82,7 +82,8 @@ extension SettingsHarnesses {
         let value = (try? JSONValue.parse(reply)) ?? .object([:])
         switch method {
         case .accountSignIn:
-            if let page = Self.signInPage(value), let back = await openSignInPage?(page, Self.signInPageHosts(value, page: page)), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
+            // `opensItself`: the CLI opened its page in the browser already (`codex login` on a Mac).
+            if value["opensItself"] != .bool(true), let page = Self.signInPage(value), let back = await openSignInPage?(page, Self.signInPageHosts(value, page: page)), let id = value["loginId"]?.stringValue { signInPageBack[id] = back }
             return ["signIn": value]
         case .accountSignInFinish:
             signInPageClosed(params)
@@ -149,6 +150,9 @@ extension SettingsHarnesses {
                 out["family"] = field("family") ?? field("provider") ?? ""
                 if let name = field("name") { out["name"] = name }
             }
+            // Sign in with ChatGPT in the browser (acpmux `agent_login::Flow::Browser`); the device
+            // code stays the fallback the page asks for without it.
+            if field("flow") == "browser" { out["flow"] = "browser" }
         case .accountSignInFinish:
             out["loginId"] = field("loginId") ?? ""
             if let code = field("code") { out["code"] = code }

@@ -1237,7 +1237,17 @@ pub fn default_state_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
             .map(|home| home.join("Library/Application Support").join(app_dir).join("remote"))
     }
-    #[cfg(not(target_vendor = "apple"))]
+    // Windows keeps per-user state under %LOCALAPPDATA%, beside the mux
+    // owner's `%LOCALAPPDATA%\cmux-tui` (cmux_tui_platform's
+    // workspace_state_dir); an OpenSSH login sets no XDG_STATE_HOME or HOME.
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .map(|local| local.join("cmux-tui").join("remote"))
+    }
+    #[cfg(not(any(target_vendor = "apple", windows)))]
     {
         std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)

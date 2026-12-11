@@ -631,9 +631,21 @@ fn remote_link_command(config: &SshProviderConfig) -> Vec<String> {
         command.extend(["--mux-socket".into(), socket.clone()]);
     }
     if !config.agent_hooks.is_empty() {
-        command.extend(["--agent-hooks".into(), config.agent_hooks.join(",")]);
+        command.extend(["--agent-hooks".into(), login_shell_word(&config.agent_hooks.join(","))]);
     }
     command
+}
+
+/// One word of the remote command as every login shell of an OpenSSH host
+/// reads it: POSIX sh, and on a Windows host cmd or PowerShell. The words are
+/// already shell-safe (`validate_remote_word`, `validate_agent_hook_provider`)
+/// except that PowerShell reads a bare `a,b` as an array and passes it to a
+/// native program as separate arguments. A word with a comma is double-quoted:
+/// sh, cmd (through the program's argument parser) and PowerShell all pass
+/// `"a,b"` as the one argument `a,b`. Other words stay bare, so sh still
+/// expands a leading `~`.
+fn login_shell_word(word: &str) -> String {
+    if word.contains(',') { format!("\"{word}\"") } else { word.to_owned() }
 }
 
 /// Provider ids travel inside the remote shell command, so they stay plain words.

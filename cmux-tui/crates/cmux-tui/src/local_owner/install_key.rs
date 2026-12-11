@@ -167,7 +167,7 @@ pub(super) fn send_over_stdin(
 /// the three standard handles keeps them here; a later `Stdio::inherit`
 /// spawn still works (`std` duplicates the handle for that child).
 #[cfg(windows)]
-pub(super) fn keep_std_handles_from_children() {
+pub(crate) fn keep_std_handles_from_children() {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
     for handle in
