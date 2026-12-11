@@ -86,6 +86,39 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "scripts/ci/package-test-lane.sh",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_prefetch_widens_a_sparse_checkout_for_later_scripts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "/scripts/ci/prefetch-sparse-checkout.sh\n",
+                "sparse-checkout-cone-mode": False,
+            }},
+           {"name": "Widen", "run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+           {"name": "Later", "run": "bash scripts/ci/reset-stale-submodules.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_working_directory_resolves_scripts_and_artifact_checkouts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+           {"name": "Build", "working-directory": "cmux-next-ios/rust", "run": "./scripts/build-linux-ffi.sh"})
+    assert "script-missing" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"path": ".ui-shells-scenes"}},
+           {"name": "Check", "working-directory": ".ui-shells-scenes",
+            "run": "python3 scripts/cmux-next/check-ui-shell-scenes.py"})
+    assert "script-missing" not in rules(w)
+
+
 def test_nightly_workflows_have_every_started_script_checked_out():
     import yaml
     bad = []
@@ -212,6 +245,21 @@ def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
                 if step.get("name") == "Drop the mirror-borrowing git store")
     assert guard < cleanup, "the cookie/password guard needs the Git checkout for both revisions"
     assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
+
+
+def test_lay_step_after_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284: a sparse checkout followed by "Lay ci-stable scripts/ci" (download-artifact into scripts/ci)
+    # has scripts/ci at run time; nightly-sim flagged 27 of these in cmux-next.yml (cmux#80527).
+    co = {"uses": "actions/checkout@v6", "with": {"sparse-checkout": "/scripts/ci/one.sh\n", "sparse-checkout-cone-mode": "false"}}
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    run = {"run": "bash scripts/ci/other.sh"}
+    job = {"steps": [co, lay, run]}
+    assert not list(lint.not_checked_out(job)), "the lay step lays scripts/ci"
+    job = {"steps": [co, run]}
+    assert list(lint.not_checked_out(job)), "without the lay step scripts/ci/other.sh is missing"
+    job = {"steps": [co, {**lay, "with": {**lay["with"], "path": "elsewhere"}}, run]}
+    assert list(lint.not_checked_out(job)), "a lay elsewhere does not cover scripts/ci"
 
 
 def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():

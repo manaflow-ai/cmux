@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -131,9 +132,92 @@ def _sparse_cover(step: dict):
     raw = w.get("sparse-checkout")
     if not raw:
         return None
+    if isinstance(raw, str) and "${{" in raw:
+        # A runtime expression can select a sparse list or the empty string (a full checkout). Treating
+        # the expression itself as a pattern makes every later script look absent. Keep literal path
+        # alternatives when there is no full-checkout branch. An unknown expression is safest as full.
+        if re.search(r"\|\|\s*['\"]{2}", raw):
+            return None
+        paths = [value for value in re.findall(r"['\"]([^'\"]+)['\"]", raw)
+                 if "/" in value or value.startswith(".")]
+        if not paths:
+            return None
+        raw = "\n".join(paths)
     pats = [p.strip() for p in str(raw).splitlines() if p.strip() and not p.strip().startswith("#")]
     cone = str(w.get("sparse-checkout-cone-mode", "true")).strip().lower() != "false"
     return (tuple(pats), cone)
+
+
+def _inherit_run_defaults(wf: dict, job: dict) -> dict:
+    """GitHub resolves a run step's directory step, then job defaults.run, then workflow defaults.run."""
+    wd = ((wf.get("defaults") or {}).get("run") or {}).get("working-directory")
+    if wd is None or ((job.get("defaults") or {}).get("run") or {}).get("working-directory") is not None:
+        return job
+    defaults = dict(job.get("defaults") or {})
+    defaults["run"] = {**(defaults.get("run") or {}), "working-directory": wd}
+    return {**job, "defaults": defaults}
+
+
+def _working_directory(job: dict, step: dict) -> str | None:
+    """Return a literal workspace-relative working directory ("" for the workspace root), or None
+    when it is decided at run time (another expression or variable), which this lint cannot read."""
+    raw = step.get("working-directory")
+    if raw is None:
+        raw = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    raw = raw.strip()
+    # `${{ github.workspace }}/webviews` and `$GITHUB_WORKSPACE/webviews` are the workspace plus a
+    # stable suffix. Any other expression or variable is decided at run time: no claim either way.
+    for ws in ("$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}"):
+        if raw == ws or raw.startswith(ws + "/"):
+            raw = raw[len(ws):]
+    if raw.startswith("${{"):
+        expr, _, suffix = raw[3:].partition("}}")
+        if expr.strip() != "github.workspace":
+            return None
+        raw = suffix.strip()
+    if "$" in raw:
+        return None
+    return raw.strip("/")
+
+
+def _script_repo_path(job: dict, step: dict, path: str) -> str | None:
+    """Resolve a workspace-relative script against the step's working directory."""
+    rel = sim.repo_path(path)
+    if not rel:
+        return None
+    absolute = path.startswith(("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/", ".publish-tooling/",
+                                ".nightly-next-deltas/", ".nightly-signing-control/", "$PUBLISH_TOOLING/",
+                                "${PUBLISH_TOOLING}/"))
+    directory = "" if absolute else _working_directory(job, step)
+    if directory is None:
+        return None
+    # ci-infra and red-checks scripts are laid into these workspace-local checkouts by an artifact step.
+    # They are intentionally absent from the repository tree, so the repository-path lint cannot judge them.
+    if directory in (".nightly-next-deltas", ".red-checks-src") or directory.startswith((
+            ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
+        return None
+    directory = _checkout_relative(job, directory)
+    return posixpath.normpath(posixpath.join(directory, rel)) if directory else rel
+
+
+def _checkout_relative(job: dict, directory: str) -> str:
+    """A directory the job checks this repository out into (actions/checkout `with.path`) is the
+    repository's root again: `.src/scripts/x` there is `scripts/x` in the tree."""
+    wd = directory.removeprefix("./").strip("/")
+    for other in job.get("steps") or []:
+        uses = other.get("uses") if isinstance(other, dict) else None
+        if not (isinstance(uses, str) and uses.startswith("actions/checkout")):
+            continue
+        w = other.get("with") or {}
+        repo = str(w.get("repository") or "").strip()
+        if repo and repo not in ("${{ github.repository }}", "manaflow-ai/cmux"):
+            continue  # another repository's tree, not this one
+        into = str(w.get("path") or "").strip().removeprefix("./").strip("/")
+        if into and "$" not in into and (wd == into or wd.startswith(into + "/")):
+            return wd[len(into):].strip("/")
+    return directory
 
 
 def _covered(rel: str, cover) -> bool:
@@ -143,6 +227,8 @@ def _covered(rel: str, cover) -> bool:
     if cone:
         if "/" not in rel:
             return True  # cone mode always has the root's files
+        if any(rel == p.strip("/") for p in pats):
+            return True  # actions/checkout accepts an exact file alongside cone directories
         return any(rel.startswith(p.strip("/") + "/") for p in pats)
     hit = False
     for p in pats:
@@ -158,7 +244,43 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
-def not_checked_out(job: dict):
+_PREFETCH_LIST = re.compile(r"prefetch-sparse-checkout\.sh\s*<\s*(\S+)")
+
+
+def _widen(cover, dirs):
+    """cover after a step lays more of the tree: None stays the whole tree."""
+    if cover is None or not dirs:
+        return cover
+    pats, cone = cover
+    extra = tuple(d.strip("/") if cone else "/" + d.strip("/") + ("/" if not d.endswith("*") and "." not in d.rsplit("/", 1)[-1] else "")
+                  for d in dirs)
+    return (pats + extra, cone)
+
+
+def _laid_paths(step: dict, root: Path | None) -> list[str]:
+    """Workspace paths a non-checkout step puts in place after a sparse checkout.
+
+    actions/download-artifact with a repo-relative `path:` lays that directory (RFD 0284's "Lay ci-stable
+    scripts/ci" step); `prefetch-sparse-checkout.sh < LIST` widens the sparse checkout by LIST's patterns.
+    """
+    uses = step.get("uses") or ""
+    w = step.get("with") or {}
+    if "download-artifact" in uses:
+        path = str(w.get("path") or "").strip()
+        if path and "${{" not in path and not path.startswith(("/", "~", "..")):
+            return [path.removeprefix("./")]
+        return []
+    out: list[str] = []
+    if root is not None:
+        for listed in _PREFETCH_LIST.findall(step.get("run") or ""):
+            f = root / listed.removeprefix("./")
+            if f.is_file():
+                out += [ln.strip() for ln in f.read_text().splitlines()
+                        if ln.strip() and not ln.strip().startswith(("#", "!"))]
+    return out
+
+
+def not_checked_out(job: dict, root: Path | None = None):
     """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
     step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
     unconditional one replaces every alternative. Before any root checkout nothing is judged here
@@ -171,12 +293,15 @@ def not_checked_out(job: dict):
             continue
         if not alts:
             continue
+        laid = _laid_paths(step, root)
+        if laid:
+            alts = [(_widen(cover, laid), who) for cover, who in alts]
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
-            bare = path[2:] if path.startswith("./") else path
-            if guarded or not bare.startswith("scripts/"):
+            rel = _script_repo_path(job, step, path)
+            if guarded or not rel:
                 continue
             for cover, who in alts:
-                if not _covered(bare, cover):
+                if not _covered(rel, cover):
                     yield i, step, path, who
                     break
 
@@ -205,56 +330,17 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
     return outputs
 
 
-UNKNOWN_DIR = "\0unknown"
-
-
-def run_working_directory(wf: dict, job: dict, step: dict) -> str | None:
-    """The literal directory a run step starts in: the step's working-directory, else the
-    job's defaults.run, else the workflow's (GitHub's own order). None: the repository root.
-    UNKNOWN_DIR: an expression or an absolute path, which this lint cannot resolve."""
-    wd = step.get("working-directory")
-    for scope in (job, wf):
-        if wd is None:
-            wd = ((scope.get("defaults") or {}).get("run") or {}).get("working-directory")
-    if wd is None:
-        return None
-    if not isinstance(wd, str) or "$" in wd or wd.startswith("/"):
-        return UNKNOWN_DIR
-    wd = wd.strip().removeprefix("./").strip("/")
-    # A directory the job checks the repository out into is the repository's root again.
-    for other in job.get("steps") or []:
-        uses = other.get("uses") if isinstance(other, dict) else None
-        if isinstance(uses, str) and uses.startswith("actions/checkout"):
-            into = str((other.get("with") or {}).get("path") or "").strip().removeprefix("./").strip("/")
-            if into and "$" not in into and (wd == into or wd.startswith(into + "/")):
-                wd = wd[len(into):].strip("/")
-    return wd if wd and wd != "." else None
-
-
-def is_relative_script(path: str) -> bool:
-    """A script path read against the step's directory (./x, scripts/x), not one pinned to the
-    workspace root or to a variable."""
-    return not path.startswith(("$", "/", ".publish-tooling/", ".nightly-signing-control/"))
-
-
-def missing_scripts(step: dict, i: int, root: Path, missing: set[str] = frozenset(),
-                    wf: dict | None = None, job: dict | None = None):
-    """Find literal script invocations that fail because the repository file is absent. A relative
-    script is read from the step's working directory (run_working_directory)."""
-    wd = run_working_directory(wf or {}, job or {}, step)
+def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
+    """Find literal script invocations that fail because the repository file is absent."""
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
-        rel = sim.repo_path(path)
-        if wd == UNKNOWN_DIR and is_relative_script(path):
-            continue  # where it runs is decided at run time: no claim either way
-        if wd and is_relative_script(path):
-            rel = sim.repo_path(f"{wd}/{path.removeprefix('./')}") or (f"{wd}/{rel}" if rel else None)
+        rel = _script_repo_path(job, step, path)
         if rel and not guarded and (rel in missing or not (root / rel).exists()):
             yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
 
 
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
-    jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+    jobs = {k: _inherit_run_defaults(wf, v) for k, v in wf["jobs"].items() if isinstance(v, dict)}
     reusable_outputs: dict[str, set[str]] = {}
 
     def add(rule, job, message):
@@ -297,11 +383,11 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                         later = m.group(1) in step_ids
                         add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
                                                     f"{'a later step' if later else 'no step id of ' + name}: null here")
-            for msg in missing_scripts(step, i, root, missing, wf, job):
+            for msg in missing_scripts(job, step, i, root, missing):
                 add("script-missing", name, msg)
             if step.get("id"):
                 seen.append(step["id"])
-        for i, step, path, who in not_checked_out(job):
+        for i, step, path, who in not_checked_out(job, root):
             add("script-not-checked-out", name, f"step {step.get('name') or i!r} runs {path}, which the sparse "
                                                 f"checkout {who!r} leaves out: exit 127 at run time; add "
                                                 f"/{path.removeprefix('./')} to its sparse-checkout list")
@@ -357,7 +443,7 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
                 continue
             for i, step in enumerate(job.get("steps") or []):
                 if isinstance(step, dict):
-                    for msg in missing_scripts(step, i, root, wf=w, job=job):
+                    for msg in missing_scripts(_inherit_run_defaults(w, job), step, i, root):
                         out.append({"rule": "script-missing", "job": f"{f.name}:{name}", "message": msg})
         for job, msg in action_missing(w, root):
             out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})
