@@ -101,6 +101,10 @@ class RcDarwinRetryTests(unittest.TestCase):
         self.assertEqual(self.doc["build-darwin-fallback-intel"]["name"], "build-darwin-fallback")
         self.assertEqual(self.doc["darwin-fallback-plan-intel"]["steps"], self.doc["darwin-fallback-plan"]["steps"])
 
+    def test_split_intel_preserves_the_rc_reserved_planner_route(self):
+        for lane in ("build-intel", "build-darwin-fallback-intel"):
+            self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", self.doc[lane]["with"]["nightly_runner"])
+
     def test_publish_still_joins_all_architectures_and_cleanup_waits(self):
         for lane in ("build", "build-darwin-fallback", "build-intel", "build-darwin-fallback-intel", "build-linux"):
             self.assertIn(lane, self.dependency_closure("publish-tree"))
