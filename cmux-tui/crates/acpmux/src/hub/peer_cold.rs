@@ -147,6 +147,18 @@ impl Hub {
     /// last-known as at a start (`load_peer_cache`); they stay [`WARM_FOR`]. Answers whether it
     /// read them.
     pub(crate) fn read_cold_peer(&self, name: &str) -> bool {
+        self.read_cold_peer_with(name, |hub, peer| hub.load_peer_rows(peer, true))
+    }
+
+    fn read_cold_peer_with(&self, name: &str, load: impl FnOnce(&Self, &crate::peer::Peer)) -> bool {
+        if !self.is_cold_peer(name) {
+            return false;
+        }
+        // Keep this peer cold until its rows are installed. A concurrent read joins
+        // behind this writer, and a forced save cannot snapshot its empty hot state.
+        // Other peers use independent writers; do not hold the cold map over disk I/O.
+        let writer = self.peer_cache_writer(name);
+        let _guard = writer.lock().unwrap_or_else(|e| e.into_inner());
         if !self.is_cold_peer(name) {
             return false;
         }
@@ -154,11 +166,11 @@ impl Hub {
             self.peer_warmed(name);
             return false;
         };
+        load(self, &peer);
         self.cold_peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(name.to_owned(), Some(Instant::now()));
-        self.load_peer_rows(&peer, true);
         true
     }
 
