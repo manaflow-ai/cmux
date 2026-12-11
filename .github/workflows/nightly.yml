@@ -1697,7 +1697,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-
+        # Inline, not a scripts/ci file: it runs before any checkout of this job fills the workspace.
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE"
@@ -7695,6 +7695,16 @@ jobs:
       - *x44
       - *x45
       - *x46-mint
+      # Ask again before the tree wait: nightly-next-one may have stopped waiting for this prebuild while it
+      # compiled. Run 48351372508 (2026-12-09): its take step gave up at 16:50:44Z, the prebuild still waited
+      # on the cmux-tui tree from 17:05:50Z and was cut by its 45 min limit at 17:32:56Z.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-prebuild-regate.md
+      - name: Stop when nightly-next-one stopped waiting for this prebuild
+        if: ${{ !env.LEFT_SLOT }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+        run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *x46
       - name: Pack the prebuilt app
         id: prebuild-pack
@@ -8902,6 +8912,27 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - *ci-infra-scripts
+
+      # The retry dispatch must use the release App's separate installation quota. The job's github.token
+      # can be exhausted by the failed build before this control step runs (run 48712495851).
+      - name: Mint the release App token for retry dispatches
+        id: retry-gh-app-token
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: *a-app-token
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-actions: write
+
+      - name: Send retry gh calls as the release App, github.token as the fallback
+        env:
+          GH_APP_TOKEN: ${{ steps.retry-gh-app-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
       - *wait-through-github-api-rate-l
       - name: Ask the push group for the newest head
         run: bash scripts/ci/nightly-steps/retry-ask-push-group.sh
@@ -8958,6 +8989,19 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
       - *ci-infra-scripts
+      # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
+      - name: Mint the cmux bot App token for the report
+        id: report-token
+        if: vars.CMUX_BOT_CLIENT_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-issues: write
+          permission-actions: read
+          permission-contents: read
       - name: Open or update the nightly failure issue
         uses: *a-github-script
         env:
@@ -8972,6 +9016,7 @@ jobs:
           REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason || needs.nightly-next-one.outputs.refusal_reason }}
           TRACK: ${{ needs.decide.outputs.track || needs.published-build.outputs.track || inputs.nightly_next_post_publish != '' && 'nightly-next' || '' }}
         with:
+          github-token: ${{ steps.report-token.outputs.token || github.token }}
           script: await require('./.publish-tooling/scripts/ci/nightly-steps/report-nightly-failure.cjs')({github, context, core});
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-open-or-update-the-nightly-failure-is.md
