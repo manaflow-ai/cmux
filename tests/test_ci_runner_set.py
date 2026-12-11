@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
+import owned_linux_spill as spill  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +70,10 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
+        # A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too"; cmux#80361); the
+        # route below is attempt 1's.
+        self.assertTrue(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
+        runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
@@ -102,6 +107,8 @@ class RunnerSetTests(unittest.TestCase):
             with self.subTest(job=f"{workflow}#{name}"):
                 self.assertNotIn(f"{workflow}#{name}", declared)
                 runs_on = runs_on_text(yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][name], f"{workflow}#{name}")
+                # A cmux-linux route spills to Namespace on a re-run (cmux#80361); the tail below is attempt 1's.
+                runs_on = unrung(runs_on)
                 # A fork's run keeps the label it had; every other run reads the pool.
                 runs_on = re.sub(r"\(github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name"
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
