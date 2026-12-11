@@ -392,10 +392,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
             self.assertRegex(blobs[index], self.SPARKLE_SECRET, names[index])
             self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[index]), names[index])
         self.assertGreater(sparkle, max(runners), "the Sparkle check comes after the last step that runs the bundle")
-        # The deltas launcher itself stays keyless. The interval after it intentionally overlaps
-        # notarization, whose signing credentials are required by the one-round ticket flow.
-        start = names.index("Start the nearest deltas and the notes fetch (no key, no token)")
-        self.assertIsNone(re.search(r"secrets\.|steps\.[a-z-]*token", blobs[start]), names[start])
+        # The bases/notes fetch overlaps notarization. Delta construction needs the final immutable DMG.
+        for name in ("Start the nearest bases and the notes fetch (no key, no token)",
+                     "Start the nearest deltas and the notes fetch (no key, no token)"):
+            self.assertIsNone(re.search(r"secrets\.|steps\.[a-z-]*token", blobs[names.index(name)]), name)
         for index in runners:
             # Nothing from the bundle runs while the signing secrets are in the job, and the publication check
             # comes after the last of them, so nothing such a step left behind meets the publication secrets.
@@ -646,12 +646,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", steps[join])
         self.assertEqual(steps[start].get("if"), steps[join].get("if"))
 
-    def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
+    def test_keyless_bases_overlap_notary_then_deltas_use_finished_dmg(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
+        bases = names.index("Start the nearest bases and the notes fetch (no key, no token)")
         start = names.index("Start the nearest deltas and the notes fetch (no key, no token)")
         notarize = names.index("Notarize app ticket through final DMG")
-        self.assertLess(start, notarize)
+        keychain = names.index("Delete signing keychain after the DMG signature")
+        verify = names.index("Verify final DMG artifact")
+        join = names.index("Wait for the nearest deltas and the notes fetch")
+        self.assertLess(bases, notarize)
+        self.assertLess(notarize, keychain)
+        self.assertLess(keychain, start)
+        self.assertLess(start, verify)
+        self.assertLess(verify, join)
+        self.assertIn("bases-start", run_body(steps[bases]))
+        self.assertEqual(steps[bases].get("if"), steps[start].get("if"))
         step = steps[start]
         self.assertIn("deltas-start", run_body(step))
         self.assertNotIn("steps.notarize-nightly.outputs", step.get("if", ""))
