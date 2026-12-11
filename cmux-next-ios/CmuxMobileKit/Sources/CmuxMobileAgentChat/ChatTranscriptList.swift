@@ -4554,8 +4554,10 @@ final class ChatHostedRegistrations {
         let row = lookup.rows[id]
         // What the exception handler says with a trap (it captures nothing): the reconfigure it came in.
         let heldSaid = held.map { $0.pool + " for " + String($0.id.prefix(40)) } ?? "none"
+        let top = lookup.layout?.top(of: id).map { Int($0) } ?? -1, tall = lookup.layout?.height(of: id).map { Int($0) } ?? -1
         ChatScrollBench.lastReconfigure = "\(id.prefix(40)) \(row?.costKind ?? "gone") asked=\(pool) made=\(made[id] ?? "none") "
-            + "held=\(heldSaid) at=\(indexPath.item) was=\(was) apply=\(applying) nth=\(probed)"
+            + "held=\(heldSaid) at=\(indexPath.item) was=\(was) top=\(top) h=\(tall) screen=\(Int(view.contentOffset.y))+\(Int(view.bounds.height)) "
+            + "apply=\(applying) nth=\(probed)"
         guard let have = shown ?? made[id], have != pool else { return pool }
         mismatched += 1
         ChatPerfSignal.count("chat.poolMismatch")
