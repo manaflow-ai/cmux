@@ -570,9 +570,9 @@ pub mod sha256;
 pub mod share_approval;
 /// The share host: a joined Mac's daemon serves screen shares with no app running (`share_host/`).
 pub mod share_host;
-pub mod transcript_search;
 pub(crate) mod single_flight;
 mod stamp_pool;
+pub mod transcript_search;
 /// The manifest a move asks its target about before it freezes anything (`transfer_preflight.rs`).
 pub mod transfer_preflight;
 /// A hub move's pages over the hub carrier (`transfer_service.rs`, `hub/transfer_pull.rs`).

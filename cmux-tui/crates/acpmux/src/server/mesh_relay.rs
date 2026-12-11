@@ -991,15 +991,9 @@ impl ControlHook for MeshControlHook {
             // a grant added to the file counts at the next reload, with no restart.
             let allowed = self.current_allowed(hub).await;
             // Read the recorded person only when a `sameUser` entry could use it.
-            let own_user = allowed
-                .iter()
-                .any(|entry| entry.same_user)
-                .then(|| (self.own_user)())
-                .flatten();
-            if !allowed
-                .iter()
-                .any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
-            {
+            let own_user =
+                allowed.iter().any(|entry| entry.same_user).then(|| (self.own_user)()).flatten();
+            if !allowed.iter().any(|entry| entry.allows(&message.from, own_user.as_deref(), op)) {
                 return Some(Ack::refused("mesh.control_not_allowed"));
             }
             // A mixed grant may allow the daemon without matching its user. Only the
@@ -1025,9 +1019,7 @@ impl ControlHook for MeshControlHook {
                 // A rename, retry, hold or tag through the hub is a change: only a sender trusted with a lifecycle op
                 // here may make one (`read::WRITE_METHODS`), never one granted `read` alone.
                 let writes = ["start", "resume", "stop"].iter().any(|op| {
-                    allowed
-                        .iter()
-                        .any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
+                    allowed.iter().any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
                 });
                 return Some(read::answer(hub, message, writes).await);
             }

@@ -134,7 +134,7 @@ impl Hub {
                 // The bound listener, its port and token stay; the hosts and origins it admits
                 // follow the file at once (`server::configured_policy`, `acpmux web --tailnet`).
                 websocket,
-                transport: _,   // WireGuard and the hub carrier start with the daemon
+                transport: _, // WireGuard and the hub carrier start with the daemon
                 // Started at start, then owned by join and leave; only `controlFrom` follows the file
                 // (below), read per message by `MeshControlHook::current_allowed`.
                 mesh_relay,
