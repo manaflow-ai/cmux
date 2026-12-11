@@ -11,11 +11,14 @@ const { renderPage, settle, click } = await import("./testing");
 const { parseLocation } = await import("./router");
 const { categoryById } = await import("./categories");
 
-test("the Chief page has a Notices row that opens Settings > Notifications", async () => {
+test("the Chief page has a Notifications row that opens Settings > Notifications", async () => {
   const page = await renderPage({ path: "/settings/chief" });
   await settle();
   const notices = page.container.querySelector<HTMLElement>('[data-card="notices"]');
-  expect(notices?.querySelector(".row-title")?.textContent).toBe("Notices");
+  expect(notices?.querySelector(".row-title")?.textContent).toBe("Notifications");
+  expect(notices?.querySelector(".row-help")?.textContent).toBe(
+    "The Chief's notifications follow your notification settings.",
+  );
   await click(notices!.querySelector<HTMLButtonElement>("button")!);
   await settle();
   expect(parseLocation(page.history.location.href).section).toBe("notifications");

@@ -231,7 +231,7 @@ await requireBrowserLane("agent-pane-send-tuck.test.ts", async () => {
       return value.endsWith("ms") ? amount : value.endsWith("s") ? amount * 1000 : MOTION_SEND_MS;
     });
 
-  /// The reader's "Scroll to bottom when I send" choice, as the composer's menu sets it.
+  /// The reader's "Scroll to Bottom When I Send" choice, as the composer's menu sets it.
   const setRide = (page: Page, rides: boolean) =>
     page.evaluate(async (rides) => {
       // The pane's own module (the dev server serves the pane's folder at /).
@@ -245,7 +245,7 @@ await requireBrowserLane("agent-pane-send-tuck.test.ts", async () => {
   /// step is 0 and draws no tuck (sendTuck.ts plays only on a clock above 0).
   const galleryClock = (page: Page) =>
     page.addStyleTag({
-      content: ":root { --agent-motion-send: 180ms !important; --agent-motion-send-fade: 180ms !important; }",
+      content: ":root { --agent-motion-send: 180ms !important; --agent-motion-send-fade: 180ms !important; }", // motion-allow: a gallery's own send clock
     });
 
   /// The composer is empty from the first frame after the send, and stays so.

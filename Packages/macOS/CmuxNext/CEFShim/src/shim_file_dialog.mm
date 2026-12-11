@@ -44,12 +44,19 @@ class FileDialogHandler : public CefDialogHandler {
                     const std::vector<CefString>& accept_extensions,
                     const std::vector<CefString>& accept_descriptions,
                     CefRefPtr<CefFileDialogCallback> callback) override {
-    if (!routes().ToHost(browser->GetIdentifier())) return false;
-    std::vector<std::string> filters;
-    for (const auto& filter : accept_filters) filters.push_back(filter.ToString());
     const int browser_id = browser->GetIdentifier();
+    const int shim_mode = ModeFor(mode);
+    std::vector<std::string> filters;
+    filters.reserve(accept_filters.size());
+    for (const auto& filter : accept_filters) filters.push_back(filter.ToString());
+    std::vector<std::string> extensions;
+    extensions.reserve(accept_extensions.size());
+    for (const auto& ext : accept_extensions) extensions.push_back(ext.ToString());
+    if (!ShouldRouteFileDialogToHost(routes(), browser_id, shim_mode, title.ToString(), filters, extensions)) {
+      return false;
+    }
     const int dialog_id = pending().Add(browser_id, callback);
-    Emit(CMUX_SHIM_FILE_DIALOG, browser_id, dialog_id, ModeFor(mode), 0, JoinFilters(filters),
+    Emit(CMUX_SHIM_FILE_DIALOG, browser_id, dialog_id, shim_mode, 0, JoinFilters(filters),
          default_file_path.ToString());
     return true;  // the host answers; Chromium shows no panel of its own
   }

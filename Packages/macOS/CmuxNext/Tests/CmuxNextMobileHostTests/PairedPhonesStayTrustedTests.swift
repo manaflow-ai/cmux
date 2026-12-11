@@ -1,6 +1,7 @@
 @testable import CmuxNextMobile
 import CmuxNextWakeupsTestSupport
 import Foundation
+import Security
 import Testing
 
 /// A phone the person allowed once stays allowed until they remove it (2026-11-04: "why am I having to
@@ -36,8 +37,11 @@ import Testing
     }
 
     /// Yields until `condition` holds (bounded by the suite's limit).
-    static func until(_ condition: () -> Bool) async {
-        while !condition() { await Task.yield() }
+    static func until(_ condition: () -> Bool) async throws {
+        while !condition() {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
     }
 
     /// The user's own launches of 2026-11-03, replayed: allowed once, then a nightly launch whose
@@ -58,7 +62,7 @@ import Testing
             try await firstClock.waitForSleeper()
             firstClock.advance(by: wait)
         }
-        await Self.until { first.current != nil }
+        try await Self.until { first.current != nil }
         #expect(!first.trusts(Self.phone))
         try await first.change(for: "u") { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 7)) }
         #expect(first.trusts(Self.phone))
@@ -70,7 +74,7 @@ import Testing
         seal.answerAgain()
         try await secondClock.waitForSleeper()
         secondClock.advance(by: .seconds(1))
-        await Self.until { second.current != nil }
+        try await Self.until { second.current != nil }
         #expect(second.trusts(Self.phone), "the second launch asked about the phone again")
 
         // The session ends by itself, then the same account signs in again.
@@ -102,7 +106,7 @@ import Testing
         seal.answerAgain()
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(1))
-        await Self.until { store.current != nil }
+        try await Self.until { store.current != nil }
         #expect(store.trusts(Self.phone), "the phone allowed before the update must not be asked about again")
     }
 
@@ -121,7 +125,7 @@ import Testing
             try await clock.waitForSleeper()
             clock.advance(by: wait)
         }
-        await Self.until { refused.current != nil }
+        try await Self.until { refused.current != nil }
         #expect(refused.current?.devices.isEmpty == true)
         try await refused.change(for: "u") { $0.approve(Self.newPhone, at: Date(timeIntervalSince1970: 6)) }
         #expect(refused.trusts(Self.newPhone), "an Allow while the Keychain refuses still admits the phone in this run")
@@ -176,7 +180,7 @@ import Testing
             try await clock.waitForSleeper()
             clock.advance(by: wait)
         }
-        await until { store.current != nil }
+        try await until { store.current != nil }
         return store
     }
 
@@ -285,5 +289,56 @@ import Testing
         await #expect(throws: (any Error).self) {
             try await store.change(for: "u") { $0.approve(Self.newPhone, at: Date()) }
         }
+    }
+
+    /// Two dev builds on one Cloud backend keep their state under one storage namespace folder
+    /// (`<bundle>/<namespace>/cmux-mobile-host`). Their lists were sealed under the folder above the
+    /// state folder, the namespace, so both builds shared one login-Keychain item: the build that made it
+    /// owned it, the other's saves got `errSecInvalidOwnerEdit` (-25244), and its paired phones were gone
+    /// after a relaunch (2026-11-18, review.sh on a real iPhone: the tagged Mac listed no phone after it
+    /// restarted). Each build's list is sealed under its own bundle id; a build with no namespace keeps the
+    /// name it always had.
+    @Test func twoBuildsOnOneBackendSealTheirListsApart() throws {
+        nonisolated final class Names: @unchecked Sendable {
+            let lock = NSLock()
+            var all: [String] = []
+            func add(_ name: String) { lock.withLock { all.append(name) } }
+        }
+        let namespace = "68747470733a2f2f6578616d706c65-0"
+        let root = FileManager.default.temporaryDirectory.appending(path: "cmux-seal-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let names = Names()
+        for bundle in ["com.cmuxterm.app.debug.one", "com.cmuxterm.app.debug.two"] {
+            let store = MobileHostPairedStore(named: { names.add($0); return MobileHostMemoryPairingSeal() })
+            let directory = root.appending(path: "\(bundle)/\(namespace)/cmux-mobile-host")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            store.configure(directory: directory,
+                            sealName: MobileHostPairedStore.sealName(bundleID: bundle, storageNamespace: namespace))
+        }
+        #expect(names.all == ["com.cmuxterm.app.debug.one.\(namespace)", "com.cmuxterm.app.debug.two.\(namespace)"])
+        // A build with no namespace (NIGHTLY, release) keeps its bundle id, so its stored list still counts.
+        #expect(MobileHostPairedStore.sealName(bundleID: "com.cmuxterm.app.nightly", storageNamespace: nil) == "com.cmuxterm.app.nightly")
+        #expect(MobileHostPairedStore.sealName(bundleID: "com.cmuxterm.app.nightly", storageNamespace: "") == "com.cmuxterm.app.nightly")
+    }
+
+    /// Each fleet build of a tag is signed ad hoc with its own code hash, and a login item trusts only the
+    /// code that made it: a new build of the tag may never read the previous build's seal (-25293), ran
+    /// with its list in memory only, wrote no seal, and lost its phones at every relaunch (2026-11-18,
+    /// review.sh on a real iPhone). An ad hoc build seals under its own code; a team-signed build
+    /// (NIGHTLY, release, signing info with a team) keeps the name it always had.
+    @Test func anAdHocBuildSealsUnderItsOwnCode() {
+        let cdhash = Data([0xab, 0xcd, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08])
+        let adHoc = MobileHostPairedStore.adHocCodeIdentity(signing: [kSecCodeInfoUnique as String: cdhash])
+        #expect(adHoc == "abcd010203040506")
+        #expect(MobileHostPairedStore.adHocCodeIdentity(signing: [kSecCodeInfoUnique as String: cdhash,
+                                                                  kSecCodeInfoTeamIdentifier as String: "7WLXT3NR37"]) == nil)
+        #expect(MobileHostPairedStore.adHocCodeIdentity(signing: [:]) == nil)
+        let namespace = "68747470733a2f2f6578616d706c65-0"
+        let one = MobileHostPairedStore.sealName(bundleID: "com.cmuxterm.app.debug.tag", storageNamespace: namespace, adHocCode: adHoc)
+        let next = MobileHostPairedStore.sealName(bundleID: "com.cmuxterm.app.debug.tag", storageNamespace: namespace, adHocCode: "1111111111111111")
+        #expect(one == "com.cmuxterm.app.debug.tag.\(namespace).adhoc-abcd010203040506")
+        #expect(one != next, "the next build of the tag must not reuse a seal it may not read")
+        #expect(MobileHostPairedStore.sealName(bundleID: "com.cmuxterm.app.nightly", storageNamespace: nil, adHocCode: nil)
+            == "com.cmuxterm.app.nightly")
     }
 }

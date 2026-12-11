@@ -10,7 +10,7 @@ import Testing
 /// and 1 moved that was 8 builds per frame (count probe, fleet job 72743a2b85f7bb70df891cc3). A motion frame's request
 /// (`browserPagesGeometryOnlyKey`) now works out the geometry of the pages whose rect, window, scale, hidden state or
 /// occluders changed: 1 build for 1 moved page.
-@MainActor @Suite(.serialized, .closesItsWindows) struct PageGeometryMovedOnlyTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct PageGeometryMovedOnlyTests {
     /// The app's window shape: a window that names its native occluders (divider lines).
     final class OccludingWindow: NSWindow, BrowserWindowOcclusionProviding {
         var occluders: [CGRect] = []
@@ -90,6 +90,28 @@ import Testing
         pages.window.occluders = [CGRect(x: inWindow.minX + 10, y: inWindow.minY, width: 4, height: inWindow.height)]
         let frame = pages.motionFrame()
         #expect(frame.posts == 1, "the line now over page 5 did not reach it")
+    }
+
+    /// instant-splits, s9-browser-w30 divider_drag: a hidden workspace's pages stay in the window and hear the shown
+    /// workspace's every motion frame. Once the fork has read them hidden they work out nothing per frame (no key, no
+    /// geometry), so a frame costs the shown pages only, however many workspaces hold pages; shown again, a page posts.
+    @Test func pagesHiddenWithTheirWorkspaceWorkOutNothingPerFrame() {
+        let pages = EightPages()
+        defer { pages.tearDown() }
+        let parked = NSView(frame: pages.stage.bounds)
+        pages.stage.addSubview(parked)
+        for page in pages.pages[2...] { parked.addSubview(page) }
+        parked.isHidden = true
+        #expect(pages.motionFrame().posts == 6, "each page of the hidden workspace posts its hide once")
+        let before = CEFHostView.trackerStats.placementKeys
+        pages.pages[0].frame.size.width -= 8
+        let frame = pages.motionFrame()
+        let keys = CEFHostView.trackerStats.placementKeys - before
+        print("HPA-COUNT case=cef-geometry-hidden-workspace pages=8 shown=2 placement_keys=\(keys) posts=\(frame.posts)")
+        #expect(keys == 2, "2 pages show, \(keys) worked out their placement")
+        #expect(frame.posts == 1)
+        parked.isHidden = false
+        #expect(pages.motionFrame().posts == 6, "the workspace's pages did not come back when it showed")
     }
 
     /// A page hidden in place (its tab parked) posts its hide once, as before.

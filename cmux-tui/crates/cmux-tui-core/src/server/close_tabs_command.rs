@@ -4,8 +4,8 @@
 //! itself) commits the same way but leaves no closed-history record.
 
 use super::{
-    MAX_CLOSE_TABS_SURFACES, MutationRequest, Mux, TabRef, batch_close_terminals_json,
-    resolve_tab_refs, validate_client_transaction, workspace_mutation,
+    MAX_CLOSE_TABS_SURFACES, MutationRequest, Mux, TabRef, resolve_tab_refs,
+    validate_client_transaction, workspace_mutation,
 };
 use crate::mux::CloseReason;
 use crate::panic_free::JsonFields;
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 pub(crate) const CLOSE_REASON_CAPABILITY: &str = "close-reason-v1";
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mux: &Mux,
     client: u64,
@@ -20,6 +21,7 @@ pub(super) fn run(
     end_terminals: bool,
     transaction: Option<String>,
     reason: Option<CloseReason>,
+    close_sizing: Option<crate::CloseSizingPolicy>,
     mutation: &MutationRequest,
 ) -> anyhow::Result<Value> {
     validate_client_transaction(transaction.as_deref())?;
@@ -33,7 +35,13 @@ pub(super) fn run(
         "close-tabs takes at most {MAX_CLOSE_TABS_SURFACES} surfaces"
     );
     let surfaces = resolve_tab_refs(mux, surfaces)?;
-    let outcome = mux.close_tabs_for(surfaces, end_terminals, reason, &workspace_mutation)?;
+    let outcome = mux.close_tabs_for_with_sizing(
+        surfaces,
+        end_terminals,
+        reason,
+        close_sizing,
+        &workspace_mutation,
+    )?;
     let mut reply = json!({
         "closed": outcome.closed(),
         "terminals": batch_close_terminals_json(&outcome),
@@ -49,6 +57,21 @@ pub(super) fn run(
         reply.insert("transaction", json!(transaction));
     }
     Ok(reply)
+}
+
+pub(super) fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
+    Value::Array(
+        outcome
+            .terminals()
+            .into_iter()
+            .map(|terminal| {
+                json!({
+                    "terminal_id": terminal.terminal_id,
+                    "terminal_incarnation": terminal.terminal_incarnation,
+                })
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ Usage: webauthn-opaque-e2e.py --tag <tag> [--timeout 60]
 """
 import argparse, glob, http.server, json, os, re, signal, socket, subprocess, sys, tempfile, threading, time
 from urllib.parse import parse_qs, quote, urlparse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 
@@ -203,7 +204,11 @@ try:
     safe_print(f"opened {url}: {json.dumps(opened)[:300]}", flush=True)
     expected = {"bench"} if opts.bench else {f"{frame}.{call}" for frame in FRAMES for call in [*CALLS, "locked"]} | {"parent"}
     done = wait(lambda: app.poll() is not None or set(RESULTS) >= expected, opts.timeout)
-    time.sleep(3)  # test harness: an abort after the last report still fails the run
+    # An abort after the last report still fails the run: watch the app 3 s for an exit (returns at once if it ended).
+    try:
+        app.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        pass
     if app.poll() is not None:
         failed = f"the app exited with {app.returncode} (signal {-app.returncode if app.returncode < 0 else 0})"
     elif not done or not set(RESULTS) >= expected:

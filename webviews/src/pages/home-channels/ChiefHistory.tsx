@@ -3,9 +3,11 @@
 // and what changed. Undo Last Change makes the record equal to the revision before the current
 // one; Restore This Version to that revision (`chief.profile.undo`, a new revision either way).
 import { useEffect, useMemo, useState } from "react";
+import { Button } from "../../ui/Button";
 import type { Strings } from "../shared/i18n";
 import { revisionChanges, type ChiefEditorService } from "./chiefEditing";
 import type { HomeChief, HomeChiefRevision } from "./types";
+import { intl } from "../../ui/intl";
 
 export function ChiefHistory({
   service,
@@ -43,7 +45,7 @@ export function ChiefHistory({
     };
   }, [service, chief.id]);
   const stamp = useMemo(
-    () => new Intl.DateTimeFormat(strings.language, { dateStyle: "medium", timeStyle: "short" }),
+    () => intl.DateTimeFormat(strings.language, { dateStyle: "medium", timeStyle: "short" }),
     [strings.language],
   );
   const list = revisions ?? [];
@@ -52,25 +54,23 @@ export function ChiefHistory({
     return Number.isNaN(date.getTime()) ? at : stamp.format(date);
   };
   return (
-    <section className="ce-field ce-history" aria-label={t("chief.history.title")} data-chief-history="">
-      <span className="ce-row">
-        <span className="ce-label ce-grow">{t("chief.history.title")}</span>
-        <button
-          type="button"
-          className="ce-button"
-          disabled={disabled || list.length < 2}
-          onClick={() => onUndo(undefined)}
-        >
-          {t("chief.history.undo")}
-        </button>
-      </span>
-      {revisions === undefined ? (
-        <span className="ce-note">{t("chief.history.loading")}</span>
-      ) : failed ? (
-        <span className="ce-note">{t("chief.history.unavailable")}</span>
-      ) : list.length === 0 ? (
-        <span className="ce-note">{t("chief.history.empty")}</span>
-      ) : (
+    <section className="ce-history" aria-label={t("chief.history.title")} data-chief-history="">
+      <div className="ce-card-row ce-history-head">
+        <span className="ce-row">
+          <span className="ce-label ce-grow">{t("chief.history.title")}</span>
+          <Button variant="subtle" size="sm" disabled={disabled || list.length < 2} onClick={() => onUndo(undefined)}>
+            {t("chief.history.undo")}
+          </Button>
+        </span>
+        {revisions === undefined ? (
+          <span className="ce-note">{t("chief.history.loading")}</span>
+        ) : failed ? (
+          <span className="ce-note">{t("chief.history.unavailable")}</span>
+        ) : list.length === 0 ? (
+          <span className="ce-note">{t("chief.history.empty")}</span>
+        ) : null}
+      </div>
+      {list.length > 0 && (
         <ol className="ce-history-list">
           {list.map((revision, index) => {
             const previous = list[index + 1]?.record;
@@ -90,11 +90,11 @@ export function ChiefHistory({
                   </span>
                 </span>
                 {index === 0 ? (
-                  <span className="ce-note">{t("chief.history.current")}</span>
+                  <span className="ce-history-badge">{t("chief.history.current")}</span>
                 ) : (
-                  <button type="button" className="ce-button" disabled={disabled} onClick={() => onUndo(revision.rev)}>
+                  <Button variant="subtle" size="sm" disabled={disabled} onClick={() => onUndo(revision.rev)}>
                     {t("chief.history.restore")}
-                  </button>
+                  </Button>
                 )}
               </li>
             );

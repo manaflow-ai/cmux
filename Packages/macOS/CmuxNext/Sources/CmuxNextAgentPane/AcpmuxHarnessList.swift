@@ -15,6 +15,11 @@ public nonisolated struct AcpmuxHarnessRow: Sendable, Equatable {
     /// Why it cannot start, when acpmux knows (a failed launcher or model probe).
     public var problem: String?
 
+    /// cmux's Cloud bridge (`cloud-v2`, the harness a Cloud chat runs through on this Mac): no agent a person
+    /// sets up, so no agent list shows it (Leo, of a row named "Cloud v2": "why is it called cloud v2?").
+    /// Cloud shows as cmux Cloud in its own place.
+    public var isCloudBridge: Bool { id.lowercased() == AgentCloudToolCommand.harness }
+
     public init(id: String, name: String? = nil, kind: String, source: String, problem: String? = nil) {
         self.id = id
         self.name = name
@@ -59,6 +64,14 @@ extension AcpmuxEnvironment {
     /// The daemon's harnesses (Settings > Agents). Throws when the daemon does not answer.
     public nonisolated func harnessRows() async throws -> [AcpmuxHarnessRow] {
         AcpmuxHarnessRow.rows(from: try await AcpmuxStatusClient.harnesses(socketPath: socketPath).value)
+    }
+
+    /// The daemon's `_acpmux/harnesses` answer as JSON (cmux-cloud-start-core `hybrid_gui` reads
+    /// it); nil when the daemon does not answer within `deadline`.
+    // timeout: a start-path probe; past it the chat starts the plain way (catalog nil), it never fails.
+    public nonisolated func harnessCatalog(deadline: Duration = .seconds(1)) async -> Data? {
+        guard let answer = try? await AcpmuxStatusClient.harnesses(socketPath: socketPath, deadline: deadline) else { return nil }
+        return try? JSONSerialization.data(withJSONObject: answer.value)
     }
 
     /// The shell line that runs this app's acpmux with `arguments` against this daemon's home
