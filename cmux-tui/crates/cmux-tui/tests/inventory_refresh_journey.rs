@@ -255,8 +255,9 @@ async fn cmux_next_inventory_refresh_journey_registry_and_watch_stay_on_selected
     assert_eq!(
         registry.asked.lock().unwrap().as_slice(),
         [
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
-            "GET /npm/@anthropic-ai%2Fclaude-code/latest HTTP/1.1",
+            // A native Claude Code asks its installer's release bucket, not npm (#77481).
+            "GET /claude/latest HTTP/1.1",
+            "GET /claude/latest HTTP/1.1",
         ]
     );
     for secret in ["private@example.test", "secret-token", "program", "path"] {

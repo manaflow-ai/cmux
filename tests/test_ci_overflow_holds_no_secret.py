@@ -115,7 +115,9 @@ def kept_secret(workflow: dict, job: dict) -> str | None:
 
 def foreign_runners(runs_on: str) -> list[str]:
     """Runner labels in `runs-on` that are none of ours, Blacksmith's, Namespace's or GitHub-hosted."""
-    return sorted({label for label in RUNNER_LITERAL.findall(runs_on) if not ALLOWED_RUNNER.fullmatch(label)})
+    # A JSON literal is fromJSON's default, not a label: `fromJSON(vars.CI_LINUX_SPLIT || '{}')['job']` (#79936).
+    return sorted({label for label in RUNNER_LITERAL.findall(runs_on)
+                   if not ALLOWED_RUNNER.fullmatch(label) and not label.startswith(("{", "["))})
 
 
 # A pull_request_target job is never a secret-free gate job, whatever its steps read: the event gives it the base
@@ -240,6 +242,8 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                          "'ubuntu-24.04' }}"), [])
         self.assertEqual(foreign_runners("${{ github.run_attempt == 1 && 'cmux-need-gate' || 'depot-ubuntu-24.04' }}"),
                          ["depot-ubuntu-24.04"])
+        self.assertEqual(foreign_runners("${{ fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-batch/debounce'] "
+                                         "|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"), [])
         self.assertEqual(kept_secret({}, {"env": {"K": "${{ secrets.APPLE_SIGNING_P12 }}"}}), "secrets.APPLE_SIGNING_P12")
         self.assertEqual(kept_secret({}, {"environment": "production"}), "environment production")
         self.assertIsNone(kept_secret({}, {"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}))
