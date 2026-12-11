@@ -554,6 +554,39 @@ def settled_answer(route: str):
     return NOT_KEPT
 
 
+# A branch's run lists, shared host-wide for RUNS_SHARE_SECONDS (2026-12-10, goal: about 10 gh calls and under 30 s a
+# judgment; coordinator: "base_red_excuse reading base runs once per base rather than per PR"). Every judgment on a
+# host listed the same base workflows' newest runs again (cmux#78725's judgment on a fleet host: 7 workflow run
+# listings of feat-cmux-next among 96 gh calls), and the land queue judges dozens of PRs into one base a minute. A list
+# is an answer about now, so it is never settled (above); it is kept RUNS_SHARE_SECONDS, and a judgment within that
+# window reads the same list another just read. A run that completed in that window is seen by the next judgment
+# after it; each run record in the list is still re-read live when its own state is asked for (run_now). 0 turns it
+# off (BASE_RED_EXCUSE_RUNS_SHARE_SECONDS). Detector: cmux/tests/test_base_red_excuse_runs_shared.py.
+RUNS_SHARE_SECONDS = float(os.environ.get("BASE_RED_EXCUSE_RUNS_SHARE_SECONDS") or 120.0)
+
+
+def runs_shared_key(route: str, paginate: bool, per_page: int) -> tuple:
+    return ("runs-share", bool(paginate), int(per_page))
+
+
+def runs_shared_get(route: str, paginate: bool, per_page: int):
+    """ROUTE's run list another judgment on this host read within RUNS_SHARE_SECONDS, or NOT_KEPT."""
+    if RUNS_SHARE_SECONDS <= 0 or RUNS_LIST.fullmatch(route) is None:
+        return NOT_KEPT
+    kept = settled_get(route, runs_shared_key(route, paginate, per_page))
+    if not isinstance(kept, dict) or not isinstance(kept.get("at"), (int, float)) or "list" not in kept:
+        return NOT_KEPT
+    if not 0 <= time.time() - kept["at"] <= RUNS_SHARE_SECONDS:
+        return NOT_KEPT
+    return kept["list"]
+
+
+def runs_shared_put(route: str, paginate: bool, per_page: int, found) -> None:
+    """Keep FOUND, ROUTE's live run list, for runs_shared_get."""
+    if RUNS_SHARE_SECONDS > 0 and RUNS_LIST.fullmatch(route) is not None and isinstance(found, (dict, list)):
+        settled_put(route, {"at": time.time(), "list": found}, runs_shared_key(route, paginate, per_page))
+
+
 # One attempt, one list (2026-11-28, forge-land-no-github-read): a completed run of one attempt has the same jobs
 # under filter=all (last_real_jobs) and filter=latest (base_run_jobs), yet each was kept under its own route, so a
 # judgement that read a base run both ways spent two job-list reads on one answer. Each now serves the other's kept
@@ -1020,9 +1053,13 @@ class GitHub(_evidence.GitHub):
             kept = commit_status_answer(route, paginate)
         if kept is not NOT_KEPT:
             return kept
+        if (shared := runs_shared_get(route, paginate, per_page)) is not NOT_KEPT:
+            note_live_runs(RUNS_LIST.fullmatch(route)["repo"], shared)
+            return shared
         found = self.live_json(route, paginate=paginate, per_page=per_page)
         settle(route, found)
         keep_commit_status(route, found, paginate)
+        runs_shared_put(route, paginate, per_page, found)
         return found
 
     def live_json(self, route: str, *, paginate: bool = False, per_page: int = 100):
