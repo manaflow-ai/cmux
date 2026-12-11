@@ -94,5 +94,6 @@ extension DevSwitches {
         .chatRelayoutHold,
         .chatReaderClamp,
         .chatComposerRide,
+        .tabsPageBuild,
     ]
 }
