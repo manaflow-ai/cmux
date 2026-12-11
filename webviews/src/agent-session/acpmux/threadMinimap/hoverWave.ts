@@ -10,7 +10,20 @@
 // next move asks for it again. `leave()` (the pointer leaving the ticks, Reduce Motion, unmount)
 // cancels a pending frame and clears every property it wrote.
 import { reducedMotion } from "./scrollMotion";
-import { ROW_PITCH, waveAmplitude, waveFollow, WAVE_IN_MS, waveProgress, type WaveShape } from "./model";
+import { listOrigin } from "./listOrigin";
+import {
+  ROW_PITCH,
+  waveAmplitude,
+  waveFollow,
+  WAVE_IN_MS,
+  waveProgress,
+  type WaveShape,
+  type ZipMotion,
+  zipRetarget,
+  zipSettled,
+  zipStep,
+  zipTargets,
+} from "./model";
 
 /// The custom property the bar (and bookmark dot) of each tick in the bump's reach carries: its
 /// magnification, 0 to 1. Set on the bar and dot themselves, not the tick, so a write restyles only
@@ -42,30 +55,72 @@ export class HoverWave {
     private readonly rail: () => HTMLElement | null,
     private readonly list: () => HTMLElement | null,
     private readonly rows: () => number,
+    private readonly pitch = ROW_PITCH,
   ) {}
 
   /// The pointer is over the ticks at `clientY`: the bump eases toward its row.
   aim(clientY: number): void {
     const list = this.list();
+    if (!list) return;
+    this.aimFocus((clientY - listOrigin(list)) / this.pitch);
+  }
+
+  /// The exact row hit by the pointer, avoiding layout reads and stale container geometry.
+  aimRow(index: number): void {
+    this.aimFocus(Math.floor(index) + 0.5);
+  }
+
+  /// The list scrolled under a still pointer: lock the bump to the row now beneath it and paint
+  /// that state immediately so the active row and its magnification share one frame.
+  followRow(index: number): void {
     const rail = this.rail();
-    if (!list || !rail) return;
-    // A rail that mounted again (shown again, or back from the full map) under a pointer that never
+    if (!this.list() || !rail) return;
+    if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
+    if (!this.active && reducedMotion()) return;
+    const focus = Math.max(0, Math.min(this.rows(), Math.floor(index) + 0.5));
+    this.target = focus;
+    this.focus = focus;
+    const now = performance.now();
+    if (!this.active) {
+      this.active = true;
+      this.startedAt = now;
+      this.lastAt = now;
+      rail.setAttribute(WAVE_ATTRIBUTE, "");
+    }
+    this.lastAt = now;
+    const grown = now - this.startedAt;
+    this.draw(waveAmplitude(grown));
+    if (grown >= WAVE_IN_MS) {
+      if (this.frame !== undefined) {
+        cancelAnimationFrame(this.frame);
+        this.frame = undefined;
+      }
+      rail.setAttribute(WAVE_STATE_ATTRIBUTE, "still");
+    } else if (this.frame === undefined) {
+      rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
+      this.frame = requestAnimationFrame(this.step);
+    }
+  }
+
+  private aimFocus(focus: number): void {
+    const rail = this.rail();
+    if (!this.list() || !rail) return;
+    // A rail that mounted again (shown again) under a pointer that never
     // left: the wave starts over on it rather than writing to the old rail's ticks.
     if (this.active && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
     // Reduce Motion read live as the pointer arrives (the rail's own state updates on the tick's
     // enter, which comes after this): the stepped fisheye, which switches at once, draws instead.
     if (!this.active && reducedMotion()) return;
-    const box = list.getBoundingClientRect();
-    const row = (clientY - box.top + list.scrollTop) / ROW_PITCH;
-    this.target = Math.max(0, Math.min(this.rows(), row));
+    this.target = Math.max(0, Math.min(this.rows(), focus));
     const now = performance.now();
     if (!this.active) {
-      // Arriving: the bump starts at the pointer, grown in from rest.
+      // Arriving: paint the initial magnification in the same frame as the active row.
       this.active = true;
       this.focus = this.target;
       this.startedAt = now;
       this.lastAt = now;
       rail.setAttribute(WAVE_ATTRIBUTE, "");
+      this.draw(waveAmplitude(0));
     }
     if (this.frame !== undefined) return;
     rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
@@ -75,6 +130,11 @@ export class HoverWave {
   /// The list scrolled under a still pointer at `clientY`: a running wave follows the row now under it.
   follow(clientY: number): void {
     if (this.active) this.aim(clientY);
+  }
+
+  /// The pointer left the ticks: this wave hands them back to the rail's own transforms at once.
+  release(): void {
+    this.leave();
   }
 
   /// The pointer left the ticks (or the wave is off): back to the rail's own transforms.
@@ -127,6 +187,178 @@ export class HoverWave {
       if (seen.has(tick)) continue;
       tick.style.removeProperty(WAVE_PROPERTY);
       this.written.delete(tick);
+    }
+  }
+}
+
+/// The clock the zipper runs on: the page's, or one the gallery sets on the window
+/// (`__cmuxRailWaveClock`) to hold a frame mid-sweep or mid-release for its capture.
+function zipClock(): number {
+  const held = (globalThis as { __cmuxRailWaveClock?: () => number }).__cmuxRailWaveClock;
+  return held ? held() : performance.now();
+}
+
+/// The zipper (wave.experiment.ts `zipper`, the default): each tick its own discrete length by whole
+/// rows from the hovered row (model.ts `zipTargets`), each running its own ease from where it is to
+/// its new length as the hovered row changes (`zipRetarget`), the hovered tick always the single
+/// longest (`zipStep`). Leaving the rail shrinks every tick back to rest on the same loop instead of
+/// at once. It writes the same property the wave does, so threadMinimap.css draws both alike.
+//
+// Loop: one requestAnimationFrame at a time, asked for when the hovered row changes or the pointer
+// leaves. It stops once every tick has reached its target; after a release that also clears the
+// rail's attribute and every property it wrote. `leave()` (Reduce Motion, the rail going, unmount)
+// cancels a pending frame and clears everything at once.
+export class ZipperWave {
+  private frame: number | undefined;
+  /// The hovered row; undefined while releasing or off.
+  private hovered: number | undefined;
+  private on = false;
+  /// Each moving or magnified tick's motion, by row.
+  private readonly motions = new Map<number, ZipMotion>();
+  private readonly written = new Map<HTMLElement, number>();
+
+  constructor(
+    private readonly rail: () => HTMLElement | null,
+    private readonly list: () => HTMLElement | null,
+    private readonly rows: () => number,
+    private readonly pitch = ROW_PITCH,
+  ) {}
+
+  /// The pointer is over the ticks at `clientY`: the row under it becomes the hovered one.
+  aim(clientY: number): void {
+    const list = this.list();
+    if (!list) return;
+    const rows = this.rows();
+    if (rows <= 0) return;
+    const row = Math.max(0, Math.min(rows - 1, Math.floor((clientY - listOrigin(list)) / this.pitch)));
+    this.aimRow(row);
+  }
+
+  /// The exact row hit by the pointer, avoiding layout reads and stale container geometry.
+  aimRow(index: number): void {
+    const rail = this.rail();
+    if (!this.list() || !rail) return;
+    // A rail that mounted again under a pointer that never left starts over on the new rail.
+    if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
+    // Reduce Motion: the stepped fisheye, which switches at once, draws instead.
+    if (!this.on && reducedMotion()) return;
+    const rows = this.rows();
+    if (rows <= 0) return;
+    const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
+    if (!this.on) {
+      this.on = true;
+      rail.setAttribute(WAVE_ATTRIBUTE, "");
+    }
+    if (row === this.hovered) return;
+    this.hovered = row;
+    const now = zipClock();
+    zipRetarget(this.motions, row, rows, now);
+    this.paint(rail, now);
+  }
+
+  /// The list scrolled under a still pointer: clear detached motions and paint the new row now.
+  followRow(index: number): void {
+    const rail = this.rail();
+    if (!this.list() || !rail) return;
+    if (this.on && !rail.hasAttribute(WAVE_ATTRIBUTE)) this.leave();
+    if (!this.on && reducedMotion()) return;
+    const rows = this.rows();
+    if (rows <= 0) return;
+    const row = Math.max(0, Math.min(rows - 1, Math.floor(index)));
+    if (!this.on) {
+      this.on = true;
+      rail.setAttribute(WAVE_ATTRIBUTE, "");
+    }
+    this.hovered = row;
+    const now = zipClock();
+    this.motions.clear();
+    for (const [at, to] of zipTargets(row, rows)) this.motions.set(at, { from: to, to, start: now, ms: 0 });
+    this.paint(rail, now);
+  }
+
+  /// The list scrolled under a still pointer at `clientY`: the hovered row follows it.
+  follow(clientY: number): void {
+    if (this.hovered !== undefined) this.aim(clientY);
+  }
+
+  /// The pointer left the ticks: every tick shrinks back to rest, then the rail's own transforms
+  /// take over. Under Reduce Motion it is at once.
+  release(): void {
+    if (!this.on) return;
+    const rail = this.rail();
+    if (!rail || reducedMotion()) return this.leave();
+    this.hovered = undefined;
+    zipRetarget(this.motions, undefined, this.rows(), zipClock());
+    this.schedule(rail);
+  }
+
+  /// Off at once: back to the rail's own transforms.
+  leave(): void {
+    if (this.frame !== undefined) cancelAnimationFrame(this.frame);
+    this.frame = undefined;
+    this.on = false;
+    this.hovered = undefined;
+    this.motions.clear();
+    const rail = this.rail();
+    rail?.removeAttribute(WAVE_ATTRIBUTE);
+    rail?.removeAttribute(WAVE_STATE_ATTRIBUTE);
+    for (const part of this.written.keys()) part.style.removeProperty(WAVE_PROPERTY);
+    this.written.clear();
+  }
+
+  private schedule(rail: HTMLElement): void {
+    if (this.frame !== undefined) return;
+    rail.setAttribute(WAVE_STATE_ATTRIBUTE, "moving");
+    this.frame = requestAnimationFrame(this.step);
+  }
+
+  private paint(rail: HTMLElement, now: number): void {
+    const values = zipStep(this.motions, this.hovered, now);
+    this.draw(values);
+    for (const [index, motion] of this.motions)
+      if (motion.to === 0 && now - motion.start >= motion.ms) this.motions.delete(index);
+    if (!zipSettled(this.motions, now)) {
+      this.schedule(rail);
+    } else {
+      if (this.frame !== undefined) {
+        cancelAnimationFrame(this.frame);
+        this.frame = undefined;
+      }
+      if (this.hovered === undefined) this.leave();
+      else rail.setAttribute(WAVE_STATE_ATTRIBUTE, "still");
+    }
+  }
+
+  private readonly step = () => {
+    this.frame = undefined;
+    if (!this.on) return;
+    const rail = this.rail();
+    if (!rail) return;
+    this.paint(rail, zipClock());
+  };
+
+  private draw(values: Map<number, number>): void {
+    const list = this.list();
+    if (!list) return;
+    const seen = new Set<HTMLElement>();
+    for (const [index, raw] of values) {
+      // To a thousandth (0.02 px of a tick), so the ease's last frames write nothing they cannot show.
+      const value = Math.round(raw * 1000) / 1000;
+      if (value === 0) continue;
+      const tick = list.querySelector<HTMLElement>(`[data-tick="${index}"]`);
+      if (!tick) continue;
+      for (const part of tick.children) {
+        if (!(part instanceof HTMLElement) || !PARTS.some((name) => part.classList.contains(name))) continue;
+        seen.add(part);
+        if (this.written.get(part) === value) continue;
+        part.style.setProperty(WAVE_PROPERTY, String(value));
+        this.written.set(part, value);
+      }
+    }
+    for (const part of this.written.keys()) {
+      if (seen.has(part)) continue;
+      part.style.removeProperty(WAVE_PROPERTY);
+      this.written.delete(part);
     }
   }
 }

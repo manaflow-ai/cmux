@@ -1,6 +1,6 @@
 //! Home delivery for hidden local owner subagents only. The conversation
-//! owner's acknowledgement establishes delivery, never visibility. Hidden
-//! requests keep their no-answer deadline even after delivery.
+//! owner's acknowledgement establishes delivery; from then on the request
+//! waits for the person's Allow or Deny and is never denied for a deadline.
 use super::Brain;
 use crate::state::PendingPermission;
 use cmux_conversation::{
@@ -22,6 +22,18 @@ fn home_key(session: &str, pending: &PendingPermission) -> String {
     )
 }
 
+/// The card's line: who asked (the subagent and its task) and what the call
+/// will do, in a few words ("a1 (Deploy the docs) asks to run `make
+/// deploy`"). The full request still follows it on the card.
+fn ask_line(id: &str, pending: &PendingPermission) -> String {
+    let tool = crate::approval::tool_name(&pending.request);
+    let what = crate::approval::describe(&tool, pending.request.pointer("/toolCall/rawInput"));
+    match pending.asked_by.as_deref() {
+        Some(task) => format!("{id} ({task}) asks to {what}"),
+        None => format!("{id} asks to {what}"),
+    }
+}
+
 fn card(session: &str, id: &str, pending: &PendingPermission) -> Question {
     let snapshot = pending.request.to_string();
     Question {
@@ -34,7 +46,7 @@ fn card(session: &str, id: &str, pending: &PendingPermission) -> Question {
         items: vec![QuestionItem {
             id: format!("approval:{}", digest(&pending.request)),
             header: None,
-            prompt: format!("{id}: {}", crate::approval::tool_name(&pending.request)),
+            prompt: ask_line(id, pending),
             options: vec![
                 QuestionOption {
                     id: "allow".into(),
@@ -202,6 +214,27 @@ impl Brain {
         self.flush_outbox();
     }
 
+    /// Whether `id`'s pending request has a Home card, sent or on its way.
+    pub(super) fn home_approval_queued(&self, id: &str) -> bool {
+        let Some((_, sub)) = self.state.sub(id) else {
+            return false;
+        };
+        let (Some(session), Some(pending)) = (sub.session_id.as_deref(), sub.permission.as_ref())
+        else {
+            return false;
+        };
+        if pending.home_closed {
+            return false;
+        }
+        let key = home_key(session, pending);
+        pending.home_message.is_some()
+            || self
+                .state
+                .outbox
+                .iter()
+                .any(|entry| entry.idempotency_key == key)
+    }
+
     /// Only an acknowledgement of our exact durable send can establish delivery.
     pub(super) fn home_approval_posted(
         &mut self,
@@ -250,6 +283,10 @@ impl Brain {
                 .as_mut()
                 .unwrap();
             pending.home_message = Some(message.id.clone());
+            // The card is in Home: the request waits for the person's click
+            // (or the Chief's deny or steer), never for a deadline (Leo, 2026-11-03).
+            let permission = pending.id.clone();
+            self.forget_unanswered(&question.session, &permission);
         } else {
             if let Some(id) = live {
                 // An unavailable late ACK must never become readiness on a ledger

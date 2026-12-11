@@ -36,8 +36,11 @@ struct DividerDrag {
             screen.activeDrag = drag
             screen.columnWidths.drop() // a person's drag sets widths on purpose (R3b)
             model.setGestureActive(true)
+            catchShown(kind, at: windowPoint)
+            screen.context.frameTiming?.arm(.dividerDrag)
         case let .moved(windowPoint, flags):
             guard screen.activeDrag != nil else { return }
+            screen.context.frameTiming?.input() // the drag's first move is its input; a later one costs one comparison
             screen.activeDrag?.modifiers = DividerDragModifiers(flags)
             screen.activeDrag?.lastWindowPoint = windowPoint
             let point = contentPoint(fromWindow: windowPoint, kind: kind)
@@ -63,9 +66,11 @@ struct DividerDrag {
             screen.activeDrag?.modifiers = DividerDragModifiers(flags)
             if case .split = kind {
                 // The layout this release makes springs on from the pointer's velocity.
-                screen.releasedDivider = (kind, drag.releaseVelocity(at: CACurrentMediaTime()), CACurrentMediaTime())
+                screen.releasedDivider = (kind, drag.releaseVelocity(at: CACurrentMediaTime()), CACurrentMediaTime(), drag.sharedEdges)
             }
             apply(at: windowPoint, phase: .ended)
+            screen.noteDragChange() // a move and its release in one frame
+            screen.context.frameTiming?.ended() // the drag's work line: its page detaches, attaches and fence joins
             screen.activeDrag?.hintToast?.dismiss()
             screen.activeDrag = nil
             model.setGestureActive(false)
@@ -78,6 +83,7 @@ struct DividerDrag {
     /// (Escape) lays a row drag's preview out again at once; a handle that left the tree is mid-sync,
     /// which lays out anyway.
     func cancel(redraw: Bool = false) {
+        screen.context.frameTiming?.cancel()
         guard let drag = screen.activeDrag else { return }
         drag.hintToast?.dismiss()
         screen.activeDrag = nil
@@ -86,6 +92,8 @@ struct DividerDrag {
             if redraw { screen.reconcile(animated: false) }
         }
         model.cancelGesture(drag.transaction)
+        // A press that caught a springing value: the release it replaced lands as it would have.
+        if let replaced = drag.replaced { set(replaced, transaction: .make(), phase: .ended) }
         model.setGestureActive(false)
         screen.resizeGestureReleased()
     }
@@ -93,13 +101,14 @@ struct DividerDrag {
     private func doubleClick(_ kind: DividerHandleView.Kind) {
         switch kind {
         case let .split(id):
-            model.equalizeSplit(id)
+            // Sized for the chain's container as laid out now, so a cell clamped to its minimum leaves the others even.
+            model.equalizeSplit(id, geometry: screen.baseGeometry)
         case let .columnEdge(id):
             guard let column = screen.layout.columns.first(where: { $0.id == id }) else { return }
             model.setColumnWidth(id, width: ColumnWidthPreset.next(after: column.width).rawValue, transaction: .make(), phase: .ended)
-        case .rowEdge:
-            // Equalize Rows (Z3) is a later surfaces step.
-            return
+        case let .rowEdge(column, _):
+            // The line between two rows is a divider too: its double-click evens the column's rows (#57175).
+            model.equalizeRows(column, stack: screen.baseGeometry.rowStacks[column])
         }
     }
 
@@ -118,6 +127,7 @@ struct DividerDrag {
         guard let drag = screen.activeDrag, drag.waiting else { return }
         screen.activeDrag?.waiting = false
         apply(at: drag.lastWindowPoint, phase: .changed)
+        screen.noteDragChange() // the drag's first change: its commit is its first frame, later ones its moves
     }
 
     /// Writes this frame's values. A split or column the drag set before and does not set now goes
@@ -127,7 +137,13 @@ struct DividerDrag {
     func apply(at windowPoint: NSPoint, phase: LayoutGesturePhase) {
         guard var drag = screen.activeDrag else { return }
         let point = drag.effective(contentPoint(fromWindow: windowPoint, kind: drag.kind))
-        let targets: [DividerDragValue]
+        // A line caught in a clamp (rule D) never shows behind the pointer (`SharedEdgeClamp.follow`); its shares hold in the
+        // plain mode only (Option and Command move other edges with the line).
+        if let clamp = drag.clampHold, drag.modifiers.push || drag.modifiers.all
+            || !clamp.follow((drag.axis == .horizontal ? point.x : point.y) - drag.grabOffset, on: screen) {
+            drag.clampHold = nil
+        }
+        var targets: [DividerDragValue]
         switch drag.kind {
         case let .split(id):
             targets = splitTargets(id, drag: &drag, point: point, phase: phase)
@@ -137,12 +153,21 @@ struct DividerDrag {
             screen.activeDrag = drag
             return applyRowEdge(column, upper: upper, drag: drag, windowPoint: windowPoint, phase: phase)
         }
-        let keys = Set(targets.map(\.key))
+        var keys = Set(targets.map(\.key))
+        // The caught value is this drag's start for its key (rule C): a mode that stops setting it puts it back there.
+        if let caught = drag.caughtValue, drag.touched.contains(caught.key), !keys.contains(caught.key) {
+            (targets, keys) = (targets + [caught], keys.union([caught.key]))
+        }
         let restored = drag.touched.subtracting(keys)
         drag.touched = keys
         drag = phase == .ended ? drag : showingHint(drag)
         screen.activeDrag = drag
         model.restoreGestureValues(restored, transaction: drag.transaction)
+        // The release's values are one change, all or nothing (`EndedValues`): what the app cannot send takes the drag back.
+        if phase == .ended {
+            EndedValues(targets, transaction: drag.transaction).send(in: model)
+            return
+        }
         for target in targets {
             switch target {
             case let .ratio(split, ratio): model.setSplitRatio(split, ratio: ratio, transaction: drag.transaction, phase: phase)
@@ -177,7 +202,17 @@ struct DividerDrag {
         case .right?: extent = max(drag.container.maxX - (point.x - drag.grabOffset), drag.minimumA)
         case .top?: extent = max(point.y - drag.grabOffset - drag.container.minY, drag.minimumA)
         case .bottom?: extent = max(drag.container.maxY - (point.y - drag.grabOffset), drag.minimumA)
-        case .left?, nil: extent = max(point.x - drag.grabOffset - drag.container.minX, drag.minimumA)
+        case .left?, nil:
+            // Command where no uniform width holds the edge: every width stays as it is (the edge at its limit); Shift snaps only at the release.
+            let uniform = uniformTarget(id, drag: drag, point: point)
+            if uniform == .keep, drag.modifiers.all, !(drag.landsOnSnap && phase == .ended), let strip = drag.strip {
+                return strip.columns.compactMap { column in
+                    screen.geometry.columns[column.id].map { .width(column.id, strip.fraction($0.width)) }
+                }
+            }
+            if case let .width(width)? = uniform { extent = max(width, drag.minimumA) } else {
+                extent = max(point.x - drag.grabOffset - drag.container.minX, drag.minimumA)
+            }
         }
         let viewport = switch drag.dockEdge {
         case nil: screen.geometry.stripWidth
@@ -185,11 +220,12 @@ struct DividerDrag {
         case .left?, .right?: screen.bounds.width
         }
         let gap = screen.context.style.stripGap
-        var fraction = ColumnStripGeometry.fraction(forPixelWidth: extent, viewportWidth: viewport, gap: gap)
+        let outerGap = screen.context.style.stripOuterGap
+        var fraction = ColumnStripGeometry.fraction(forPixelWidth: extent, viewportWidth: viewport, gap: gap, outerGap: outerGap)
         if drag.landsOnSnap {
             // Shift: the release lands on the nearest preset the column fits at (thirds, half, full); the drag follows the pointer.
             let fits = ColumnWidthPreset.allCases.filter {
-                ColumnStripGeometry.pixelWidth(fraction: $0.rawValue, viewportWidth: viewport, gap: gap) >= drag.minimumA
+                ColumnStripGeometry.pixelWidth(fraction: $0.rawValue, viewportWidth: viewport, gap: gap, outerGap: outerGap) >= drag.minimumA
             }
             let nearest = fits.min(by: { abs($0.rawValue - fraction) < abs($1.rawValue - fraction) })
             if let landing = drag.land(on: nearest?.rawValue, phase: phase) { fraction = landing }
@@ -198,8 +234,23 @@ struct DividerDrag {
         }
         guard drag.dockEdge == nil, let strip = drag.strip else { return [.width(id, fraction)] }
         if drag.modifiers.all { return strip.uniform(fraction) }
-        if drag.modifiers.push { return strip.trading(id, to: fraction) }
+        if drag.modifiers.push || drag.tradesAtStripEnd { return strip.trading(id, to: fraction) }
         return [.width(id, fraction)]
+    }
+
+    /// Command on a strip column's edge: the width every column takes so that the edge shows where the pointer puts it,
+    /// with the camera the anchored sync will show (`UniformEdge`), or `.keep` where no uniform width holds the edge. The
+    /// pointer is measured on screen (strip space less the camera now), not in the strip at the camera the last move left:
+    /// the anchor moves the camera on each move. Nil for every other drag.
+    private func uniformTarget(_ id: ColumnID, drag: DividerDragState, point: CGPoint) -> UniformEdge.Target? {
+        guard drag.modifiers.all, drag.dockEdge == nil, let strip = drag.strip, let index = strip.columns.firstIndex(where: { $0.id == id }),
+              let frame = screen.geometry.columns[id] else { return nil }
+        let widths = strip.columns.compactMap { screen.geometry.columns[$0.id]?.width }
+        guard widths.count == strip.columns.count else { return nil }
+        let geometry = screen.geometry
+        return UniformEdge(widths: widths, index: index, left: frame.minX, content: geometry.contentWidth, viewport: geometry.stripWidth,
+                           camera: screen.scroll.target, shown: screen.scroll.value)
+            .target(restingEdgeAt: point.x - drag.grabOffset - screen.scroll.value)
     }
 
     private func applyRowEdge(_ column: ColumnID, upper: RowID, drag: DividerDragState, windowPoint: NSPoint, phase: LayoutGesturePhase) {

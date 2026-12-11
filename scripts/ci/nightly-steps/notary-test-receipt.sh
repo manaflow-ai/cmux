@@ -26,7 +26,9 @@ mkdir -p "$out"
 # What the app is signed with (the cmux NIGHTLY-identity probe proves the NIGHTLY profile and entitlements).
 codesign -d --entitlements :- "$CHANNEL_APP_PATH" > "$out/entitlements.plist" 2>/dev/null || echo "codesign could not read entitlements" > "$out/entitlements.plist"
 if [ -f "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" ]; then
-  security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
+  # No default keychain (a service user): openssl decodes the profile too.
+  { security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
+      || openssl smime -verify -noverify -inform der -in "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null; } \
     | plutil -extract Name raw -o - - > "$out/profile.txt" 2>&1 || echo "profile present, unreadable" > "$out/profile.txt"
 else
   echo "no embedded profile" > "$out/profile.txt"
@@ -44,6 +46,13 @@ spctl -a -vv -t exec "$CHANNEL_APP_PATH" > "$out/spctl-app.txt" 2>&1
 syspolicy_check distribution "$CHANNEL_APP_PATH" > "$out/syspolicy-check.txt" 2>&1
 cat "$out/receipt.txt" "$out/sparkle.txt" "$out/stapler-app.txt"
 { echo "### cx-f58x notary test receipt"; echo '```'; cat "$out/receipt.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-# Receipts are text only: refuse to upload anything else.
-if find "$out" -type f ! -name '*.txt' ! -name '*.log' | grep -q .; then echo "non-text receipt file" >&2; exit 1; fi
+# Receipts are text only (the repository is public): a file that holds a NUL byte is binary, so it is
+# removed before the upload and never uploaded. The check reads what a file holds, not its name: the
+# step's own entitlements.plist (codesign's XML) is text and stays (run 42176643049 failed on it).
+while IFS= read -r -d '' f; do
+  if ! tr -d '\000' < "$f" | cmp -s - "$f"; then
+    echo "::warning::removed binary receipt file before the upload: ${f#"$out"/}"
+    rm -f -- "$f"
+  fi
+done < <(find "$out" -type f -print0)
 exit 0

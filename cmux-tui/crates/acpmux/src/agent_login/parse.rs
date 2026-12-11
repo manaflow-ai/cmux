@@ -1,6 +1,6 @@
 //! Reading a sign-in's offer from an agent CLI's terminal output: the https
-//! link to open (only on a host of [`ALLOWED_HOSTS`]) and, for Codex's device
-//! flow, the one-time code. Escape sequences are dropped first; an OSC-8
+//! link to open (only on a host of [`ALLOWED_HOSTS`]) and, for Codex's and
+//! Grok's device flows, the one-time code. Escape sequences are dropped first; an OSC-8
 //! hyperlink's target counts as a link too (Claude Code wraps its link in one
 //! under a terminal). A link or code counts only once it is complete: followed
 //! by whitespace, or the target of a finished OSC-8 sequence.
@@ -15,7 +15,66 @@ pub const ALLOWED_HOSTS: &[&str] = &[
     "console.anthropic.com",
     "auth.anthropic.com",
     "auth.openai.com",
+    "accounts.x.ai",
+    "auth.x.ai",
 ];
+
+/// The hosts Cursor's sign-in link may point at (`cursor-agent login`), and only Cursor's: a
+/// Claude, Codex or Grok sign-in never offers one of these, nor Cursor's one of [`ALLOWED_HOSTS`].
+pub const CURSOR_HOSTS: &[&str] = &["cursor.com"];
+
+/// The host GitHub's device sign-in link may point at (`gh auth login --web`), and only GitHub's.
+pub const GITHUB_HOSTS: &[&str] = &["github.com"];
+
+/// The host Google's OAuth sign-in link may point at (Gemini CLI and Antigravity `agy acp --login`).
+pub const GOOGLE_HOSTS: &[&str] = &["accounts.google.com"];
+
+/// The hosts `agent`'s sign-in link may point at.
+pub fn hosts(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::Cursor => CURSOR_HOSTS,
+        Agent::Github => GITHUB_HOSTS,
+        Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
+        Agent::Claude | Agent::Codex | Agent::Grok | Agent::OpenCode => ALLOWED_HOSTS,
+    }
+}
+
+/// The hosts `agent`'s sign-in page is still that sign-in's page on, for the app that opened it
+/// in a tab of its own: the offered link's host first, then every host the provider's sign-in
+/// moves through on the way to its last page (Claude's link on claude.com signs in on claude.ai
+/// and ends on platform.claude.com). Once the sign-in ended (finished, cancelled, expired) the
+/// app closes that tab only while it shows one of these hosts; a tab the person took anywhere
+/// else is theirs and stays. A link that is not an allowed one for `agent` answers no host, so
+/// nothing is closed for it.
+pub fn page_hosts(agent: Agent, url: &str) -> Vec<String> {
+    let Some(url) = allowed_url_on(hosts(agent), url) else {
+        return Vec::new();
+    };
+    let own: &[&str] = match agent {
+        Agent::Claude => &[
+            "claude.com",
+            "claude.ai",
+            "platform.claude.com",
+            "console.anthropic.com",
+            "auth.anthropic.com",
+        ],
+        Agent::Codex => &["auth.openai.com"],
+        Agent::Grok => &["accounts.x.ai", "auth.x.ai"],
+        Agent::Cursor => CURSOR_HOSTS,
+        Agent::Github => GITHUB_HOSTS,
+        Agent::Gemini | Agent::Antigravity => GOOGLE_HOSTS,
+        Agent::OpenCode => &[],
+    };
+    let rest = url.strip_prefix("https://").unwrap_or(&url);
+    let first = rest.split(['/', '?', '#']).next().unwrap_or(rest).to_ascii_lowercase();
+    let mut out = vec![first];
+    for host in own {
+        if !out.iter().any(|h| h == host) {
+            out.push((*host).to_owned());
+        }
+    }
+    out
+}
 
 /// The longest link accepted.
 const MAX_URL: usize = 4096;
@@ -24,7 +83,7 @@ const MAX_URL: usize = 4096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     pub url: String,
-    /// The device flow's one-time code (Codex).
+    /// The device flow's one-time code (Codex, Grok).
     pub user_code: Option<String>,
 }
 
@@ -94,6 +153,11 @@ fn skip_csi(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
 /// `candidate` when it is an https link to an allowed host: no user part, no
 /// port, no whitespace, control or non-ASCII character, at most [`MAX_URL`].
 pub fn allowed_url(candidate: &str) -> Option<String> {
+    allowed_url_on(ALLOWED_HOSTS, candidate)
+}
+
+/// [`allowed_url`] for the hosts `hosts`.
+pub fn allowed_url_on(hosts: &[&str], candidate: &str) -> Option<String> {
     if candidate.len() > MAX_URL || !candidate.chars().all(|c| c.is_ascii_graphic()) {
         return None;
     }
@@ -103,16 +167,22 @@ pub fn allowed_url(candidate: &str) -> Option<String> {
         return None;
     }
     let host = authority.to_ascii_lowercase();
-    ALLOWED_HOSTS.contains(&host.as_str()).then(|| candidate.to_owned())
+    hosts.contains(&host.as_str()).then(|| candidate.to_owned())
 }
 
 /// The first complete allowed link: an OSC-8 target, else a word of `plain`
 /// that is followed by whitespace.
 pub fn first_url(plain: &str, links: &[String]) -> Option<String> {
-    if let Some(url) = links.iter().find_map(|l| allowed_url(l)) {
+    first_url_on(ALLOWED_HOSTS, plain, links)
+}
+
+/// [`first_url`] for the hosts `hosts`.
+pub fn first_url_on(hosts: &[&str], plain: &str, links: &[String]) -> Option<String> {
+    if let Some(url) = links.iter().find_map(|l| allowed_url_on(hosts, l)) {
         return Some(url);
     }
-    complete_words(plain).find_map(|w| w.starts_with("https://").then(|| allowed_url(w)).flatten())
+    complete_words(plain)
+        .find_map(|w| w.starts_with("https://").then(|| allowed_url_on(hosts, w)).flatten())
 }
 
 /// The words of `text` followed by whitespace (the last one may still be
@@ -142,30 +212,97 @@ pub fn device_code(plain: &str) -> Option<String> {
     ok.then(|| code.to_owned())
 }
 
+/// A device-flow code as Grok may print it: groups of 3 to 8 of `A-Z` and
+/// `0-9` joined by single dashes (2 to 4 groups, `XXXX-XXXX`), at most 32.
+fn code_shaped(word: &str) -> bool {
+    let groups: Vec<&str> = word.split('-').collect();
+    word.len() <= 32
+        && (2..=4).contains(&groups.len())
+        && groups.iter().all(|g| {
+            (3..=8).contains(&g.len())
+                && g.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+}
+
+/// Grok's one-time code (`grok login --device-auth`, whose exact words are
+/// not pinned): on a complete line that mentions "code", the first word shaped
+/// like a code ([`code_shaped`], quotes and punctuation around it dropped,
+/// links skipped); else the first non-empty line after it, when that whole
+/// line is one.
+pub fn grok_code(plain: &str) -> Option<String> {
+    let complete = plain.get(..plain.rfind('\n')?).unwrap_or_default();
+    let lines: Vec<&str> = complete.lines().collect();
+    let trim = |w: &str| {
+        w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .trim_matches('-')
+            .to_owned()
+    };
+    for (i, line) in lines.iter().enumerate() {
+        if !line.to_ascii_lowercase().contains("code") {
+            continue;
+        }
+        let on_line = line
+            .split_whitespace()
+            .filter(|w| !w.contains("://"))
+            .map(trim)
+            .find(|w| code_shaped(w));
+        if on_line.is_some() {
+            return on_line;
+        }
+        let next = lines.iter().skip(i + 1).map(|l| l.trim()).find(|l| !l.is_empty());
+        if let Some(next) = next.map(trim).filter(|w| code_shaped(w)) {
+            return Some(next);
+        }
+    }
+    None
+}
+
+/// gh's one-time code: `! First copy your one-time code: XXXX-XXXX` (the line names the "code",
+/// the code is shaped like one), read as [`grok_code`] reads Grok's.
+pub fn github_code(plain: &str) -> Option<String> {
+    grok_code(plain)
+}
+
 /// What `agent`'s sign-in output offers so far, once it is complete: Claude's
-/// link; Codex's link and code.
+/// link; Codex's and Grok's link and code; Cursor's link. Gemini signs in with a key only.
 pub fn offer(agent: Agent, output: &str) -> Option<Offer> {
     let (plain, links) = strip_terminal(output);
-    let url = first_url(&plain, &links)?;
+    let url = first_url_on(hosts(agent), &plain, &links)?;
     match agent {
-        Agent::Claude => Some(Offer { url, user_code: None }),
+        Agent::Claude | Agent::Cursor | Agent::Gemini | Agent::Antigravity => {
+            Some(Offer { url, user_code: None })
+        }
         Agent::Codex => Some(Offer { url, user_code: Some(device_code(&plain)?) }),
+        Agent::Grok => Some(Offer { url, user_code: Some(grok_code(&plain)?) }),
+        Agent::Github => Some(Offer { url, user_code: Some(github_code(&plain)?) }),
+        Agent::OpenCode => None,
     }
 }
 
-/// The page Claude Code asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
+/// `codex login`'s printed page (its browser flow, no device code): an allowed link whose
+/// `redirect_uri` is Codex's own listener on this machine, so [`auto_url`] reads its port.
+pub fn browser_offer(output: &str) -> Option<Offer> {
+    let (plain, links) = strip_terminal(output);
+    let url = first_url_on(ALLOWED_HOSTS, &plain, &links)?;
+    auto_url(&url)?;
+    Some(Offer { url, user_code: None })
+}
+
+/// The page a CLI asks `$BROWSER` to open (`agent_login`'s shim saved it, one argument per
 /// line): its automatic sign-in link, whose approve sends the code straight back to the CLI's own
-/// listener on this machine. Only an allowed link (``allowed_url``) whose `redirect_uri` is
-/// exactly `http://localhost:<port>/callback` counts; the link and that port.
+/// listener on this machine. Only an allowed link whose `redirect_uri` is
+/// `http://localhost:<port>/callback` (Claude) or `http://localhost:<port>/oauth2callback` (Google)
+/// counts; the link and that port.
 pub fn auto_url(saved: &str) -> Option<(String, u16)> {
     saved.lines().map(str::trim).find_map(|line| {
-        let url = allowed_url(line)?;
+        let url = allowed_url(line).or_else(|| allowed_url_on(GOOGLE_HOSTS, line))?;
         let port = callback_port(&url)?;
         Some((url, port))
     })
 }
 
-/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`.
+/// The port of `url`'s one `redirect_uri` when it is `http://localhost:<port>/callback`
+/// or `http://localhost:<port>/oauth2callback`.
 fn callback_port(url: &str) -> Option<u16> {
     let query = url.split_once('?')?.1.split('#').next().unwrap_or_default();
     let mut found = query.split('&').filter_map(|pair| pair.strip_prefix("redirect_uri="));
@@ -174,7 +311,13 @@ fn callback_port(url: &str) -> Option<u16> {
         return None;
     }
     let redirect = percent_decode(raw)?;
-    let digits = redirect.strip_prefix("http://localhost:")?.strip_suffix("/callback")?;
+    // Claude and Google: `localhost` and `/callback` or `/oauth2callback`; Codex: exactly
+    // `127.0.0.1` and `/auth/callback` (its registered redirect).
+    let digits = if let Some(rest) = redirect.strip_prefix("http://localhost:") {
+        rest.strip_suffix("/callback").or_else(|| rest.strip_suffix("/oauth2callback"))?
+    } else {
+        redirect.strip_prefix("http://127.0.0.1:")?.strip_suffix("/auth/callback")?
+    };
     let port: u16 = digits.parse().ok().filter(|p| *p > 0)?;
     // No leading zeros, no sign: the port as it is written.
     (port.to_string() == digits).then_some(port)

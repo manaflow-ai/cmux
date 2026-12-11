@@ -1,5 +1,3 @@
-import type { AcpmuxSnapshot } from "../model";
-
 export type WorkflowAgent = {
   id: string;
   name: string;
@@ -13,6 +11,11 @@ export type WorkflowAgent = {
   cached?: boolean;
   doing?: string;
   lastMessage?: string;
+  /// What the workflow asked it to do (Claude's `promptPreview`): the row's words while it has no
+  /// message of its own yet (summary/workflowView.ts `agentLine`).
+  prompt?: string;
+  /// What it returned (Claude's `resultPreview`), which a finished row opens to show.
+  result?: string;
   /// The provider's failure reason, when reported for this agent.
   error?: string;
   tokens?: number;
@@ -68,12 +71,6 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 const count = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 const has = (value: Record<string, unknown>, key: string): boolean => Object.hasOwn(value, key);
-
-/// The optional adapter seam for future acpmux workflow events. Until the daemon sends `workflow`,
-/// this returns undefined and the Labs-only surface stays absent; no state is inferred from rows.
-export function workflowFromSnapshot(snapshot: AcpmuxSnapshot): WorkflowSummary | undefined {
-  return workflowFromWire(snapshot.workflow);
-}
 
 export function workflowFromWire(value: unknown): WorkflowSummary | undefined {
   const raw = record(value);

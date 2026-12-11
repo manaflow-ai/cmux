@@ -108,6 +108,14 @@ typedef struct {
   // search's last report.
   void (*on_find_result)(void* context, int browser_id, int count,
                          int active, int final_update);
+  // The page's background facts changed (a JSON object: the computed
+  // background-color of <html> and <body>, whether <html> has a background
+  // image, the matching theme-color and whether the page's color scheme is
+  // dark; src/page_color.rs resolves them). Read in the page by the browser
+  // process over DevTools, at load and when the page changes them, never per
+  // frame. NULL: not read.
+  void (*on_page_colors)(void* context, int browser_id,
+                         const char* facts_json);
 } rb_shim_callbacks_t;
 
 // Runs the process: helper processes return their exit code at once; the
@@ -132,6 +140,15 @@ int rb_shim_set_screen(int width_dip, int height_dip, double scale);
 int rb_shim_open_tab(int request, const char* url, int width_dip,
                      int height_dip);
 void rb_shim_close_tab(int browser_id);
+// A shared host (one process, many tabs): sets the virtual screen and resizes
+// only `browser_id`'s window (-1: none yet).
+int rb_shim_set_tab_screen(int browser_id, int width_dip, int height_dip,
+                           double scale);
+// rb_shim_open_tab in a request context of its own whose cache (cookies,
+// storage, HTTP cache) is `cache_dir`, a directory under rb_shim_run's
+// cache_dir.
+int rb_shim_open_tab_in(int request, const char* url, int width_dip,
+                        int height_dip, const char* cache_dir);
 
 int rb_shim_capture(int browser_id, int on, int min_period_us);
 int rb_shim_capture_refresh(int browser_id);

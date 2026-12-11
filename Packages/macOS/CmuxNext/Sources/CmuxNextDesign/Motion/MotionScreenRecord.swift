@@ -28,6 +28,8 @@ import ScreenCaptureKit
 ///   2026-11-02, probe rounds on cmux24 and cmux22) a window filter on cmux's main window gave frames only when a
 ///   page child window changed, none for terminal output, a split or a workspace switch.
 /// - `stop`: ends the capture; the files are written on the recording's queue: `read` says `written` once they are.
+///   The movie is fragmented (one fragment each 0.5 s): a recording that is never stopped, or a copy taken before
+///   `written`, plays up to its last fragment.
 ///   Beside the movie: `PATH.frames.json` (every frame ScreenCaptureKit gave as `[t, status, in movie]`: `t` its
 ///   display time in host seconds, CACurrentMediaTime's clock; `status` ScreenCaptureKit's frame status, `idle`
 ///   when nothing changed on screen; `in movie` false when the encoder was not ready) and `PATH.scan` (a JSON
@@ -167,6 +169,8 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         var scanDropped = 0
         /// Why the movie writer or a side file failed, if one did.
         var writeError: String?
+        /// Why ScreenCaptureKit's stop failed (it did not answer within ``callLimit``), if it did.
+        var stopError: String?
     }
 
     /// Seconds any one ScreenCaptureKit call may take (a disconnected replayd never answers; the animation pixel
@@ -222,8 +226,13 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
             guard let display = content.value.displays.first(where: { $0.displayID == displayID }) else {
                 throw Failure(description: "ScreenCaptureKit lists no display \(displayID) for this process (\(content.value.displays.count) listed)")
             }
-            // Every on-screen window of this app on that display: page child windows and panels show as on screen.
-            let own = content.value.windows.filter { $0.isOnScreen && $0.frame.intersects(display.frame) }
+            // Every window of this app, on screen now or ordered out: a floating panel (the palette) is ordered out
+            // until its shortcut, and the filter is fixed at start, so an on-screen-only list never showed the
+            // palette (capture 636297df, 2026-11-29: Cmd-P opened and closed it, the movie was idle throughout).
+            // The display filter shows each listed window whenever it is on that display.
+            // Never a window only the person may see (CaptureExcludedWindows: the join consent ask).
+            let excluded = CaptureExcludedWindows().windowIDs
+            let own = content.value.windows.filter { ($0.isOnScreen ? $0.frame.intersects(display.frame) : true) && !excluded.contains($0.windowID) }
             filter = SCContentFilter(display: display, including: own.isEmpty ? [target] : own)
         } else {
             filter = SCContentFilter(desktopIndependentWindow: target)
@@ -265,19 +274,27 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
         return configuration
     }
 
-    /// Ends the capture once, then closes the movie and the side files on `queue` (`written` in the counts).
-    /// Any thread; the stop and the files run off the main actor.
+    /// Ends the capture once: closes the movie and the side files on `queue` now (`written` in the counts), and stops
+    /// the stream off the main actor. Any thread.
+    ///
+    /// The files do not wait for the stream's stop: once `ending` is set, a frame that comes takes no part (each frame
+    /// looks at it first, on `queue`), and a frame already on `queue` ends before `close()` there. ScreenCaptureKit's
+    /// stop can take up to ``callLimit`` (film 4x2-close-0 of pane-perf --film on cmux20-bench, 2026-11-21: its files
+    /// came 10 s after the stop, past the bench's wait), and the movie was complete all the same.
     nonisolated func finish() {
         guard !state.withLock({ state -> Bool in defer { state.ending = true }; return state.ending }) else { return }
         limit.cancel()
+        queue.async { [self] in close() }
         let handed = streamSlot.withLock { slot -> Handed<SCStream>? in defer { slot = nil }; return slot }
+        guard let stream = handed?.value else { return }
         Task.detached(priority: .userInitiated) { [self] in
-            if let stream = handed?.value {
-                let _: Bool? = try? await deadline("stop the capture") { done in
+            do {
+                let _: Bool = try await deadline("stop the capture") { done in
                     stream.stopCapture { error in done(error.map { .failure($0) } ?? .success(true)) }
                 }
+            } catch {
+                state.withLock { $0.stopError = "\(error)" }
             }
-            queue.async { [self] in close() }
         }
     }
 
@@ -314,7 +331,7 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
                 "encoder_not_ready": state.notReady, "first_t": state.frames.first?.time ?? 0,
                 "last_t": state.frames.last?.time ?? 0, "stopped_by": state.stoppedBy ?? "", "callbacks": state.callbacks,
                 "filter": options.display == nil ? "window" : "display", "scan_dropped": state.scanDropped,
-                "write_error": state.writeError ?? ""]
+                "write_error": state.writeError ?? "", "stop_error": state.stopError ?? ""]
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -353,39 +370,15 @@ nonisolated final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDeleg
 
     /// On `queue`, at the first complete frame: the movie writer at that frame's size.
     private func openWriter(width: Int, height: Int) {
-        var settings: [String: Any] = [AVVideoWidthKey: width, AVVideoHeightKey: height]
-        if options.prores {
-            settings[AVVideoCodecKey] = AVVideoCodecType.proRes4444
-        } else {
-            settings[AVVideoCodecKey] = AVVideoCodecType.hevc
-            settings[AVVideoCompressionPropertiesKey] = [
-                AVVideoAverageBitRateKey: options.bitsPerSecond, AVVideoExpectedSourceFrameRateKey: 120,
-                AVVideoMaxKeyFrameIntervalKey: 120, AVVideoAllowFrameReorderingKey: false,
-            ] as [String: Any]
+        do {
+            let movie = try Self.movieWriter(url: options.url, width: width, height: height, prores: options.prores,
+                                             bitsPerSecond: options.bitsPerSecond)
+            writer = movie.writer
+            input = movie.input
+            adaptor = movie.adaptor
+        } catch {
+            state.withLock { $0.writeError = "\(error)" }
         }
-        let writer: AVAssetWriter
-        do { writer = try AVAssetWriter(outputURL: options.url, fileType: .mov) } catch {
-            state.withLock { $0.writeError = "movie writer: \(error)" }
-            return
-        }
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        input.expectsMediaDataInRealTime = true
-        guard writer.canAdd(input) else {
-            state.withLock { $0.writeError = "movie writer refused the input (\(width)x\(height))" }
-            return
-        }
-        writer.add(input)
-        // The adaptor must exist before startWriting: AVFoundation raises an Objective-C exception for an adaptor
-        // made on an input that already started, and the process aborts (cmux18 and cmux24, 2026-11-02 02:15Z).
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
-        guard writer.startWriting() else {
-            state.withLock { $0.writeError = "movie writer did not start: \(String(describing: writer.error))" }
-            return
-        }
-        writer.startSession(atSourceTime: .zero)
-        self.writer = writer
-        self.input = input
-        self.adaptor = adaptor
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {

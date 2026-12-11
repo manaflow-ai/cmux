@@ -23,7 +23,7 @@ Chromium `main` (fetched 2026-10-30):
 
 cmux: `CmuxNextBrowser/Omnibox/Omnibar*` (the pure state machine), `CmuxNextBrowser/UI/AddressBarView*`
 (the field, its AppKit callbacks), `CmuxNextApp/Focus/*` (focus coordinator, effect applier,
-`OmnibarFocusMemory`), `CmuxNextBrowser/CEF/CEFTab+Focus.swift` (Chromium page focus requests).
+the address bar memory is cmux-focus-core's `omnibar_memory`), `CmuxNextBrowser/CEF/CEFTab+Focus.swift` (Chromium page focus requests).
 
 Gap column: **match**, **gap** (to fix, slice named), **fixed** (closed by this work, sha in
 the slice table), **differs by choice** (with the reason), **n/a** (no Mac equivalent).
@@ -42,6 +42,16 @@ the slice table), **differs by choice** (with the reason), **n/a** (no Mac equiv
 | Leaving keyword mode (Backspace at the start, Cmd-L) puts back the keyword alone after a bare Tab entry, the keyword and a space after typed text or a space entry, nothing after a shortcut entry | `OEM::ClearKeyword` (`keyword_mode_entry_method_`) | keyword with no space, always | **fixed**: slice 4 |
 | Escape: revert arrowed row, close popup, revert and select all, then focus the page | `OEM::OnEscapeKeyPressed` | `OmnibarReducer+Popup.escape` | match |
 | Enter: load, then the page has focus | `OEM::OpenMatch` | `.ended(.commit)` → `onReturnFocusToPage` | match |
+| Background-tab commit (`Cmd-Return`, `Option-Shift-Return`, `Cmd-click`, middle-click) keeps omnibar focus, typed text, inline completion, keyword session and open popup | `OEM::OpenMatch` (`end_edit_session` returns early for `kNewBackgroundTab`), `StopAutocomplete(clear_result=false)` | `commit` ended the session and wiped text; now emits `.openedInBackground` / `.keywordOpenedInBackground` and keeps the session intact | **fixed**: 2026-12-07 |
+| Background tabs opened from the omnibar (`Cmd-Return`, `Option-Shift-Return`, `Cmd-click`, middle-click) start loading in Chromium immediately | `Navigate` creates and navigates the background `WebContents` immediately | `CEFTab.load` deferred browser creation until first show (`present`); `BrowserPageRequests.mountPage` now passes `startsInBackground` + the pane's `BrowserPaneID` so `CEFBackgroundLoad.start` begins loading after frame commit without activating or stealing focus | **fixed**: 2026-12-08 |
+| New Tab page, compact pane field, and Markdown omnibar honor exact `OmnibarDisposition` (`Cmd-Return` background tab without replacing New Tab, `Option-Return`/`Cmd-Shift-Return` foreground tab, `Shift-Return` new window) | `OmniboxEditModel::OpenMatch` on NTP opens background/foreground/new-window tabs while keeping the NTP intact | `NewTabOmnibarRow`, `paneField`, `FilePageService.omnibarOpen`, and `AppActions` (`omnibar.openIn*Tab`) now preserve and dispatch every `OmnibarDisposition` | **fixed**: 2026-12-08 |
+| Blur retains displayed text including an active inline completion | `OVV::HandleLogicalBlur` | `focusLost` retained `visibleUserText` (dropping inline completion); now retains `state.fieldText` | **fixed**: 2026-12-07 |
+| Modifier-Return dispositions (`Option-Shift-Return` → background tab) | `ComputeOpenDispositionFromModifiersAndLogToUma` | `Option-Shift-Return` mapped to foreground tab; now matches Chromium | **fixed**: 2026-12-07 |
+| Middle-click on a suggestion row opens a background tab (Shift: foreground); releasing outside the row cancels | `OmniboxResultView::OnMouseReleased` | `SuggestionRowView` ignored `otherMouseUp` and did not check bounds on `mouseUp`; now matches Chromium | **fixed**: 2026-12-07 |
+| Reload, Back and Forward revert uncommitted omnibar edits and close the popup | `BC::GetTabAndRevertIfNecessary` → `LocationBarView::Revert()` | `BrowserChromeView` now calls `addressBar.revert()` on reload, back and forward | **fixed**: 2026-12-07 |
+| `PageUp`/`PageDown` jump to first/last row; `Tab`/`Shift-Tab` wrap inside open popup; `Up`/`Down` reopen closed popup while editing | `OVV::HandleKeyEvent` (`VKEY_PRIOR`/`VKEY_NEXT`), `HandleEarlyTabActions`, `OEM::MaybeStartQueryForPopup` | handled in `OmnibarReducer+Popup` and `AddressBarView+Field` | **fixed**: 2026-12-07 |
+| Paste and Paste & Go join wrapped URLs, trim whitespace, and strip leading `javascript:` schemes | `omnibox::SanitizeTextForPaste` | `OmnibarRules.sanitizedForPaste`, `OmnibarFieldEditor.paste` and `AddressBarView.pastedText` | **fixed**: 2026-12-07 |
+| `Control-Return` on an arrowed search row adds `www.` and `.com` | `OEM::AcceptInput` (`has_temporary_text_`) | `enterAddingTLD` now resolves `state.fieldText` when a suggestion row is arrowed | **fixed**: 2026-12-07 |
 
 ## Layout while focusing
 
@@ -57,7 +67,7 @@ the slice table), **differs by choice** (with the reason), **n/a** (no Mac equiv
 | A new tab on the New Tab page focuses the omnibox, text empty | `WebContentsDelegate::ShouldFocusLocationBarByDefault` (NTP), `BV::OnActiveTabChanged` → `RestoreFocus` | the new tab's address bar is the focus target | match |
 | A page load that asks for focus does not take it from the omnibox of a new tab; typing before the NTP loads is never overwritten | `OVV::SetFocus(false)` does not select-all when already focused (crbug.com/40610912); `CEF` asks `OnSetFocus(NAVIGATION)` after the first load | `CEFTab.chromiumRequestsFocus` refuses CEF's own requests | match |
 | A click on the New Tab page moves focus to the page | the NTP is web contents: the click focuses them, `OVV::OnBlur` | see the first row | **fixed**: slice 1 |
-| Switching back to a tab restores its omnibox edit: text, keyword, focus, selection | `OEM::GetStateForTabSwitch`, `OEM::RestoreState`, `OVV::OnTabChanged` (`SetSelectedRange(state->selection)`) | per-tab `AddressBarView` keeps its state; `OmnibarFocusMemory` gives focus back with the saved selection | **fixed**: slice 3 |
+| Switching back to a tab restores its omnibox edit: text, keyword, focus, selection | `OEM::GetStateForTabSwitch`, `OEM::RestoreState`, `OVV::OnTabChanged` (`SetSelectedRange(state->selection)`) | per-tab `AddressBarView` keeps its state; cmux-focus-core's `omnibar_memory` gives focus back with the saved selection | **fixed**: slice 3 |
 | A tab left with all its text deleted comes back reverted and all selected | `OEM::GetStateForTabSwitch` (empty `user_text`), `OVV::OnTabChanged` | `focusLost` drops empty text: reverted, select-all on the next focus | match |
 
 ## Mouse in the field

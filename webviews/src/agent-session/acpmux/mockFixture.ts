@@ -32,6 +32,18 @@ export type MockSession = {
   };
   /// The agent's last reply, for sessions other than the worked one.
   reply?: string;
+  /// The composer footer's status rundown for showcase captures. This is passed through the
+  /// mock daemon's session summary exactly as acpmux sends it.
+  composerStatus?: {
+    items: {
+      kind: string;
+      level: "info" | "attention" | "problem";
+      words: string;
+      subject?: string;
+      action?: string;
+    }[];
+    facts: unknown[];
+  };
   /// Images the last reply shows under its text (the image viewer's mock chat).
   images?: { alt: string; svg: string }[];
   /// What a session needing input waits on: the tool call its permission card names.
@@ -118,11 +130,15 @@ const codexCollaboration = {
     { value: "plan", name: "Plan", description: "Write a plan before editing." },
   ],
 };
-/// A session's config options: its effort level, and Codex's collaboration mode for /plan.
-const sessionOptions = (codex: boolean) => [
+/// A session's config options: its effort level, and Codex's collaboration mode for /plan. One copy
+/// per harness, as acpmux holds one per agent: built per session, the in-page daemon held a new
+/// set for each of a 3,000-chat list in every chat's page, which acpmux's process holds outside
+/// the app's webviews (bench/sim-ladder.bench.ts). A change is a new list (`set_config_option`).
+const harnessOptions = (codex: boolean) => [
   ...effort(codex ? "high" : "medium"),
   ...(codex ? [codexCollaboration] : []),
 ];
+const sessionOptions = (codex: boolean) => (codex ? sharedOptions.codex : sharedOptions.claude);
 const effort = (currentValue: string) => [
   {
     id: "effort",
@@ -136,6 +152,8 @@ const effort = (currentValue: string) => [
     ],
   },
 ];
+// After `effort`: built as the module loads.
+const sharedOptions = { codex: harnessOptions(true), claude: harnessOptions(false) };
 
 /// The session the pane opens on: one fully worked turn.
 export const WORKED_SESSION = "mock-session";
@@ -165,6 +183,9 @@ export const MODEL_RETRY_SESSION = "mock-model-retry";
 export const SUBAGENT_NAMES_SESSION = "mock-subagent-names";
 export const SUBAGENT_NAMES_AGENT_ID = "a6ab68f9e2c41d07b";
 export const SUBAGENT_NAMES_TASK = "Watch CI for #33005";
+/// Four background agents in mixed states (Leo, 2026-11-03, watching Claude Code Desktop run agents in
+/// parallel: "yo i want this kind of feature in cmux-next too", then "Tray only, richer").
+export const PARALLEL_AGENTS_SESSION = "mock-parallel-agents";
 
 export const mockSessions: MockSession[] = [
   {
@@ -186,6 +207,23 @@ export const mockSessions: MockSession[] = [
       state: "open",
       reviewReady: true,
       checks: "passing",
+    },
+    composerStatus: {
+      items: [
+        {
+          kind: "stuck",
+          level: "problem",
+          words: "status.stuck.spawnFailed",
+          subject: "Codex",
+        },
+        {
+          kind: "rateLimited",
+          level: "attention",
+          words: "status.rateLimited.parked",
+          subject: "Claude Code",
+        },
+      ],
+      facts: [],
     },
   },
   {
@@ -250,6 +288,92 @@ export const mockSessions: MockSession[] = [
       "The lane wasn't foregrounded by acpmux or cmux NEXT. It ran about 40 slow Bash calls in the foreground itself, and they stalled the turn. Separately, the activity-row timer bug went to the timer helper.\n\n[outward] Add a hook that pushes known-slow commands to the background?\n- Yes, add the hook\n- Not now\n- Fix CI first",
   },
   {
+    // The agent's own wrap-up call at the end of its turn (acpmux's `wrap_up` tool,
+    // conversation/wrapUp.ts): the next-step box under the answer, the recap muted on top, then the
+    // question and its two answers; a click sends one as the next prompt.
+    sessionId: "mock-wrap-up",
+    title: "Fix product grid layout shift",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    status: "idle",
+    cwd: CMUX,
+    ago: 30,
+    host: LOCAL_HOST,
+    hostKind: "local",
+    reply: "Done. The grid reserves its space now.",
+    history: (at) => [
+      { ago: at + 90_000, mux: "user_message", msg: { text: "Fix the layout shift on the product grid" } },
+      { ago: at + 90_000, mux: "turn_started" },
+      { ago: at + 30_000, update: text("Done. The grid reserves its space now.") },
+      {
+        ago: at + 20_000,
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "mock-wrap-up-call",
+          kind: "other",
+          title: "mcp__acpmux__wrap_up",
+          status: "completed",
+          rawInput: {
+            recap:
+              "Product images now have a width and height, and the grid reserves a 4:5 box while they load, so the product grid no longer shifts. All 14 tests pass.",
+            ask: "Should I open a PR for this?",
+            actions: ["Yes, open PR", "Not now"],
+          },
+        },
+      },
+      { ago: at, mux: "turn_result", msg: { status: "completed" } },
+    ],
+  },
+  {
+    // A real chat's wrap-up from a code-mode script: a DEV build's SR2 Claude chat called
+    // `cmux.acpmux_wrap_up` from `cmux_exec`, and this is the call_log it recorded (code_mode.rs keeps
+    // the box as `shown`). The pane reads the box from it; a click sends an answer as the next prompt.
+    sessionId: "mock-wrap-up-code-mode",
+    title: "Look in an empty folder",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    status: "idle",
+    cwd: CMUX,
+    ago: 25,
+    host: LOCAL_HOST,
+    hostKind: "local",
+    reply: "The folder is empty. I asked in the wrap-up box whether to add a README.",
+    history: (at) => {
+      const shown = {
+        recap: "Checked the folder: it is empty.",
+        ask: "Should I add a README here?",
+        actions: ["Yes, add README", "No thanks"],
+      };
+      const log = JSON.stringify({ calls: 1, call_log: [{ name: "acpmux_wrap_up", ok: true, shown }] });
+      return [
+        { ago: at + 60_000, mux: "user_message", msg: { text: "What's in this folder?" } },
+        { ago: at + 60_000, mux: "turn_started" },
+        {
+          ago: at + 30_000,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "mock-wrap-up-exec",
+            kind: "other",
+            title: "mcp__cmux__cmux_exec",
+            status: "in_progress",
+            rawInput: { script: `await cmux.acpmux_wrap_up(${JSON.stringify(shown)})` },
+          },
+        },
+        {
+          ago: at + 29_000,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "mock-wrap-up-exec",
+            status: "completed",
+            content: [{ type: "content", content: { type: "text", text: log } }],
+          },
+        },
+        { ago: at + 20_000, update: text("The folder is empty. I asked in the wrap-up box whether to add a README.") },
+        { ago: at, mux: "turn_result", msg: { status: "completed" } },
+      ];
+    },
+  },
+  {
     // The person came back to a Claude chat after 5+ minutes away (Leo, 2026-11-03: "lkewise with
     // teh cli summarization thing? how do those get turned on? maybe we can expose it in cmux-next
     // too"): acpmux's `recap` record, drawn as the recap row under the last turn.
@@ -277,6 +401,45 @@ export const mockSessions: MockSession[] = [
         msg: {
           text: "Goal: make the parser in foo.rs tolerate missing fields; optional ones are done. Next: decide how required fields should fail.",
           awayMs: 840_000,
+        },
+      },
+    ],
+  },
+  {
+    // The person corrected the agent, and acpmux offered what it learned for the project's
+    // instructions file: the memory inbox card under that turn (conversation/MemoryOfferCard.tsx).
+    sessionId: "mock-session-memory",
+    title: "Run the webview tests",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    status: "idle",
+    cwd: CMUX,
+    ago: 9300,
+    host: LOCAL_HOST,
+    hostKind: "local",
+    reply: "Ran them with bun test from webviews/; all pass.",
+    history: (at) => [
+      { ago: at + 120_000, mux: "user_message", msg: { text: "Run the webview tests." } },
+      { ago: at + 120_000, mux: "turn_started" },
+      { ago: at + 110_000, update: text("Running npm test at the repository root.") },
+      { ago: at + 100_000, mux: "turn_result", msg: { status: "completed" } },
+      {
+        ago: at + 60_000,
+        mux: "user_message",
+        msg: { text: "No, we use bun here, and only from webviews/. Never npm." },
+      },
+      { ago: at + 60_000, mux: "turn_started" },
+      { ago: at + 20_000, update: text("Ran them with bun test from webviews/; all pass.") },
+      { ago: at + 20_000, mux: "turn_result", msg: { status: "completed" } },
+      {
+        ago: at + 19_000,
+        mux: "memory_offer",
+        msg: {
+          offerId: "mock-memory-1",
+          file: "CLAUDE.md",
+          facts: ["Use bun, never npm.", "Run webview tests from webviews/ with bun test."],
+          heading: "## Learned in chats",
+          created: false,
         },
       },
     ],
@@ -356,6 +519,7 @@ export const mockSessions: MockSession[] = [
     ago: 2000,
     host: LOCAL_HOST,
     hostKind: "local",
+    // motion-allow: mock reply text
     reply: "Restoring 40 workspaces now takes 180 ms; terminals start lazily when first shown.",
   },
   {
@@ -616,6 +780,110 @@ export const mockSessions: MockSession[] = [
     },
   },
   {
+    // Four background agents at once, each in its own state (PARALLEL_AGENTS_SESSION): the tray lists
+    // the running one with its latest step, the one that stopped to wait on background work of its
+    // own, and under them the transcript keeps a quiet line for each that ended, the finished one's
+    // opening to its final report and the failed one's with Retry.
+    sessionId: PARALLEL_AGENTS_SESSION,
+    title: "Audit the nightly pipeline in parallel",
+    harness: "claude",
+    model: "claude-opus-5-5",
+    status: "idle",
+    cwd: CMUX,
+    ago: 9300,
+    host: LOCAL_HOST,
+    hostKind: "local",
+    reply: "Two agents are still on it; the publish step's report is in.",
+    history: (at) => {
+      const id = (name: string) => `${PARALLEL_AGENTS_SESSION}/toolu_${name}`;
+      const agent = (name: string, task: string, fields: Record<string, unknown>) => ({
+        id: id(name),
+        parent: null,
+        name,
+        task,
+        background: true,
+        ...fields,
+      });
+      const progress = (ago: number, change: Record<string, unknown>) => ({
+        ago,
+        update: { sessionUpdate: "subagent_progress", subagentSessionId: change.id },
+        meta: { acpmux: { subagents: [change] } },
+      });
+      const spawned = (ago: number, change: Record<string, unknown>) => ({
+        ago,
+        update: { sessionUpdate: "subagent_spawned", subagentSessionId: change.id },
+        meta: { acpmux: { subagents: [change] } },
+      });
+      const ended = (ago: number, change: Record<string, unknown>) => ({
+        ago,
+        update: { sessionUpdate: "subagent_state_update", subagentSessionId: change.id, state: change.state },
+        meta: { acpmux: { subagents: [change] } },
+      });
+      const cache = agent("cache", "Measure the build cache", { state: "running", action: "Read warm-sources.json" });
+      const signing = agent("signing", "Time the signing step", {
+        state: "running",
+        action: "Waiting on the notarization run",
+        lastMessage: "Started the notarization run; I'll report when it settles.",
+      });
+      const publish = agent("publish", "Check the publish step", {
+        state: "completed",
+        lastMessage: [
+          "## Publish step",
+          "The publish step spends 4m 10s re-uploading the DMG it already uploaded.",
+          "",
+          "- The upload step runs twice: once in `build-nightly-app`, once in `publish`.",
+          "- Dropping the second upload saves about 4 minutes per nightly.",
+          "",
+          "**Fix:** reuse the first upload's artifact in `publish`.",
+        ].join("\n"),
+      });
+      const compile = agent("compile", "Profile the Release compile", {
+        state: "failed",
+        error: "Agent terminated early due to an API error. The request timed out after 600s.",
+      });
+      return [
+        {
+          ago: at + 600_000,
+          mux: "user_message",
+          msg: { text: "Audit the nightly pipeline end to end, in parallel." },
+        },
+        { ago: at + 600_000, mux: "turn_started" },
+        {
+          ago: at + 590_000,
+          update: text("I'll run four agents at once: the cache, signing, publish and the compile."),
+        },
+        spawned(at + 580_000, { ...cache, action: "Read the cache keys" }),
+        spawned(at + 579_000, { ...signing, state: "running", action: "Read the signing job", lastMessage: undefined }),
+        spawned(at + 578_000, { ...publish, state: "running", action: "Read publish.yml", lastMessage: undefined }),
+        spawned(at + 577_000, { ...compile, state: "running", action: "Read the compile timings", error: undefined }),
+        { ago: at + 570_000, mux: "turn_result", msg: { status: "completed" } },
+        ended(at + 300_000, compile),
+        ended(at + 200_000, publish),
+        progress(at + 120_000, cache),
+        // The signing agent stopped while its own background run goes on: Claude Code's notification
+        // says so, and acpmux weighs that end interim (hub/background_cause.rs).
+        ended(at + 90_000, { ...signing, state: "completed" }),
+        {
+          ago: at + 89_000,
+          mux: "background_turn",
+          msg: {
+            id: "mock-parallel-interim",
+            state: "started",
+            trigger: "task",
+            cause: {
+              kind: "subagent",
+              status: "interim",
+              weight: "silent",
+              origin: id("signing"),
+              summary: "The agent is waiting on its own background work.",
+            },
+          },
+        },
+        { ago: at + 88_000, mux: "background_turn", msg: { id: "mock-parallel-interim", state: "ended", quiet: true } },
+      ];
+    },
+  },
+  {
     // A Stop the agent never answered, with another agent's message steered in a second after it
     // (Leo, 2026-11-03: "this is an "interesting" recovery flow... idk if it should be showing things
     // like that"): acpmux forced the turn's end 10 s later and ran the message as the next turn's
@@ -700,15 +968,27 @@ export const mockSessions: MockSession[] = [
           ].join("\n"),
         ),
       },
-      { ago: at, mux: "turn_result", msg: { status: "completed" } },
+      { ago: at + 5_000, mux: "turn_result", msg: { status: "completed" } },
+      // Two lanes' messages sent from a shell (`from: "cli"`), which name their sender only (Leo,
+      // 2026-11-05: "i can't click to go to these for some reason"): the daemon resolves the first
+      // (its chip opens that chat) and has no chat for the second (its click says so).
+      ...["review-box/session-info-lane", "mesh-relay"].map((fromName, index) => ({
+        ago: at + 2_000 - index * 1_000,
+        mux: "user_message",
+        msg: {
+          text: index === 0 ? "the hq#7125 lane is up; Session Info panel next" : "mesh relay reconnected",
+          promptId: `mock-links-msg-${index}`,
+          _meta: { provenance: { kind: "agent_message", from: "cli", fromName, msgId: `mock-links-m-${index}` } },
+        },
+      })),
     ],
   },
   {
     // Claude Code's prompt suggestions (Leo, 2026-11-03: "i know there's suggested prompts that you
     // can right arrow/tab to do stuff with... maybe we can expose it in cmux-next too"): after the
     // second turn acpmux sends the agent's guess at the next prompt (live, `suggestion`), which the empty composer shows
-    // as ghost text (Tab or Right-arrow takes it). The chat's switch is the Options chip's
-    // "Prompt suggestions", as acpmux offers it (claude_stdio/prompt_suggestions.rs).
+    // as ghost text (Tab or Right-arrow takes it). acpmux also offers the chat's "Prompt
+    // suggestions" switch (claude_stdio/prompt_suggestions.rs), which the composer leaves out.
     sessionId: PROMPT_SUGGESTION_SESSION,
     title: "Retry flaky uploads",
     harness: "claude",
@@ -772,27 +1052,33 @@ export const mockSessions: MockSession[] = [
 /// `HOST/NAME` no daemon knows, and code that only looks like one.
 export const SESSION_LINKS_SESSION = "mock-session-links";
 export const SESSION_LINK_REFS = {
-  swarm: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
-  lane: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
-  name: "gcp-agent-lane-1/opus-session-info",
+  swarm: "https://cmux.com/deeplink/agent?host=box-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
+  lane: "https://cmux.com/deeplink/agent?host=box-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
+  name: "box-agent-lane-1/opus-session-info",
   notYours:
     "https://cmux.com/deeplink/agent?harness=claude&session=0cfd5322-0000-4e01-b71c-aaf0edfb4de8&host=elsewhere",
-  unknown: "gcp-agent-lane-9/nobody-here",
+  unknown: "box-agent-lane-9/nobody-here",
   path: "src/app",
 };
 /// What the mock `_acpmux/resolve` answers: each query that names a session this daemon lists,
 /// and that session (a fixture chat, so a click opens something). Any other query is not found.
 export const mockResolvable: Record<string, { sessionId: string; name: string; host: string }> = {
-  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "gcp-agent-lane-7" },
+  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "box-agent-lane-7" },
   "01a18a4b-0000-7950-b4c1-d1053077a7b7": {
     sessionId: "mock-ghostty-config",
     name: "lane-2",
-    host: "gcp-agent-lane-2",
+    host: "box-agent-lane-2",
   },
-  "gcp-agent-lane-1/opus-session-info": {
+  "box-agent-lane-1/opus-session-info": {
     sessionId: "mock-notice-mid-reply",
     name: "opus-session-info",
-    host: "gcp-agent-lane-1",
+    host: "box-agent-lane-1",
+  },
+  // A lane's shell-sent message names only its sender (SESSION_LINKS_SESSION's received lines).
+  "review-box/session-info-lane": {
+    sessionId: "mock-notice-mid-reply",
+    name: "session-info-lane",
+    host: "review-box",
   },
 };
 
@@ -819,6 +1105,133 @@ export function sessionSummary(session: MockSession, now: number, turnCount: num
     indicator: fixtureIndicator(session),
     modes: session.harness === "codex" ? codexModes : claudeModes,
     configOptions: [...sessionOptions(session.harness === "codex"), ...(extraOptions ?? [])],
+  };
+}
+
+/// Listed session `index` of a large list (bench/update-one.bench.ts): an idle finished chat with a
+/// title, a status dot and a cost, no history; every tenth one unread. Five wait on the person at every
+/// size from 100 (the first hundred hold them), so what waits on the person stays the same as it grows.
+export function listedSession(index: number, now: number): Record<string, unknown> {
+  const waiting = index < 100 && index % 20 === 7;
+  return {
+    ...newSessionSummary(`listed-${index}`, `~/code/listed-${index % 40}`, now - (index + 10) * 60_000),
+    title: `Listed chat ${index}`,
+    status: waiting ? "waiting" : "idle",
+    indicator: waiting ? "input" : "done",
+    inputSince: waiting ? now - index * 1000 : null,
+    unread: index % 10 === 3,
+    turnCount: 1 + (index % 7),
+    usageStats: { costUsd24h: (index % 97) / 10, tokens24h: 1000 * (index % 31), updatedAt: now },
+  };
+}
+
+/// Text of `length` characters for a fleet row's free text (titles, previews, prompts).
+const fleetText = (seed: number, length: number) =>
+  `${`Fleet chat ${seed} `.padEnd(length, "lorem ipsum dolor sit amet ")}`.slice(0, length);
+
+/// The peers a fleet Mac mirrors (2026-11-18: 27 machines behind one daemon's list).
+const FLEET_PEERS = Array.from({ length: 27 }, (_, index) => `fleet-host-${index}`);
+
+/// Every this-many listed rows of a fleet list, one is open (not closed): about 5 %, as on a fleet Mac.
+export const FLEET_OPEN_EVERY = 20;
+/// Coordinators other fleet chats were started by (`parent`, `spawnedBy`, `lane.reportsTo`): 366 for 2,330
+/// started chats in the measured list, a few with 100 or more.
+const FLEET_COORDINATORS = 366;
+
+/// A fleet row's folder: about 4,000 of them, nearly all named for their worktree's lane; the
+/// measured list's most shared folder name ("review") named 32 of them, so one in 125 shares one.
+const fleetFolder = (index: number) => {
+  const folder = index % 4000;
+  return `/home/fleet/code/repo-${folder % 40}/${folder % 125 === 0 ? "review" : `lane-${folder}`}`;
+};
+
+/// Listed session `index` of a fleet-sized list (`cmuxAcpmuxMockListShape: "fleet"`; bench/session-scale-typing):
+/// the shape of the rows a Mac that mirrors a fleet lists, measured on one (Leo's, 2026-11-18: 10,790 rows, 38 MB
+/// of JSON, 3.9 KB a row at the median): on another machine (`peer`), closed but one in twenty, a fifth started by
+/// another chat (`parent`, `root`, `spawnedBy`, `lane.reportsTo`) of a few hundred coordinators, in one of about
+/// 4,000 folders, with the turn, receipt and policy members every acpmux row carries.
+export function fleetListedSession(index: number, now: number): Record<string, unknown> {
+  const sessionId = `listed-${index}`;
+  const open = index % FLEET_OPEN_EVERY === 0;
+  const peer = index % 19 === 5 ? undefined : FLEET_PEERS[index % FLEET_PEERS.length];
+  // Skewed fan-out: low coordinator numbers start most chats.
+  const started = index % 5 === 1 && index > FLEET_COORDINATORS;
+  const coordinator = Math.floor(((index * 7919) % 1000) ** 2 / ((1000 * 1000) / FLEET_COORDINATORS));
+  const parent = started ? `listed-${coordinator}` : null;
+  const updatedAt = now - (index + 10) * 60_000;
+  const harness = ["claude", "codex", "codex-review-box", "claude"][index % 4]!;
+  return {
+    ...newSessionSummary(sessionId, fleetFolder(index), updatedAt),
+    agentSessionId: `agent-${index}`,
+    attached: 0,
+    children: 0,
+    commandsRunning: 0,
+    createdBy: started ? { kind: "agent", session: parent } : null,
+    depth: started ? 1 : 0,
+    effort: "high",
+    enforcement: {
+      detail: fleetText(index, 82),
+      isolation: "unverified",
+      label: "native_policy",
+      policy: "approve-all",
+    },
+    eventCount: 1000 + index,
+    family: harness.startsWith("codex") ? "codex" : "claude",
+    harness,
+    heldMessages: [],
+    hostBuild: open ? "1.0.0-fleet" : null,
+    hostBuildDiffers: open,
+    indicator: open ? (index % 3 === 0 ? "working" : "done") : null,
+    lane:
+      open && started
+        ? { state: "working", since: updatedAt, step: fleetText(index, 201), title: fleetText(index, 32) }
+        : null,
+    lastMessage: { role: "agent", text: fleetText(index, 160) },
+    lastPrompt: fleetText(index + 1, 200),
+    lastSeq: 1000 + index,
+    lastTurn: {
+      endedAt: updatedAt,
+      promptId: `prompt-${index}`,
+      status: "completed",
+      stopReason: "end_turn",
+      turnCount: 10,
+      turnId: `turn-${index}`,
+      turnSeq: 900 + index,
+    },
+    model: harness.startsWith("codex") ? "gpt-codex" : "claude-opus",
+    name: `fleet-lane-${index}`,
+    nameGiven: index % 3 !== 0,
+    parent,
+    parentId: null,
+    ...(peer ? { peer, peerState: "connected", stale: false, qualifiedSessionId: `${peer}/${sessionId}` } : {}),
+    pendingPermissions: 0,
+    policy: "approve-all",
+    preview: fleetText(index + 2, 160),
+    pullRequests: index % 25 === 0 ? [{ number: 40000 + index, repo: "fleet/repo", state: "open" }] : [],
+    queue: [],
+    root: parent ?? sessionId,
+    sessionReceipt: {
+      agentSessionId: `agent-${index}`,
+      generation: updatedAt,
+      hostId: peer ?? "local",
+      muxSessionId: sessionId,
+    },
+    shortName: index % 4 === 0 ? `lane-${index}` : null,
+    spawnedBy: parent,
+    startedBy: started && index % 12 === 1 ? parent : null,
+    state: open ? "running" : "closed",
+    status: open ? (index % 3 === 0 ? "running" : "idle") : "closed",
+    steering: true,
+    tags: started
+      ? { "lane.reportsTo": parent, ...(index % 10 === 1 ? { "mux.parent": parent, "mux.handle": `h-${index}` } : {}) }
+      : {},
+    title: fleetText(index, 32),
+    titleSource: "harness",
+    turnCount: 1 + (index % 41),
+    unread: false,
+    updatedAt,
+    usageStats:
+      index % 16 === 0 ? { costUsd24h: (index % 97) / 10, tokens24h: 1000 * (index % 31), updatedAt: now } : undefined,
   };
 }
 

@@ -3,8 +3,9 @@
 // waits in the pane's hold (trustHeld.ts `hold(..., waking)`) under "Waking the machine…"; the
 // native attach resumes or reconnects the machine (`cloudMachine.attach`, the paused card's Resume
 // path, useCloudChatRecovery.ts `resume`), the pane connects again, and the hold sends each prompt
-// once, in order, when the chat is back. A wake that fails or runs out (useCloudChatRecovery's one
-// minute) gives the prompts back to the composer.
+// once, in order, when the chat is back. A wake that fails gives the prompts back to the composer;
+// a slow one keeps them held while the recovery keeps reading (useCloudChatRecovery has no deadline;
+// past RESUME_SLOW_MS its card says so and offers Resume machine again).
 
 export type CloudWakeState = {
   /// The chat runs on a Cloud machine of the account signed in (the handshake's identity).
@@ -23,4 +24,32 @@ export type CloudWakeState = {
 export function cloudSendWakes(state: CloudWakeState): string | undefined {
   if (!state.cloud || !state.chat) return undefined;
   return !state.linkUp || state.paused || state.unavailable ? state.chat : undefined;
+}
+
+/// Leo, 2026-11-04: "as the user's selected cloud/is typing in it… that's when we can do an
+/// optimistic resume". The person's keystroke in a Cloud chat whose machine the account reads as
+/// paused wakes it then, so it is up (or on its way) by the time they send. Only a machine read as
+/// asleep: a link that is only connecting (a chat just opened) is left alone. `woke` is the chat
+/// this stretch of sleep already woke, so a wake runs once per stretch, not once per key; a send
+/// then joins the wake in flight (useCloudChatRecovery `resume` runs one at a time).
+export function cloudTypingWakes(
+  state: CloudWakeState & { asleep: boolean; woke: string | undefined },
+): string | undefined {
+  if (!state.asleep) return undefined;
+  const chat = cloudSendWakes(state);
+  return chat !== state.woke ? chat : undefined;
+}
+
+/// Whether a send still waits on the machine as paused. The recovery's read (`recovery`, cloudChatRecovery.ts)
+/// comes once a second, so after a wake it can still say `paused` while the app's link to the machine is
+/// already back (`link`, machineLink.ts) and the pane's client is connected: then the machine runs, and the
+/// held prompt goes now rather than a read later (cmux#66354). A link the app reads paused (a frozen machine
+/// whose socket still reads up, cmux#57136) or anything short of connected leaves the read in charge.
+export function cloudWakeStillPaused(
+  recovery: string | undefined,
+  link: { link: string } | null,
+  connected: boolean,
+): boolean {
+  if (recovery !== "paused") return false;
+  return !(connected && link?.link === "connected");
 }

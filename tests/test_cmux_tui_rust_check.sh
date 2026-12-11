@@ -31,6 +31,8 @@ cat >"$work/toolchain/bin/cargo" <<'S'
 #!/usr/bin/env bash
 echo "cargo $*" >>"$CALLS"
 echo "toolchain=${RUSTUP_TOOLCHAIN:-unset} cargo $*" >>"$CALLS.env"
+# The duress bench writes its report; the step refuses an empty one.
+[[ " $* " != *" duress_bench "* ]] || echo '{}' >"$FAST_CHECKS_OUT/duress-bench.json"
 S
 # The step's checkout has empty submodules (2026-10-05, step ee99e05f:
 # ghostty-vt-sys found no build.zig in ghostty-next).
@@ -89,4 +91,36 @@ done
 run "$script" fmt
 grep -qxF "toolchain=unset cargo fmt --all --check" "$work/calls.env" || fail "cmux-tui fmt: $(cat "$work/calls.env")"
 
-echo "ok: 5 rust-check cases"
+# acpmux-hot runs the crate's bench.sh (a fleet Mac's hot-module proof), its outputs in the step's
+# artifacts folder; it takes no TEST_FILTER.
+mkdir -p "$work/src/cmux-tui/crates/acpmux-hot"
+printf '#!/usr/bin/env bash\necho "bench out=$FAST_CHECKS_OUT" >>"$CALLS"\n' \
+  >"$work/src/cmux-tui/crates/acpmux-hot/bench.sh"
+run "$script" acpmux-hot
+[[ $rc -eq 0 ]] || fail "acpmux-hot: rc=$rc"
+grep -qxF "bench out=$work/src/.build/artifacts/acpmux-hot" "$work/calls" || fail "acpmux-hot did not run bench.sh"
+run "$script" acpmux-hot some_filter
+[[ $rc -eq 2 ]] || fail "acpmux-hot with a filter: rc=$rc"
+! grep -q "^bench " "$work/calls" || fail "acpmux-hot ran bench.sh with a filter"
+
+# duress takes LEGS: none keeps the drill's pair, `default` passes no legs= word (the bench's own
+# set, every leg the OS runs: RFD 0124's full round), a comma list passes it, anything else is refused.
+mkdir -p "$work/src/cmux-tui/crates/cmux-tailnet"
+echo 1.27.1 >"$work/src/cmux-tui/crates/cmux-tailnet/go-version"
+printf '#!/usr/bin/env bash\necho "go $*" >>"$CALLS"\n' >"$work/bin/go"
+chmod +x "$work/bin/go"
+bench_line() { grep "^cargo test --locked --release -p acpmux --test duress_daemon -- " "$work/calls" || true; }
+run "$script" duress
+[[ $rc -eq 0 ]] || fail "duress: rc=$rc"
+[[ "$(bench_line)" == *" duress_bench legs=baseline,rfd0050" ]] || fail "duress with no LEGS: $(bench_line)"
+run "$script" duress default
+[[ $rc -eq 0 ]] || fail "duress default: rc=$rc"
+[[ "$(bench_line)" == *" --ignored --nocapture duress_bench" ]] || fail "duress default passed legs: $(bench_line)"
+run "$script" duress cpu,fork,relay
+[[ $rc -eq 0 ]] || fail "duress cpu,fork,relay: rc=$rc"
+[[ "$(bench_line)" == *" duress_bench legs=cpu,fork,relay" ]] || fail "duress legs: $(bench_line)"
+run "$script" duress 'cpu;rm'
+[[ $rc -eq 2 ]] || fail "duress with a bad LEGS: rc=$rc"
+! grep -q "^cargo " "$work/calls" || fail "cargo ran for a bad LEGS"
+
+echo "ok: 8 rust-check cases"

@@ -14,7 +14,7 @@ extension BrowserProfileService {
     }
 
     func qualified(_ workspaceID: String) -> QualifiedWorkspace? {
-        guard let (workspace, daemon) = services.machines.workspace(id: workspaceID) else { return nil }
+        guard let (workspace, daemon) = services.machines.workspace(observingID: workspaceID) else { return nil }
         return QualifiedWorkspace(session: daemon.store.registryID ?? daemon.machineID, key: workspace.key?.rawValue ?? workspace.id)
     }
 
@@ -28,7 +28,7 @@ extension BrowserProfileService {
     func workspaceDefault(_ workspaceID: String?) -> String? {
         guard let workspaceID, let qualified = qualified(workspaceID) else { return nil }
         if usesPersonalState,
-           let id = services.machines.local.store.personal.workspace(session: qualified.session, key: qualified.key)?.browserProfileID {
+           let id = services.machines.local.store.personal.choices(session: qualified.session, key: qualified.key)?.browserProfileID {
             return id.rawValue
         }
         return book.workspaceDefaults[qualified.fileKey]
@@ -40,7 +40,7 @@ extension BrowserProfileService {
     /// the workspace, else the active window's (a one-time choice: a new tab's profile).
     func roomDefault(_ workspaceID: String?, room: ProfileID? = nil) -> String? {
         let windows = services.windows
-        let room = room ?? workspaceID.flatMap { windows.registry.value.owner(of: $0) }.flatMap { windows.states[$0]?.profileID }
+        let room = room ?? workspaceID.flatMap { windows.actingWindow(for: $0) }.flatMap { windows.states[$0]?.profileID }
             ?? windows.active?.state.profileID ?? .defaultProfile
         return services.machines.local.store.profile(room)?.browserProfileID?.rawValue
     }

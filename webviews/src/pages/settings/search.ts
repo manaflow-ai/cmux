@@ -1,72 +1,442 @@
-// Search across every category by title, summary, help, keywords, key and current value, in the page's
-// language and in English. Every whitespace-separated term must match somewhere. "Show only
-// changed" (P4) uses the same listing: the rows whose value differs from the default.
-import { shownCategories, type Category, type CategoryGroup } from "./categories";
+// Smart search across every category by title, group, keywords, summary, key, current value, and
+// long help, in the page's language and in English. Terms match on word boundaries (word prefixes,
+// exact words, camelCase/dot-key tokens, semantic synonyms, and a 1-edit typo fallback when exact
+// matching finds nothing) so short queries never spam unrelated mid-word substrings ("tes" never
+// matches "updates" or "latest").
+import {
+  categoryById,
+  categoryHidden,
+  homes,
+  shownSidebarSections,
+  type Category,
+  type CategoryGroup,
+} from "./categories";
+import { CLOUD_MODELS_FOCUS } from "./router";
 import { valueText } from "./format";
-import type { SchemaRow } from "./schema";
-import { locale, text } from "./strings";
+import type { DevicesJoinState } from "./ops";
+import { rowsByKey, type SchemaRow } from "./schema";
+import { providerCatalog, providerName } from "./providerCatalog";
+import {
+  isPhase1CustomRowKey,
+  PHASE1_LAYOUT,
+  PHASE1_PAGES,
+  PHASE1_SUMMARIES,
+  PHASE1_TITLES,
+  phase1CustomRowSection,
+  type Phase1CustomRowKey,
+} from "./phase1Overhaul";
+import { ROW_LEVELS } from "./rowLevelsData";
+import { english, locale, t, text } from "./strings";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { releaseGated } from "./labsGates";
 
 export function queryTerms(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
+/** Semantic shorthand aliases expanded at match time. */
+const SYNONYMS: Readonly<Record<string, readonly string[]>> = {
+  bg: ["background", "wallpaper"],
+  notif: ["notification", "notifications"],
+  notifs: ["notification", "notifications"],
+  keybind: ["shortcut", "shortcuts", "keyboard", "hotkey"],
+  keybinds: ["shortcut", "shortcuts", "keyboard", "hotkey"],
+  keybinding: ["shortcut", "shortcuts", "keyboard", "hotkey"],
+  keybindings: ["shortcut", "shortcuts", "keyboard", "hotkey"],
+  hotkey: ["shortcut", "shortcuts", "keyboard"],
+  hotkeys: ["shortcut", "shortcuts", "keyboard"],
+  typeface: ["font"],
+  chime: ["sound"],
+  bell: ["sound"],
+  audio: ["sound"],
+  frosted: ["glass", "blur", "transparency", "material"],
+  translucent: ["glass", "transparency", "opacity", "material"],
+  acrylic: ["glass", "material", "transparency"],
+  vibrancy: ["glass", "material", "transparency"],
+  llm: ["model", "models", "agent"],
+  ai: ["model", "models", "agent"],
+  split: ["pane", "panes"],
+  splits: ["pane", "panes"],
+  telemetry: ["privacy", "diagnostics"],
+  analytics: ["privacy", "diagnostics"],
+  zoom: ["font", "size"],
+};
+
+export function synonymExpansions(term: string): readonly string[] {
+  return SYNONYMS[term] ?? [];
+}
+
+/** Visible sidebar categories for search: hidden/retired categories never surface. */
+function visibleSearchCategories(devBuild: boolean, anyRelease = false): Category[] {
+  return shownSidebarSections(devBuild, anyRelease).flatMap((section) => section.categories);
+}
+
+// Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
+// appearance.favoriteThemes their stars.
+const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
+/** A row search never offers: one the page never lists. */
+const unlisted = (key: string) => UNLISTED.has(key);
+
+/** Maps every visible schema row key to the sidebar category and group that actually renders it. */
+const visibleSectionByKey = new Map<string, string>();
+const rowGroupByKey = new Map<string, CategoryGroup>();
+
+function buildVisibleGroups(category: Category): CategoryGroup[] {
+  const phase1 = PHASE1_PAGES[category.id];
+  if (phase1) {
+    const groups: CategoryGroup[] = [];
+    for (const spec of phase1) {
+      const seen = new Set<string>();
+      const rows: SchemaRow[] = [];
+      if (spec.leadWidget === "backgroundShelf") {
+        const bg = rowsByKey.get("appearance.background");
+        if (bg && !unlisted(bg.key)) {
+          seen.add(bg.key);
+          rows.push(bg);
+        }
+      }
+      for (const key of spec.rows) {
+        if (seen.has(key) || unlisted(key)) continue;
+        const row = rowsByKey.get(key);
+        if (!row) continue;
+        seen.add(key);
+        rows.push(row);
+      }
+      if (rows.length > 0) {
+        groups.push({
+          key: `${category.id}.${spec.id}`,
+          title: { text: spec.title, key: null },
+          rows,
+        });
+      }
+    }
+    return groups;
+  }
+  return category.groups
+    .map((group) => ({
+      ...group,
+      rows: group.rows.filter((row) => !unlisted(row.key) && ROW_LEVELS.levels[row.key] !== "hidden"),
+    }))
+    .filter((group) => group.rows.length > 0);
+}
+
+// Built once with every release flag on; `visibleSearchCandidates` leaves out what is hidden now.
+const visibleCandidatesUser = visibleSearchCategories(false, true).map((category) => ({
+  category,
+  groups: buildVisibleGroups(category),
+}));
+const visibleCandidatesDev = visibleSearchCategories(true, true).map((category) => ({
+  category,
+  groups: buildVisibleGroups(category),
+}));
+
+for (const { category, groups } of visibleCandidatesDev) {
+  for (const group of groups) {
+    for (const row of group.rows) {
+      if (!visibleSectionByKey.has(row.key)) visibleSectionByKey.set(row.key, category.id);
+      if (!rowGroupByKey.has(row.key)) rowGroupByKey.set(row.key, group);
+    }
+  }
+}
+
+/** The visible sidebar category that renders `key`, or null when `key` is hidden off the page. */
+export function visibleRowSection(key: string): string | null {
+  return visibleSectionByKey.get(key) ?? null;
+}
+
+/// A category hidden now (cmux Cloud's while its release flag is off) has no search results.
+/// A row behind a release flag that is off (labsGates.ts releaseGated) is no result either.
+function visibleSearchCandidates(devBuild: boolean) {
+  const all = devBuild ? visibleCandidatesDev : visibleCandidatesUser;
+  if (releaseFlagOn("cloudRelease")) return all;
+  return all
+    .filter(({ category }) => !categoryHidden(category.id))
+    .map(({ category, groups }) => ({
+      category,
+      groups: groups
+        .map((group) => ({ ...group, rows: group.rows.filter((row) => !releaseGated(row.key)) }))
+        .filter((group) => group.rows.length > 0),
+    }));
+}
+
+function visibilityBoost(row: SchemaRow): number {
+  const section = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
+  if (section && PHASE1_LAYOUT.pages[section]) return 120;
+  return 100;
+}
+
+/** Splits a string into lowercase word tokens, breaking camelCase and punctuation boundaries. */
+function tokenize(value: string): string[] {
+  if (!value) return [];
+  return value
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9\p{L}\p{N}]+/u)
+    .filter(Boolean);
+}
+
+/** True when `word` and `term` are within 1 Damerau-Levenshtein edit (substitution, insertion,
+ * deletion, or adjacent transposition), or `word`'s prefix matches `term` within 1 edit. */
+export function fuzzyWordMatch(word: string, term: string): boolean {
+  const m = term.length;
+  if (m < 4) return false;
+  const n = word.length;
+  if (n < m - 1) return false;
+  if (n === m) return damerauAtMost1(word, term);
+  if (n === m - 1) return damerauAtMost1(word, term);
+  // Longer word (e.g. "shortcuts" or "notifications" for "shrotcut" / "notificaton"): allow 1 edit
+  // against either the exact-length prefix or the +1 prefix.
+  return damerauAtMost1(word.slice(0, m), term) || damerauAtMost1(word.slice(0, m + 1), term);
+}
+
+function damerauAtMost1(a: string, b: string): boolean {
+  const la = a.length;
+  const lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  if (a === b) return true;
+  let i = 0;
+  while (i < la && i < lb && a.charCodeAt(i) === b.charCodeAt(i)) i += 1;
+  if (la === lb) {
+    // Single substitution
+    let j = i + 1;
+    while (j < la && a.charCodeAt(j) === b.charCodeAt(j)) j += 1;
+    if (j === la) return true;
+    // Adjacent transposition ("shrotcut" vs "shortcut", "opactiy" vs "opacity")
+    if (i + 1 < la && a.charCodeAt(i) === b.charCodeAt(i + 1) && a.charCodeAt(i + 1) === b.charCodeAt(i)) {
+      let k = i + 2;
+      while (k < la && a.charCodeAt(k) === b.charCodeAt(k)) k += 1;
+      return k === la;
+    }
+    return false;
+  }
+  // Single insertion / deletion
+  const longer = la > lb ? a : b;
+  const shorter = la > lb ? b : a;
+  let k = i;
+  while (k < shorter.length && longer.charCodeAt(k + 1) === shorter.charCodeAt(k)) k += 1;
+  return k === shorter.length;
+}
+
 type SearchTextContext = { scope: string; revision: number };
 
-type StaticSearchText = { locale: string; text: string };
-type SearchText = StaticSearchText & { scope: string; revision: number; value: unknown };
+type StaticSearchFields = {
+  locale: string;
+  /** Primary displayed title (lowercase). */
+  displayTitle: string;
+  /** Displayed + English title (lowercase). */
+  title: string;
+  titleWords: string[];
+  groupWords: string[];
+  categoryWords: string[];
+  summaryWords: string[];
+  keywordWords: string[];
+  key: string;
+  keyTokens: string[];
+  helpWords: string[];
+  boost: number;
+};
 
-// Schema rows are stable objects, so a weak cache keeps the expensive localization and value
+type ValueSearchEntry = {
+  locale: string;
+  scope: string;
+  revision: number;
+  value: unknown;
+  valueLower: string;
+  valueWords: string[];
+};
+
+// Schema rows are stable objects, so weak caches keep localization, tokenization and value
 // formatting work out of the per-keystroke path. The scope/revision/value tuple is part of the
-// entry: a locale switch, a fresh owner revision, or an optimistic value update must never reuse
-// text from an older settings snapshot.
-const staticSearchTextCache = new WeakMap<SchemaRow, StaticSearchText>();
-const searchTextCache = new WeakMap<SchemaRow, SearchText>();
+// value entry: a locale switch, a fresh owner revision, or an optimistic value update must never
+// reuse text from an older settings snapshot.
+const staticFieldsCache = new WeakMap<SchemaRow, StaticSearchFields>();
+const valueEntryCache = new WeakMap<SchemaRow, ValueSearchEntry>();
 
-function staticSearchableText(row: SchemaRow): StaticSearchText {
+let textBuilds = 0;
+
+/** How many times a row's search text (its own fields or its value's) was built, not found in the
+ * caches: a search key should build none (searchPrepared.test). */
+export function searchTextBuilds(): number {
+  return textBuilds;
+}
+
+function staticSearchFields(row: SchemaRow): StaticSearchFields {
   const activeLocale = locale();
-  const cached = staticSearchTextCache.get(row);
+  const cached = staticFieldsCache.get(row);
   if (cached?.locale === activeLocale) return cached;
-  const entry = {
+  textBuilds += 1;
+  const isEnglish = activeLocale === "en";
+  const displayRaw = (isEnglish ? PHASE1_TITLES[row.key] : undefined) ?? text(row.title);
+  const titleParts = [displayRaw, text(row.title), row.title.text, PHASE1_TITLES[row.key] ?? ""].filter(Boolean);
+  const title = titleParts.join(" ").toLowerCase();
+  const homeCategory = visibleSectionByKey.get(row.key) ?? homes.get(row.key)?.category;
+  const cat = homeCategory ? categoryById(homeCategory) : null;
+  const categoryTitle = cat ? `${text(cat.title)} ${cat.title.text}` : "";
+  const group = rowGroupByKey.get(row.key);
+  const groupTitle = group ? `${text(group.title)} ${group.title.text}` : "";
+  const summaryParts = [
+    (isEnglish ? PHASE1_SUMMARIES[row.key] : undefined) ?? "",
+    text(row.summary),
+    row.summary?.text ?? "",
+    PHASE1_SUMMARIES[row.key] ?? "",
+  ].filter(Boolean);
+  const help = [text(row.help), row.help?.text ?? ""].filter(Boolean).join(" ");
+  const entry: StaticSearchFields = {
     locale: activeLocale,
-    text: [
-      text(row.title),
-      row.title.text,
-      text(row.summary),
-      row.summary?.text ?? "",
-      // The long help is never shown on the page, but a search still finds a row by its words.
-      text(row.help),
-      row.help?.text ?? "",
-      row.key,
-      ...row.keywords,
-    ]
-      .join("\n")
-      .toLowerCase(),
+    displayTitle: displayRaw.toLowerCase(),
+    title,
+    titleWords: tokenize(titleParts.join(" ")),
+    groupWords: tokenize(groupTitle),
+    categoryWords: tokenize(categoryTitle),
+    summaryWords: tokenize(summaryParts.join(" ")),
+    keywordWords: tokenize(row.keywords.join(" ")),
+    key: row.key.toLowerCase(),
+    keyTokens: tokenize(row.key),
+    helpWords: tokenize(help),
+    boost: visibilityBoost(row),
   };
-  staticSearchTextCache.set(row, entry);
+  staticFieldsCache.set(row, entry);
   return entry;
 }
 
-function searchableText(row: SchemaRow, value: unknown, context: SearchTextContext): string {
+function valueEntry(row: SchemaRow, value: unknown, context: SearchTextContext): ValueSearchEntry {
   const activeLocale = locale();
-  const staticText = staticSearchableText(row);
-  const cached = searchTextCache.get(row);
+  const cached = valueEntryCache.get(row);
   if (
     cached &&
     cached.locale === activeLocale &&
     cached.scope === context.scope &&
     cached.revision === context.revision &&
     Object.is(cached.value, value)
-  )
-    return cached.text;
-  const entry = {
-    ...staticText,
+  ) {
+    return cached;
+  }
+  textBuilds += 1;
+  const valueLower = valueText(row, value).toLowerCase();
+  const entry: ValueSearchEntry = {
+    locale: activeLocale,
     scope: context.scope,
     revision: context.revision,
     value,
-    text: `${staticText.text}\n${valueText(row, value).toLowerCase()}`,
+    valueLower,
+    valueWords: tokenize(valueLower),
   };
-  searchTextCache.set(row, entry);
-  return entry.text;
+  valueEntryCache.set(row, entry);
+  return entry;
+}
+
+/** Every searchable row, in search order, for the user and the DEV build: built once, on first use. */
+const searchableRows: { user?: SchemaRow[]; dev?: SchemaRow[] } = {};
+function searchable(devBuild: boolean): SchemaRow[] {
+  const side = devBuild ? "dev" : "user";
+  // buildVisibleGroups already left out the unlisted rows.
+  return (searchableRows[side] ??= visibleSearchCandidates(devBuild).flatMap(({ groups }) =>
+    groups.flatMap((group) => group.rows),
+  ));
+}
+
+/**
+ * Builds, a few rows at a time, the search text a search of this state would build on its first
+ * key: each searchable row's own fields and its value's text. Each call to the returned step
+ * prepares up to `rows` more rows and says whether any are left. A row's own fields are built once;
+ * its value's text is kept per value, scope and revision, so a pass for a new revision (each write
+ * ends in one) formats every value again, in idle time, and a pass for the same revision costs
+ * cache lookups.
+ */
+export function searchTextPreparation({
+  valueOf,
+  devBuild = false,
+  scope = "user",
+  revision = 0,
+}: Omit<ListFilter, "query" | "within">): (rows: number) => boolean {
+  const context = { scope, revision };
+  const order = searchable(devBuild);
+  let next = 0;
+  return (rows) => {
+    const end = Math.min(order.length, next + rows);
+    for (; next < end; next += 1) {
+      const row = order[next]!;
+      staticSearchFields(row);
+      valueEntry(row, valueOf(row.key), context);
+    }
+    return next < order.length;
+  };
+}
+
+function matchWordScore(words: readonly string[], term: string, exactScore: number, prefixScore: number): number {
+  let best = 0;
+  for (const word of words) {
+    if (word === term) return exactScore;
+    if (word.startsWith(term)) best = Math.max(best, prefixScore);
+  }
+  return best;
+}
+
+/** Scores a single term against a row's own fields (title, keywords, summary, key, value, help)
+ * strictly on word boundaries so short queries never match arbitrary mid-word substrings. */
+function ownFieldScore(fields: StaticSearchFields, val: ValueSearchEntry, term: string): number {
+  let best = matchWordScore(fields.titleWords, term, 240, 170);
+  if (best < 115) best = Math.max(best, matchWordScore(fields.keywordWords, term, 115, 95));
+  if (best < 90 && term.includes(".") && fields.key.includes(term)) best = 90;
+  if (best < 80) best = Math.max(best, matchWordScore(fields.summaryWords, term, 80, 66));
+  if (best < 72) best = Math.max(best, matchWordScore(fields.keyTokens, term, 72, 58));
+  if (best < 60) best = Math.max(best, matchWordScore(val.valueWords, term, 60, 48));
+  if (best < 60 && term.includes(".") && val.valueLower.includes(term)) best = 60;
+  // Long hidden help prose: match word prefixes only, ranked well below visible fields.
+  if (best === 0) {
+    best = matchWordScore(fields.helpWords, term, 22, 16);
+  }
+  return best;
+}
+
+function scoreTerm(fields: StaticSearchFields, val: ValueSearchEntry, term: string, allowFuzzy: boolean): number {
+  let own = ownFieldScore(fields, val, term);
+  if (own === 0) {
+    const alts = SYNONYMS[term];
+    if (alts) {
+      for (const alt of alts) {
+        const altScore = ownFieldScore(fields, val, alt);
+        if (altScore > 0) own = Math.max(own, Math.round(altScore * 0.78));
+      }
+    }
+  }
+  if (own === 0 && allowFuzzy && term.length >= 4) {
+    if (fields.titleWords.some((word) => fuzzyWordMatch(word, term))) own = 115;
+    else if (fields.keywordWords.some((word) => fuzzyWordMatch(word, term))) own = 70;
+    else if (fields.keyTokens.some((token) => fuzzyWordMatch(token, term))) own = 48;
+    else if (fields.summaryWords.some((word) => fuzzyWordMatch(word, term))) own = 36;
+  }
+  return own;
+}
+
+function scoreRow(
+  row: SchemaRow,
+  value: unknown,
+  terms: string[],
+  phrase: string,
+  context: SearchTextContext,
+  allowFuzzy: boolean,
+): number {
+  if (terms.length === 0) return 0;
+  const fields = staticSearchFields(row);
+  const val = valueEntry(row, value, context);
+  let total = 0;
+
+  for (const term of terms) {
+    const hit = scoreTerm(fields, val, term, allowFuzzy);
+    if (hit === 0) return 0;
+    total += hit;
+  }
+
+  // Phrase-level bonuses on the displayed title and exact key.
+  if (fields.displayTitle === phrase || fields.key === phrase) total += 1200;
+  else if (fields.displayTitle.startsWith(phrase)) total += 700;
+  else if (phrase.includes(" ") && fields.displayTitle.includes(phrase)) total += 450;
+  else if (phrase.includes(" ") && fields.title.includes(phrase)) total += 320;
+
+  // Prefer visible curated settings over secondary settings of the same match tier.
+  total += fields.boost;
+  return total;
 }
 
 export function rowMatches(
@@ -76,55 +446,313 @@ export function rowMatches(
   context: SearchTextContext = { scope: "user", revision: 0 },
 ): boolean {
   if (terms.length === 0) return false;
-  const haystack = searchableText(row, value, context);
-  return terms.every((term) => haystack.includes(term));
+  return scoreRow(row, value, terms, terms.join(" "), context, false) > 0;
 }
 
 export type SearchGroup = { category: Category; groups: CategoryGroup[]; rows: SchemaRow[] };
 
 export type ListFilter = {
   query: string;
-  /** Only rows a user changed (`customized`). */
-  changedOnly?: boolean;
   valueOf(key: string): unknown;
-  isChanged?(key: string): boolean;
   /** The host is a DEV build: DEV-only categories are searched too. */
   devBuild?: boolean;
   /** Settings scope and owner revision used to invalidate the searchable text cache. */
   scope?: string;
   revision?: number;
+  /** The matches of a query this one extends ("fo" for "fon"), with the same values: only they can
+   * match, so only they are tested (a key that adds a letter tests some tens of rows, not 1,000). */
+  within?: readonly SearchGroup[];
 };
 
-/** Matching rows of every category, in navigation order; an empty query with changedOnly lists
- * every changed row. */
-// Rows the page never lists: appearance.themeEdits is the theme pickers' "(custom)" themes and
-// appearance.favoriteThemes their stars.
-const UNLISTED = new Set(["appearance.themeEdits", "appearance.favoriteThemes"]);
+/** Whether every match of `query` is among the matches of `prior`: `query` adds text to its end. */
+export function narrows(query: string, prior: string): boolean {
+  if (prior.trim() === "" || query.length <= prior.length) return false;
+  const qLower = query.toLowerCase();
+  const pLower = prior.toLowerCase();
+  if (!qLower.startsWith(pLower)) return false;
+  const qTerms = queryTerms(qLower);
+  const pTerms = queryTerms(pLower);
+  // Completing or leaving a synonym alias changes expanded terms, so fall back to a full scan.
+  for (const term of qTerms) {
+    if (SYNONYMS[term]) return false;
+  }
+  for (const term of pTerms) {
+    if (SYNONYMS[term]) return false;
+  }
+  return true;
+}
+
+/** Matching visible rows of every visible category, ranked by relevance; an empty query matches none. */
+function categoryMatchBonus(category: Category, terms: string[], phrase: string, allowFuzzy: boolean): number {
+  const title = `${text(category.title)} ${category.title.text}`.toLowerCase();
+  const display = text(category.title).toLowerCase();
+  if (display === phrase) return 520;
+  if (display.startsWith(phrase)) return 320;
+  const words = tokenize(title);
+  let bonus = 0;
+  for (const term of terms) {
+    if (words.some((w) => w === term)) bonus += 240;
+    else if (words.some((w) => w.startsWith(term))) bonus += 160;
+    else if (allowFuzzy && term.length >= 4 && words.some((w) => fuzzyWordMatch(w, term))) bonus += 200;
+  }
+  return bonus;
+}
+
+function runFilterPass(
+  candidatesList: readonly { category: Category; groups: readonly CategoryGroup[] }[],
+  terms: string[],
+  phrase: string,
+  valueOf: (key: string) => unknown,
+  context: SearchTextContext,
+  allowFuzzy: boolean,
+): SearchGroup[] {
+  const rankedCategories: Array<{ group: SearchGroup; topScore: number; navOrder: number }> = [];
+  for (let navOrder = 0; navOrder < candidatesList.length; navOrder += 1) {
+    const { category, groups: candidates } = candidatesList[navOrder]!;
+    const rankedGroups: Array<{ group: CategoryGroup; topScore: number; order: number }> = [];
+    for (let groupOrder = 0; groupOrder < candidates.length; groupOrder += 1) {
+      const group = candidates[groupOrder]!;
+      const scoredRows: Array<{ row: SchemaRow; score: number; order: number }> = [];
+      for (let rowOrder = 0; rowOrder < group.rows.length; rowOrder += 1) {
+        const row = group.rows[rowOrder]!;
+        if (unlisted(row.key)) continue;
+        const score = scoreRow(row, valueOf(row.key), terms, phrase, context, allowFuzzy);
+        if (score > 0) scoredRows.push({ row, score, order: rowOrder });
+      }
+      if (scoredRows.length === 0) continue;
+      scoredRows.sort((a, b) => b.score - a.score || a.order - b.order);
+      rankedGroups.push({
+        group: { ...group, rows: scoredRows.map((entry) => entry.row) },
+        topScore: scoredRows[0]!.score,
+        order: groupOrder,
+      });
+    }
+    if (rankedGroups.length === 0) continue;
+    rankedGroups.sort((a, b) => b.topScore - a.topScore || a.order - b.order);
+    const groups = rankedGroups.map((entry) => entry.group);
+    const rows = groups.flatMap((g) => g.rows);
+    const topScore = rankedGroups[0]!.topScore + categoryMatchBonus(category, terms, phrase, allowFuzzy);
+    rankedCategories.push({ group: { category, groups, rows }, topScore, navOrder });
+  }
+  rankedCategories.sort((a, b) => b.topScore - a.topScore || a.navOrder - b.navOrder);
+  return rankedCategories.map((entry) => entry.group);
+}
 
 export function filterRows({
   query,
-  changedOnly = false,
   valueOf,
-  isChanged,
   devBuild = false,
   scope = "user",
   revision = 0,
+  within,
 }: ListFilter): SearchGroup[] {
   const terms = queryTerms(query);
-  const keep = (row: SchemaRow) =>
-    !UNLISTED.has(row.key) &&
-    (terms.length === 0 ? changedOnly : rowMatches(row, valueOf(row.key), terms, { scope, revision })) &&
-    (!changedOnly || (isChanged?.(row.key) ?? false));
-  return shownCategories(devBuild)
-    .map((category) => {
-      const groups = category.groups
-        .map((group) => ({ ...group, rows: group.rows.filter(keep) }))
-        .filter((group) => group.rows.length > 0);
-      return { category, groups, rows: groups.flatMap((group) => group.rows) };
-    })
-    .filter((result) => result.rows.length > 0);
+  if (terms.length === 0) return [];
+  const phrase = terms.join(" ");
+  const context = { scope, revision };
+  const source = within ?? visibleSearchCandidates(devBuild);
+  const exact = runFilterPass(source, terms, phrase, valueOf, context, false);
+  if (exact.length > 0) return exact;
+  // Typo-tolerant 1-edit fallback: only runs when the exact pass found nothing (zero cost while
+  // typing normal queries; skipped when `within` was explicitly provided so narrowing stays O(within)).
+  if (!within && terms.some((term) => term.length >= 4)) {
+    return runFilterPass(visibleSearchCandidates(devBuild), terms, phrase, valueOf, context, true);
+  }
+  return exact;
+}
+
+/**
+ * A place on a page-only card that search finds beside the schema rows: Settings > Devices' join
+ * consent switches (Screen sharing, Control, Your other Macs), which the host draws from its lists
+ * (`devices_join`) while this Mac is joined to a team. Their text is the host's, already localized,
+ * and `keywords` carry the page's language and English. Its key is the route's focus
+ * (`#/settings/devices?focus=devices.join.control`, Swift `SettingsPageAnchor`).
+ */
+export type PagePlace = { key: string; category: string; title: string; help: string; keywords: string[] };
+
+const JOIN_CONSENT = "devices.join.";
+
+/** The focus key of a join consent switch (`devices.join.control`). */
+export const joinConsentKey = (surface: string) => `${JOIN_CONSENT}${surface}`;
+
+const CUSTOM_ROW_KEYWORDS: Readonly<Record<Phase1CustomRowKey, readonly string[]>> = {
+  "keyboard.shortcuts": [
+    "shortcuts",
+    "keyboard shortcuts",
+    "open keyboard shortcuts",
+    "keybindings",
+    "hotkeys",
+    "bindings",
+    "remap",
+    "customize",
+  ],
+  "general.storage": ["storage", "disk", "cache", "worktrees", "archived workspaces"],
+  "general.resetAll": ["reset", "factory defaults", "restore defaults"],
+};
+
+const PHASE1_CUSTOM_PLACES: readonly PagePlace[] = Object.entries(PHASE1_LAYOUT.pages).flatMap(([category, page]) =>
+  page.sections.flatMap((section) =>
+    section.rows
+      .filter((row) => isPhase1CustomRowKey(row.key))
+      .map((row) => ({
+        key: row.key,
+        category,
+        title: row.title,
+        help: row.summary,
+        keywords: [...CUSTOM_ROW_KEYWORDS[row.key as Phase1CustomRowKey]],
+      })),
+  ),
+);
+
+/** Curated custom action rows (e.g. Keyboard > Keyboard shortcuts) indexed alongside schema rows. */
+export function phase1CustomPlaces(): readonly PagePlace[] {
+  return PHASE1_CUSTOM_PLACES;
+}
+
+/** The category a page place's key opens on; null for a key that names none. */
+export function placeCategory(key: string): string | null {
+  if (key.startsWith(JOIN_CONSENT)) return "devices";
+  return phase1CustomRowSection(key);
+}
+
+/** The join consent switches as search places; none while this Mac shows no join group. */
+export function joinConsentPlaces(join: DevicesJoinState | null | undefined): PagePlace[] {
+  return (join?.switches ?? []).map((item) => ({
+    key: joinConsentKey(item.surface),
+    category: "devices",
+    title: item.title,
+    help: item.help,
+    keywords: item.keywords ?? [],
+  }));
+}
+
+/** The places every term of `query` matches on word boundaries (title, help, keywords), in host order. */
+export function filterPlaces(query: string, places: readonly PagePlace[]): PagePlace[] {
+  const terms = queryTerms(query);
+  if (terms.length === 0) return [];
+  const matches = (allowFuzzy: boolean) =>
+    places.filter((place) => {
+      const tokens = tokenize([place.title, place.help, ...place.keywords].join(" "));
+      return terms.every((term) => {
+        if (tokens.some((word) => word.startsWith(term))) return true;
+        const alts = SYNONYMS[term];
+        if (alts && alts.some((alt) => tokens.some((word) => word.startsWith(alt)))) return true;
+        if (allowFuzzy && term.length >= 4) return tokens.some((word) => fuzzyWordMatch(word, term));
+        return false;
+      });
+    });
+  const exact = matches(false);
+  if (exact.length > 0) return exact;
+  return terms.some((term) => term.length >= 4) ? matches(true) : exact;
+}
+
+/** The place whose title or one of whose keywords is the whole query ("control", "remote control"):
+ * Return opens it before any row that only contains the words. */
+export function exactPlace(query: string, places: readonly PagePlace[]): PagePlace | null {
+  const typed = queryTerms(query).join(" ");
+  if (!typed) return null;
+  return (
+    places.find((place) => [place.title, ...place.keywords].some((word) => queryTerms(word).join(" ") === typed)) ??
+    null
+  );
 }
 
 export function searchRows(query: string, valueOf: (key: string) => unknown): SearchGroup[] {
   return filterRows({ query, valueOf });
+}
+
+/**
+ * Words that find a page by more than its title: its cards draw host data, not schema rows, so no
+ * row would lead there. A catalog key whose value lists them, comma-separated (Leo 2026-11-22: "i
+ * also couldnt find settings devices control"; the join prompt sends people to Settings > Devices
+ * for its Screen sharing and Control switches).
+ */
+const PAGE_WORDS: Readonly<Record<string, string>> = {
+  devices: "settingsPage.search.devicesWords",
+};
+
+/** Categories whose title or page words hold every term, ranked with exact/prefix titles first;
+ * falls back to 1-edit typo matching when no category matches literally. */
+export function filterPages({ query, devBuild = false }: Pick<ListFilter, "query" | "devBuild">): Category[] {
+  const terms = queryTerms(query);
+  if (terms.length === 0) return [];
+  const phrase = terms.join(" ");
+  const all = visibleSearchCategories(devBuild);
+  const scoreCategory = (category: Category, allowFuzzy: boolean): number => {
+    const wordsKey = PAGE_WORDS[category.id];
+    const display = text(category.title).toLowerCase();
+    const raw = category.title.text.toLowerCase();
+    const haystack = [display, raw, wordsKey ? t(wordsKey) : "", wordsKey ? english(wordsKey) : ""]
+      .join("\n")
+      .toLowerCase();
+    const tokens = tokenize(haystack);
+    const matched = terms.every((term) => {
+      if (tokens.some((word) => word.startsWith(term))) return true;
+      const alts = SYNONYMS[term];
+      if (alts && alts.some((alt) => tokens.some((word) => word.startsWith(alt)))) return true;
+      if (allowFuzzy && term.length >= 4) return tokens.some((word) => fuzzyWordMatch(word, term));
+      return false;
+    });
+    if (!matched) return 0;
+    if (display === phrase || raw === phrase) return 300;
+    if (display.startsWith(phrase) || raw.startsWith(phrase)) return 200;
+    return 100;
+  };
+  const scored = all
+    .map((category, index) => ({ category, score: scoreCategory(category, false), index }))
+    .filter((entry) => entry.score > 0);
+  if (scored.length > 0) {
+    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    return scored.map((entry) => entry.category);
+  }
+  if (terms.some((term) => term.length >= 4)) {
+    const fuzzy = all
+      .map((category, index) => ({ category, score: scoreCategory(category, true), index }))
+      .filter((entry) => entry.score > 0);
+    fuzzy.sort((a, b) => b.score - a.score || a.index - b.index);
+    return fuzzy.map((entry) => entry.category);
+  }
+  return [];
+}
+
+export function exactSettingsDestination(
+  query: string,
+  devBuild: boolean,
+): { section: string; card?: string } | undefined {
+  const normalized = queryTerms(query).join(" ");
+  if (!normalized) return undefined;
+  const exact = (title: string) => queryTerms(title).join(" ") === normalized;
+  const page = visibleSearchCategories(devBuild).find(({ title }) => exact(text(title)) || exact(title.text));
+  if (page) return { section: page.id };
+  const cloud = "settingsWindow.cloud.models.title";
+  if (exact(t(cloud)) || exact(english(cloud))) return { section: "cloud", card: CLOUD_MODELS_FOCUS };
+  const models = "settingsWindow.models.personal.title";
+  if (exact(t(models)) || exact(english(models))) return { section: "models" };
+}
+
+export function modelSettingsMatches(query: string): { models: boolean; cloud: boolean } {
+  const terms = queryTerms(query);
+  if (!terms.length) return { models: false, cloud: false };
+  const title = categoryById("models").title;
+  const shared = [
+    text(title),
+    title.text,
+    t("settingsWindow.models.personal.title"),
+    t("settingsWindow.models.key.field"),
+    t("settingsWindow.models.endpoint.title"),
+    ...providerCatalog.filter((provider) => !provider.detectedOnly).map(providerName),
+  ];
+  const modelsText = shared.join(" ").toLowerCase();
+  const modelTokens = tokenize(modelsText);
+  const cloudTitle = t("settingsWindow.cloud.models.title");
+  const cloudTokens = tokenize(`${modelsText} ${cloudTitle}`);
+  const cloudTitleTerms = new Set(queryTerms(cloudTitle));
+  const modelTerms = new Set(queryTerms(modelsText));
+  const matchesTokenPrefix = (tokens: readonly string[], term: string) => tokens.some((word) => word.startsWith(term));
+  return {
+    models: terms.every(
+      (term) => matchesTokenPrefix(modelTokens, term) && (!cloudTitleTerms.has(term) || modelTerms.has(term)),
+    ),
+    cloud: terms.every((term) => matchesTokenPrefix(cloudTokens, term)),
+  };
 }

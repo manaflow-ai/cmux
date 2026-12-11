@@ -1,9 +1,9 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextChecklist
 import SwiftUI
-import CmuxNextTasks
 
-extension InternalPageID {
+nonisolated extension InternalPageID {
     static let workspaceTodo = InternalPageID(rawValue: "workspace-todo")
 }
 

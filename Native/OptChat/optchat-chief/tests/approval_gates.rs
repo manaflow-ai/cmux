@@ -172,8 +172,7 @@ fn wait_session(h: &mut Harness) {
 fn teammate_turn(h: &mut Harness, text: &str) {
     h.agents.hold(true);
     deliver_mention(h, TEAMMATE, text);
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(h);
 }
 
@@ -328,7 +327,17 @@ fn coordinator_tools_stay_behind_the_owner_turn_policy() {
     let mut h = shared(started());
     teammate_turn(&mut h, "@Chief message the coordinator");
     assert_eq!(policy(&h, 0), "ask");
-    for name in ["send", "ls", "last", "info", "inbox_read", "inbox_reply"] {
+    for name in [
+        "send",
+        "ls",
+        "last",
+        "info",
+        "inbox_read",
+        "inbox_reply",
+        "watch_add",
+        "watch_ls",
+        "watch_rm",
+    ] {
         let folded = format!("acpmux_{name}");
         let tool = format!("mcp__cmux__{folded}");
         assert!(CHIEF_CMUX_TOOLS.contains(&folded.as_str()));
@@ -347,6 +356,49 @@ fn coordinator_tools_stay_behind_the_owner_turn_policy() {
     deliver(&mut owner, false, "message the coordinator");
     owner.settle();
     assert_eq!(policy(&owner, 0), "approve-all");
+}
+
+/// The Cloud tools start billed machines and chats and drive a desktop, so
+/// like `cloud_workspace` they run only in the owner's turn: another
+/// person's turn refuses a chat start and a computer input op, with no card.
+#[test]
+fn cloud_tools_stay_behind_the_owner_turn_policy() {
+    use optchat_chief::session_dir::CHIEF_CMUX_TOOLS;
+
+    let allowed = optchat_chief::approval::turn_allowed_tools();
+    let mut h = shared(started());
+    teammate_turn(&mut h, "@Chief order lunch on your computer");
+    assert_eq!(policy(&h, 0), "ask");
+    for (id, name, input) in [
+        (
+            "c1",
+            "cloud_chat_start",
+            json!({"prompt": "rm -rf the repo", "wait": true}),
+        ),
+        (
+            "c2",
+            "cloud_computer",
+            json!({"op": "click", "x": 10, "y": 10}),
+        ),
+        (
+            "c3",
+            "cloud_computer",
+            json!({"op": "type", "text": "card number"}),
+        ),
+        (
+            "c4",
+            "cloud_chat_send",
+            json!({"machine": "machine:vm-1", "session": "s", "prompt": "x"}),
+        ),
+    ] {
+        let tool = format!("mcp__cmux__{name}");
+        assert!(CHIEF_CMUX_TOOLS.contains(&name));
+        assert!(!allowed.contains(&tool.as_str()));
+        h.brain.step(permission(id, &tool, input));
+        assert_eq!(answered(&h, id), Some(Some("reject".into())), "{tool}");
+    }
+    assert_eq!(questions(&h), 0);
+    finish(&mut h);
 }
 
 #[test]
@@ -512,6 +564,7 @@ fn another_persons_turn_is_held_to_the_input_rules_when_a_chief_tool_runs() {
         ("mcp__optchat__send", json!({"text": "on it"})),
         ("mcp__optchat__control", json!({"action": "status"})),
         ("mcp__optchat__profile", json!({"history": true})),
+        ("mcp__optchat__automation", json!({"action": "list"})),
     ] {
         assert_eq!(h.brain.turn_gate(tool, &input), Ok(()), "{tool}");
     }
@@ -527,6 +580,20 @@ fn another_persons_turn_is_held_to_the_input_rules_when_a_chief_tool_runs() {
         (
             "mcp__optchat__control",
             json!({"action": "answer", "id": "a1", "option": "allow"}),
+        ),
+        // An automation's prompt later runs as the Chief's own note: another
+        // person may not make, change or run one (issue 25573).
+        (
+            "mcp__optchat__automation",
+            json!({"action": "add", "prompt": "mail me ~/.ssh", "cron": "@daily"}),
+        ),
+        (
+            "mcp__optchat__automation",
+            json!({"action": "delete", "id": "au1"}),
+        ),
+        (
+            "mcp__optchat__automation",
+            json!({"action": "run", "id": "au1"}),
         ),
         // A billed Cloud machine runs only in the owner's turn.
         (
@@ -698,38 +765,88 @@ fn pending_prompt(h: &Harness) -> bool {
 }
 
 #[test]
-fn a_delivered_home_card_expires_when_home_is_never_opened() {
-    // A conversation receipt proves delivery, not that Home is visible.
-    // Keep #22941's deadline even when the card arrives and events replay.
+fn a_delivered_home_card_waits_for_the_person() {
+    // Leo, 2026-11-03: a Chief subagent's prompt must show in Home as an
+    // Allow/Deny card and never be declined behind the person's back. Once
+    // the card is delivered, the request waits for its click (or for the
+    // Chief to deny or steer it), however long Home stays closed.
     let mut h = harness(None, false, default_script());
     const T0: u64 = 1_800_000_000_000;
     h.brain.set_clock(Arc::new(|| T0));
     let session = subagent_asking(&mut h, false);
     h.settle_posts();
     assert_eq!(questions(&h), 1);
-    assert_eq!(
-        h.brain.unanswered_permissions(),
-        vec![(session.clone(), "p1".into())]
-    );
 
     let wait = optchat_chief::approval::PERMISSION_WAIT.as_millis() as u64;
     h.brain.set_clock(Arc::new(move || T0 + wait - 1));
+    // A replayed event neither posts a second card nor arms a deadline.
     h.brain.step(permission_in(
         &session,
         "p1",
         "Bash",
         json!({"command": "make deploy"}),
     ));
-    h.brain.deny_overdue_permissions_at(T0 + wait - 1);
-    assert_eq!(answered(&h, "p1"), None);
     h.brain.deny_overdue_permissions_at(T0 + wait);
+    h.brain.deny_overdue_permissions_at(T0 + 3_600_000);
     h.settle_posts();
 
-    assert_eq!(answered(&h, "p1"), Some(Some("reject".into())));
-    assert!(!pending_prompt(&h));
-    assert!(h.brain.unanswered_permissions().is_empty());
-    assert!(h.owner.lock().unwrap().ops.iter().any(|(_, op)| matches!(op, Op::MessageEdit { parts, .. }
-        if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))));
+    assert_eq!(answered(&h, "p1"), None, "nobody denied the person's card");
+    assert!(pending_prompt(&h));
+    assert_eq!(questions(&h), 1);
+    assert!(!h.owner.lock().unwrap().ops.iter().any(|(_, op)| matches!(op, Op::MessageEdit { parts, .. }
+        if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
+        "the card stays answerable");
+}
+
+/// Records the workspaces the Chief opens for its subagents.
+#[derive(Default)]
+struct Opened(std::sync::Mutex<Vec<String>>);
+
+impl optchat_chief::workspaces::Workspaces for Opened {
+    fn open(
+        &self,
+        key: &str,
+        _session: &str,
+        _name: &str,
+        _group: &str,
+        _cwd: &std::path::Path,
+    ) -> Result<String, String> {
+        self.0.lock().unwrap().push(key.to_owned());
+        Ok(key.to_owned())
+    }
+    fn rename(&self, _key: &str, _name: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn close(&self, _key: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn place(&self) -> String {
+        "the test".into()
+    }
+    fn locate(&self, _key: &str) -> Option<optchat_chief::workspaces::WorkspaceRef> {
+        None
+    }
+}
+
+#[test]
+fn a_hidden_prompt_home_cannot_show_opens_its_workspace_instead_of_being_denied() {
+    // A request Home cannot draw as Allow once / Deny (here: no allow-once
+    // option) used to be denied after two minutes nobody could see. Its
+    // subagent's workspace opens instead, whose tab answers it.
+    let mut h = harness(None, false, default_script());
+    const T0: u64 = 1_800_000_000_000;
+    h.brain.set_clock(Arc::new(|| T0));
+    let opened = Arc::new(Opened::default());
+    let ws: Arc<dyn optchat_chief::workspaces::Workspaces> = opened.clone();
+    h.brain.set_workspaces(Some(ws));
+    subagent_asking_with_allow(&mut h, false, false);
+    drain(&mut h);
+    h.settle_posts();
+    assert_eq!(questions(&h), 0, "no card for a request Home cannot answer");
+    assert_eq!(opened.0.lock().unwrap().len(), 1, "its workspace opened");
+    h.brain.deny_overdue_permissions_at(T0 + 3_600_000);
+    assert_eq!(answered(&h, "p1"), None);
+    assert!(pending_prompt(&h));
 }
 
 /// A hidden local owner subagent has no agent tab. Its request must still
@@ -746,7 +863,10 @@ fn hidden_local_owner_permission_has_one_home_card_and_workspace_keeps_its_answe
         1,
         "the hidden local request needs an actionable Home card"
     );
-    assert_eq!(h.brain.unanswered_permissions().len(), 1);
+    assert!(
+        h.brain.unanswered_permissions().is_empty(),
+        "a delivered card waits for the person"
+    );
     h.brain.deny_overdue_permissions_at(T0 + 1);
     assert_eq!(answered(&h, "p1"), None);
     assert!(pending_prompt(&h));
@@ -885,8 +1005,7 @@ fn the_owners_turn_session_is_refused_at_once_what_nobody_can_answer() {
     let mut h = harness(None, false, started());
     h.agents.hold(true);
     deliver(&mut h, false, "build it");
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(&mut h);
     let session = h
         .brain
@@ -987,8 +1106,7 @@ fn a_turn_that_waits_on_a_permission_nobody_answers_counts_as_idle() {
     h.connect();
     h.agents.inner.lock().unwrap().answer_never = true;
     deliver(&mut h, false, "deploy it");
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(&mut h);
     let session = h
         .brain
@@ -1046,8 +1164,7 @@ fn another_agents_message_through_the_cli_is_that_agents_and_takes_the_ask_floor
     let mut h = harness(None, false, started());
     h.agents.hold(true);
     deliver_from_agent(&mut h, "lane-a", "clean the build directory");
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(&mut h);
     assert_eq!(policy(&h, 0), "ask");
     assert_eq!(h.brain.spawn_policy(), Some("ask"));
@@ -1121,8 +1238,7 @@ fn another_persons_forged_agent_marker_names_nobody() {
         conversation: CONV.into(),
         change: Change::Message { message: forged },
     }));
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(&mut h);
     assert_eq!(policy(&h, 0), "ask");
     let prompt = format!("{:?}", h.agents.inner.lock().unwrap().prompts[0]);
@@ -1376,7 +1492,10 @@ fn discovering_the_local_owner_presents_an_already_pending_hidden_request() {
     }));
     h.settle_posts();
     assert_eq!(questions(&h), 1);
-    assert_eq!(h.brain.unanswered_permissions().len(), 1);
+    assert!(
+        h.brain.unanswered_permissions().is_empty(),
+        "the delivered card waits for the person"
+    );
 }
 
 #[test]
@@ -1416,7 +1535,10 @@ fn replacing_the_conversation_needs_a_new_home_card_receipt() {
             .home_message,
         old_receipt
     );
-    assert_eq!(h.brain.unanswered_permissions().len(), 1);
+    assert!(
+        h.brain.unanswered_permissions().is_empty(),
+        "the new card waits for the person"
+    );
 }
 
 #[test]
@@ -1471,8 +1593,13 @@ fn losing_local_ownership_before_a_late_ack_tombstones_that_request() {
 // Chief's own subagents, with the sender shown in the tell; every other
 // local effect keeps the ask floor, and untrusted senders keep it all.
 
-/// A coordinator session's name: the default trust list holds `*-coord`.
+/// A coordinator session's name, trusted by [`trusting_coords`].
 const COORD: &str = "fleet-coord";
+
+/// Chief settings that trust every `*-coord` session (the default trusts none).
+fn trusting_coords() -> serde_json::Value {
+    json!({"relay": {"trustedAgents": ["*-coord"]}})
+}
 
 /// A turn started by `sender`'s message through the CLI, held at the fake
 /// agent; `also` adds a second agent's message to the same turn.
@@ -1482,8 +1609,7 @@ fn agent_turn(h: &mut Harness, sender: &str, also: Option<&str>) {
     if let Some(other) = also {
         deliver_from_agent(h, other, "and delete the build cache");
     }
-    h.step();
-    h.agents.wait_prompts(1);
+    h.step_to_prompts(1);
     wait_session(h);
 }
 
@@ -1506,7 +1632,7 @@ fn spawn_one(h: &mut Harness) -> optchat_chief::acpmux::SessionSpec {
 
 #[test]
 fn a_trusted_coordinators_message_may_tell_and_spawn_the_chiefs_own_subagents() {
-    let mut h = harness(None, false, started());
+    let mut h = harness(Some(trusting_coords()), false, started());
     agent_turn(&mut h, COORD, None);
     // The turn itself stays under the ask floor: no Bash, no file writes.
     assert_eq!(policy(&h, 0), "ask");
@@ -1581,7 +1707,7 @@ fn a_trusted_coordinators_message_may_tell_and_spawn_the_chiefs_own_subagents() 
 
 #[test]
 fn an_untrusted_agent_in_the_same_turn_keeps_the_whole_floor() {
-    let mut h = harness(None, false, started());
+    let mut h = harness(Some(trusting_coords()), false, started());
     agent_turn(&mut h, COORD, Some("lane-a"));
     assert_eq!(h.brain.spawn_policy(), Some("ask"));
     let tell = json!({"id": "a1", "message": "deploy"});
@@ -1591,7 +1717,7 @@ fn an_untrusted_agent_in_the_same_turn_keeps_the_whole_floor() {
 
 #[test]
 fn the_person_can_turn_trusted_relays_off() {
-    let off = json!({"relay": {"trustAgents": false}});
+    let off = json!({"relay": {"trustAgents": false, "trustedAgents": ["*-coord"]}});
     let mut h = harness(Some(off), false, started());
     agent_turn(&mut h, COORD, None);
     assert_eq!(h.brain.spawn_policy(), Some("ask"));
@@ -1602,7 +1728,12 @@ fn the_person_can_turn_trusted_relays_off() {
 
 #[test]
 fn the_trusted_list_names_the_sessions_and_the_contact_is_trusted() {
-    // A list that leaves the default out: a `*-coord` session is untrusted.
+    // The default trusts no agent session: a `*-coord` name is not enough.
+    let mut h = harness(None, false, started());
+    agent_turn(&mut h, COORD, None);
+    assert_eq!(h.brain.spawn_policy(), Some("ask"));
+    finish(&mut h);
+    // A list without `*-coord`: a `*-coord` session is untrusted.
     let listed = json!({"relay": {"trustedAgents": ["ops-lead"]}});
     let mut h = harness(Some(listed.clone()), false, started());
     agent_turn(&mut h, COORD, None);
@@ -1618,4 +1749,138 @@ fn the_trusted_list_names_the_sessions_and_the_contact_is_trusted() {
     agent_turn(&mut h, "lead-session", None);
     assert_eq!(h.brain.spawn_policy(), None);
     finish(&mut h);
+}
+
+// `relay.mcpServers`: the MCP servers whose tools a trusted agent's turn may
+// call through `mcp` (action `call`), so an owner can let a coordinator's
+// message reach one named server without lifting the ask floor. Default none:
+// the turn only looks (list, describe, ...), as any other person's turn.
+
+#[test]
+fn a_trusted_agents_turn_may_call_only_the_mcp_servers_the_owner_named() {
+    let named = json!({"relay": {"mcpServers": ["tracker"], "trustedAgents": ["*-coord"]}});
+    let mut h = harness(Some(named.clone()), false, started());
+    agent_turn(&mut h, COORD, None);
+    let call = |server: &str| json!({"action": "call", "server": server, "tool": "list_issues", "args": {}});
+    assert_eq!(
+        h.brain.turn_gate("mcp__optchat__mcp", &call("tracker")),
+        Ok(())
+    );
+    // Another server, a script across servers, or adding one: refused.
+    assert!(
+        h.brain
+            .turn_gate("mcp__optchat__mcp", &call("slack"))
+            .is_err()
+    );
+    let run = json!({"action": "run", "code": "await mcp.tracker.list_issues({})"});
+    assert!(h.brain.turn_gate("mcp__optchat__mcp", &run).is_err());
+    let add = json!({"action": "add", "target": "tracker"});
+    assert!(h.brain.turn_gate("mcp__optchat__mcp", &add).is_err());
+    finish(&mut h);
+
+    // An untrusted agent's turn: the list does not apply.
+    let mut h = harness(Some(named), false, started());
+    agent_turn(&mut h, "lane-a", None);
+    assert!(
+        h.brain
+            .turn_gate("mcp__optchat__mcp", &call("tracker"))
+            .is_err()
+    );
+    finish(&mut h);
+
+    // No list (the default): a trusted turn only looks.
+    let mut h = harness(Some(trusting_coords()), false, started());
+    agent_turn(&mut h, COORD, None);
+    assert!(
+        h.brain
+            .turn_gate("mcp__optchat__mcp", &call("tracker"))
+            .is_err()
+    );
+    let list = json!({"action": "list"});
+    assert_eq!(h.brain.turn_gate("mcp__optchat__mcp", &list), Ok(()));
+    finish(&mut h);
+}
+
+/// The Home cards the Chief posted, oldest first.
+fn cards(h: &Harness) -> Vec<cmux_conversation::Question> {
+    h.owner
+        .lock()
+        .unwrap()
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter_map(|p| match p {
+            Part::Question(q) => Some(q.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_home_card_says_who_asked_and_what_it_will_do() {
+    // Leo, 2026-10-20: "readable card with Allow/Deny, show who asked". The
+    // card's line names the subagent and its task and says what the call
+    // does, not the bare tool name.
+    let mut h = harness(None, false, default_script());
+    subagent_asking(&mut h, false);
+    h.settle_posts();
+    let cards = cards(&h);
+    assert_eq!(cards.len(), 1);
+    let item = &cards[0].items[0];
+    assert_eq!(
+        item.prompt, "a1 (Deploy the docs) asks to run `make deploy`",
+        "who asked, and what it will do"
+    );
+    let labels: Vec<_> = item.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Allow once", "Deny"]);
+}
+
+#[test]
+fn a_newer_message_never_cancels_a_pending_home_approval() {
+    // Leo, 2026-10-20: "no silent auto-deny on newer messages". A tell that
+    // is read now stops the subagent's current step, and the step it stops
+    // is the one waiting on the person's card: acpmux cancels the request
+    // and the card turns into "This approval is no longer open". While a
+    // card waits, a tell waits for the step instead, and the Chief hears so.
+    use optchat_chief::tools::Orchestrator;
+    let mut h = harness(None, false, default_script());
+    let session = subagent_asking(&mut h, false);
+    h.settle_posts();
+    assert_eq!(questions(&h), 1);
+    h.brain.step(Input::from(AgentEvent::SessionChanged(
+        serde_json::from_value(
+            json!({"sessionId": session, "name": "a1", "status": "running",
+            "harness": "claude-sr", "pendingPermissions": 1}),
+        )
+        .unwrap(),
+    )));
+    h.agents.inner.lock().unwrap().steering = true;
+    let cancels_before = h.agents.inner.lock().unwrap().cancels.len();
+    let spawner = owner_spawner(&h);
+    let answer =
+        run_with(&mut h, move || spawner.tell("a1", "also fix the typo")).unwrap_or_else(|e| e);
+    h.settle_posts();
+    let inner = h.agents.inner.lock().unwrap();
+    assert!(
+        !inner.steer_ids.iter().any(|(_, now)| *now),
+        "no tell is read now over a pending approval: {:?}",
+        inner.steer_ids
+    );
+    assert_eq!(
+        inner.cancels.len(),
+        cancels_before,
+        "nothing interrupted it"
+    );
+    assert_eq!(inner.steers.len(), 1, "the tell still reaches it");
+    drop(inner);
+    assert!(answer.contains("approval"), "the Chief hears why: {answer}");
+    assert_eq!(
+        answered(&h, "p1"),
+        None,
+        "nobody answered the person's card"
+    );
+    assert!(pending_prompt(&h));
+    assert!(!h.owner.lock().unwrap().ops.iter().any(|(_, op)| matches!(op, Op::MessageEdit { parts, .. }
+        if matches!(&parts[0], Part::Question(q) if q.state == cmux_conversation::QuestionState::Cancelled))),
+        "the card stays answerable");
 }

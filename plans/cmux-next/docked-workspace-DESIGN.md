@@ -1,6 +1,7 @@
 # cmux next: docked workspaces (the window frame)
 
-Status: prototype (2026-10-27), behind Debug Settings `window.dockedWorkspaces` (default off).
+Status: on by default since 2026-11-05 (the Chief window dock, below); Debug Settings `window.dockedWorkspaces`
+turns it off.
 User request (Lawrence, verbatim): "build some prototypes of docked columns/rows that are docked
 to window, not workspace … needs to have same tabbing/pane/column/row system, so it is in a
 sense, a workspace itself. so ig it should be a docked workspace. can you think of a better way
@@ -192,3 +193,71 @@ persisted per client), with the same action names in its menu and keymap.
 Edge drop bands (DD2), focus crossing (K2), a sidebar "Docked" section, resize handles on dock
 inner edges (today extent changes through `extent` arguments and cmux.json), and docks around top
 pages if people want them.
+
+## The window dock and the Chief window dock (2026-11-05)
+
+User (verbatim): "when i click it from chief, it will bring me to workspace, but with the chief still on the left,
+and workspace on the right … we travel to that workspace but the chief UI part does not change at all, state of
+chief UI part does not change at all, so if i have typed stuff, the typed stuff is still there, if i have scrolled in
+chief ui, im still scrolled there"; "make cmd + i open the chief dock from now on"; "ensure we make window dock
+generalizable, such that you can just drag panes in there, but have same mode as home chief, such that there can make
+it have no tabbar, ensure cmd shift p actions for it too".
+
+- The window dock is this design's dock (F): a workspace held at a window edge. Nothing new in the daemon:
+  `WindowRecord.docks` gains `hide_tab_bar`.
+- The Chief panel (user 2026-11-06: "docked Chief is a separate mode that never appears in Home"; "maybe we should
+  have windowed chief instead, where chief floats in the window"): Home never docks as a workspace. The panel is the
+  Chief chat only (Home's Chief tab view, borrowed while the panel shows and given back to Home's pane after: same
+  instance, so draft and scroll are kept), with none of Home's other panes. It is `ChiefPanel` in
+  `WindowState.chiefPanel`, saved as `WindowRecord.chief_panel`.
+  - Floating (the default): over the stage, dragged by its bar, resized at its rim, its place kept as fractions of
+    the content area. Esc (while the Chief is not working) and Cmd-I hide it.
+  - Docked: the Dock button in its bar, or Dock Workspace Left/Right/Top/Bottom run on Home, docks it at that edge as
+    a Chief-only pane; the stage takes the rest. Float (the same button), Undock Chief
+    (`home.undockChief`: palette, the Chief pane's more menu, `cmux home undock-chief`) or Undock Workspace on Home
+    floats it again.
+  - It never shows over Home, floating or docked (`ChiefPanel.isShown(stage:home:)`).
+- It opens only on purpose: a workspace, tab, agent link or subagent pill clicked in the Chief while Home shows
+  (`WindowDockActions.chiefLinkWillOpen`, `WindowDockFrame.armChiefPanel`), whose next show in this window opens the
+  panel floating, also when the person docked it before (cmux#37372: no link click docks the Chief) (the arm lapses after 10 s, so a later sidebar pick shows no Chief); only with `home.chiefDock.openBeside` on,
+  which is off by default (cmux#45889: a link opens only its target), or Show/Hide Chief (`home.openChiefDock`, Cmd-I, rebindable; on Home it focuses the message box). A workspace
+  opened any other way (sidebar, Cmd-P, switch, restore, launch, new window) shows no Chief. A relaunch never
+  reopens it, and a Home dock an older build saved (by a link or by Cmd-I) is dropped (cmux#37365: the Chief is
+  never pinned on screen at launch).
+- Pane focus moves (Cmd-Ctrl-H/J/K/L, Cmd-Option-arrows) go from the stage's edge into the panel when it lies that
+  way, and from the panel back to the stage (`moveFocusIntoChiefPanel`, `moveFocusFromChiefPanel`).
+- A stage switch never touches a dock: the docked view is not hidden, moved or re-mapped (W8 extended to switches).
+- Per dock, the Home Chief pane's no-tab-bar mode: a pane of the dock showing one tab draws no tab bar; a second tab
+  dragged in brings it back (`WindowDocks.Dock.hidesTabBar`, read in `PaneController.structure`).
+- Panes move in with Move Pane to Dock (or a new docked workspace when the window has none) and drag in and out
+  as between any two workspaces on screen (DD1).
+- Palette: Show/Hide Chief, Move Pane to Dock, Move Dock to Left/Right/Top/Bottom, Show or Hide Dock, Show or Hide
+  Dock Tab Bar, Focus Dock (CLI `home open-chief-dock`, `pane move-to-dock`, `window dock-edge-*`,
+  `window toggle-dock`, `window toggle-dock-tab-bar`, `window focus-dock`).
+- Code: the frame operations (`WindowDockFrame+Operations`) and every dock action (`WindowDockActions`) are
+  CmuxNextDaemonService's (`WindowDock/`); the App gives them one-line forwards (`WindowController: WindowDockFrame`,
+  `AppServices+WindowDockHost`).
+
+## The Dock sidebar (cmux#74660, 2026-12-04)
+
+User (Austin, verbatim): "we should add the dock back to cmux next like we have for cmux classic, cmd opt b should be
+the shortcut to open the right sidebar (with just the dock)".
+
+- Classic's Dock was a right-sidebar tab holding a split area of terminals and pages, seeded from
+  `~/.config/cmux/dock.json` and persisted per window in `session-<bundle>.json` (`window.dock`), and ⌥⌘B was
+  classic's Toggle Right Sidebar. NEXT's right sidebar is gone; the right window dock is its place: a workspace at
+  the window's right edge, 30% wide, that stays when the stage switches.
+- `window.toggleDockRight` (Toggle Right Dock) defaults to ⌥⌘B (in the Rust action catalog, with an immediate
+  default shortcut on the bound Swift action and a View menu item directly beneath Toggle Left Sidebar so both the
+  shortcut and menu item work immediately and after the FFI re-pin).
+- Classic workspace migration (`cmux-classic-import` + `AppOnboardingServices+ClassicMigration`): when importing
+  workspaces from cmux Classic, each window's saved `window.dock` is imported into that window's right dock,
+  **hidden by default** (`hidden: true`) until the user presses ⌥⌘B.
+- On a window with no right dock yet, pressing ⌥⌘B opens a Dock workspace seeded in priority order from:
+  1. NEXT's `dock.json` beside the settings file (`~/.config/cmux-next/dock.json`; a DEV build's own folder),
+  2. Classic's `~/.config/cmux/dock.json` (read-only; isolated via `CMUX_NEXT_CLASSIC_IMPORT_DIR` on DEV builds),
+  3. Classic's newest `session-<bundle>.json` (`window.dock` split/pane layout),
+  4. One plain terminal, as before.
+- Code: `DockConfig`, `ClassicDockSnapshot`, `DockSidebarSeed`, `WorkspaceBlueprintBuilder`
+  (`CmuxNextDaemonService/WindowDock`), `WindowDockFrame`, `WindowDockFrame+Operations`, `WindowDockActions`,
+  `WindowController+MultiView`, `cmux-classic-import` (`decode.rs`, `plan.rs`).

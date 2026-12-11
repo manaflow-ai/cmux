@@ -1,9 +1,11 @@
+import CmuxNextDesign
 public import WebKit
 
 /// The WebKit user scripts of a page, made into Chromium new-document scripts, plus the script that
 /// sends link clicks to the host. A ``PageWebView`` installs its scripts on its WebKit
 /// configuration (theme, readiness, console capture, paint probe, `data-*` attributes); a Chromium
-/// page gets the same ones, in the same order.
+/// page gets the same ones, in the same order, after the mark of a see-through page
+/// (`WebTheme.seeThroughPageScript`).
 public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
     /// The handler a link click to another origin posts to (``navigationScript``).
     public static let navigateHandler = "cmuxPageNavigate"
@@ -18,15 +20,24 @@ public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
 
     /// - Parameter scripts: Each WebKit user script's source, time and frame scope.
     public init(scripts: [(source: String, atDocumentEnd: Bool, mainFrameOnly: Bool)]) {
-        sources = scripts.map(Self.chromiumSource) + [Self.navigationScript, Self.hostDropScript]
+        // First, before the theme bootstrap reads it: every Chromium page is see-through
+        // (`PageChromiumPage.setSeeThrough`), so its document must not report an opaque root color.
+        sources = [Self.chromiumSource((WebTheme.seeThroughPageScript, false, true))]
+            + scripts.map(Self.chromiumSource) + [Self.navigationScript, Self.hostDropScript]
     }
 
-    /// The user scripts of `controller`.
+    public init(sources: [String]) {
+        self.sources = sources
+    }
+
+    /// The user scripts of `controller`, but WebKit's VoiceOver press script (``PageAccessibilityPress``): it
+    /// needs its own content world, which a Chromium new-document script has not, and Chromium's presses
+    /// count through `ChromiumAccessibilityPress`.
     ///
     /// - Parameter controller: A page's WebKit user content controller.
     @MainActor
     public init(controller: WKUserContentController) {
-        self.init(scripts: controller.userScripts.map {
+        self.init(scripts: controller.userScripts.filter { $0.source != PageAccessibilityPress.script }.map {
             ($0.source, $0.injectionTime == .atDocumentEnd, $0.isForMainFrameOnly)
         })
     }
@@ -44,6 +55,40 @@ public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
         \(script.source)
         };
         if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run, { once: true }); else run();
+        })();
+        """
+    }
+
+    /// Chromium's DPR includes page zoom. Publish the rendered zoom during resize, before paint:
+    /// the host's sizing script and SetZoomLevel travel over separate asynchronous channels.
+    static func pageZoomScript(backingScale: Double) -> String {
+        """
+        (() => {
+          if (window !== window.top) return;
+          if (window.__cmuxSyncPageZoom) { window.__cmuxSyncPageZoom(\(backingScale)); return; }
+          let deviceScale = \(backingScale);
+          const sync = (nextDeviceScale) => {
+            if (Number.isFinite(nextDeviceScale) && nextDeviceScale > 0) deviceScale = nextDeviceScale;
+            const root = document.documentElement;
+            if (!root) return;
+            const zoom = window.devicePixelRatio / deviceScale;
+            if (!Number.isFinite(zoom) || zoom <= 0) return;
+            const value = String(zoom);
+            if (root.style.getPropertyValue('--cmux-ui-scale') === value) return;
+            root.style.setProperty('--cmux-ui-scale', value);
+            window.dispatchEvent(new Event('cmux-ui-scale-change'));
+          };
+          window.__cmuxSyncPageZoom = sync;
+          window.addEventListener('resize', () => sync());
+          if (!document.documentElement) {
+            const observer = new MutationObserver(() => {
+              if (!document.documentElement) return;
+              observer.disconnect();
+              sync();
+            });
+            observer.observe(document, { childList: true, subtree: true });
+          }
+          sync();
         })();
         """
     }

@@ -12,13 +12,18 @@
 
 use serde_json::{Map, Value, json};
 
-use super::github::refusal;
+use super::github::{rate_limited, refusal, retry_after_of, transient_refusal};
 use super::sender::Answer;
 
 /// The socket line's key.
 pub const REQUEST_KEY: &str = "github_status";
 /// The platform route (cmux-platform `GET /v1/me/github`).
 pub const STATUS_PATH: &str = "/v1/me/github";
+/// Set (to `1`) on a `gh` run that asks for this machine's own gh login only: the Cloud `gh`
+/// shim then never answers `gh auth status` / `gh api user` from cmux's connection
+/// (`github_cli_identity.rs`), so acpmux's `github_status` does not count the team's account
+/// twice, once as the person's own gh login.
+pub const GH_OWN_LOGIN_ONLY_ENV: &str = "CMUX_GITHUB_GH_OWN_LOGIN_ONLY";
 
 /// The `github_status` object of a socket line: it takes no fields, so a
 /// caller cannot steer the read.
@@ -136,15 +141,14 @@ pub fn reply_for(answer: &Answer) -> Value {
         Answer::Http { status: 404, .. } => {
             refusal("integration.unavailable", "cmux has no GitHub status route here yet.")
         }
-        Answer::Http { status: 429, .. } => {
-            refusal("rate_limited", "cmux is rate limited. Wait a moment, then retry.")
-        }
-        Answer::Http { .. } => {
-            refusal("integration.unavailable", "cmux did not answer the GitHub status read.")
-        }
-        Answer::Transport => refusal(
+        Answer::Http { status: 429, body } => rate_limited("cmux", retry_after_of(body)),
+        Answer::Http { .. } => transient_refusal(
+            "integration.unavailable",
+            "cmux did not answer the GitHub status read.",
+        ),
+        Answer::Transport => transient_refusal(
             "integration.unreachable",
-            "Check this machine's connection and retry the GitHub status read.",
+            "This Cloud machine could not reach cmux Cloud to read the GitHub status.",
         ),
     }
 }

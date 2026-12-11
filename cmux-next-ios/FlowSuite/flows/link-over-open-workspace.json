@@ -1,0 +1,24 @@
+{
+  "id": "link-over-open-workspace",
+  "title": "A cmux link, a tapped notification or a Feed event that shows a workspace while another workspace's page is up opens that page on the tab it names, filled in, in one change of the path: never a black page with only the system Back and the tab bar",
+  "source": [
+    "regression:link-over-open-workspace",
+    "t13:L1"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/WorkspaceOverPageTests",
+    "CmuxMobileShellTests/LinkRouteTests"
+  ],
+  "ui": [
+    "LinkOverOpenWorkspaceUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+NotificationRoute.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/UITests/LinkOverOpenWorkspaceUITests.swift"
+  ]
+}

@@ -9,6 +9,61 @@ use super::supervisor::{ApiError, Host, HostKey, HostState, Inner, Out, Supervis
 
 pub(crate) const AGENT_INVENTORY_INVALIDATION_CAPABILITY: &str = "agent-cli-app-invalidation-v1";
 pub(super) const INVENTORY_STREAM: &str = "agent_cli.changed";
+/// The person typed in a terminal (`server/activity/input_signal.rs`): a stream with a body, under its own scope.
+pub(crate) const TERMINAL_INPUT_STREAM: &str = crate::server::activity::input_signal::STREAM;
+/// `apps-provider-changed {family}`: a provider tells readable subscribers its family changed.
+pub(crate) const PROVIDER_CHANGED_CAPABILITY: &str = "app-provider-changed-v1";
+
+/// The read op `cmux-app-host/schema/v2/events.json` names for `stream`: an app hears the stream
+/// only when it may call that op. `None` for a stream the table does not declare.
+#[cfg(test)]
+pub(super) fn declared_reads(stream: &str) -> Option<&'static str> {
+    declared(stream).map(|(reads, _)| reads)
+}
+
+/// The `reads` op and its `readsParams` (`Null` when the table names none): `github.changed`
+/// reads `integration.request` with `{provider: "github", method: "GET"}`, so it needs
+/// `integration:github:read`, not any integration grant.
+pub(super) fn declared(stream: &str) -> Option<(&'static str, &'static Value)> {
+    declared_event(stream).map(|(reads, params, _)| (reads, params))
+}
+
+/// A stream with a body (`body` in the table, such as `terminal.input`) names its own `scope`, the
+/// one scope an app needs to hear it (`stream_readable`); `None` for an invalidation stream.
+pub(super) fn own_scope(stream: &str) -> Option<&'static str> {
+    declared_event(stream).and_then(|(_, _, own)| own)
+}
+
+#[allow(clippy::type_complexity)]
+fn declared_event(stream: &str) -> Option<(&'static str, &'static Value, Option<&'static str>)> {
+    static TABLE: std::sync::OnceLock<Vec<(String, String, Value, Option<String>)>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let table: Value =
+                serde_json::from_str(include_str!("../../../cmux-app-host/schema/v2/events.json"))
+                    .unwrap_or_default();
+            table["events"]
+                .as_object()
+                .map(|events| {
+                    events
+                        .iter()
+                        .filter_map(|(name, event)| {
+                            Some((
+                                name.clone(),
+                                event["reads"].as_str()?.to_string(),
+                                event.get("readsParams").cloned().unwrap_or(Value::Null),
+                                event.get("body").and(event["scope"].as_str()).map(str::to_string),
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .iter()
+        .find(|(name, _, _, _)| name == stream)
+        .map(|(_, reads, params, own)| (reads.as_str(), params, own.as_deref()))
+}
 
 /// A sequence belongs to this supervisor boot and its current provider connection.
 #[derive(Default)]
@@ -26,6 +81,15 @@ impl InventoryDemand {
 }
 
 impl Supervisor {
+    /// An app subscribed to [`TERMINAL_INPUT_STREAM`] (`Out::InputDemand`): the router counts the
+    /// person's typing from now on and hands each throttled body here; true when an app heard it.
+    pub(super) fn arm_input_demand(&self) {
+        let me = self.me.clone();
+        self.router.input_demand(Box::new(move |body| {
+            me.upgrade().is_some_and(|me| me.publish_heard(TERMINAL_INPUT_STREAM, body))
+        }));
+    }
+
     /// A saved subscription cannot outlive current install, manifest, grant or host facts.
     pub(super) fn stream_readable(inner: &Inner, key: &HostKey, host: &Host, stream: &str) -> bool {
         if host.process.is_none()
@@ -34,16 +98,40 @@ impl Supervisor {
         {
             return false;
         }
-        let Some(family) = stream.strip_suffix(".changed").filter(|s| !s.is_empty()) else {
+        // An invalidation stream is `<family>.changed`; a stream with a body (`terminal.input`)
+        // is any name the table declares.
+        let family = stream.strip_suffix(".changed").filter(|s| !s.is_empty());
+        if family.is_none() && declared(stream).is_none() {
             return false;
-        };
+        }
         let grant = Self::grant_for(inner, key);
         let table = ScopeTable::get();
-        ["list", "get"].iter().any(|verb| {
-            let op = format!("{family}.{verb}");
-            matches!(table.check(&op, &Value::Null, &grant), Decision::Allow(_))
-                && matches!(table.check(&op, &Value::Null, &host.grant), Decision::Allow(_))
-        })
+        let allowed = |op: &str, params: &Value| {
+            matches!(table.check(op, params, &grant), Decision::Allow(_))
+                && matches!(table.check(op, params, &host.grant), Decision::Allow(_))
+        };
+        // An extension signal source's stream (`signal_sources.rs`): its scope, or its own app.
+        if let Some(source) = Self::signal_source_for_stream(inner, stream) {
+            return !key.preview && key.app == source.app
+                || grant.scopes.contains(&source.scope)
+                    && host.grant.scopes.contains(&source.scope);
+        }
+        // A stream the SDKs' table declares is readable with its `reads` op and `readsParams`
+        // (`theme.changed` reads `settings.get`); a provider family's stream, with that family's
+        // list or get.
+        // A stream with a body under its own scope (`terminal.input`, `terminal_typing:read`) is
+        // readable with that scope alone, in both grants: the one scope the SDKs' manifest
+        // builders ask for (`Event.scope`, `scopeFor`), never its `reads` op's as well.
+        if let Some(own) = own_scope(stream) {
+            return grant.scopes.contains(own) && host.grant.scopes.contains(own);
+        }
+        match (declared(stream), family) {
+            (Some((op, params)), _) => allowed(op, params),
+            (None, Some(family)) => ["list", "get"]
+                .iter()
+                .any(|verb| allowed(&format!("{family}.{verb}"), &Value::Null)),
+            (None, None) => false,
+        }
     }
 
     /// Recomputed at every emitted lifecycle boundary, including an otherwise empty output list.
@@ -117,8 +205,49 @@ impl Supervisor {
         result
     }
 
+    /// The verified app's provider of `family` says its data changed: the readable subscribers of
+    /// `<family>.changed` get an empty invalidation and read again (`agent_chat.changed` for the
+    /// threads list). The provider names no stream, owner or payload. `agent_cli` keeps its
+    /// demand-sequenced `apps-agent-inventory-changed`.
+    pub fn provider_changed(
+        &self,
+        client: u64,
+        claim: ProviderClaim,
+        family: &str,
+    ) -> Result<Value, ApiError> {
+        if !hosting_app_connection(&claim) {
+            return Err(ApiError::new(
+                "apps.provider.forbidden",
+                "only the verified app provider reports a change",
+            ));
+        }
+        if family == "agent_cli" {
+            return Err(ApiError::new(
+                "bad-request",
+                "agent_cli changes go through apps-agent-inventory-changed",
+            ));
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner.providers.get(family) != Some(&client) {
+            return Err(ApiError::new(
+                "apps.provider.unknown",
+                "this connection does not provide that family",
+            ));
+        }
+        // A changed calendar makes every cached read stale before anyone reads again.
+        if family == super::system_calendar::FAMILY {
+            inner.system_calendar.clear();
+        }
+        let stream = format!("{family}.changed");
+        self.signals_pushed_locked(&inner, &stream);
+        Self::publish_stream_locked(&inner, &stream, json!({}));
+        Ok(json!({}))
+    }
+
     /// Host sends only queue; holding the lock orders delivery with revocation and unsubscribe.
-    pub(super) fn publish_stream_locked(inner: &Inner, stream: &str, body: Value) {
+    /// Answers how many subscriptions it was sent to.
+    pub(super) fn publish_stream_locked(inner: &Inner, stream: &str, body: Value) -> usize {
+        let mut sent = 0;
         for (key, host) in &inner.hosts {
             if !Self::stream_readable(inner, key, host, stream) {
                 continue;
@@ -126,7 +255,9 @@ impl Supervisor {
             let Some(process) = &host.process else { continue };
             for (sub, _) in host.subs.iter().filter(|(_, s)| s.as_str() == stream) {
                 process.send(&ToHost::Event { sub: *sub, body: body.clone() });
+                sent += 1;
             }
         }
+        sent
     }
 }

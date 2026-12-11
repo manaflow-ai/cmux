@@ -129,7 +129,8 @@ function genericOf(name: string): { action: (typeof GENERIC)[string]; noun: stri
 }
 
 /// One record of a script's `call_log` (code_mode.rs `exec`): the tool it called and how it went.
-export type ExecCall = { name: string; ok: boolean; state?: string };
+/// `shown` is what acpmux's `wrap_up` showed (code_mode.rs keeps it for that call only, wrapUp.ts).
+export type ExecCall = { name: string; ok: boolean; state?: string; shown?: Record<string, unknown> };
 
 /// What a `cmux_exec` call holds, read once per snapshot of the call.
 export type ExecView = {
@@ -186,15 +187,18 @@ export function execView(tool: Tool, args: unknown): ExecView {
 
 const isRunningTool = (tool: Tool) => tool.status === "pending" || tool.status === "in_progress";
 
-/// The tools a script's source calls, in order, each once: `cmux.call("name", …)` and
-/// `cmux.<name>(…)`, `cmux.docs` aside (it is a search, not a call).
+/// The tools a script's source calls, in order, each once: `cmux.call("name", …)`,
+/// `cmux.<name>(…)`, and `cu.<name>(…)` (the Computer Use prelude namespace, normalized to
+/// `cu_<name>`), `cmux.docs` aside (it is a search, not a call). Comments and string literals are
+/// skipped so documentation like `// cu.click()` is never treated as a call.
 export function scriptCalls(source: string): string[] {
   const names: string[] = [];
   const seen = new Set<string>();
-  const pattern = /\bcmux\s*\.\s*(?:call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|([A-Za-z_]\w{0,127})\s*\()/g;
+  const pattern =
+    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|\bcmux\s*\.\s*call\s*\(\s*(["'`])([A-Za-z][\w.]{0,127})\1|\bcmux\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|\bcu\s*\.\s*([A-Za-z_]\w{0,127})\s*\(|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
   for (const match of source.slice(0, 256 << 10).matchAll(pattern)) {
-    const name = match[2] ?? match[3]!;
-    if (name === "call" || name === "docs" || seen.has(name)) continue;
+    const name = match[4] ? `cu_${match[4]}` : (match[2] ?? match[3]);
+    if (!name || name === "call" || name === "docs" || seen.has(name)) continue;
     seen.add(name);
     names.push(name);
     if (names.length >= 64) break;
@@ -220,6 +224,7 @@ export function readAnswer(output: string): ExecView["answer"] {
       name: record.name,
       ok: record.ok === true,
       ...(typeof record.state === "string" && { state: record.state }),
+      ...(isRecord(record.shown) && { shown: record.shown }),
     });
   }
   const logs = Array.isArray(found.logs) ? found.logs.filter((line): line is string => typeof line === "string") : [];

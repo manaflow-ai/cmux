@@ -45,11 +45,16 @@ protocol FilePageHosting: AnyObject {
     func edited(_ url: URL, text: String, baseHash: String?, writable: Bool) -> RecoveryDraftAcceptance
     /// A normal save of `url` wrote `hash`.
     func saved(_ url: URL, hash: String)
+    func read(_ text: String, of url: URL) // the page saw `text` as `url`'s content (on disk or typed): its tab's name follows its title
+    /// A runbook's Run (a new terminal beside the page) or Run all (a new agent chat), started in `cwd`; false when none opened.
+    func run(_ run: RunbookRun, cwd: String) -> Bool
 }
 
 extension FilePageHosting {
+    func read(_ text: String, of url: URL) {}
     var showsOmnibar: Bool { false }
     func historyChanged(canBack: Bool, canForward: Bool) {}
+    func run(_ run: RunbookRun, cwd: String) -> Bool { false }
 }
 
 /// One file page tab's `cmux.markdown.*` or `cmux.editor.*` namespace (diff-host.md S6 "Markdown
@@ -96,6 +101,8 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     /// Where the editor puts the cursor on the tab's file (a Find result's line and column): the
     /// next config of that file carries it once as `reveal`. The markdown page ignores it.
     var reveal: FilePosition?
+    /// The page reported an edit no save has covered yet (app health's hold; ``ReportedEdits``).
+    let reportedEdits = ReportedEdits()
     /// Whether the tab's file may be saved (the last config's answer).
     private var writable = false
     var isWritable: Bool { writable }
@@ -172,36 +179,26 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         guard !isClosed, let host else { throw PageError.closed }
         switch op {
-        case kind.op("config"):
-            guard let file else { return merged(["pick": true], host.look()) }
-            return try await config(for: file)
-        case kind.op("open"):
-            return try await open(path(params["path"]))
+        case kind.op("config"): guard let file else { return merged(["pick": true], host.look()) }; return try await config(for: file)
+        case kind.op("open"): return try await open(path(params["path"]))
         case kind.op("history") where kind == .markdown:
             host.historyChanged(canBack: params["canBack"]?.boolValue ?? false, canForward: params["canForward"]?.boolValue ?? false)
             return .object([:])
-        case kind.op("edited"):
-            return try edited(params, host: host)
-        case kind.op("save"):
-            return try await save(params)
+        case kind.op("edited"): return try edited(params, host: host)
+        case kind.op("save"): return try await save(params)
+        case kind.op("rename") where kind == .markdown: return try await rename(params, host: host, userGesture: context.userGesture)
         case kind.op("setPreference"):
             try await setPreference(params, host: host, userGesture: context.userGesture)
             return .object([:])
         case kind.op("loadRemoteImages") where kind == .markdown:
-            guard context.userGesture else {
-                throw PageError(code: "cmux.page.gesture", message: "loading web images needs a user gesture")
-            }
+            guard context.userGesture else { throw PageError(code: "cmux.page.gesture", message: "loading web images needs a user gesture") }
             let requested = try path(params["path"])
-            guard let file, canonical(requested) == file else {
-                throw PageError.invalidParams("path is not this page's file")
-            }
+            guard let file, canonical(requested) == file else { throw PageError.invalidParams("path is not this page's file") }
             remoteImagesApproved = true
             return ["remoteImageBase": .string(remoteImageBase)]
-        case kind.op("recents"):
-            return host.recents()
+        case kind.op("recents"): return host.recents()
         case kind.op("chooseFile"):
             let start = params["start"]?.stringValue.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
-            // The picker browses this Mac.
             guard files.isLocal, let chosen = await host.chooseFile(start: start) else { return .null }
             userChose(chosen)
             return ["path": .string(chosen.path)]
@@ -212,16 +209,21 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
             keySequenceStarted = params["pending"]?.boolValue == true ? uptime() : nil
             return .object([:])
         case kind.op("resolveLinks") where kind == .markdown:
-            // Links resolve against this Mac's folders; another machine's file has none here.
             guard files.isLocal else { return ["links": .object([:])] }
             return try await resolveLinks(params, host: host)
         case kind.op("listFiles") where kind == .markdown:
             guard files.isLocal else { return ["entries": .array([])] }
             return try await listFiles(params)
-        case kind.op("setTableWidths") where kind == .markdown:
-            return try await setTableWidths(params)
-        case kind.op("deleteComment") where kind == .markdown:
-            return try await deleteComment(params)
+        case kind.op("setTableWidths") where kind == .markdown: return try await setTableWidths(params)
+        case kind.op("deleteComment") where kind == .markdown: return try await deleteComment(params)
+        case kind.op("runBlock") where kind == .markdown, kind.op("runAll") where kind == .markdown:
+            let shown = file, requested = try path(params["path"])
+            let run = try RunbookRun(target: op == kind.op("runAll") ? .chat : .terminal, params: params,
+                                     userGesture: context.userGesture, isPageFile: shown != nil && canonical(requested) == shown, local: files.isLocal)
+            let cwd = await run.folder(for: shown ?? requested)
+            guard !isClosed, file == shown else { throw PageError.closed }
+            guard host.run(run, cwd: cwd) else { throw PageError(code: "cmux.page.unavailable", message: "no terminal or chat opened") }
+            return .object([:])
         case kind.op("contextTable") where kind == .markdown:
             contextTable = params["table"]?.intValue.flatMap { $0 >= 0 ? $0 : nil }
             return .object([:])
@@ -340,6 +342,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     }
 
     private func config(_ file: FileSnapshot) async -> JSONValue {
+        host?.read(file.text, of: file.url)
         var config: [String: JSONValue] = ["path": .string(file.url.path), "text": .string(file.text), "hash": .string(file.hash)]
         writable = file.readOnlyReason == nil
         if let recovered = recoveredText, file.url == self.file {
@@ -404,7 +407,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         let workspace = inWorkspace(file)
         let result: FileSaveResult
         do {
-            result = try await files.save(text, to: file, baseHash: base, inWorkspace: workspace)
+            result = try await reportedEdits.covering { () async throws(FileSaveFailure) in try await files.save(text, to: file, baseHash: base, inWorkspace: workspace) }
         } catch .readOnly {
             throw PageError(code: kind.op("read_only"), message: file.path)
         } catch .conflict(let hash, let text) {
@@ -417,6 +420,21 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         // The quit documents and the omnibar's git state are this Mac's files.
         if files.isLocal { host?.saved(file, hash: result.hash) }
         return ["hash": .string(result.hash)]
+    }
+
+    private func rename(_ params: JSONValue, host: any FilePageHosting, userGesture: Bool) async throws -> JSONValue {
+        guard userGesture else { throw PageError(code: "cmux.page.gesture", message: "renaming needs a user gesture") }
+        let url = try path(params["path"])
+        guard files.isLocal, let file, canonical(url) == file, writable, !readOnlyDocuments.contains(file.path) else { throw PageError(code: kind.op("read_only"), message: url.path) }
+        let destination: URL
+        do { destination = try MarkdownFileRenamer.resolveDestination(for: file, requestedName: params["name"]?.stringValue ?? "") } catch .invalidName { throw PageError.invalidParams("invalid file name") } catch .notMarkdown(let n) { throw PageError(code: kind.op("not_markdown"), message: n) } catch { throw PageError.invalidParams("invalid file name") }
+        if destination == file { return ["path": .string(file.path)] }
+        let prevHash = watch?.knownHash; watch?.stop(); watch = nil
+        do { try await MarkdownFileRenamer.rename(from: file, to: destination) } catch .alreadyExists(let n) { restartWatch(known: prevHash); throw PageError(code: kind.op("rename_exists"), message: n) } catch .failed(let m) { restartWatch(known: prevHash); throw PageError(code: kind.op("rename_failed"), message: m) } catch { restartWatch(known: prevHash); throw PageError.invalidParams("invalid file name") }
+        guard !isClosed else { throw PageError.closed }
+        let renamed = canonical(destination); self.file = renamed; documents.insert(renamed.path); granted.insert(renamed.path); shown.insert(renamed.path)
+        restartWatch(known: prevHash); host.record(renamed); host.opened(renamed)
+        return ["path": .string(renamed.path)]
     }
 
     private func restartWatch(known: String? = nil) {
@@ -433,6 +451,7 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
 
     private func publishChange(_ snapshot: FileSnapshot?, of url: URL) {
         guard url == file else { return }
+        if let snapshot { host?.read(snapshot.text, of: url) }
         let event: JSONValue = if let snapshot {
             ["path": .string(url.path), "hash": .string(snapshot.hash), "text": .string(snapshot.text)]
         } else {
@@ -454,14 +473,12 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
         let url = try path(params["path"])
         guard let file, canonical(url) == file else { throw PageError.invalidParams("path is not this page's file") }
         guard let text = params["text"]?.stringValue else { throw PageError.invalidParams("text is required") }
+        reportedEdits.reported()
         // Crash drafts are keyed by this Mac's paths (FilePageRecovery): none for another machine's file.
         guard files.isLocal else { return ["recovery": "invalidID"] }
+        host.read(text, of: file) // a typed title renames the tab as a page's document.title does
         let accepted = host.edited(file, text: text, baseHash: params["baseHash"]?.stringValue, writable: writable)
-        switch accepted {
-        case .kept: return ["recovery": "kept"]
-        case .tooLarge: return ["recovery": "tooLarge"]
-        case .invalidID: return ["recovery": "invalidID"]
-        }
+        return ["recovery": .string(accepted.rawValue)]
     }
 
     // MARK: Preferences
@@ -527,10 +544,6 @@ final class FilePageProvider: PageProvider, PageDynamicResourceSource {
     // MARK: Teardown
 
     func close() {
-        isClosed = true
-        watch?.stop()
-        watch = nil
-        changeListeners.removeAll()
-        host = nil
+        isClosed = true; watch?.stop(); watch = nil; changeListeners.removeAll(); host = nil
     }
 }

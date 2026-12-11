@@ -26,7 +26,7 @@ while (($#)); do
   esac
   shift
 done
-echo "started ${bins[*]}" >> "$FAKE_LOG"
+echo "started ${bins[*]} jobs=${CARGO_BUILD_JOBS:-}" >> "$FAKE_LOG"
 # A group that waits for a file only finishes when another group is running too.
 if [[ -n "$wait_for" ]]; then
   for _ in $(seq 1 200); do [[ -e "$wait_for" ]] && break; sleep 0.05; done
@@ -39,6 +39,13 @@ for b in "${bins[@]}"; do echo "$b from $CARGO_TARGET_DIR" > "$CARGO_TARGET_DIR/
 FAKE
 chmod +x "$work/bin/cargo"
 export PATH="$work/bin:$PATH" FAKE_LOG="$work/log"
+# The job split below counts the cores this host has. cargo-groups.sh also caps them by the runner's cgroup
+# memory.max (a 16 GiB slot holds 5 cores at 3 GiB each), which this test does not set up; on a capped runner
+# group 1 got 5 jobs, not the host's 96, and the tree build failed here (cmux-tui job 140944131931). No cgroup
+# file means no cap; scripts/ci/tests/cargo-groups-memory.test.sh covers the cap itself.
+export CARGO_GROUPS_PROC_CGROUP="$work/no-cgroup"
+# Not this host's RAM either: GIANT_RESERVE would size the groups by whatever MemAvailable the test host has.
+export CARGO_GROUPS_MEMINFO="$work/no-meminfo"
 t=x86_64-unknown-linux-musl
 td="$work/target"
 
@@ -90,5 +97,29 @@ if out="$("$script" "$td" "$t" \
   fail "a missing required binary passed: $out"
 fi
 grep -q "cmux-relay" <<<"$out" || fail "the missing binary is not named: $out"
+
+# 5. Group 1 gets every core; the others share 2 x cores. A caller's
+#    CARGO_BUILD_JOBS applies to every group.
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+share=$(((2 * cores + 2) / 3))
+lead=$((cores > share ? cores : share))
+rm -rf "$td"; : > "$FAKE_LOG"
+# The script counts fewer cores under a cgroup memory cap (#63969) or a low MemAvailable; a pool runner has
+# either, so this case reads no cgroup and no meminfo and expects the CPU count
+# (scripts/ci/tests/cargo-groups-memory.test.sh covers both). Nor the runner's CPU affinity: a slot pinned to 4 of a
+# 96-thread host's CPUs gave group 1 4 jobs, not getconf's 96 (cmux-infra#3871); CARGO_GROUPS_NPROC=false keeps
+# getconf's count, and the memory test covers the affinity cap.
+out="$(env -u CARGO_BUILD_JOBS CARGO_GROUPS_NPROC=false CARGO_GROUPS_PROC_CGROUP=/nonexistent CARGO_GROUPS_MEMINFO=/nonexistent "$script" "$td" "$t" \
+  "cmux-tui" "cargo build --bin cmux-tui --target $t" \
+  "acpmux" "cargo build --bin acpmux --target $t" \
+  "cmux-relay" "cargo build --bin cmux-relay --target $t" 2>&1)" || fail "job split run failed: $out"
+grep -qx "started cmux-tui jobs=$lead" "$FAKE_LOG" || fail "group 1 did not get $lead jobs: $(cat "$FAKE_LOG")"
+grep -qx "started acpmux jobs=$share" "$FAKE_LOG" || fail "group 2 did not get $share jobs: $(cat "$FAKE_LOG")"
+grep -qx "started cmux-relay jobs=$share" "$FAKE_LOG" || fail "group 3 did not get $share jobs: $(cat "$FAKE_LOG")"
+rm -rf "$td"; : > "$FAKE_LOG"
+out="$(CARGO_BUILD_JOBS=3 CARGO_GROUPS_PROC_CGROUP=/nonexistent "$script" "$td" "$t" \
+  "cmux-tui" "cargo build --bin cmux-tui --target $t" \
+  "acpmux" "cargo build --bin acpmux --target $t" 2>&1)" || fail "caller jobs run failed: $out"
+[[ "$(grep -c ' jobs=3$' "$FAKE_LOG")" == 2 ]] || fail "a caller's CARGO_BUILD_JOBS did not reach every group: $(cat "$FAKE_LOG")"
 
 echo "PASS: cargo-groups.sh"

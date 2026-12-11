@@ -19,6 +19,8 @@ final class DragLiftView: NSView {
     /// The card is glass (any overlay material but the opaque one).
     var isGlass: Bool { background.material != .opaque }
     private let content: NSView
+    /// The card stands on the overlay material; false: the content alone (a Pin flight's picture of a row).
+    private let hasSurface: Bool
     private var stack: [NSView] = []
     private let countBadge = ChromeLabel(labelWithString: "")
     let badgeBackground = NSView()
@@ -28,15 +30,17 @@ final class DragLiftView: NSView {
     /// A tall group's cut (`cap(to:fade:)`): the fading bottom edge over the content; nil shows it whole.
     private(set) var liftCap: SidebarLiftCap?
 
-    /// `material` pins one overlay material (tests, galleries); nil follows this Mac.
-    init(content: NSView, count: Int, material: OverlayMaterial? = nil) {
+    /// `material` pins one overlay material (tests, galleries); nil follows this Mac. `surface` false: no material,
+    /// the content alone (a picture that already draws its row's fill).
+    init(content: NSView, count: Int, material: OverlayMaterial? = nil, surface: Bool = true) {
         self.content = content
+        hasSurface = surface
         background = OverlaySurfaceView(material: material, interactive: false, cornerRadius: SidebarStyle.rowCornerRadius)
         background.isClear = true
         super.init(frame: .zero)
         card.wantsLayer = true
         card.layer?.cornerRadius = SidebarStyle.rowCornerRadius
-        card.layer?.cornerCurve = .continuous
+        card.layer?.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
         card.layer?.masksToBounds = true
         wantsLayer = true
         layer?.masksToBounds = false
@@ -45,15 +49,19 @@ final class DragLiftView: NSView {
             let back = NSView()
             back.wantsLayer = true
             back.layer?.cornerRadius = SidebarStyle.rowCornerRadius
-            back.layer?.cornerCurve = .continuous
+            back.layer?.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
             back.layer?.borderWidth = Metrics.lineWidth(0.5)
             back.identifier = NSUserInterfaceItemIdentifier("\(depth)")
             addSubview(back)
             stack.append(back)
         }
         addSubview(card)
-        card.addSubview(background)
-        background.contentView.addSubview(content)
+        if surface {
+            card.addSubview(background)
+            background.contentView.addSubview(content)
+        } else {
+            card.addSubview(content)
+        }
         content.autoresizingMask = [.width, .height]
 
         if count > 1 {
@@ -84,7 +92,7 @@ final class DragLiftView: NSView {
         super.layout()
         card.frame = bounds
         background.frame = card.bounds
-        content.frame = background.contentView.bounds
+        content.frame = hasSurface ? background.contentView.bounds : card.bounds
         if let liftCap { liftCap.place(height: bounds.height, width: bounds.width, animated: false) }
         for back in stack {
             let depth = CGFloat(Int(back.identifier?.rawValue ?? "1") ?? 1)
@@ -193,9 +201,9 @@ final class DragLiftView: NSView {
             CATransaction.setDisableActions(true)
             cap.mask.position = capStart
             CATransaction.commit()
-            cap.place(height: frame.height, width: frame.width, animated: Motion.sidebar.policy.animatesMovement)
+            cap.place(height: frame.height, width: frame.width, animated: Motion.sidebar.animatesMovement(in: window))
         }
-        guard Motion.sidebar.policy.animatesMovement else {
+        guard Motion.sidebar.animatesMovement(in: window) else {
             if let layer { Motion.sidebar.set(layer, "opacity", to: Float(alphaValue), fade: .crossfade, from: Float(alphaValue) * 0.4) }
             return
         }
@@ -218,18 +226,67 @@ final class DragLiftView: NSView {
 
     private var morphs = 0
 
-    /// Cuts the card to `height` (a tall group's header and first rows) on the move spring: the card's bottom
-    /// moves up and the rows past the cut fade under a `fade` tall bottom edge (`SidebarLiftCap`). A later
-    /// `morph` to the whole group's height (a landing) shows every row again. Does nothing for a card already
-    /// that short.
+    /// Cuts the card to `height` (a tall group's header and first rows), at once: the card is its cut in the frame
+    /// it lifts in, and the rows past the cut fade under a `fade` tall bottom edge (`SidebarLiftCap`). A later
+    /// `morph` to the whole group's height (a landing) shows every row again, on the move spring. Does nothing for
+    /// a card already that short.
+    ///
+    /// The cut used to run on the move spring from the whole group's size (user 2026-12-08: "there is still a
+    /// considerable delay before the drag follows my cursor for the first time", spelling corrected). The card was
+    /// made as tall as the group, a thousand rows' height of surface for a thousand members, and for the spring's
+    /// time it was not the group under the pointer: an empty surface that grew, a shadow as tall as the list under
+    /// it, and member rows from the group's far end passing through it. No layer of the card springs at the lift
+    /// now and none is ever taller than the cut while the card is held: the card is laid out for the first time
+    /// here, at its cut.
     func cap(to height: CGFloat, fade: CGFloat) {
         guard height < bounds.height - 0.5, liftCap == nil else { return }
         let cap = SidebarLiftCap(full: bounds.height, fade: fade)
         content.wantsLayer = true
-        cap.place(height: bounds.height, width: bounds.width, animated: false)
         content.layer?.mask = cap.mask
         liftCap = cap
-        morph(to: NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: height))
+        Motion.withoutAnimation {
+            setFrameSize(NSSize(width: frame.width, height: height))
+            layoutSubtreeIfNeeded() // `layout` puts the fading edge at the card's bottom and the shadow on its shape
+        }
+    }
+
+    /// The card's picture for a drag that leaves the list (`SidebarDragHandoff.image`, the window drag's ghost): the
+    /// content alone, in the card's shape, a cut group's last rows fading under its bottom edge as they do on the card.
+    ///
+    /// The surface is left out. The picture used to be the whole card's layer tree drawn into a bitmap, and the
+    /// surface's layers went with it: Liquid Glass, which only the render server draws, came out as one white shape
+    /// over the rows (user 2026-12-08: "group i was dragging goes white all of a sudden too", spelling corrected).
+    /// The ghost stands the picture on glass of its own (`isGlass`). AppKit pictures the content (`cacheDisplay`),
+    /// without the cut's mask: the fade is drawn here.
+    func picture() -> CGImage? {
+        let size = content.bounds.size
+        guard size.width >= 1, size.height >= 1, let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return nil }
+        let mask = content.layer?.mask
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        content.layer?.mask = nil
+        content.cacheDisplay(in: content.bounds, to: rep)
+        content.layer?.mask = mask
+        CATransaction.commit()
+        guard let rows = rep.cgImage,
+              let context = CGContext(data: nil, width: rows.width, height: rows.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        // In points, y up: the card's bottom edge is y 0.
+        context.scaleBy(x: CGFloat(rows.width) / size.width, y: CGFloat(rows.height) / size.height)
+        let frame = CGRect(origin: .zero, size: size)
+        let radius = min(SidebarStyle.rowCornerRadius, size.width / 2, size.height / 2)
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.clip()
+        context.draw(rows, in: frame)
+        // A cut card: clear at its bottom edge, whole `fade` above it (`SidebarLiftCap`).
+        if let cap = liftCap, size.height < cap.full - 0.5,
+           let gradient = CGGradient(colorsSpace: nil, colors: [NSColor.clear.cgColor, NSColor.black.cgColor] as CFArray, locations: nil) {
+            context.clip(to: CGRect(x: 0, y: 0, width: size.width, height: cap.fade))
+            context.setBlendMode(.destinationIn)
+            context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: cap.fade), options: [])
+        }
+        return context.makeImage()
     }
 
     /// Dims the card when the current hover position cannot accept the drop.

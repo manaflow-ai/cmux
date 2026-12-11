@@ -30,6 +30,13 @@ extension ActionRegistry {
     /// inside its timing (`ActionRegistry+Preview`).
     private func performNow(_ id: ActionID, invocation: ActionInvocation, settle: () -> Void) -> Bool {
         if disabledFeature(for: id) != nil { return false }
+        if let allowed = onboardingActionAllowed {
+            let canonical = canonicalID(for: id)
+            if !allowed(canonical, invocation) {
+                onOnboardingActionRejected?(canonical, invocation)
+                return false
+            }
+        }
         if let route = keyWindowRoute?(canonicalID(for: id), invocation) {
             guard case .run = route else { return route.perform { refuse($0) } }
             // A route run of an id nothing bound (rare) interns it here, once.
@@ -65,10 +72,12 @@ extension ActionRegistry {
             return true
         }
         if needsConfirmation(id, invocation) { return gateDestructive(id, invocation, settle: settle) }
-        signposted(id, index: action.timingIndex, invocation) {
+        return signposted(id, index: action.timingIndex, invocation) {
             settle()
+            // In the run's timing: leaving a top page is part of the person's run (the action budget counts it).
+            guard leavesTopPage(for: id, invocation) else { return false }
             runScoped(action, id, invocation)
+            return true
         }
-        return true
     }
 }

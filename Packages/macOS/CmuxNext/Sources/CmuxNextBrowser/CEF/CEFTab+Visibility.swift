@@ -39,9 +39,29 @@ extension CEFTab: BrowserContentVisibilityReporting {
     }
 }
 
+/// Starts Chromium browser creation and loading for an explicitly opened background tab
+/// without showing it or taking focus (e.g. Cmd-Return, Cmd-click, middle-click).
+/// Restored and hibernated tabs stay lazy until first shown.
+public struct CEFBackgroundLoad {
+    public init() {}
+    public static func start(_ tab: CEFTab, inPane pane: BrowserPaneID? = nil) {
+        guard !tab.isClosed, tab.browserID == nil, !tab.isCreationPending,
+              tab.pendingURL != nil || tab.pendingRestore != nil else { return }
+        if let pane, tab.host.key.pane != pane, tab.host.isOwnTabHost,
+           let paneHost = tab.runtime.hosts[tab.host.paneKey(pane)],
+           !paneHost.holdsOwnTab, !paneHost.isSpare {
+            tab.host.move(tab, to: paneHost)
+        }
+        tab.startLoadAwaitingBrowser()
+        tab.host.createAfterCommit(tab)
+    }
+}
+
 public extension BrowserTab {
-    /// The page can take keys: Chromium created its browser and a real document loaded (a non-Chromium page always can).
-    var pageReady: Bool { (self as? CEFTab).map { $0.browserID != nil && $0.hasDocument } ?? true }
+    /// The page can take keys: Chromium created its browser, a real document loaded, and no focus ask of it waits for its
+    /// grant (a page shown in this turn gets the keys after the turn's frame commit; a key typed before that reached no
+    /// view). A non-Chromium page always can.
+    var pageReady: Bool { (self as? CEFTab).map { $0.browserID != nil && $0.hasDocument && !$0.pendingFocus } ?? true }
     /// Chromium created the page (its address bar works; its document may still load).
     var pageCreated: Bool { (self as? CEFTab).map { $0.browserID != nil } ?? true }
 }
