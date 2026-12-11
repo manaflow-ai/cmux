@@ -456,7 +456,8 @@ impl MuxLaneTracker {
             if let Cow::Owned(owned) = prepared {
                 let buffer = rewritten.get_or_insert_with(|| {
                     let mut buf = Vec::with_capacity(payload.len());
-                    buf.extend_from_slice(&payload[..offset]);
+                    // offset sums the segments already passed, so it never runs past the payload.
+                    buf.extend_from_slice(payload.get(..offset).unwrap_or(payload));
                     buf
                 });
                 buffer.extend_from_slice(&owned);

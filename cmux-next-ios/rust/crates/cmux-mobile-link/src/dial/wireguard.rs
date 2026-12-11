@@ -2310,6 +2310,14 @@ impl Drop for Guard {
     }
 }
 
+/// The loss repair counters of the tunnel a link's `transport` holds ([`Guard`]), for the link's
+/// path report ([`crate::link_proof`]): `None` for another transport, or once the tunnel is gone.
+pub(crate) fn repair_of(transport: &(dyn std::any::Any + Send)) -> Option<crate::link_proof::RepairCounts> {
+    let net = transport.downcast_ref::<Guard>()?.session.net().ok()?;
+    let stats = net.ultra_stats();
+    Some(crate::link_proof::RepairCounts { turned_on: stats.auto_on, rebuilt: stats.recovered })
+}
+
 struct Tunnel {
     session: Arc<Session>,
     path: watch::Receiver<LinkPath>,

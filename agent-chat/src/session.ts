@@ -190,6 +190,8 @@ export interface SessionSummary {
   startRequestId?: string;
   /** "transcript": a chat view of an agent running in a cmux terminal. */
   mode?: "transcript";
+  /** The transcript sidecar is still reading its initial tail. */
+  historyLoading?: boolean;
   /** What that agent is waiting on in the terminal (permission, question). */
   attention?: string | null;
   /** cmux agent messages waiting for that agent. */

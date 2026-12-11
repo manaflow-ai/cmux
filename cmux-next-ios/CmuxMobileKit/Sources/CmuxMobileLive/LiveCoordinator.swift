@@ -114,7 +114,7 @@ public final class LiveCoordinator {
             case .paired: self = .allowed
             case .denied: self = .refused
             case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
-            case .idle: return nil
+            case .idle, .held: return nil
             }
         }
 
@@ -316,6 +316,9 @@ public final class LiveCoordinator {
     /// the list says it could not load them (with Retry), instead of a
     /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// How many `workspacesDeadline` windows in a row may bring nothing of the list while the link
+    /// itself still carries frames from the Mac (`armWorkspacesDeadline`): a minute in all.
+    static let workspacesQuietWindows = 6
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
     /// How long a link must have no route before its return binds a list whose tries ran out
@@ -542,14 +545,14 @@ public final class LiveCoordinator {
                 return ready && owner.creation.canManage(on: owner.macID)
             },
             choices: choices,
-            trust: { [weak owner] cwd in
+            trust: { [weak owner] cwd, homeConfirmed in
                 guard let owner else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
-                try await owner.acpmux.trustFolder(cwd)
+                try await owner.creation.trustAppTabFolder(cwd, tabID: tabID, macID: owner.macID, homeConfirmed: homeConfirmed)
             },
             markedUntrusted: { [weak owner] cwd in
                 // A read that fails asks the question, as before; the Mac records the answer.
                 guard let owner else { return false }
-                return (try? await owner.acpmux.isMarkedUntrusted(cwd)) == true
+                return await owner.creation.appTabFolderMarkedUntrusted(cwd, tabID: tabID, macID: owner.macID)
             })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
@@ -1164,6 +1167,8 @@ public final class LiveCoordinator {
         // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
         // proves itself (a missed probe) holds that link as standby, and no close is said for it.
         endWorkspacesRebind(session)
+        endWorkspacesRefusalRetry(session)
+        store.setWorkspacesRefusal(nil, macID: id)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.
@@ -1451,6 +1456,8 @@ public final class LiveCoordinator {
         discovery.resume()
         // How long the app was away decides whether a link is kept (LinkMachine.shortSuspend).
         for session in sessions.values { session.link.send(away.map { .resumed(after: $0) } ?? .resume) }
+        // A refused list's loop that waited in the background binds soon, not up to 30 s later.
+        for session in sessions.values { wakeWorkspacesRefusalRetry(session) }
     }
 
 }

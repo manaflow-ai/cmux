@@ -26,6 +26,8 @@ pub(crate) trait PageRow {
     /// Whether a chat list shows it on its own (`_acpmux/sessions {topLevelOnly}`): not a side
     /// chat and not a session another chat's agent started ([`top_level_summary`]).
     fn top_level(&self) -> bool;
+    /// Whether a census counts it (`_acpmux/sessions {activeOnly}`, [`active_summary`]).
+    fn active(&self) -> bool;
 }
 
 impl<R: PageRow + ?Sized> PageRow for &R {
@@ -47,6 +49,10 @@ impl<R: PageRow + ?Sized> PageRow for &R {
 
     fn top_level(&self) -> bool {
         (**self).top_level()
+    }
+
+    fn active(&self) -> bool {
+        (**self).active()
     }
 }
 
@@ -70,6 +76,24 @@ impl PageRow for Value {
     fn top_level(&self) -> bool {
         top_level_summary(self)
     }
+
+    fn active(&self) -> bool {
+        active_summary(self)
+    }
+}
+
+/// Whether the app's census (`AcpmuxQuit`: the quit dialog, Update When Idle) counts the chat
+/// `summary` describes, the rule `activeOnly` keeps: an agent process or a turn (a status other
+/// than idle and closed), the person's unsent text (`hasDraft`) or work below it
+/// (`workingBelow`). An idle chat with neither counts for nothing there, and is most of a
+/// daemon's chats.
+pub(crate) fn active_summary(summary: &Value) -> bool {
+    let quiet = summary
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|s| matches!(s, "idle" | "closed"));
+    let fact = |key: &str| summary.get(key).and_then(Value::as_bool) == Some(true);
+    !quiet || fact("hasDraft") || fact("workingBelow")
 }
 
 /// Whether a chat list shows the chat `summary` describes on its own, the rule every list's
