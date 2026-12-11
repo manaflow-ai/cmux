@@ -9,6 +9,7 @@ destination empty on failure so download-artifact takes over.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import importlib.util
 import sys
@@ -261,6 +262,110 @@ class FetchRunArtifact(unittest.TestCase):
             self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-auto")]), 0)
             self.assertEqual(fra.main(["--name", "art", "--dest", str(self.tmp / "cli-exp"), "--budget", "45"]), 0)
         self.assertEqual(seen_budgets, [None, 45.0])
+
+
+class RangeIntegrity(unittest.TestCase):
+    def setUp(self):
+        self.file = tempfile.TemporaryFile()
+        self.addCleanup(self.file.close)
+        self.file.write(b"abcdefgh")
+        self.file.flush()
+        self.api = mock.Mock()
+        self.api.blob_url.return_value = "https://example.invalid/renewed"
+        clock = mock.Mock()
+        clock.monotonic.return_value = 10.0
+        patch = mock.patch.object(fra, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ranged(self, attempts=1):
+        return fra.Ranged(self.api, {}, "https://example.invalid/old", Path("unused"), 8,
+                          parts=1, stall=1, attempts=attempts, deadline=20)
+
+    def response(self, content_range, data):
+        headers = {} if content_range is None else {"Content-Range": content_range}
+        return mock.Mock(status=206, headers=headers, read=mock.Mock(side_effect=data))
+
+    def contents(self):
+        return os.pread(self.file.fileno(), 8, 0)
+
+    def test_bad_content_range_is_rejected_before_writing(self):
+        for value in (None, "bytes 4-7/8", "bytes 0-3/9", "bytes 0-4/8"):
+            with self.subTest(value=value):
+                answer = self.response(value, [b"WXYZ"])
+                ranged = self.ranged()
+                with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(answer)):
+                    ranged.part(self.file.fileno(), 0, 3)
+                self.assertEqual(ranged.errors, ["range 0-3 stopped at byte 0"])
+                answer.read.assert_not_called()
+                self.assertEqual(self.contents(), b"abcdefgh")
+
+    def test_short_writes_are_completed(self):
+        answer = self.response("bytes 0-3/8", [b"WXYZ"])
+        write = os.pwrite
+        with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(answer)), \
+                mock.patch.object(os, "pwrite", side_effect=lambda fd, data, offset: write(fd, data[:2], offset)):
+            ranged = self.ranged()
+            ranged.part(self.file.fileno(), 0, 3)
+        self.assertEqual(ranged.errors, [])
+        self.assertEqual(self.contents(), b"WXYZefgh")
+
+    def test_retry_resumes_from_written_prefix(self):
+        write = os.pwrite
+        requests = []
+        calls = 0
+
+        def interrupted(fd, data, offset):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return write(fd, data[:2], offset)
+            if calls == 2:
+                raise OSError("interrupted write")
+            return write(fd, data, offset)
+
+        def stream(req, *args, **kwargs):
+            spec = req.get_header("Range")
+            requests.append(spec)
+            if spec == "bytes=0-3":
+                return contextlib.nullcontext(self.response("bytes 0-3/8", [b"WXYZ"]))
+            return contextlib.nullcontext(self.response("bytes 2-3/8", [b"YZ"]))
+
+        with mock.patch.object(fra.deadline_http, "stream", side_effect=stream), \
+                mock.patch.object(os, "pwrite", side_effect=interrupted):
+            ranged = self.ranged(attempts=2)
+            ranged.part(self.file.fileno(), 0, 3)
+        self.assertEqual(requests, ["bytes=0-3", "bytes=2-3"])
+        self.assertEqual(ranged.errors, [])
+        self.assertEqual(self.contents(), b"WXYZefgh")
+
+    def test_zero_write_is_an_error(self):
+        answer = self.response("bytes 0-3/8", [b"WXYZ"])
+        with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(answer)), \
+                mock.patch.object(os, "pwrite", return_value=0):
+            ranged = self.ranged()
+            ranged.part(self.file.fileno(), 0, 3)
+        self.assertEqual(ranged.errors, ["range 0-3 stopped at byte 0"])
+        self.assertEqual(self.contents(), b"abcdefgh")
+
+    def test_overlong_read_cannot_overwrite_neighbor(self):
+        answer = self.response("bytes 0-3/8", [b"WXYZ!?"])
+        with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(answer)):
+            ranged = self.ranged()
+            ranged.part(self.file.fileno(), 0, 3)
+        self.assertEqual(ranged.errors, ["range 0-3 stopped at byte 0"])
+        self.assertEqual(self.contents(), b"abcdefgh")
+
+    def test_probe_requires_exact_interval_and_one_byte(self):
+        for value, data in ((None, b"x"), ("bytes 1-1/8", b"x"), ("bytes 0-1/8", b"x"),
+                            ("bytes 0-0/0", b"x"), ("bytes 0-0/8", b""), ("bytes 0-0/8", b"xx")):
+            with self.subTest(value=value, data=data), mock.patch.object(
+                    fra.deadline_http, "stream", return_value=contextlib.nullcontext(self.response(value, [data]))):
+                with self.assertRaises(fra.Failed):
+                    fra.blob_size("https://example.invalid/blob", 1, 20)
+        with mock.patch.object(fra.deadline_http, "stream", return_value=contextlib.nullcontext(
+                self.response("bytes 0-0/8", [b"x"]))):
+            self.assertEqual(fra.blob_size("https://example.invalid/blob", 1, 20), 8)
 
 
 if __name__ == "__main__":

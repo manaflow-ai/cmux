@@ -28,6 +28,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -174,14 +175,26 @@ class Ranged:
                 with deadline_http.stream(request, left, stall=self.stall) as response:
                     if response.status != 206:
                         raise Failed(f"blob answered HTTP {response.status} to a range request")
+                    expected = f"bytes {offset}-{end}/{self.total}"
+                    if response.headers.get("Content-Range") != expected:
+                        raise Failed("blob returned an incorrect Content-Range")
                     while offset <= end:
                         if time.monotonic() > self.deadline:
                             raise Failed("deadline passed")
                         data = response.read(min(CHUNK, end + 1 - offset))
                         if not data:
                             raise Failed(f"blob closed the range at byte {offset}")
-                        os.pwrite(fd, data, offset)
-                        offset += len(data)
+                        if len(data) > end + 1 - offset:
+                            raise Failed("blob exceeded the requested range")
+                        view = memoryview(data)
+                        while view:
+                            if time.monotonic() >= self.deadline:
+                                raise Failed("deadline passed")
+                            written = os.pwrite(fd, view, offset)
+                            if written <= 0 or written > len(view):
+                                raise Failed("incomplete positional write")
+                            offset += written
+                            view = view[written:]
                 return
             except (OSError, Failed, urllib.error.URLError) as error:
                 with self.lock:
@@ -218,10 +231,12 @@ def blob_size(url: str, stall: float, deadline: float) -> int:
     request = urllib.request.Request(url, headers={"Range": "bytes=0-0", "User-Agent": "cmux-fetch-run-artifact"})
     with deadline_http.stream(request, max(deadline - time.monotonic(), 0.0), stall=stall) as response:
         content_range = response.headers.get("Content-Range") or ""
-        response.read()
-    if response.status != 206 or "/" not in content_range:
-        raise Failed(f"blob did not answer a range request (HTTP {response.status})")
-    return int(content_range.rsplit("/", 1)[1])
+        match = re.fullmatch(r"bytes 0-0/([1-9][0-9]*)", content_range)
+        if response.status != 206 or not match:
+            raise Failed(f"blob did not answer the one-byte range request (HTTP {response.status})")
+        if len(response.read(2)) != 1:
+            raise Failed("blob returned an invalid one-byte range body")
+    return int(match.group(1))
 
 
 def extract(archive: Path, dest: Path) -> list[str]:

@@ -145,6 +145,37 @@ class PublishedSourceTest(unittest.TestCase):
                 self.fake_compare(status, ahead_by=ahead)
                 self.assertNotIn("superseded=true", self.step("resolve-leave-build-slot.sh", **flags))
 
+    def test_full_local_history_avoids_github_but_a_miss_uses_the_existing_compare(self):
+        mirror_root = self.dir / "mirrors"
+        mirror = mirror_root / "cmux.git"
+        mirror_root.mkdir()
+        work = self.dir / "repo"
+        subprocess.run(["git", "init", "-q", str(work)], check=True)
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(work), *args], text=True).strip()
+        def commit(message):
+            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-q", "--allow-empty", "-m", message)
+            return git("rev-parse", "HEAD")
+        old, new = commit("old"), commit("new")
+        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(mirror)], check=True)
+        self.write_feed(ARM64, item(3, new))
+        marker = self.dir / "github-called"
+        gh = self.dir / "gh"
+        gh.write_text('#!/bin/sh\n: > "$CALL_MARKER"\nprintf \'%s\\n\' \'{"status":"behind","ahead_by":0,"behind_by":2}\'\n')
+        script = ROOT / "scripts/ci/nightly_next_same_sha.py"
+        env = {**self.env, "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "fixture",
+               "GLAEDA_GIT_MIRROR_DIR": str(mirror_root), "CALL_MARKER": str(marker)}
+        def check(sha):
+            return subprocess.run(["python3", str(script), "--or-ancestor", sha], env=env,
+                                  capture_output=True, text=True, timeout=8)
+        result = check(old)
+        self.assertEqual(result.stdout.strip(), "ancestor", result.stderr)
+        self.assertFalse(marker.exists(), "complete mirror still called GitHub")
+        result = check("f" * 40)
+        self.assertEqual(result.stdout.strip(), "ancestor", result.stderr)
+        self.assertTrue(marker.exists(), "missing local objects must keep the GitHub fallback")
+
 
 if __name__ == "__main__":
     unittest.main()
