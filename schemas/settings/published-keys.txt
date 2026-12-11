@@ -7,6 +7,9 @@ agentPane.composerLook
 agentPane.composerPlaceholder
 agentPane.composerRing
 agentPane.composerVimKeys
+agentPane.dictationEngine
+agentPane.dictationEngineModel
+agentPane.dictationEngineURL
 agentPane.dictationShortcut
 agentPane.dictationSource
 agentPane.display.changesPill
@@ -101,6 +104,7 @@ agentPane.showContextUsage
 agentPane.showDictation
 agentPane.showMachineLoadWarnings
 agentPane.spellChecking
+agentPane.voiceButton
 agentPane.zoom
 agents.additionalDirectories
 agents.appControl

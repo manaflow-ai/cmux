@@ -90,3 +90,14 @@ pub(super) async fn handle(
     }
     Ok(reply)
 }
+
+/// `_acpmux/queue_text` (`hub/queue_text.rs`), out of `dispatch_request` and boxed there, so its
+/// wait adds nothing to that future's size.
+pub(super) async fn queue_text(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    let s = hub.resolve(session_key(params)?)?;
+    // The queue a restart rebuilds from the log.
+    hub.session_log(&s).await;
+    let prompt_id = str_param(params, "promptId")
+        .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
+    hub.queued_text(&s, prompt_id)
+}

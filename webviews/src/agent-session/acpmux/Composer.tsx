@@ -5,7 +5,7 @@ import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
+import { chatPlace, chatMachine } from "./chatMachine";
 import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
@@ -39,7 +39,7 @@ import {
   type KnownPaths,
   inlineTokenSpans,
 } from "./attachments";
-import { annotationShots, useReleasedPicks } from "./designSelection";
+import { useReleasedPicks, annotationShots } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
 import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
@@ -50,7 +50,7 @@ import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
 import { chatProcessesHere } from "./processTerminal";
 import type { Project } from "./ProjectChooser";
-import { ComposerContext, ComposerBranch } from "./ComposerContext";
+import { ComposerBranch, ComposerContext } from "./ComposerContext";
 import type { CloudMachine } from "./cloudMachines";
 import { chatHasFirstSend, showsLocationRow, stripSlot, type StripSlot } from "./locationRow";
 import { createUnsentDraftThrottle, type UnsentDraftThrottle } from "./unsentDraftThrottle";
@@ -195,6 +195,7 @@ import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
 import { cloudStartComposerLook } from "./cloudStartComposer.experiment";
 import { composerShellLook } from "./composer/shellLook.experiment";
+import { VoiceStatus } from "./VoiceControls";
 import { composerFooterControls } from "./composer/footerControls.experiment";
 import { composerEmptyHeight } from "./composer/emptyHeight.experiment";
 // Composer look climbs' arms (composer/*.experiment.ts): gallery-only; default arms add nothing.
@@ -3872,6 +3873,7 @@ function ComposerFrame({
             {/* No status dot (Leo, 2026-11-30: "why have you not removed this yellow dot green red dot
                 thing yet"): a remote chat's link says only a link a person must know about, in words. */}
             <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
+            <VoiceStatus />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).

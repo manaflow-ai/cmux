@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 897,
+  "count": 901,
   "sections": [
     {
       "id": "general",
@@ -57,6 +57,38 @@
           "help": "Esc for normal mode, i to type again; h j k l, w b e, 0 $, x, dd and u edit. Return still sends.",
           "kind": "toggle",
           "default": false,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.dictationEngine",
+          "title": "Dictation Engine",
+          "help": "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key.",
+          "kind": "choice",
+          "default": "onDevice",
+          "group": "Agent Chat",
+          "values": [
+            "onDevice",
+            "openai",
+            "groq",
+            "localServer",
+            "whisperCpp",
+            "custom"
+          ]
+        },
+        {
+          "key": "agentPane.dictationEngineModel",
+          "title": "Dictation Model",
+          "help": "The model the dictation service uses. Empty uses the engine's default.",
+          "kind": "text",
+          "default": "",
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.dictationEngineURL",
+          "title": "Dictation Server URL",
+          "help": "Where the dictation service lives. Empty uses the engine's default.",
+          "kind": "text",
+          "default": "",
           "group": "Agent Chat"
         },
         {
@@ -257,6 +289,14 @@
           "key": "agentPane.spellChecking",
           "title": "Check Spelling While Typing",
           "help": "Underlines misspellings and offers system suggestions in the composer.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Chat"
+        },
+        {
+          "key": "agentPane.voiceButton",
+          "title": "Show Voice Mode Button",
+          "help": "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice.",
           "kind": "toggle",
           "default": false,
           "group": "Agent Chat"
@@ -9371,7 +9411,7 @@
           "title": "Hosts Sidebar",
           "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Labs"
         },
         {
@@ -9463,7 +9503,7 @@
         {
           "key": "deviceHub.url",
           "title": "Device Hub Address",
-          "help": "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+          "help": "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
           "kind": "url",
           "default": "",
           "group": "Device Hub"
@@ -9471,7 +9511,7 @@
         {
           "key": "macScreen.debug.relayOnly",
           "title": "Relay Only",
-          "help": "Mac Screen tabs connect only through the relay, to test it.",
+          "help": "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
           "kind": "toggle",
           "default": false,
           "group": "Mac Screen"

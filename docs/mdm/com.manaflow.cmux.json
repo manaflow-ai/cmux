@@ -44,6 +44,32 @@
       "title" : "Vim Keys in the Composer",
       "type" : "boolean"
     },
+    "agentPane.dictationEngine" : {
+      "default" : "onDevice",
+      "description" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key.",
+      "enum" : [
+        "onDevice",
+        "openai",
+        "groq",
+        "localServer",
+        "whisperCpp",
+        "custom"
+      ],
+      "title" : "Dictation Engine",
+      "type" : "string"
+    },
+    "agentPane.dictationEngineModel" : {
+      "default" : "",
+      "description" : "The model the dictation service uses. Empty uses the engine's default.",
+      "title" : "Dictation Model",
+      "type" : "string"
+    },
+    "agentPane.dictationEngineURL" : {
+      "default" : "",
+      "description" : "Where the dictation service lives. Empty uses the engine's default.",
+      "title" : "Dictation Server URL",
+      "type" : "string"
+    },
     "agentPane.dictationShortcut" : {
       "default" : "",
       "description" : "The shortcut sent to your dictation app. Empty uses the app's default.",
@@ -798,6 +824,12 @@
       "default" : false,
       "description" : "Underlines misspellings and offers system suggestions in the composer.",
       "title" : "Check Spelling While Typing",
+      "type" : "boolean"
+    },
+    "agentPane.voiceButton" : {
+      "default" : false,
+      "description" : "Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice.",
+      "title" : "Show Voice Mode Button",
       "type" : "boolean"
     },
     "agentPane.zoom" : {
@@ -5496,7 +5528,7 @@
       "type" : "boolean"
     },
     "labs.hostsSidebar" : {
-      "default" : true,
+      "default" : false,
       "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
       "title" : "Hosts Sidebar",
       "type" : "boolean"
