@@ -830,13 +830,15 @@ final class ChatScrollBench: NSObject {
             }
             if name == "landfollowstream" {
                 // A page of older turns asked for at the top lands after the reader is back at the
-                // newest row of an answer that streams.
+                // newest row of an answer that streams: up to the top of what is loaded and two
+                // seconds in all there (the page takes longer, `CMUX_MOBILE_STRESS_PAGE_MS`), back
+                // to the newest row, and the page lands under the follow.
                 steps.append(quiet("streamOn", .stream(on: true), 20))
                 for round in 1...3 {
                     steps += toNewest
-                    steps.append(quiet("flingUpToTop", .flingToEdge(up: true), edgeSeconds))
+                    steps.append(quiet("toTopOfLoaded", .restAtTop(pages: 99, band: false), 2))
                     steps.append(Step(pass: name, name: "backToNewest\(round)", drive: .jump(toTop: false), seconds: 8))
-                    steps.append(Step(pass: name, name: "followLanding\(round)", drive: .rest, seconds: 5))
+                    steps.append(Step(pass: name, name: "followLanding\(round)", drive: .rest, seconds: 7))
                 }
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 continue
