@@ -52,9 +52,62 @@ enum ChatRowText {
         traits.userInterfaceStyle.rawValue | traits.accessibilityContrast.rawValue << 4 | traits.userInterfaceLevel.rawValue << 8
     }
 
+    /// Where a `UILabel` `labelHeight` tall puts the top of text `textHeight` tall (`ChatTextProbe` found the
+    /// rule, 2026-12-11). Its text box starts a whole pixel down: half of what the label has over the text's
+    /// height in whole pixels, rounded up. In the box the last line's baseline sits on a whole pixel, and the
+    /// lines above keep their own advance from it. So the block is not centered to a fraction of a pixel: drawn
+    /// from a centered top, some lines of a paragraph landed a pixel above or below the label's.
+    static func labelTop(_ text: NSAttributedString, width: CGFloat, textHeight: CGFloat, labelHeight: CGFloat, scale: CGFloat) -> CGFloat {
+        let over = (labelHeight * scale).rounded() - (textHeight * scale - 0.001).rounded(.up)
+        let box = max(0, (over / 2 - 0.001).rounded(.up))
+        guard let baseline = lastBaseline(text, width: width, textHeight: textHeight) else { return box / scale }
+        let inBox = baseline * scale
+        // A twentieth of a pixel short of the whole pixel: from there the drawing rounds every baseline the label's way.
+        return (box + inBox.rounded() - inBox - 0.05) / scale
+    }
+
+    /// The last line's baseline below the top of `text` laid out `width` wide (nil: no line).
+    static func lastBaseline(_ text: NSAttributedString, width: CGFloat, textHeight: CGFloat) -> CGFloat? {
+        // One descent throughout and plain line heights: the block ends the last line's descent below its baseline.
+        var descent: CGFloat?
+        var plain = !text.string.hasSuffix("\n")
+        if plain {
+            text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, _, stop in
+                let style = attributes[.paragraphStyle] as? NSParagraphStyle
+                let fixedLines = style.map { $0.minimumLineHeight != 0 || $0.maximumLineHeight != 0 || $0.lineHeightMultiple != 0 } ?? false
+                guard let font = attributes[.font] as? UIFont, !fixedLines, attributes[.attachment] == nil, attributes[.baselineOffset] == nil else {
+                    plain = false
+                    stop.pointee = true
+                    return
+                }
+                let own = -font.descender
+                if let known = descent, abs(known - own) > 0.01 {
+                    plain = false
+                    stop.pointee = true
+                    return
+                }
+                descent = own
+            }
+        }
+        if plain, let descent { return textHeight - descent }
+        // Fonts of more than one descent, or lines of a set height: laid out once more to read the last line's baseline.
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.usesFontLeading = false
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyphs = manager.glyphRange(for: container)
+        guard glyphs.length > 0 else { return nil }
+        var line = NSRange()
+        let rect = manager.lineFragmentRect(forGlyphAt: NSMaxRange(glyphs) - 1, effectiveRange: &line)
+        return rect.minY + manager.location(forGlyphAt: line.location).y
+    }
+
     /// `text` as a `UILabel` `labelHeight` tall with no line limit draws it, the top `size` of it:
-    /// lines at their glyphs' own heights (no font leading), the block centered in the label's
-    /// height, text without a color or a font in the label's own. Any thread.
+    /// lines at their glyphs' own heights (no font leading), the block where the label puts it
+    /// (`labelTop`), text without a color or a font in the label's own. Any thread.
     static func draw(_ text: NSAttributedString, size: CGSize, labelHeight: CGFloat, scale: CGFloat, traits: UITraitCollection,
                      top fixed: CGFloat? = nil, options: NSStringDrawingOptions = [.usesLineFragmentOrigin],
                      rectHeight: CGFloat? = nil, context: NSStringDrawingContext? = nil) -> ChatTextPicture? {
@@ -85,10 +138,7 @@ enum ChatRowText {
             image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
                 let bounds = text.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude),
                                                options: [.usesLineFragmentOrigin], context: nil)
-                // Centered as the label centers it. Not yet to the pixel on every line: of eleven ways to
-                // place it, this came nearest a UILabel's own drawing (0.11% of a screen's pixels differ:
-                // some lines sit one pixel lower). `ChatTextProbe` compares the two per label.
-                let top = fixed ?? max(0, labelHeight - bounds.height) / 2
+                let top = fixed ?? labelTop(text, width: size.width, textHeight: bounds.height, labelHeight: labelHeight, scale: scale)
                 let bounded = options.contains(.truncatesLastVisibleLine)
                 text.draw(with: CGRect(x: 0, y: top, width: size.width,
                                        height: rectHeight ?? (bounded ? labelHeight - top : max(labelHeight - top, bounds.height) + 4)),
@@ -419,6 +469,12 @@ enum ChatTextProbe {
                 }
             }
         }
+        // The rule the pictures are drawn by (`ChatRowText.labelTop`).
+        if let got = ChatRowText.draw(text, size: size, labelHeight: size.height, scale: scale, traits: traits),
+           let gotData = got.contents.dataProvider?.data {
+            rules["anchored"] = differingRows(wantData, gotData, bytesPerRow: want.bytesPerRow, otherBytesPerRow: got.contents.bytesPerRow,
+                                              rows: min(want.height, got.height))
+        }
         line["rules"] = rules
         // Each line of text's first pixel row, in the label's drawing and in the centered one: which lines sit apart, and by how much.
         if want.height >= 100 || exact.isEmpty, let mine = differ(center).image {
@@ -517,14 +573,16 @@ final class ChatRowPictures {
         return Int(min(max(ProcessInfo.processInfo.physicalMemory / 128, 32 << 20), 96 << 20))
     }()
 
-    /// A quarter of it for a minute after a memory warning (`relieve`).
-    var budget: Int { CACurrentMediaTime() < pressedUntil ? Self.fullBudget / 4 : Self.fullBudget }
+    /// At most `pressedBudget` for a minute after a memory warning (`relieve`).
+    var budget: Int { CACurrentMediaTime() < pressedUntil ? min(Self.fullBudget, Self.pressedBudget) : Self.fullBudget }
+    /// What the pictures keep for a minute after a memory warning: the smallest budget any device gets.
+    static let pressedBudget = 32 << 20
     private var pressedUntil: CFTimeInterval = 0
     /// Counts each `relieve` and `reset`: pictures drawn for what was let go are not kept when they land.
     private var generation = 0
 
     /// A memory warning: every picture kept goes (a label on screen keeps the one it shows; nothing
-    /// else holds one), what is on its way is not kept, and for a minute a quarter of the budget is.
+    /// else holds one), what is on its way is not kept, and for a minute no more than `pressedBudget` is.
     func relieve() {
         ChatPerfSignal.count("chat.textPicturesPurgedMB", Double(bytes) / Double(1 << 20))
         pressedUntil = CACurrentMediaTime() + 60

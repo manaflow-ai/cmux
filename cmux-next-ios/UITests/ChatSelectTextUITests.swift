@@ -77,7 +77,7 @@ final class ChatSelectTextUITests: XCTestCase {
                 }
                 XCTAssertTrue(writeUp.exists, "\(rowText): the paragraph with the link is in the transcript\n\(app.debugDescription)")
                 func state() -> String {
-                    "bars=" + app.navigationBars.allElementsBoundByIndex.map(\.identifier).joined(separator: ",")
+                    "bars=" + app.navigationBars.allElementsBoundByIndex.map { $0.identifier }.joined(separator: ",")
                         + " sheets=\(app.sheets.count) paragraph=\(writeUp.exists && writeUp.isHittable)"
                 }
                 let before = state()
@@ -107,6 +107,8 @@ final class ChatSelectTextUITests: XCTestCase {
         let outcome = XCTAttachment(string: "elements in both: \(both.count) of label \(label.count), picture \(picture.count)\n"
             + "link tap, label rows: \(link["label"] ?? "-")\nlink tap, picture rows: \(link["picture"] ?? "-")")
         outcome.name = "rowtext-outcome"
+        print("ROWTEXT both=\(both.count) label=\(label.count) picture=\(picture.count) same=\(both.map { picture[$0] ?? "" } == both.map { label[$0] ?? "" })"
+            + " linkLabel=[\(link["label"] ?? "-")] linkPicture=[\(link["picture"] ?? "-")]")
         outcome.lifetime = .keepAlways
         add(outcome)
         XCTAssertGreaterThanOrEqual(both.count, 8, "both launches show the same answer")

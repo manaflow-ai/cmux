@@ -988,6 +988,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var picturesSeen: (offset: CGFloat, time: CFTimeInterval) = (0, 0)
     /// The list's rows when the pictures were last asked for: how many, the first and the last.
     private var picturesRows: (count: Int, first: String?, last: String?) = (0, nil, nil)
+    /// How far past the screen the pictures last asked for reach (the budget can cut the window short of what
+    /// was wanted ahead), and the rows then asked for that had no layout to draw from yet.
+    private var picturesReach = CGFloat.greatestFiniteMagnitude
+    private var picturesMissing: [String] = []
 
     /// Where the list is about to be (an animated scroll's end, a jump's landing) and until when the
     /// rows there are asked for first, ahead of the ones on the way.
@@ -1014,7 +1018,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         picturesSeen = (offset, now)
         let ahead = min(max(speed * 0.33, screen * 1.5), screen * 4)
         // Asked again once the reader moved half a screen (a third of what is drawn ahead, when that is more), or turned.
-        guard again || down != picturesDown || abs(offset - picturesAt) >= max(screen / 2, ahead / 3) else { return }
+        // Sooner when the budget cut the last window short of that: half of what it reached past the screen.
+        let step = min(max(screen / 2, ahead / 3), max(screen / 8, picturesReach / 2))
+        guard again || down != picturesDown || abs(offset - picturesAt) >= step else { return }
         let askBegan = ChatTextCounts.cpuMs()
         defer {
             ChatTextCounts.add("chat.textAskMs", ChatTextCounts.cpuMs() - askBegan)
@@ -1024,9 +1030,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         picturesDown = down
         picturesRows = (layout.items.count, layout.items.first?.id, layout.items.last?.id)
         lookup.setPictureTraits(collectionView.traitCollection)
-        var ids = layout.ids(from: offset - (down ? screen / 2 : ahead), to: offset + screen + (down ? ahead : screen / 2))
+        // Behind the reader a screen and a half stays too: those rows were drawn on the way, and a reader who
+        // turns, or starts from rest the other way, is shown them before a new picture could land.
+        let behind = screen * 1.5
+        var ids = layout.ids(from: offset - (down ? behind : ahead), to: offset + screen + (down ? ahead : behind))
         // Nearest the reader first.
         if !down { ids.reverse() }
+        var pinned = false
         if let target = picturesTarget {
             if now > target.until || abs(target.offset - offset) < screen / 2 {
                 picturesTarget = nil
@@ -1035,11 +1045,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let there = layout.ids(from: target.offset - screen / 2, to: target.offset + screen * 1.5)
                 let landing = Set(there)
                 ids = there + ids.filter { !landing.contains($0) }
+                pinned = true
             }
+        }
+        let nearCount = ids.count
+        // Where Jump to bottom and Jump to top land, after the rows around the reader: their cut shows a screen
+        // at the list's end in one frame, with no time to draw it. Not an end whose turns are on disk or on the
+        // Mac: the jump then shows another page's rows.
+        var ends: [String] = []
+        if !endsBeforeNewest, layout.room.after == 0 {
+            ends += layout.ids(from: layout.contentHeight - screen * 2.5, to: layout.contentHeight).reversed()
+        }
+        if !(source.pagesHistory && store.hasEarlierHistory), layout.room.before == 0 {
+            ends += layout.ids(from: topRest - screen / 2, to: topRest + screen * 2)
+        }
+        if !ends.isEmpty {
+            let near = Set(ids)
+            ids += ends.filter { !near.contains($0) }
         }
         // The running answer's last row changes before a picture of it could land: it is drawn as it shows.
         if store.isRunning, let last = shownIDs.last { ids.removeAll { $0 == last } }
         let asked = lookup.pictureWindow(ids)
+        picturesReach = ahead
+        if !pinned, asked.covered < min(nearCount, ids.count), let top = layout.top(of: ids[asked.covered]) {
+            picturesReach = max(0, down ? top - (offset + screen) : offset - top)
+        }
+        picturesMissing = asked.missing
         pictures.want(asked.jobs, window: asked.window)
         if !asked.missing.isEmpty { prepare(asked.missing, urgent: true) }
     }
@@ -1571,7 +1602,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         defer { reloading = wasReloading }
         // Rows that came into the list around the reader (a page landed) have their text drawn at once.
         defer {
-            if lookup.pictures != nil, !wasReloading, picturesRows != (layout.items.count, layout.items.first?.id, layout.items.last?.id) {
+            if lookup.pictures != nil, !wasReloading,
+               picturesRows != (layout.items.count, layout.items.first?.id, layout.items.last?.id) || picturesMissing.contains(where: { lookup.pictureReady($0) }) {
                 picturesAhead(again: true)
             }
         }
@@ -2568,18 +2600,23 @@ final class ChatRowLookup {
     /// The native rows among `ids` (nearest the reader first) whose text is drawn ahead: as many as
     /// the pictures' budget holds (`window`), those of them not drawn yet (`jobs`), and the rows
     /// with no layout yet, which are laid out first (`missing`).
-    func pictureWindow(_ ids: [String]) -> (window: [ChatRowPictures.Key], jobs: [ChatRowPictures.Job], missing: [String]) {
-        guard let pictures, let traits = pictureTraits else { return ([], [], []) }
+    /// `covered`: how many of `ids`, from the first, the budget had room for.
+    func pictureWindow(_ ids: [String]) -> (window: [ChatRowPictures.Key], jobs: [ChatRowPictures.Job], missing: [String], covered: Int) {
+        guard let pictures, let traits = pictureTraits else { return ([], [], [], ids.count) }
         let scale = max(traits.displayScale, 1)
         var window: [ChatRowPictures.Key] = [], jobs: [ChatRowPictures.Job] = [], missing: [String] = []
         var bytes = 0
         let budget = pictures.budget * 85 / 100
-        for id in ids {
+        var covered = ids.count
+        for (index, id) in ids.enumerated() {
             guard let key = pictureKey(id) else { continue }
             // Drawn or on its way: only its place in the window is noted.
             if let known = pictures.bytes(key) {
                 bytes += known
-                guard bytes <= budget else { break }
+                guard bytes <= budget else {
+                    covered = index
+                    break
+                }
                 window.append(key)
                 continue
             }
@@ -2591,11 +2628,20 @@ final class ChatRowLookup {
             guard let layout = layouts.made(id) else { continue }
             let texts = layout.pictureTexts
             bytes += texts.reduce(0) { $0 + ChatRowPictures.bytes($1.frame.size, scale: scale) }
-            guard bytes <= budget else { break }
+            guard bytes <= budget else {
+                covered = index
+                break
+            }
             window.append(key)
             jobs.append(ChatRowPictures.Job(key: key, texts: texts, scale: scale, traits: traits))
         }
-        return (window, jobs, missing)
+        return (window, jobs, missing, covered)
+    }
+
+    /// Row `id` has the layout its pictures are drawn from.
+    func pictureReady(_ id: String) -> Bool {
+        guard let key = pictureKey(id) else { return false }
+        return layouts.has(id, revision: key.revision, expanded: key.expanded)
     }
 
     /// The cell type each row was last configured in (true: native).
