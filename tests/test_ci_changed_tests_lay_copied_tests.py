@@ -90,6 +90,17 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
             misses += run_misses(load(wf), wf.name)
         self.assertEqual(misses, [])
 
+    def test_changed_tests_restore_pr_files_after_the_overlay(self) -> None:
+        doc = load(WORKFLOWS / "changed-tests.yml")
+        steps = doc["jobs"]["changed-tests"]["steps"]
+        lay = next(i for i, step in enumerate(steps) if step.get("name") == LAY_TESTS)
+        restore = next((step for step in steps[lay + 1:]
+                        if step.get("name") == "Restore PR test files after ci-stable overlay"), None)
+        self.assertIsNotNone(restore)
+        run = str((restore or {}).get("run", ""))
+        self.assertIn('"$RUNNER_TEMP/changed-tests-paths"', run)
+        self.assertIn('git checkout -- "$path"', run)
+
     def test_the_guard_sees_each_miss(self) -> None:
         checkout = {"uses": "actions/checkout@abc"}
         lay_s = {"name": LAY_SCRIPTS, "uses": "actions/download-artifact@x", "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}}

@@ -173,6 +173,21 @@ jobs:
           pattern: ci-infra-tests-*
           merge-multiple: true
           path: tests
+      # The overlay carries tests that read the overlaid scripts, but it must not replace a test changed by this PR.
+      # Otherwise the changed-tests route runs an older test file and can report a failure for code the PR never had.
+      - name: Restore PR test files after ci-stable overlay
+        if: steps.candidates.outputs.full == 'true'
+        run: |
+          set -euo pipefail
+          while IFS= read -r path; do
+            case "$path" in
+              tests/*)
+                if git cat-file -e "HEAD:$path" 2>/dev/null; then
+                  git checkout -- "$path"
+                fi
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed-tests-paths"
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |
