@@ -679,6 +679,46 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
 
 
+def test_prepush_workflow_archive_never_follows_links_or_needs_extraction_filters() -> None:
+    from unittest import mock
+
+    gate = _gate()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = git_fixture_env.fixture_env()
+        repo = git_fixture_env.init_repo(root / "repo", env=env)
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        content = "on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+        (workflows / "base.yml").write_text(content)
+        outside = root / "outside.yml"
+        outside.write_text(content)
+
+        def commit(message):
+            argv = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+            subprocess.run([*argv, "add", "-A"], env=env, check=True)
+            subprocess.run([*argv, "commit", "-qm", message], env=env, check=True)
+            return subprocess.check_output([*argv, "rev-parse", "HEAD"], env=env, text=True).strip()
+
+        base = commit("base")
+        (workflows / "regular.yaml").write_text(content)
+        regular = commit("regular")
+        (workflows / "link.yml").symlink_to(outside)
+        linked = commit("linked")
+        (workflows / "second.yml").symlink_to("base.yml")
+        second = commit("second")
+
+        # This exercises the same extraction path on every Python, including
+        # versions whose TarFile.extractall has no filter argument.
+        with mock.patch.object(gate.tarfile.TarFile, "extractall",
+                               side_effect=AssertionError("archive extraction must not run")):
+            assert gate.reusable_perms_drift(repo, base, regular) == []
+            assert gate.reusable_perms_drift(repo, regular, linked) == [
+                "link.yml: workflow archive member is not a regular file"]
+            assert gate.reusable_perms_drift(repo, linked, second) == [
+                "second.yml: workflow archive member is not a regular file"]
+
+
 def load_tests(loader, tests, pattern):
     """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
     import unittest
