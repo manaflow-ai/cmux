@@ -7327,10 +7327,22 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
       - *x89
       - *x90
+      # The language packs are content addressed and need nothing from the download publish: they upload beside it,
+      # and the step before the feed write joins them (the app's pin never names an unpublished pack).
+      - name: Start the language packs beside the download publish
+        if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" language-packs -- bash "$PUBLISH_TOOLING/cmux-next/publish-language-packs.sh" language-packs
       - *x91
       - *x91m
       - *x92
-      - *x92b
+      - name: Publish the language packs
+        if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
+        run: python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" language-packs --timeout 600
       - *x93
       - *x94
       - *x95

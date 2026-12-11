@@ -567,6 +567,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(join, names.index("Refuse stray processes before secrets"))
         self.assertLess(join, next(i for i, n in enumerate(names) if n.startswith("Import signing cert")))
 
+    def test_the_language_packs_upload_beside_the_download_and_land_before_the_feed(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        start = names.index("Start the language packs beside the download publish")
+        download = names.index("Publish the nightly-next download to R2")
+        join = names.index("Publish the language packs")
+        feed = names.index("Upload nightly-next appcasts to R2")
+        self.assertLess(start, download)
+        self.assertLess(download, join)
+        self.assertLess(join, feed)
+        self.assertIn("background_build.py start", run_body(steps[start]))
+        self.assertIn("publish-language-packs.sh", run_body(steps[start]))
+        self.assertIn("background_build.py join", run_body(steps[join]))
+        self.assertNotIn("continue-on-error", steps[join])
+        self.assertEqual(steps[start].get("if"), steps[join].get("if"))
+
     def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
