@@ -48,7 +48,7 @@
   // Layout: the content is one inset plane on the glass, no outline around a lone pane, no
   // shade, no sidebar line: the change of material is the edge. Lines stay only between two
   // content panes, where both sides are the same material.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.sidebarSurface": "same",
   "sidebar.border": false,

@@ -6,8 +6,12 @@
 # NEXT_BASE_AUTOFIX_WINDOW_MINUTES (default 120), repaired or is still in flight. A held run is cancelled by
 # its window job, so it ends cancelled and base-autofix-since.sh passes over it: the next run that repairs
 # diffs from the last successful one and so covers every held push. Runs that never count: cancelled and
-# skipped ones (held runs among them), the push of this workflow's own repair commit, which repairs nothing, and a
-# failed run with no repair commit pushed after it (it pushed nothing).
+# skipped ones (held runs among them), the push of this workflow's own repair commit, which repairs nothing, a
+# completed run (green or red) with no repair commit pushed after it (it pushed nothing), and a run in flight for
+# longer than NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES (default 90; a repair takes ~45 min), which is stuck.
+# 2026-12-04: run 47336402173 ended success having pushed no repair (the base did not compile, so there was nothing
+# it could repair), and the window held 7 push runs on it for 2 h; base autofix repaired nothing on feat-cmux-next
+# for 3 h. The workflow's concurrency group and the in-flight hold still keep one repair at a time.
 # Nor does a completed run that took under NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS (default 300): only its window job
 # ran, so it was held and its cancel was refused. 2026-11-27: that cancel 403s whenever the job token's hour is
 # spent, so held runs ended success, each held the next as "ended success", and base autofix repaired nothing
@@ -22,7 +26,8 @@
 #
 #   base-autofix-window.sh RUN_ID [BRANCH]
 # Env: GH_TOKEN (actions: read), GITHUB_REPOSITORY, GITHUB_EVENT_NAME, GITHUB_RUN_ATTEMPT,
-#      NEXT_BASE_AUTOFIX_WINDOW_MINUTES, NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS, BASE_AUTOFIX_CARGO_CHANGED; BASE_AUTOFIX_WINDOW_NOW (epoch seconds, tests only).
+#      NEXT_BASE_AUTOFIX_WINDOW_MINUTES, NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS, NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES,
+#      BASE_AUTOFIX_CARGO_CHANGED; BASE_AUTOFIX_WINDOW_NOW (epoch seconds, tests only).
 set -uo pipefail
 
 run_id="${1:?usage: base-autofix-window.sh RUN_ID [BRANCH]}"
@@ -32,6 +37,8 @@ window="${NEXT_BASE_AUTOFIX_WINDOW_MINUTES:-}"
 [[ -n "$window" ]] || window=120
 held_max="${NEXT_BASE_AUTOFIX_HELD_MAX_SECONDS:-}"
 [[ "$held_max" =~ ^[0-9]+$ ]] || held_max=300
+stuck_max="${NEXT_BASE_AUTOFIX_STUCK_MAX_MINUTES:-}"
+[[ "$stuck_max" =~ ^[0-9]+$ ]] || stuck_max=90
 
 say() { printf 'run=%s\nwhy=%s\n' "$1" "$2"; }
 
@@ -63,9 +70,11 @@ since="$(date -u -d "@$((now - window * 60))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" 
 # 2026-11-26 20:00-23:30Z every window read but a few failed open with the job token's hour spent, so 37 repairs
 # ran in 3 h instead of about 2 (about 8.7k runner-min/day of autofix, all red on base reds; run 45910636692).
 url="repos/$repo/actions/workflows/cmux-next-base-autofix.yml/runs?branch=$branch&event=push&created=%3E%3D$since&per_page=100"
-# The fifth field: a completed run's seconds from start to last update ("" when either time is missing).
+# The fifth field: a completed run's seconds from start to last update ("" when either time is missing). The sixth:
+# when the run was created, in epoch seconds ("" when missing), so a run in flight too long reads as stuck.
 took_jq='if .status == "completed" and .run_started_at and .updated_at then (.updated_at | fromdate) - (.run_started_at | fromdate) else "" end'
-jq_rows=".workflow_runs[] | [.id, .status, (.conclusion // \"\"), .display_title, ($took_jq)] | map(tostring) | join(\"\\u001f\")"
+created_jq='if .created_at then (.created_at | fromdate) else "" end'
+jq_rows=".workflow_runs[] | [.id, .status, (.conclusion // \"\"), .display_title, ($took_jq), ($created_jq)] | map(tostring) | join(\"\\u001f\")"
 read_ok="" read_err="" errf="$(mktemp)"
 # shellcheck disable=SC2086 # BASE_AUTOFIX_POOL_TOKENS is a space-separated list
 for token in "${GH_TOKEN:-}" ${BASE_AUTOFIX_POOL_TOKENS:-}; do
@@ -92,7 +101,7 @@ while IFS=$'\x1f' read -r id _ _ title _; do
 done < <(printf '%s\n' "$rows")
 
 # Fields split on the unit separator: a tab is whitespace to read, so an empty conclusion would vanish.
-while IFS=$'\x1f' read -r id status conclusion title took; do
+while IFS=$'\x1f' read -r id status conclusion title took created; do
   [[ -n "$id" ]] || continue
   # Only older runs hold this one: of two runs that start together, the older decides and the newer follows it.
   (( id < run_id )) || continue
@@ -100,6 +109,10 @@ while IFS=$'\x1f' read -r id status conclusion title took; do
     "chore(next): base autofix at "* | "chore(next): pin GhosttyKit for ghostty "*) continue ;;
   esac
   if [[ "$status" != completed ]]; then
+    # Stuck in flight (a hung job, a runner that never came): it never holds the next one past the bound.
+    if [[ "$created" =~ ^[0-9]+$ ]] && (( now - created > stuck_max * 60 )); then
+      continue
+    fi
     say false "run $id is in flight (window ${window} min)"
     exit 0
   fi
@@ -108,8 +121,8 @@ while IFS=$'\x1f' read -r id status conclusion title took; do
   esac
   # Held with its cancel refused: it ended success (or failure) having repaired nothing.
   [[ "$took" =~ ^[0-9]+$ ]] && (( took < held_max )) && continue
-  # A failed run that pushed no repair commit after it started repaired nothing: it never holds the next one.
-  [[ "$conclusion" == failure ]] && (( newest_repair < id )) && continue
+  # A run that pushed no repair commit after it started repaired nothing, green or red: it never holds the next one.
+  (( newest_repair < id )) && continue
   say false "run $id ended $conclusion within the last ${window} min"
   exit 0
 done < <(printf '%s\n' "$rows")

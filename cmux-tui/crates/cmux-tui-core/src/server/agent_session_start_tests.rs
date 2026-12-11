@@ -2,15 +2,19 @@ use super::*;
 
 /// A Cloud chat on the caller's own VM starts as a new chat on the caller's app does: the
 /// person's bypass (`fullAccess`) or `standard` gives no `ask` policy, so it neither starts in
-/// Manual nor refuses a mode the person picks later. A phone, another host, an `ask` setting and
-/// an app from before the param keep `ask`.
+/// Manual nor refuses a mode the person picks later. Another host, an `ask` setting and an app
+/// from before the param keep `ask`; the person's phone never gets a forced `ask`.
 #[test]
 fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(start_policy(true, false, Some("fullAccess")), None);
     assert_eq!(start_policy(true, false, Some("standard")), None);
     assert_eq!(start_policy(true, false, Some("ask")), Some("ask"));
     assert_eq!(start_policy(true, false, None), Some("ask"));
-    assert_eq!(start_policy(true, true, Some("fullAccess")), Some("ask"));
+    // The person's phone starts as the person's app does: their default on their own VM, else
+    // acpmux's start level (no forced `ask`).
+    assert_eq!(start_policy(true, true, Some("fullAccess")), None);
+    assert_eq!(start_policy(false, true, Some("fullAccess")), None);
+    assert_eq!(start_policy(false, true, None), None);
     assert_eq!(start_policy(false, false, Some("fullAccess")), Some("ask"));
     let parsed = |mode: &str| {
         serde_json::from_value::<StartParams>(
@@ -636,6 +640,11 @@ fn acpmux_restarting(
     (path, seen)
 }
 
+/// The daemon's own link to `socket`.
+fn own(socket: &std::path::Path) -> AcpmuxSocket {
+    AcpmuxSocket::local(socket.to_path_buf())
+}
+
 fn creates(seen: &Mutex<Vec<(String, Option<String>)>>) -> Vec<Option<String>> {
     seen.lock()
         .unwrap()
@@ -656,7 +665,7 @@ fn a_create_acpmux_closed_under_is_sent_again_with_its_key() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let created = create_session(&own(&socket), &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -673,7 +682,7 @@ fn a_create_without_create_keys_is_not_sent_again() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let created = create_session(&own(&socket), &mut link, new, until);
     assert_eq!(created, Err(LinkError::Closed));
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -686,7 +695,7 @@ fn a_check_acpmux_closed_under_is_asked_again() {
     let (socket, seen) = restarting_acpmux(json!([]), "_acpmux/web_modes", 1);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let table = ask_again(&own(&socket), &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
@@ -702,7 +711,7 @@ fn a_create_acpmux_stop_answered_restarting_is_sent_again_with_its_key() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let created = create_session(&own(&socket), &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -718,7 +727,7 @@ fn a_create_stop_answered_restarting_without_keys_is_not_sent_again() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let created = create_session(&own(&socket), &mut link, new, until);
     assert!(matches!(created, Err(LinkError::Rpc(..))), "{created:?}");
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -730,7 +739,7 @@ fn a_check_stop_answered_restarting_is_asked_again() {
     let (socket, seen) = acpmux_restarting(json!([]), "_acpmux/web_modes", 1, true);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let table = ask_again(&own(&socket), &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
@@ -768,20 +777,16 @@ fn a_hosted_mcp_pick_is_a_list_of_plain_ids() {
     assert_eq!(params(json!(many)).invalid_field(), Some("hosted_mcp_servers"));
 }
 
-/// The pick reaches acpmux as the session's env only on the caller's own Cloud VM, never a phone's start:
+/// The pick reaches acpmux as the session's env only on the caller's own Cloud VM (the app's or the phone's):
 /// elsewhere the chat keeps every server. An empty pick is sent as empty (no `cmux-hosted`), not dropped.
 #[test]
 fn a_hosted_mcp_pick_becomes_session_env_only_on_the_callers_own_cloud_vm() {
     let picked = vec!["cmux-hosted".to_owned(), "mcps_linear".to_owned()];
     assert_eq!(
-        hosted_mcp_env(Some(&picked), true, false),
+        hosted_mcp_env(Some(&picked), true),
         Some(json!({"CMUX_HOSTED_MCP_SERVERS": "cmux-hosted,mcps_linear"}))
     );
-    assert_eq!(
-        hosted_mcp_env(Some(&[]), true, false),
-        Some(json!({"CMUX_HOSTED_MCP_SERVERS": ""}))
-    );
-    assert_eq!(hosted_mcp_env(None, true, false), None);
-    assert_eq!(hosted_mcp_env(Some(&picked), false, false), None);
-    assert_eq!(hosted_mcp_env(Some(&picked), true, true), None);
+    assert_eq!(hosted_mcp_env(Some(&[]), true), Some(json!({"CMUX_HOSTED_MCP_SERVERS": ""})));
+    assert_eq!(hosted_mcp_env(None, true), None);
+    assert_eq!(hosted_mcp_env(Some(&picked), false), None);
 }

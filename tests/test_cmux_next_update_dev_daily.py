@@ -82,7 +82,15 @@ elif name == "plutil":
             except (KeyError, IndexError, ValueError): sys.exit(1)
         print(len(value) if isinstance(value, (list, dict)) else value)
 elif name == "codesign":
-    pass
+    # The stand-in bundle's signer, unless a test says otherwise.
+    requirement = next((arg[3:] for arg in args if arg.startswith("-R=")), None)
+    if requirement is not None:
+        with open(state / "requirement.log", "a") as log:
+            log.write(requirement + "\n")
+        signed_team = (state / "signed-team").read_text().strip() if (state / "signed-team").exists() else "7WLXT3NR37"
+        signed_id = (state / "signed-identifier").read_text().strip() if (state / "signed-identifier").exists() else "com.cmuxterm.app.debug.next"
+        if signed_team not in requirement or signed_id not in requirement:
+            sys.exit(1)
 elif name == "osascript":
     script = " ".join(args)
     if "exists process" in script:
@@ -266,6 +274,44 @@ def test_a_first_install_quits_nothing_and_opens_the_app() -> None:
             assert [c for c in calls if c[0] == "open"] == [["open", str(mac.app)]], (answer, calls)
             assert "Reopened" not in result.stdout, result.stdout
             assert "Opened" in result.stdout, result.stdout
+
+
+def test_the_requirement_pins_the_cmux_developer_id() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        assert mac.update().returncode == 0
+        requirement = (mac.state / "requirement.log").read_text()
+        # Anchored at Apple, signed by cmux's team, as cmux NEXT DEV's identifier.
+        assert "anchor apple generic" in requirement
+        assert "7WLXT3NR37" in requirement
+        assert "com.cmuxterm.app.debug.next" in requirement
+
+
+def test_a_bundle_from_another_team_is_not_installed() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        before = mac.installed()
+        (mac.state / "signed-team").write_text("OTHERTEAM")
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        result = mac.update()
+        assert result.returncode != 0, result.stdout
+        assert "Developer ID" in result.stderr, result.stderr
+        # The bad build was refused before the running app was quit or replaced.
+        assert mac.installed() == before, (before, mac.installed())
+        assert not [c for c in mac.calls() if c[:3] == ["cmux", "app", "quit-keep-sessions"]], mac.calls()
+        assert mac.running()
+
+
+def test_the_signer_team_cannot_be_overridden_by_environment() -> None:
+    with tempfile.TemporaryDirectory(prefix="dev-daily-") as scratch:
+        mac = Mac(scratch, running=True)
+        (mac.state / "signed-team").write_text("OTHERTEAM")
+        mac.publish("2026-10-11T19:02:10Z", "bbbb  cmux-NEXT-DEV.zip\n")
+        result = mac.update(env={"CMUX_NEXT_DEV_TEAM": "OTHERTEAM"})
+        assert result.returncode != 0, result.stdout
+        assert "Developer ID" in result.stderr, result.stderr
+        assert mac.running()
 
 
 def main() -> int:

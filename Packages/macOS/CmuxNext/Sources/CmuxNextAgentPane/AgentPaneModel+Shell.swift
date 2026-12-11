@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 extension AgentPaneModel {
@@ -9,6 +10,10 @@ extension AgentPaneModel {
     func respondToShell(_ request: AgentPaneRequest) async -> [String: Any] {
         switch request {
         case .shellRun(let command, let cwd):
+            // Reject NUL bytes before passing to C-string `strdup` in AgentPaneShell.
+            guard !command.utf8.contains(0), cwd?.utf8.contains(0) != true else {
+                return AgentPaneReply.failure(code: "shell.failed", message: Self.shellFailureMessage(AgentPaneShell.Failure.spawnFailed(EINVAL)))
+            }
             // Page script cannot make a gesture: only the user's Return or click runs a command.
             guard transport.gestures.consume() else {
                 return AgentPaneReply.failure(code: "shell.gesture_required", message: Self.shellGestureMessage)

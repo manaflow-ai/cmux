@@ -5,6 +5,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextHomeEngine
 import CmuxNextLayout
@@ -28,6 +29,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     /// Layout plus the bottom screen bar; what the window shows.
     private(set) lazy var contentView = WorkspaceContentView(layoutView: layoutView, bar: screenBar.view)
     private(set) var emptyView: EmptyWorkspaceView?
+    private lazy var dockEmptyView = DockEmptyView { [weak self] in self?.newFromEmptyState(terminal: $0) } // a dock's empty page
     /// The next stand-in pane's views (New Column, New Row, Cmd-D), made while this workspace shows and its layout is still, parked hidden in its layout.
     private(set) lazy var paneSpare = IdleSpare(owner: "PaneSpare", on: services.mainWork) { [weak self] in self.map { $0.layoutView.parkingSpare(PaneController.Spare(services: $0.services), view: \.view) } }
     private var paneSpareMotion: LayoutOverlaySyncObservation?
@@ -302,8 +304,7 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
         let wasApplying = isApplying
         isApplying = true
         defer { isApplying = wasApplying }
-        if layoutModel.acceptsEdgeDockDrops != appliedTree.edgeDocks { layoutModel.acceptsEdgeDockDrops = appliedTree.edgeDocks }
-        if layoutModel.acceptsRowOps != appliedTree.rows { layoutModel.acceptsRowOps = appliedTree.rows } // no row op without rows-v1 (rows.md step 4)
+        LayoutSizingCoordinator.syncCapabilities(on: layoutModel, daemon: daemon, edgeDocks: appliedTree.edgeDocks, rows: appliedTree.rows)
         layoutModel.apply(screens: result.screens)
         #if DEBUG
         DebugLayoutCounters.notePanes(layoutModel.screens.reduce(0) { $0 + $1.panes.count }, of: self)
@@ -350,17 +351,21 @@ final class WorkspaceContentController: LayoutPaneContentProvider {
     private func updateEmptyState() {
         let isEmpty = layoutModel.screens.allSatisfy { $0.panes.isEmpty }
         let shows = isEmpty && !(workspace.key.map { emptyWorkspaceRepair.isSettling($0) } ?? false)
+        if shows, services.windows.controller(for: state.id)?.holdsDock(workspace.id) == true {
+            dockEmptyView.hideShortcut = services.registry.effectiveShortcut(for: "window.toggleDockRight")?.displayString
+            return contentView.showEmpty(dockEmptyView)
+        }
         if shows, emptyView == nil { emptyView = EmptyWorkspaceView(onNew: { [weak self] in self?.newFromEmptyState() }) } // made the first time it shows
         emptyView?.failure = workspace.key.flatMap { emptyWorkspaceRepair.failure($0) }
         contentView.showEmpty(shows ? emptyView : nil)
     }
 
-    private func newFromEmptyState() {
+    private func newFromEmptyState(terminal: Bool = false) {
         guard let key = workspace.key else {
             services.windows.newWorkspace(in: state)
             return
         }
-        emptyWorkspaceRepair.createFirstTab(key) { [weak self] surface in
+        emptyWorkspaceRepair.createFirstTab(key, terminal: terminal) { [weak self] surface in
             guard let self else { return }
             expectFocus(on: surface)
             applyCurrent()

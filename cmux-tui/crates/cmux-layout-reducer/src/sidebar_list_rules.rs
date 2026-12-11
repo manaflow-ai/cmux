@@ -57,6 +57,10 @@ pub struct Workspace {
     pub archived: bool,
     /// `agentChip == .needsYou`.
     pub needs_you: bool,
+    /// `isPinnedInGroup`: pinned inside its group. It lists first there, and neither a fold nor
+    /// "Show N more" hides it (pinning-DESIGN.md rule 2).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 /// A list's folds.
@@ -160,12 +164,14 @@ pub fn fold(
         // entry holds it too.
         let holds_active =
             run.iter().any(|e| ws(e.index).map(|w| w.id.as_str()) == o.active.as_deref());
+        // A pin inside the group stays where the person put it: at the top, in sight.
+        let stays = holds_active || run.iter().any(|e| ws(e.index).is_some_and(|w| w.pinned));
         let first = run.first().and_then(|e| ws(e.index));
         match first {
-            Some(w) if o.folds_archived && w.archived && !holds_active => archived.push(run),
-            Some(w) if o.folds_done && w.done && !holds_active => done.push(run),
-            Some(w) if o.settles(w) && !holds_active => settled.push(run),
-            Some(w) if o.automates(w) && !holds_active => automatic.push(run),
+            Some(w) if o.folds_archived && w.archived && !stays => archived.push(run),
+            Some(w) if o.folds_done && w.done && !stays => done.push(run),
+            Some(w) if o.settles(w) && !stays => settled.push(run),
+            Some(w) if o.automates(w) && !stays => automatic.push(run),
             _ => shown.push(run),
         }
     }
@@ -216,7 +222,9 @@ fn limiting<'a>(
         }
         let stays = run.iter().any(|e| {
             ws(e.index).is_some_and(|w| {
-                (o.active.is_some() && o.active.as_deref() == Some(w.id.as_str())) || w.needs_you
+                (o.active.is_some() && o.active.as_deref() == Some(w.id.as_str()))
+                    || w.needs_you
+                    || w.pinned
             })
         });
         if n < o.row_limit || stays {

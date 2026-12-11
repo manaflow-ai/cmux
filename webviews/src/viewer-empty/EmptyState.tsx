@@ -13,6 +13,8 @@ import { relativeTime } from "./time";
 export interface EmptyStateProps {
   kind: "diff" | "markdown" | "editor";
   title: string;
+  /** One line under the title: why the page shows this (a diff tab that lost its repository). */
+  detail?: string;
   /** The text over the page while something is dragged onto it. */
   dropText: string;
   onDrop(item: DroppedItem): void;
@@ -21,7 +23,7 @@ export interface EmptyStateProps {
   children: ReactNode;
 }
 
-export function EmptyState({ kind, title, dropText, onDrop, error, children }: EmptyStateProps) {
+export function EmptyState({ kind, title, detail, dropText, onDrop, error, children }: EmptyStateProps) {
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
   const enter = (event: DragEvent<HTMLDivElement>) => {
@@ -56,6 +58,7 @@ export function EmptyState({ kind, title, dropText, onDrop, error, children }: E
     >
       <div className="ve-column">
         <h1 className="ve-title">{title}</h1>
+        {detail ? <p className="ve-detail">{detail}</p> : null}
         {children}
         {error ? (
           <p className="ve-error" role="alert">
