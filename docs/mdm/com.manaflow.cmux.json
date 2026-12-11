@@ -5496,7 +5496,7 @@
       "type" : "boolean"
     },
     "labs.hostsSidebar" : {
-      "default" : true,
+      "default" : false,
       "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
       "title" : "Hosts Sidebar",
       "type" : "boolean"
