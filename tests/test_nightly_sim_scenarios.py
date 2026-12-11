@@ -11,6 +11,12 @@ Why: cmux-infra 18fbf09826 (12-10 11:56Z, "nightly-next: publish an Intel build"
 then failed at "Point the signing steps at the build products" (runs 48651728122, 48656228646, 48671285121,
 48675782291). Replayed here with that commit's decide.cjs and one-job.sh, the normal-publish scenario fails with
 the same message. Linux, no token, about 12 s.
+
+It runs lint.py too: cmux#79754 (12-10) turned the overlay into a copy of the job's own sparse scripts/ci, and
+decide, whose sparse checkout lacked inline-01-read-the-node-pins.sh, died on exit 127 (runs 48679416459,
+48681289163, 48681446450). nightly-sim passed that pull request: its script check read the whole tree, not each
+job's checkout. lint.py's script-not-checked-out rule (cmux#79978) reads each job's sparse checkout and does not
+count on the overlay, which falls back to that same checkout when it fails.
 """
 from __future__ import annotations
 
@@ -28,6 +34,13 @@ class NightlySimScenarios(unittest.TestCase):
     def test_every_scenario_keeps_its_expectation(self):
         done = subprocess.run([sys.executable, str(SIM)], cwd=ROOT, capture_output=True, text=True, timeout=600,
                               stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+
+    def test_the_workflow_lint_passes(self):
+        # Every script a step starts exists in the tree (with a cmux-infra candidate laid over it, the candidate's
+        # scripts/ci) and in the job's checkout; needs, outputs and step ids line up (scripts/nightly-sim/lint.py).
+        done = subprocess.run([sys.executable, str(SIM.parent / "lint.py")], cwd=ROOT, capture_output=True, text=True,
+                              timeout=300, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
 
     def test_the_signing_paths_step_runs_its_real_script(self):

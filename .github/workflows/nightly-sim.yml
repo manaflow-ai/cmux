@@ -18,6 +18,8 @@ on:
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
       - "tests/test_nightly_sim_scenarios.py"
+      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
+      - ".github/workflows/ci-infra-overlay.yml"
       # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
       - "!scripts/nightly-sim/**/*.md"
       - "scripts/cmux-next/lib/origin-net.sh"
