@@ -340,11 +340,12 @@ class WorkflowTests(unittest.TestCase):
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
             self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
+        self.assertEqual(job["steps"][0]["name"], "Clean this job's workdir on an owned Mac")
+        tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step")
-        self.assertLess(job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")),
-                        min(credential_indices))
+        self.assertLess(tooling_index, min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (

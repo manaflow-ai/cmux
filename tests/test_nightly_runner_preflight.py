@@ -387,11 +387,16 @@ class Notice(unittest.TestCase):
 
 class Wiring(unittest.TestCase):
     JOBS = yaml.safe_load(expand((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")))["jobs"]
+    CLASSIC_HANDOFF_JOBS = yaml.safe_load(
+        (ROOT / ".github/workflows/nightly-classic-handoff.yml").read_text(encoding="utf-8")
+    )["jobs"]
 
     def test_the_handoff_gate_outlasts_runner_setup(self) -> None:
         # Run 48768275204 (rc/v2.0.0): setup plus the sparse checkout took 1m46s, and the 2-minute job limit cancelled
         # the whole nightly before the gate's check ran. The limit leaves room for a slow self-hosted setup.
-        self.assertGreaterEqual(int(self.JOBS["nightly-handoff-gate"]["timeout-minutes"]), 10)
+        caller = self.JOBS["nightly-handoff-gate"]
+        self.assertNotIn("timeout-minutes", caller)
+        self.assertGreaterEqual(int(self.CLASSIC_HANDOFF_JOBS["nightly-handoff-gate"]["timeout-minutes"]), 10)
 
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
