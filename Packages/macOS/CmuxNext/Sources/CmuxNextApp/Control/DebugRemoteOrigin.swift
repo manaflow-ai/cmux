@@ -48,8 +48,7 @@ enum DebugRemoteOrigin {
                     let controller = services.paneController(for: pane)
                     reply["pane"] = .object([
                         "id": .string(pane.resourceID?.rawValue ?? pane.id), "daemon_local": .bool(daemon.isLocal),
-                        "shown": .bool(controller != nil), "selected": controller?.selectedTab.map { .string($0.id) } ?? .null,
-                        "default": pane.tabs.indices.contains(pane.defaultTabIndex) ? .string(pane.tabs[pane.defaultTabIndex].id) : .null,
+                        "shown": .bool(controller != nil), "selected": controller?.selectedTab.map { .string($0.id) } ?? .null, "default": pane.tabs.indices.contains(pane.defaultTabIndex) ? .string(pane.tabs[pane.defaultTabIndex].id) : .null,
                         "tabs": .array(pane.tabs.map { tab in
                             .object(["id": .string(tab.id), "resource": tab.resourceID.map { .string($0.rawValue) } ?? .null,
                                      "kind": .string(String(describing: tab.kind)), "remote": remote(tab.remote), "origin": .string(origin(tab))])

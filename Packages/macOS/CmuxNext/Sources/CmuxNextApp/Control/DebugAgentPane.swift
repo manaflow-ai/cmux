@@ -232,7 +232,7 @@ enum DebugAgentPane {
         let panes: [String]
     }
 
-    /// The agent page shown in `pane` (its key or topology id), or `tab`'s page in the pane of any window that shows it now
+    /// The agent page shown in `pane` (its key or topology id), or `tab`'s own page in the pane of any window that selected it
     /// (`tab` wins; with two windows an untargeted read takes the first window's focused pane: maybe another window's chat). Untargeted: the
     /// agent tab in a window's focused pane, else the only pane that shows one (an untargeted `palette.newAgentChat` in a
     /// window that is not key). With several such panes and none focused it fails and names them.
@@ -246,9 +246,7 @@ enum DebugAgentPane {
         for controller in services.windows.controllers {
             guard let content = controller.content else { continue }
             if let requestedTab {
-                // The tab's own page (never the pane's previous one), also in a window behind another that has not drawn the selection.
-                guard let pane = content.panes.values.first(where: { $0.currentTabKey == requestedTab || $0.selectedTab?.id == requestedTab }),
-                      let view = services.agentTabs.existingView(requestedTab) else { continue }
+                guard let pane = content.panes.values.first(where: { $0.currentTabKey == requestedTab || $0.selectedTab?.id == requestedTab }), let view = services.agentTabs.existingView(requestedTab) else { continue }
                 return .success((pane.paneKey, view))
             }
             if let requested {
