@@ -270,6 +270,7 @@ impl HubCarrier {
                     () = crate::pause_quiet::entered() => {
                         *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
                         tracing::info!("hub carrier: closing relay registration while machine pauses");
+                        // timeout: best-effort close of a registration the pause already abandons; it re-registers on wake, so a slow close is cut at 300 ms
                         let _ = tokio::time::timeout(
                             Duration::from_millis(300),
                             registration.shutdown(),
