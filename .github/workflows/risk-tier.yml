@@ -401,6 +401,8 @@ jobs:
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           LABEL: ${{ steps.grade.outputs.label }}
+          # The event's own copy of the labels: a PR that already has a risk label needs no label read.
+          EVENT_LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
         run: |
           create_labels() {
             for tier in low normal high; do
@@ -411,7 +413,9 @@ jobs:
               --description "A maintainer looked at this high-risk PR (agents never add it)" 2>/dev/null || true
           }
           labels() { gh pr view "$NUMBER" --repo "$REPO" --json labels --jq '.labels[].name'; }
-          if [ -z "${READ_TOKEN:-}" ] || ! current=$(GH_TOKEN="$READ_TOKEN" labels); then
+          if grep -qE '(^| )risk:(low|medium|normal|high)( |$)' <<<"$EVENT_LABELS"; then
+            current=$(tr ' ' '\n' <<<"$EVENT_LABELS")
+          elif [ -z "${READ_TOKEN:-}" ] || ! current=$(GH_TOKEN="$READ_TOKEN" labels); then
             current=$(labels)
           fi
           # risk:medium is the old name for risk:normal.
@@ -419,10 +423,14 @@ jobs:
             [ "$old" = "$LABEL" ] || gh pr edit "$NUMBER" --repo "$REPO" --remove-label "$old"
           done
           if ! grep -qx "$LABEL" <<<"$current"; then
-            gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL" || {
+            if ! err=$(gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL" 2>&1 >/dev/null); then
+              printf '%s\n' "$err" >&2
+              # Create the labels only when the label is missing: a refused token (spent hour, 403) made 5 more
+              # calls per run on the same empty pool (16 of risk tier's 52 calls, 2026-12-11 12:00Z).
+              grep -qi "not found" <<<"$err" || exit 1
               create_labels
               gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
-            }
+            fi
           fi
 
       - name: Log the glaeda-route App budget after
