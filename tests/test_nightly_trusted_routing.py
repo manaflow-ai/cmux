@@ -92,7 +92,9 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas')
+                      'republish-nightly-deltas',
+                      # #80259: the retry dispatch mints the release App token (test_nightly_owned_minis_only.HOSTED_LOOP_JOBS).
+                      'retry-nightly-next')
 # supersede-queued-nightly-next (#78082) holds no secret, only its job's actions: write token; it left RESERVED_LINUX
 # for the nightly-only Mac pool after it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
