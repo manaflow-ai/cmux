@@ -73,10 +73,12 @@ class CorruptWorkspaceCheck(unittest.TestCase):
         self.assertTrue((self.ws / ".git/index").is_file())
         self.assertTrue((self.ws / "scripts/ci/tool.sh").is_file())
 
-    def test_missing_objects_are_still_refused(self) -> None:
+    def test_a_missing_tree_is_still_refused(self) -> None:
+        # The commit is still there and its tree is gone: what a half-fetched or pruned .git leaves.
+        tree = subprocess.run(["git", "-C", str(self.ws), "rev-parse", "HEAD^{tree}"], check=True, capture_output=True,
+                              text=True).stdout.strip()
         self.hook_reset()
-        shutil.rmtree(self.ws / ".git/objects")
-        (self.ws / ".git/objects").mkdir()
+        (self.ws / ".git/objects" / tree[:2] / tree[2:]).unlink()
         done = self.run_step()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("runner workspace corrupt", done.stdout)
