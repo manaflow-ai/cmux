@@ -695,3 +695,4 @@ tests/test_ci_ui_shot_check.py
 tests/test_nightly_in_run_version_passes_require.py
 tests/test_nightly_sign_shadow_step.py
 tests/test_secret_scripts_never_trace.py
+tests/test_ci_result_key.py

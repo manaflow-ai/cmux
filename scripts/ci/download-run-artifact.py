@@ -77,7 +77,12 @@ retry_deadline: float | None = None
 # held it forever. 30 minutes is far past any range that is moving (the whole 242 MB app takes about 10 s over
 # 16 ranges, and 611 s over download-artifact's one connection) and no tighter than the steps that run this,
 # which have no step timeout of their own.
-RANGE_STALL_SECONDS = 120
+# The stall bound is 30 s, not 120: a range that is moving sends bytes every few milliseconds, and a stalled one
+# held its whole attempt for the full bound. RC run 48262788994 (2026-12-09, build-sign-notarize-nightly):
+# all 32 ranges of the prepared app stalled for 120 s, twice, so the parallel step hit its 10 minute
+# timeout and the download-artifact fallback then fetched the same app in 30 s. At 30 s three stalled attempts
+# end in about 100 s and the fallback starts by then. CMUX_ARTIFACT_RANGE_STALL_SECONDS overrides it.
+RANGE_STALL_SECONDS = float(os.environ.get("CMUX_ARTIFACT_RANGE_STALL_SECONDS") or "30")
 RANGE_DEADLINE_SECONDS = 30 * 60
 
 

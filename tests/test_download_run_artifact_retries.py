@@ -242,6 +242,14 @@ class CallSiteTests(unittest.TestCase):
         self.assertEqual(self.slept, [], "the redirect retried after the lookup spent the deadline")
 
 
+class RangeStallTests(unittest.TestCase):
+    def test_a_stalled_range_gives_up_in_30_seconds_not_120(self) -> None:
+        # RC run 48262788994: 32 ranges stalled 120 s each, twice; the step timed out at 10 minutes and the
+        # one-connection fallback then took 30 s. Three stalled attempts at 30 s end well inside the step timeout.
+        self.assertEqual(download.RANGE_STALL_SECONDS, 30)
+        self.assertLess(3 * download.RANGE_STALL_SECONDS + 2 + 4, 10 * 60 / 4)
+
+
 class WorkflowTests(unittest.TestCase):
     def test_every_ranged_download_with_a_fallback_has_its_own_step_timeout(self) -> None:
         # A range that trickles under the stall bound could hold the step past the job's timeout; the job is then
