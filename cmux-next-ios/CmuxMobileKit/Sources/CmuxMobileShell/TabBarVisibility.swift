@@ -92,9 +92,7 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             pendingAnimated = animated
             if Self.appliesOnNextFrame {
                 // The page this update built is laid out and committed in this frame; the bar moves, and
-                // the tab is laid out for its new safe area, in the next one. `afterPage`: a hide waits
-                // one frame more, for the frame that builds the pushed page (`hidesAfterPage`).
-                framesToWait = Self.hidesAfterPage && hidden ? 2 : 1
+                // the tab is laid out for its new safe area, in the next one.
                 let link = CADisplayLink(target: self, selector: #selector(applyOnFrame))
                 link.add(to: .main, forMode: .common)
                 applyLink = link
@@ -112,21 +110,10 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         /// after, as the run loop happens to order them (the open bench, 2026-12-11: 13 of 20 opens
         /// in the same frame, a 123 ms frame; 7 in the next, 58 ms then 78 ms). On, it is always
         /// the next frame, and until then the appearance and layout callbacks below leave the bar.
-        static let appliesOnNextFrame = applyMode == "frame" || applyMode == "afterPage"
-        /// `afterPage`: a hide lands two frames after the update, a show one. A hide comes with a push,
-        /// and with `tabs.pageInsets` `placed` the pushed page is built in the frame after the update
-        /// (the window gives it its safe area then). Moving the bar at the start of that frame ran the
-        /// build inside `setTabBarHidden`'s own layout of the tab container, then laid the tab out
-        /// again for the new safe area, all in one frame. A show comes with a pop, which builds nothing.
-        static let hidesAfterPage = applyMode == "afterPage"
-        private static let applyMode = DevSwitch.shellTabBarApply.current()
+        static let appliesOnNextFrame = DevSwitch.shellTabBarApply.current() == "frame"
         private var applyLink: CADisplayLink?
-        /// Frames the pending change still waits (`appliesOnNextFrame`).
-        private var framesToWait = 0
 
         @objc private func applyOnFrame() {
-            framesToWait -= 1
-            guard framesToWait <= 0 else { return }
             applyLink?.invalidate()
             applyLink = nil
             guard let animated = pendingAnimated else { return }
