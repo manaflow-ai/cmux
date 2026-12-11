@@ -65,6 +65,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
+import gh_http  # noqa: E402
 
 MAX_ATTEMPTS = 3
 API_ATTEMPTS = 3
@@ -75,6 +76,12 @@ TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui",)
 # The reusable build workflow's legs: "build / build TARGET", "build-linux / build TARGET", and the
 # macOS fallback's legs under its own caller job.
 BUILD_LEG_MARK = " / build "
+# QUEUED_LEG_STALL: cmux-tui-artifacts.yml's queued-leg watch fails this step, then cancels its run, when a build leg
+# waited 15 min with no runner and no leg ran (scripts/ci/cmux_tui_queued_leg_watch.py). Its rerun is attempt 2, where
+# the legs take the retry runner. 2026-12-10: the NIGHTLY's darwin leg sat 65 min queued on a label no runner took.
+STALL_WATCH_JOB = "watch the build legs for a stalled queue"
+STALL_WATCH_STEP = "Watch for a build leg queued past its bound"
+STALL_BRANCHES = ("feat-cmux-next", "nightly-next")
 
 
 @dataclass(frozen=True)
@@ -83,8 +90,22 @@ class Decision:
     reason: str
 
 
+def stall_cancelled(jobs: list[dict]) -> bool:
+    """Whether the queued-leg watch marked this run: its watch step failed (it cancels the run next)."""
+    return any(job.get("name") == STALL_WATCH_JOB and any(
+        st.get("name") == STALL_WATCH_STEP and st.get("conclusion") == "failure" for st in job.get("steps") or [])
+        for job in jobs)
+
+
 def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], compile_red: bool = False) -> Decision:
     """Pure policy: what to do with one workflow run."""
+    if (run.get("status") == "completed" and run.get("conclusion") == "cancelled" and run.get("event") == "push"
+            and (run.get("head_branch") or "") in STALL_BRANCHES and stall_cancelled(jobs)):
+        attempt = int(run.get("run_attempt") or 1)
+        if attempt >= MAX_ATTEMPTS:
+            return Decision("skip", f"attempt {attempt} reached the cap of {MAX_ATTEMPTS}")
+        return Decision("rerun-failed-jobs", "the queued-leg watch cancelled it: a build leg waited past its bound "
+                                             "with no runner; attempt 2 takes the retry runner")
     if run.get("status") != "completed" or run.get("conclusion") != "failure":
         return Decision("skip", f"run is {run.get('status')}/{run.get('conclusion')}, not a completed failure")
     # The pushes nightly-next promotes from; a red lane branch or PR is usually a real failure.
@@ -157,8 +178,7 @@ def _api(method: str, url: str, token: str) -> object:
     # and wait out a short limit instead of leaving the failed publish unretried.
     for attempt in range(1, API_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read()
+            _, body, _ = gh_http.request(request, 30, raise_errors=True)
             return json.loads(body) if body else None
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", "replace")[:500]
@@ -176,8 +196,8 @@ def _log_text(url: str, token: str) -> str | None:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
                                                    "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read().decode("utf-8", "replace")
+        _, body, _ = gh_http.request(request, 60, raise_errors=True)
+        return body.decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as err:
         print(f"GET {url}: {err}", file=sys.stderr)
         return None
