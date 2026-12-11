@@ -1583,7 +1583,7 @@
    (a menu closed with Esc hands focus back here) draws the same pill and a hairline in the row's
    own ink, never the bright shared ring; Increase Contrast keeps the shared ring. The step back is 88%, the
    most it can be and keep 4.5:1 (68% drew "High" at 3.03:1 light, 3.99:1 dark). */
-.acpmux-composer-foot .acpmux-model .acpmux-model-detail { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
+.acpmux-composer-foot .acpmux-model .acpmux-model-detail:not([data-auth-warn]) { color: color-mix(in srgb, currentcolor var(--instrument-ink-effort-label, 88%), transparent); }
 /* The shared ring (pages/shared/desktop.css) draws from these two tokens with !important, so the
    button narrows them on itself. */
 @media not (prefers-contrast: more) {
@@ -1798,10 +1798,19 @@
    row with the same specificity, so this names the bar too and wins by order (the diagnostics in
    composer-alignment-measure.test.ts showed the bar as one 102 px flex item in row 1). */
 .acpmux-composer-bar.acpmux-composer-inner { display: contents; }
+.acpmux-composer-box > .acpmux-unsigned-top-strip { grid-column: 1 / -1; grid-row: 1; align-self: stretch; }
 .acpmux-composer-box > .acpmux-attachments { grid-column: 1 / -1; grid-row: 1; }
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-attachments { grid-row: 2; }
 .acpmux-composer-box[data-composer-grid] > .acpmux-composer-field-menu > * {
   grid-column: 2;
   grid-row: 2;
+}
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] > .acpmux-composer-field-menu > * {
+  grid-row: 3;
+}
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > :not(.acpmux-composer-actions),
+.acpmux-composer-box[data-composer-grid][data-unsigned-strip] .acpmux-composer-inner > .acpmux-composer-actions {
+  grid-row: 3;
 }
 /* Shell mode starts at the row's top as the prompt does (it stretches): where the controls' column
    is taller than one line in the field's insets (a large chrome size under the attachments' band),
