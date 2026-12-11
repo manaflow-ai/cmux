@@ -261,6 +261,120 @@ import Testing
         // Find, zoom, Disabled, History, Help, Settings (6 rows) and two separators.
         #expect(size.height == MenuMetrics.highlightInset * 2 + rows + GlassMenuMaterial.rowHeight)
     }
+
+    @Test func theStepperButtonsAreHeliumPillsWithVerticalDivider() {
+        let fixture = Fixture()
+        let size = fixture.list.fittingMenuSize()
+        fixture.list.frame = NSRect(origin: .zero, size: size)
+        fixture.list.layoutSubtreeIfNeeded()
+        let row = fixture.zoomRow
+        #expect(row.divider.bounds.height == GlassMenuStepperButton.side)
+        #expect(row.divider.bounds.width == Metrics.lineWidth(1))
+        for button in [row.minus, row.plus, row.resetButton] {
+            #expect(button.bounds.width == GlassMenuStepperButton.side)
+            #expect(button.bounds.height == GlassMenuStepperButton.side)
+            #expect(button.fillCornerRadius == Metrics.buttonCornerRadius)
+        }
+    }
+
+    @Test func trailingFullScreenActionClosesMenuAndValueResetsZoom() throws {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let target = GlassMenuStepperTarget()
+        let make = { (title: String, key: String, flags: NSEvent.ModifierFlags) -> NSMenuItem in
+            let item = NSMenuItem(title: title, action: #selector(GlassMenuStepperTarget.run(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = flags
+            item.target = target
+            return item
+        }
+        let zoom = GlassMenuStepperItem(
+            title: "Zoom",
+            decrement: make("Zoom Out", "-", [.command]),
+            increment: make("Zoom In", "=", [.command]),
+            reset: make("Actual Size", "0", [.command]),
+            trailingAction: make("Toggle Full Screen", "f", [.control, .command])
+        ) { "\(target.percent)%" }
+        menu.addItem(zoom)
+        menu.addItem(.separator())
+        menu.addItem(make("Settings", ",", [.command]))
+
+        let glass = GlassMenu(menu: menu)
+        glass.chromeStyle = .browserMore
+        var closes = 0
+        glass.onClose = { closes += 1 }
+        glass.loadRows()
+
+        let size = glass.list.fittingMenuSize()
+        #expect(size.width >= GlassMenuListView.browserMoreMinWidth)
+        #expect(size.height == 8 * 2 + GlassMenuMaterial.rowHeight * 2 + GlassMenuListView.browserMoreSeparatorHeight)
+
+        let row = try #require(glass.list.stepperRow(at: 0))
+        let fullScreen = try #require(row.trailingActionButton)
+        #expect(row.plus.press())
+        #expect(row.valueLabel.stringValue == "110%")
+        #expect(row.resetButton.press(), "clicking the centered zoom percent resets to Actual Size")
+        #expect(row.valueLabel.stringValue == "100%")
+        #expect(closes == 0)
+
+        #expect(fullScreen.press())
+        Self.turnRunLoop()
+        #expect(closes == 1, "Full Screen button closes the menu")
+        #expect(target.ran.last == "Toggle Full Screen")
+    }
+
+    @Test func browserMoreSubmenuIsCompactFlushAndRendersSectionHeadersUnindented() throws {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if #available(macOS 14.0, *) {
+            menu.addItem(.sectionHeader(title: "Save"))
+        }
+        let save = menu.addItem(withTitle: "Save Page As…", action: nil, keyEquivalent: "")
+        save.image = NSImage.menuSymbol("square.and.arrow.down")
+
+        let parent = GlassMenu(menu: NSMenu())
+        parent.chromeStyle = .browserMore
+        let sub = GlassMenu(menu: menu)
+        sub.chromeStyle = .browserMore
+        sub.parentMenu = parent
+        sub.loadRows()
+
+        let size = sub.list.fittingMenuSize()
+        #expect(size.width >= GlassMenuListView.browserMoreSubmenuMinWidth)
+        #expect(size.width < GlassMenuListView.browserMoreMinWidth, "narrow submenus hug content instead of stretching to 303 pt")
+
+        if #available(macOS 14.0, *) {
+            let header = try #require(sub.list.view(at: 0) as? PopupRowView)
+            #expect(!header.isInteractive, "section headers are never interactive")
+            #expect(header.rowLayout.leadingColumn == 0, "section headers align flush with the icon column leading edge")
+            #expect(header.rowLayout.fillRadius == 0, "browserMore rows use Helium full-bleed highlights")
+            let actionRow = try #require(sub.list.view(at: 1) as? PopupRowView)
+            #expect(actionRow.rowLayout.leadingColumn == 16)
+            #expect(actionRow.rowLayout.fillRadius == 0)
+            // Keyboard nav skips section headers even when autoenablesItems == false.
+            sub.list.highlightFirst()
+            #expect(sub.list.highlightedIndex == 1)
+        }
+    }
+
+    private final class LazyMenuDelegate: NSObject, NSMenuDelegate {
+        var updates = 0
+        func menuNeedsUpdate(_ menu: NSMenu) {
+            updates += 1
+            menu.removeAllItems()
+            menu.addItem(withTitle: "Dynamic Bookmark", action: nil, keyEquivalent: "")
+        }
+    }
+
+    @Test func glassMenuInvokesMenuNeedsUpdateForLazyDelegateMenus() {
+        let menu = NSMenu()
+        let delegate = LazyMenuDelegate()
+        menu.delegate = delegate
+        let glass = GlassMenu(menu: menu)
+        glass.loadRows()
+        #expect(delegate.updates == 1)
+        #expect(glass.list.rowCount == 1)
+        #expect(glass.list.row(at: 0)?.item?.title == "Dynamic Bookmark")
+    }
 }
 
 /// The type-to-jump rule alone.

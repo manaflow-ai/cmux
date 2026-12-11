@@ -65,7 +65,7 @@ fetch_app() {
 }
 
 args=()
-IFS=, read -r -a wanted <<<"$apps"
+IFS=, read -r -a wanted < <(printf '%s\n' "$apps")
 for name in "${wanted[@]}"; do
   case "$name" in
     next)

@@ -1095,7 +1095,7 @@
           },
           "help": {
             "key": "settings.sidebar.profileMenu.style.help",
-            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+            "text": "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
           },
           "kind": "choice",
           "choices": [
@@ -1123,7 +1123,6 @@
             "switching",
             "sign out",
             "log out",
-            "usage",
             "menu",
             "claude",
             "codex"
@@ -1260,17 +1259,17 @@
         },
         {
           "key": "sidebar.showAgentSessions",
-          "note": "Leo 2026-11-25 about the nested helper sessions: \"idk who asked for those in teh sidebar. it's weird\". Off by default: a workspace whose session another session's agent started (acpmux spawnedBy, a peer daemon's parents, AgentSessionParents) draws no row, except one waiting on the person (a permission or a question) and the selected one, which draw under their parents (SidebarSessionTreeState.hidesStarted). On nests them under their parents (the lineage nesting that was Debug's sidebar.lineageNesting).",
+          "note": "Agent-started sessions are visible by default: a workspace whose session another session's agent started (acpmux spawnedBy, a peer daemon's parents, AgentSessionParents) nests under its parent. Turn this off to keep those sessions in the parent chat's list; one waiting on the person (a permission or a question) and the selected one still show (SidebarSessionTreeState.hidesStarted).",
           "title": {
             "key": "settings.sidebar.showAgentSessions",
             "text": "Show Sessions Started by Agents"
           },
           "help": {
             "key": "settings.sidebar.showAgentSessions.help",
-            "text": "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows."
+            "text": "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "sidebar",
             "agent",
@@ -1327,6 +1326,13 @@
           "kind": "choice",
           "choices": [
             {
+              "value": "glass",
+              "title": {
+                "key": "settings.choice.workspaceColorGlass",
+                "text": "Glass Tint"
+              }
+            },
+            {
               "value": "dot",
               "title": {
                 "key": "settings.choice.workspaceColorDot",
@@ -1348,7 +1354,7 @@
               }
             }
           ],
-          "default": "leftRail",
+          "default": "glass",
           "keywords": [
             "sidebar",
             "workspace",
@@ -1359,6 +1365,7 @@
             "row",
             "background",
             "rail",
+            "glass",
             "bar",
             "dot",
             "highlight",

@@ -89,15 +89,24 @@ Scroll (strip and sidebar):
   what the user sees (the strip anchors on the focused column; the sidebar list anchors
   on the first visible row that did not move); V6 the same geometry settled again does not scroll (one scroll per
   change; animations interpolate to the computed target with the `.move`/`.scroll`
-  Motion tokens, instant under Reduce Motion).
+  Motion tokens, instant under Reduce Motion). A sidebar scroll as long as the rows in sight
+  (the clip less what covers its ends), or longer, jumps: no row that was in sight stays in
+  sight, so a slide would show only rows passing, and each frame of it set up the rows of the
+  place it passed (`SidebarListView.scrollClip`, `SidebarLayout.slides`,
+  SidebarSwitchRowWorkTests). The jump is in the turn that asked for it: the frame that shows a
+  new selection shows its row, whole in its slot. A reload whose reveal jumps applies without
+  motion where the list lands, and a row still opening there stands open.
   Rule changed 2026-10-16, chief approved, cx-ml98q; changed again 2026-10-19 (Lawrence:
   "if we focus on workspace, or our focused workspace moves, invariant is it needs to
   always be in user's sidebar, visible").
 - Sidebar reveal happens when the active workspace changed, moved by itself, or was fully
   visible before. A new selection also opens a collapsed section (machine, Pinned, document
-  section) that hides it; a collapsed group draws its active member as its one row. A user
-  who scrolled the list away from the active row keeps that view through changes that do
-  not move it.
+  section) that hides it. A collapsed group stays closed and draws its header alone, the
+  active workspace's row neither (user, 2026-12-08: "if the group is collapsed everything
+  in it should be hidden, no exceptions, not even the active workspace"): a selection inside
+  it has no row to reveal, so the list stays where it is, and only Reveal Workspace in
+  Sidebar opens the group. A user who scrolled the list away from the active row keeps that
+  view through changes that do not move it.
 - Docked columns are not in `ColumnStrip`, so they never enter strip scroll math.
 
 ## Entry points

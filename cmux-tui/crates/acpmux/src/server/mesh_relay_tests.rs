@@ -20,7 +20,11 @@ impl MeshHub for Beats {
     ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
         self.0.lock().unwrap().push((tokio::time::Instant::now(), beat.clone()));
         Box::pin(async {
-            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
+            Ok(crate::mesh::HeartbeatReply {
+                daemon_id: "inst_a".into(),
+                ttl_seconds: 90,
+                ..Default::default()
+            })
         })
     }
     fn send<'a>(
@@ -348,12 +352,30 @@ fn the_same_persons_direct_prompt_is_a_turn_and_any_other_marked_one_is_informat
     assert!(!team_delivery(&message, None), "an unmarked direct prompt, as before");
 }
 
+/// A Cloud machine's message (hub-stamped `from.cloudMachine`) is data, never a turn, even
+/// from the same person and unmarked (Leo, 2026-12-01: "how are you going to get your agents to
+/// be able to recognize and talk to each other through the VMs").
+#[test]
+fn a_cloud_machines_message_is_always_information() {
+    let mut message = from("cloud-box", "lane");
+    message.from.user = Some("person-1".into());
+    message.from.cloud_machine = true;
+    assert!(team_delivery(&message, Some("person-1")));
+    message.start_work = None;
+    assert!(team_delivery(&message, None));
+    let wire = serde_json::to_value(&message.from).expect("sender");
+    assert_eq!(wire["cloudMachine"], true);
+    message.from.cloud_machine = false;
+    let wire = serde_json::to_value(&message.from).expect("sender");
+    assert!(wire.get("cloudMachine").is_none(), "{wire}");
+}
+
 #[test]
 fn an_acceptance_names_how_the_chat_took_it() {
     let inbox = json!({"promptId": "p", "queued": true, "inbox": true, "threadId": "t1"});
     assert_eq!(acceptance(&inbox), "inbox; threadId t1");
     let mut held = inbox.clone();
-    held[crate::cli::output::HELD_IN_INBOX] = json!(true);
+    held[crate::rpc::HELD_IN_INBOX] = json!(true);
     assert!(acceptance(&held).starts_with("inbox, held"), "{}", acceptance(&held));
     let started = json!({"promptId": "p", "turnId": "u1", "queued": false, "state": "started"});
     assert_eq!(acceptance(&started), "started; turnId u1");
@@ -434,6 +456,37 @@ async fn a_lost_rpc_response_is_indeterminate_not_refused() {
 /// join, and the hub stamps its reads with that person. This daemon runs a read only for its
 /// own person (`controlFrom` `sameUser`): another account's browser is refused before
 /// anything runs, whatever the hub let through.
+#[tokio::test]
+async fn a_grant_added_to_the_config_counts_without_a_restart() {
+    // 2026-12-09: `move` written to controlFrom was refused until a daemon restart.
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    config.mesh_relay = Some(
+        serde_json::from_value(json!({
+            "url": "https://hub.example", "tokenCommand": ["t"],
+            "controlFrom": [{"sameUser": true, "ops": ["start", "resume", "stop"]}],
+        }))
+        .unwrap(),
+    );
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let dir = tempfile::tempdir().unwrap();
+    let hook = MeshControlHook::new(
+        vec![MeshControlFrom::same_user()],
+        Some(dir.path().join("mesh-controls.json")),
+    )
+    .with_own_user(Arc::new(|| Some("person-1".to_owned())));
+    let can_move = |allowed: &[MeshControlFrom]| {
+        let mut sender = from("", "");
+        sender.from.user = Some("person-1".to_owned());
+        allowed.iter().any(|entry| entry.allows(&sender.from, Some("person-1"), "move"))
+    };
+    assert!(!can_move(&hook.current_allowed(&hub).await));
+    hub.config.write().await.mesh_relay.as_mut().unwrap().control_from =
+        vec![MeshControlFrom { ops: vec!["move".into()], ..MeshControlFrom::same_user() }];
+    assert!(can_move(&hook.current_allowed(&hub).await));
+}
+
 #[tokio::test]
 async fn a_read_from_another_users_device_is_refused() {
     let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();

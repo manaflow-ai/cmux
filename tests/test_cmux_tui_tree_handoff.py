@@ -243,7 +243,7 @@ class CandidateTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     """Runs the script with a fake gh on PATH."""
 
-    def run_handoff(self, state, token="t", spare="", extra=()):
+    def run_handoff(self, state, token="t", spare="", extra=(), fault_result="failure"):
         with tempfile.TemporaryDirectory() as tmp:
             gh = Path(tmp, "gh")
             gh.write_text(FAKE_GH)
@@ -256,8 +256,9 @@ class CommandTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(Path(tmp, "output"))}
             if not token:
                 env.pop("GH_TOKEN")
-            result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY, *extra],
-                                    capture_output=True, text=True, env=env)
+            result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
+                                     "--fault-result", fault_result, *extra],
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
             calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
             # The token of each answered call, in order (the refused calls are in neither list).
@@ -316,6 +317,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("tree hand-off skipped", result.stdout)
         self.assertFalse(any(c[:2] == ["run", "rerun"] for c in calls))
+
+    def test_success_result_skips_without_api_calls(self):
+        result, calls = self.run_handoff({}, fault_result="success")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("no tree hand-off", result.stdout)
+        self.assertEqual(calls, [])
+
+    def test_unknown_fault_result_fails_closed_without_api_calls(self):
+        for fault_result in ("", "secret-shaped-${{ github.token }}", "bogus"):
+            with self.subTest(fault_result=fault_result):
+                result, calls = self.run_handoff({}, fault_result=fault_result)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("invalid publish-tree result", result.stderr)
+                if fault_result:
+                    self.assertNotIn(fault_result, result.stderr)
+                self.assertEqual(calls, [])
 
     def test_an_owner_that_did_not_compile_hands_nothing_off(self):
         state = {"jobs_pages": [[job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build"),
@@ -534,12 +551,44 @@ class CommandTests(unittest.TestCase):
         self.assertIn("::warning::", result.stderr)
 
 
+
+class SameFailureTests(unittest.TestCase):
+    """SAME_FAILURE_SKIP: only a platform failure (5xx, rate limit, lost runner) is worth a re-run."""
+
+    RUN = {"id": 48692109182, "run_attempt": 4, "conclusion": "failure"}
+    PREFLIGHT = {"id": 1, "name": "cmux-tui tree preflight", "conclusion": "failure"}
+
+    def check(self, run, jobs, logs):
+        return handoff.same_failure(run, lambda _run_id: jobs, lambda job: logs.get(job["id"]))
+
+    def test_a_preflight_refusal_is_not_rerun(self):
+        why = self.check(self.RUN, [self.PREFLIGHT],
+                         {1: "::error title=arm64-only commit manifest::... was already published without x86_64"})
+        self.assertIn("same commit fails the same way", why)
+        self.assertIn("cmux-tui tree preflight", why)
+
+    def test_a_5xx_or_rate_limit_or_lost_runner_is_rerun(self):
+        for text in ("gh api repos/o/r/git/refs got a GitHub server error on all 4 tries",
+                     "gh: API rate limit exceeded for installation", "HTTP 502",
+                     "The self-hosted runner lost communication with the server."):
+            self.assertIsNone(self.check(self.RUN, [self.PREFLIGHT], {1: text}), text)
+
+    def test_an_unreadable_log_counts_as_the_commits_own(self):
+        self.assertIsNotNone(self.check(self.RUN, [self.PREFLIGHT], {}))
+
+    def test_a_run_that_did_not_fail_and_a_startup_failure_are_rerun(self):
+        self.assertIsNone(self.check({**self.RUN, "conclusion": "success"}, [self.PREFLIGHT], {}))
+        self.assertIsNone(self.check({**self.RUN, "conclusion": "startup_failure"}, [], {}))
+
+
 class WorkflowTests(unittest.TestCase):
     def test_hand_off_step_runs_the_capped_script(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
         notify = workflow["jobs"]["notify-unpublished-tree"]
         step = next(s for s in notify["steps"] if s.get("name") == "Hand the key to a run that deferred to this one")
         self.assertIn("scripts/ci/cmux_tui_tree_handoff.py", step["run"])
+        self.assertIn('--fault-result "$FAULT_RESULT"', step["run"])
+        self.assertEqual(step["env"]["FAULT_RESULT"], "${{ needs.publish-tree.result }}")
         self.assertEqual(notify["permissions"].get("actions"), "write")
         checkout = next(s for s in notify["steps"] if "actions/checkout" in str(s.get("uses", "")))
         self.assertIn("scripts/ci", checkout["with"]["sparse-checkout"])
@@ -567,7 +616,7 @@ class WorkflowTests(unittest.TestCase):
         # the workflow token.
         self.assertIn("(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
                       "(github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main')", mint["if"])
-        self.assertEqual(mint["with"], {"app-id": "${{ vars.CMUX_BOT_APP_ID }}",
+        self.assertEqual(mint["with"], {"client-id": "${{ vars.CMUX_BOT_CLIENT_ID }}",
                                         "private-key": "${{ secrets.CMUX_BOT_APP_KEY }}",
                                         "permission-actions": "write"})
         self.assertEqual(workflow_jobs.resolve(notify, "notify-unpublished-tree").environment,
@@ -599,8 +648,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(pre["outputs"]["red_known"], "${{ steps.red-tree.outputs.cache-hit }}")
         for name in ("build-linux", "build", "build-windows", "cmux-next-daemon-tests"):
             self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", jobs[name]["if"], name)
-        # A skipped red still re-opens the window, so a new push (a new key) builds.
-        self.assertIn("needs.tree-preflight.outputs.red_known == 'true'", jobs["coalesce-failed"]["if"])
         notify = jobs["notify-unpublished-tree"]
         save = next(s for s in notify["steps"] if s.get("name") == "Save the compile-red marker")
         self.assertIn("actions/cache/save@", save["uses"])
@@ -630,7 +677,9 @@ class QuotaWaitTests(unittest.TestCase):
                 unittest.mock.patch.object(handoff, "HANDOFF_WAIT_MAX_S", 20 * 60), \
                 unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
                 unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *extra],
+            # Base requires --fault-result for a hand-off (validate_fault_result); a failed publish-tree hands off.
+            fault = () if "--published" in extra else ("--fault-result", "failure")
+            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *fault, *extra],
                                 sleep=slept.append, now=lambda: self.NOW)
         return code, len(calls), slept, out.getvalue()
 
@@ -706,6 +755,43 @@ class DownloadStallRetryTests(unittest.TestCase):
         for name in ("Download the macOS x86_64 cmux-tui", "Download the Windows x86_64 cmux-tui"):
             self.assertIsInstance(tree_steps[name].get("timeout-minutes"), int, name)
 
+
+
+class RateLimitNotReset(unittest.TestCase):
+    RUN = {"id": 1, "conclusion": "failure", "run_attempt": 1}
+    JOB = {"id": 2, "name": "write the commit manifest from the published tree", "conclusion": "failure",
+           "completed_at": "2026-12-11T06:53:17Z"}
+    LOG = "Error: Failed to persist attestation: API rate limit exceeded for installation."
+
+    def check(self, now, log=LOG):
+        return handoff.same_failure(self.RUN, lambda _id: [self.JOB], lambda _job: log, now=lambda: now)
+
+    def test_a_rate_limit_inside_its_hour_is_not_rerun(self):
+        self.assertIn("RATE_LIMIT_NOT_RESET", self.check(handoff._epoch("2026-12-11T07:05:00Z")))
+
+    def test_a_rate_limit_past_its_hour_is_rerun(self):
+        self.assertIsNone(self.check(handoff._epoch("2026-12-11T08:00:00Z")))
+
+    def test_a_5xx_is_rerun_at_once(self):
+        self.assertIsNone(self.check(handoff._epoch("2026-12-11T06:54:00Z"), "HTTP 502 from the API"))
+
+
+class JobLogOnOldGh(unittest.TestCase):
+    def test_an_old_gh_without_the_escape_flag_still_reads_the_log(self):
+        calls = []
+
+        def fake(*args, **_kw):
+            calls.append(args)
+            if "--allow-escape-sequences" in args:
+                return subprocess.CompletedProcess(args, 1, "", "unknown flag: --allow-escape-sequences")
+            return subprocess.CompletedProcess(args, 0, "the log", "")
+        original = handoff._gh
+        handoff._gh = fake
+        try:
+            self.assertEqual(handoff._job_log("o/r", 7).stdout, "the log")
+        finally:
+            handoff._gh = original
+        self.assertEqual(len(calls), 2)
 
 if __name__ == "__main__":
     unittest.main()

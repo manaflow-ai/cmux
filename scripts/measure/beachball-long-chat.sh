@@ -97,9 +97,13 @@ fi
 swiftc -O -swift-version 5 -o "$work/bin/keylat" scripts/measure/composer-key-latency.swift 2>&1 | tail -n 30
 [ -x "$work/bin/keylat" ] || { echo "BEACHBALL could not build the keylat helper"; exit 3; }
 started=$SECONDS
-cargo build --release -q --manifest-path cmux-tui/crates/coord-sim/Cargo.toml --target-dir "$here/.build/coord-sim-target" 2>&1 | tail -n 20
 sim="$here/.build/coord-sim-target/release/coord-sim"
-[ -x "$sim" ] || { echo "BEACHBALL could not build coord-sim"; exit 3; }
+# rustup finds the workspace pin from Cargo's working directory.
+if ! (cd "$here/cmux-tui/crates/coord-sim" && \
+  cargo build --release -q --target-dir "$here/.build/coord-sim-target") 2>&1 | tail -n 20 || [[ ! -x "$sim" ]]; then
+  echo "BEACHBALL could not build coord-sim"
+  exit 3
+fi
 echo "BEACHBALL-LOG coord-sim built in $(( SECONDS - started )) s"
 started=$SECONDS
 "$sim" gen --out "$work/gen" --coordinators 1 --events "$events" --format acpmux --harness claude --seed 1 2>&1 | tail -n 5
@@ -119,7 +123,7 @@ cmux_signing_runtime_guard || exit 3
 
 # Each arm's DMG once (a path is used as it is).
 arms=()
-[[ -n "$builds" ]] && IFS=',' read -r -a arms <<<"$builds"
+[[ -n "$builds" ]] && IFS=',' read -r -a arms < <(printf '%s\n' "$builds")
 sources=()
 for arm in ${arms[@]+"${arms[@]}"}; do
   case "$arm" in
@@ -153,7 +157,7 @@ fi
 # arm-env= crosses every source with each environment.
 envs=()
 arm_names=() arm_sources=() arm_envs=()
-[[ -n "$arm_env" ]] && IFS=',' read -r -a envs <<<"$arm_env"
+[[ -n "$arm_env" ]] && IFS=',' read -r -a envs < <(printf '%s\n' "$arm_env")
 (( ${#envs[@]} )) || envs=("-")
 for (( i = 0; i < ${#arms[@]}; i++ )); do
   for e in ${envs[@]+"${envs[@]}"}; do

@@ -49,7 +49,17 @@ import Foundation
 /// - `rows_made`: rows mapped from their stores (`SidebarRowFeed.Make.rows`), by the feed (its due rows) or by a caller
 ///   with no feed (every row it lists): one new workspace maps its own row, at 60 workspaces as at 826 (WORKSPACE LIST 800).
 /// - `slot_rows`: rows `SidebarSection.withoutPlaceholders` walked and copied (a new workspace's slot rule).
+/// - `nodes_compared`, `nodes_encoded`: nodes a structural set compared by value and encoded for the `sidebar_sections`
+///   op: the changed window's (one for an insert or a close, the moved range for a move), at 200 rows as at 15,000;
+///   `nodes_scanned`: the unchanged nodes it passed over as copies (``ChangedWindow``).
 /// - `doc_reshows`: `SidebarDocStore.reshow` calls (a create's placement: one, with one read of every live ref).
+/// - `layout_seeds`: times a list handed every row to its layout handle (`SidebarLayoutHandle.seed`): once after a full
+///   layout, at the first splice, never per change.
+/// - `layout_rows_sent`: rows and nodes written for the layout handle: every row of a seed, and per change the changed
+///   row and the nodes its rule reads (an insert 1 to 3, a close 1, a fold its group's members), at 200 rows as at 15,000.
+/// - `layout_rows_read`: rows read back from the layout handle (the rows a splice made: 1 for an insert, 0 for a close).
+/// - `row_contents_made`: workspace row contents made from the row's value (`SidebarLayoutOptions.makeBaseRowContent`),
+///   cached or not: one for a spliced insert, none for a close.
 nonisolated enum SidebarPerfCounters {
     enum Counter: String, CaseIterable, Sendable {
         case rebuilds
@@ -94,10 +104,28 @@ nonisolated enum SidebarPerfCounters {
         case slotRows = "slot_rows"
         /// `SidebarDocStore.reshow` calls.
         case docReshows = "doc_reshows"
+        /// Seeds of a layout handle with every row (`SidebarLayoutHandle.seed`).
+        case layoutSeeds = "layout_seeds"
+        /// Rows and nodes written for a layout handle (a seed's rows, a change's own).
+        case layoutRowsSent = "layout_rows_sent"
+        /// Rows read back from a layout handle (the rows a splice made).
+        case layoutRowsRead = "layout_rows_read"
+        /// Workspace row contents made from the row's value, cached or not.
+        case rowContentsMade = "row_contents_made"
         /// ``SidebarRowBatch`` runs: one synchronous Rust call each (`SidebarRowFeed.Make.rows`).
         case rowBatchRuns = "row_batch_runs"
         /// The most synchronous calls (``rowBatchRuns``) one row-feed flush made (`SidebarRowFeed.flush`).
         case flushSyncCallsMax = "flush_sync_calls_max"
+        /// Nodes a structural set compared by value (`ChangedWindow`: a node that is not a copy of the old one).
+        case nodesCompared = "nodes_compared"
+        /// Nodes a structural set knew unchanged as copies of the old ones, by their storage (no field read).
+        case nodesScanned = "nodes_scanned"
+        /// Nodes a structural set encoded for the `sidebar_sections` op (the changed window's).
+        case nodesEncoded = "nodes_encoded"
+        /// Rows a sidebar snapshot converted for the next launch (`SidebarSnapshot.init(sections:)`), on any thread.
+        case snapshotRows = "snapshot_rows"
+        /// The ones of ``snapshotRows`` converted on the main thread: none with `SidebarSnapshot.defersConversion`.
+        case snapshotRowsMain = "snapshot_rows_main"
     }
 
     private static let counts = Mutex<[Counter: Int]>([:])

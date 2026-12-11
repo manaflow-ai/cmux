@@ -21,7 +21,9 @@ public final class NoActivateKeyboardGuard {
         /// Hands activation back to `app` (nil: the next app in line).
         /// The object is already supplied by LaunchServices notifications;
         /// implementations must not resolve it from a PID on the main actor.
-        func giveActivationBack(to app: NSRunningApplication?)
+        /// A hand-back that runs later (after an off-main lookup) first asks `applies`: false once the guard stopped
+        /// or the person chose the app since, so it never undoes the click that ended it.
+        func giveActivationBack(to app: NSRunningApplication?, while applies: @escaping @MainActor @Sendable () -> Bool)
     }
 
     public enum Trigger: String, Sendable, Equatable {
@@ -58,6 +60,9 @@ public final class NoActivateKeyboardGuard {
     public var isEnabled = true
     /// The app became active with user intent (a click, Cmd-Tab, recent input): the user chose it.
     public var onUserChose: (() -> Void)?
+    /// How many times the person chose the app (``onUserChose``): a hand-back still on its way across a new choice
+    /// would undo it (``handBackApplies()``).
+    private var userChoices: UInt64 = 0
     /// Until then, held Command or a pressed mouse button counts as no intent: they belong to the app
     /// the user is in when LaunchServices activates an update relaunch at launch (a held Cmd-C, a
     /// drag). Set by the update relaunch's startup; nil trusts them at once.
@@ -158,6 +163,7 @@ public final class NoActivateKeyboardGuard {
 
     private func chose() {
         inChosenActivation = true
+        userChoices &+= 1
         onUserChose?()
     }
 
@@ -213,7 +219,7 @@ public final class NoActivateKeyboardGuard {
         }
         if inGivenBackActivation {
             // The same activation's other notification: step aside again, count once.
-            host.giveActivationBack(to: previousApp)
+            host.giveActivationBack(to: previousApp, while: handBackApplies())
             return
         }
         let launching = launchActivationUntil.map { host.now < $0 } ?? false
@@ -240,6 +246,13 @@ public final class NoActivateKeyboardGuard {
         giveBack(trigger)
     }
 
+    /// Whether a hand-back made now still applies when it runs: the guard still runs, and the person has not chosen
+    /// the app since (a click on cmux during the hand-back's lookup, review at f061534e).
+    private func handBackApplies() -> @MainActor @Sendable () -> Bool {
+        let choices = userChoices
+        return { [weak self] in self.map { $0.isEnabled && $0.userChoices == choices } ?? true }
+    }
+
     private func endWait() {
         guard waitingTrigger != nil else { return }
         waitingTrigger = nil
@@ -248,9 +261,10 @@ public final class NoActivateKeyboardGuard {
     }
 
     private func giveBack(_ trigger: Trigger) {
+        endWait()
         inGivenBackActivation = true
         let giveBack = GiveBack(trigger: trigger, cause: "no_user_input", restoredTo: previousAppPID)
-        host.giveActivationBack(to: previousApp)
+        host.giveActivationBack(to: previousApp, while: handBackApplies())
         giveBacks.append(giveBack)
         totalGiveBacks += 1
         if giveBacks.count > 32 { giveBacks.removeFirst() }

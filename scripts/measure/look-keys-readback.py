@@ -48,7 +48,6 @@ color: {...}, shots: {...}, steps: [...]}], ok}. Exit 0 only when every case rea
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import os
 import plistlib
@@ -61,6 +60,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cmux-next"))
+from bench_launch import control_socket_for_pid  # noqa: E402
 
 THEME_NAME = "look-readback"
 CUA_PATHS = ["/Applications/CuaDriver.app/Contents/MacOS/cua-driver", "~/.local/bin/cua-driver"]
@@ -101,16 +103,8 @@ def rpc(path: str, method: str, params: dict | None = None, timeout: float = 30)
 
 
 def control_socket(pid: int, named: str | None) -> str | None:
-    """The copy's control socket: the one whose system.identify names the copy's pid."""
-    candidates = [named] if named else []
-    candidates += sorted(set(glob.glob("/tmp/cmux-*.sock"))
-                         | set(glob.glob(os.path.join(os.environ.get("TMPDIR", "/tmp"), "cmux-side-*.sock"))))
-    for sock in candidates:
-        if sock and os.path.exists(sock):
-            reply = rpc(sock, "system.identify", timeout=5)
-            if reply.get("pid") == pid:
-                return sock
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return control_socket_for_pid(pid, named)
 
 
 def wait_for(probe, seconds: float, step: float = 0.25):
@@ -146,9 +140,17 @@ def cua(tool: str, args: dict, timeout: float = 90) -> dict:
         return {"error": str(error)}
     try:
         value = json.loads(run.stdout)
-        return value if isinstance(value, dict) else {"value": value}
     except ValueError:
         return {"error": f"exit {run.returncode}: {(run.stdout + run.stderr)[-400:]}"}
+    if not isinstance(value, dict):
+        return {"value": value}
+    # CuaDriver answers as an MCP tool result, its fields under `structuredContent`. Every caller here reads
+    # them at the top (`.get("windows")`), so lift them up, keeping the wrapper for the callers that unwrap
+    # it themselves. Without this, autocloud-toggle-look.py and customizer-toggle-readback.py read no windows
+    # and so no elements: run 46770743635 failed "chip MISSING" with an empty outline while its own window
+    # shot showed the chip.
+    inner = value.get("structuredContent")
+    return {**value, **inner} if isinstance(inner, dict) else value
 
 
 def windows_of(pid: int) -> list:

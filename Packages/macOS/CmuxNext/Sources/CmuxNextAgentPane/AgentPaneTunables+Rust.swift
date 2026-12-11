@@ -6,7 +6,7 @@ import Foundation
 /// `agent_pane_document` op (src/agent_pane_tunables.rs; its parity corpus
 /// tests/cases/agent_pane_tunables.json is the old Swift output). Once per page load; a
 /// refused call falls back to no attributes, the shipped defaults.
-extension AgentPaneTunables {
+nonisolated extension AgentPaneTunables {
     struct Document: Equatable {
         var attributes: [String: String] = [:]
         var script: String?
