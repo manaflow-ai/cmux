@@ -191,8 +191,12 @@ struct WorkspaceTabPage: View {
 }
 
 /// `devswitch.tabs.pageInsets` `settled`: a tab's page whose body runs when what it is laid out from
-/// changes (its tab and the context's values), not each time the tabs screen's own body runs. The
-/// context's closures are not compared: they do the same thing each time the tabs screen makes them.
+/// changes (its tab and the context's values), not each time the tabs screen's own body runs.
+/// Every stored value of the context is compared (`Inputs`: the page size, the insets and its
+/// eight flags). Its three closures cannot be: under this switch the tabs kit makes them call the
+/// tabs screen's newest ones (`PageActions`), so the context this page keeps from an older run does
+/// what a new one would (the page itself calls only `reportScroll`; the address field and the
+/// page menu are opened from the tab's accessory, which is never held back).
 /// What the page reads from the source and the store still runs it again (Observation).
 struct SettledTabPage: View, Equatable {
     let source: WorkspaceTabsSource
