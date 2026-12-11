@@ -1481,13 +1481,12 @@
    shell command). It takes no room from the title: the row's end, after any shortcut. */
 .nt-row-return{margin-left:auto}
 .nt-row-shortcut + .nt-row-return{margin-left:var(--ds-space-1)}
-/* Signed out (NewTabScreen `signedOut`): the cause in one line, then its two fixes as quiet text
-   buttons (the trust ask's), wrapping under the text on a narrow pane. */
-.nt-signed-out { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--grid-gap); row-gap: var(--grid-half-step); }
-.nt-signed-out-text { flex: 1 1 220px; min-width: 0; }
-.nt-signed-out-text strong { color: var(--agent-text); font-weight: 600; }
-.nt-signed-out-actions { display: flex; flex: none; gap: var(--grid-half-step); }
-.nt-signed-out .acpmux-trust-ask-action { height: var(--grid-pill); font-size: var(--text-detail); }
+/* Signed out (NewTabScreen `signedOut`): fused 38 px top strip inside `.nt-box`. Keep `.nt-composer`
+   and `.nt-above` (folder strip) anchored at their resting Y position with zero negative-margin pull,
+   so toggling the strip never jumps the folder bar upward by 38 px. */
+.nt-box > .acpmux-unsigned-top-strip.nt-signed-out {
+  margin: 0;
+}
 
 /* HOME-CARDS: appearance.homeCardStyle (CmuxNextDesign HomeCardStyle; theme.ts sets data-home-cards). Absent, the
    default `standard`, keeps every card above as it is. The cards: the recent chats' cards (.nt-card, never the
@@ -1839,7 +1838,7 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   font-weight: var(--uc-name-weight);
   color: var(--uc-soft);
 }
-:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail {
+:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail:not([data-auth-warn]) {
   font-weight: 400;
   color: var(--uc-muted);
 }
