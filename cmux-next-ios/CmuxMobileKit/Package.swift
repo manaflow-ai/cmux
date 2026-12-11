@@ -421,6 +421,10 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     if let modelTests = package.targets.first(where: { $0.name == "CmuxMobileModelTests" }) {
         modelTests.exclude += ["MainThreadHangWatchdogTests.swift"]
     }
+    // Apple SDKs ship the SQLite3 module SQLiteFile.swift imports; Linux takes it from the system library
+    // (libsqlite3-dev) through this module map, declared only here.
+    package.targets.append(.systemLibrary(name: "SQLite3", path: "Sources/SQLite3Linux"))
+    package.targets.first(where: { $0.name == "CmuxMobileModel" })?.dependencies.append("SQLite3")
     // Keep the production connection controller and launch state, without their UI clients.
     // Resolve paths from the manifest, independent of the caller's working directory.
     let packageRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -449,7 +453,9 @@ if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1" {
     ], dependencies: ["CmuxMobileModel"])
     try project("CmuxMobileLiveTests", directory: "Tests/CmuxMobileLiveTests", sources: [
         "AwakeDeadline.swift", "BackgroundDiscoveryTests.swift", "ConnectionContractScenarioTests.swift", "ConnectivityMatrixTests.swift", "LinkRecoveryTests.swift",
-        "LinkClockDriver.swift", "LinkTestClock.swift", "PairingRetryTests.swift", "TickRandom.swift",
+        "LinkClockDriver.swift", "LinkTestClock.swift", "TickRandom.swift", "WaitUntil.swift",
+        // PairingRetryTests names `LinkPairing` (since the 11-22 tree), which Linux does not compile;
+        // it runs on Apple only.
     ], dependencies: ["CmuxMobileLive", "CmuxMobileModel", "CmuxMobileTransport"])
     try project("CmuxMobileWorkspacesTests", directory: "Tests/CmuxMobileWorkspacesTests", sources: [
         "WorkspacesLaunchStateTests.swift",
