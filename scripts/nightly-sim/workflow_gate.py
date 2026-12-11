@@ -219,6 +219,15 @@ def changed_workflows(root: Path, revision: str, candidates: tuple[str, ...] = D
     return [workflow for workflow in candidates if workflow in changed]
 
 
+# The baseline is linted against the current checkout. Only diagnostics derived
+# entirely from the workflow's own job and step edges can be compared safely.
+LOCAL_BASELINE_RULES = frozenset({"needs-not-direct", "step-undefined"})
+
+
+def is_local_graph_finding(finding: dict[str, str]) -> bool:
+    return finding["rule"] in LOCAL_BASELINE_RULES and ":" not in finding["job"]
+
+
 def base_findings(workflow: Path, root: Path, revision: str) -> list[dict[str, str]] | None:
     """Findings of ``workflow`` as it was at ``revision``, or None when it did not exist there.
 
@@ -234,13 +243,20 @@ def base_findings(workflow: Path, root: Path, revision: str) -> list[dict[str, s
                           capture_output=True, text=True)
     if proc.returncode:
         return None
-    # Same directory, so reusable-workflow and script paths resolve as for the head copy.
+    # Never replay a historical workflow against head's scripts or use that to
+    # excuse a newly missing script, reusable workflow output, or failed scenario.
     with tempfile.NamedTemporaryFile("w", dir=workflow.parent, prefix=".workflow-gate-base-",
                                      suffix=workflow.suffix, delete=False) as handle:
         handle.write(proc.stdout)
         base_copy = Path(handle.name)
     try:
-        findings = check_workflow(base_copy, root)
+        try:
+            wf = sim.load_yaml(base_copy)
+        except Exception:
+            return None
+        if not isinstance(wf, dict) or not isinstance(wf.get("jobs"), dict):
+            return None
+        findings = [f for f in lint.lint(wf, root, None) if is_local_graph_finding(f)]
     finally:
         base_copy.unlink(missing_ok=True)
     return [{**f, "message": f["message"].replace(str(base_copy), str(workflow))} for f in findings]
@@ -287,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
     preexisting: dict[str, int] = {}
     if args.changed_since:
         for path in workflows:
+            if not any(is_local_graph_finding(f) for f in report[str(path)]):
+                continue
             base = base_findings(path, root, args.changed_since)
             if base is not None:
                 kept = new_findings(report[str(path)], base)
@@ -301,7 +319,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{finding['rule']}: [{path}:{finding['job']}] {finding['message']}")
             note = (f" ({preexisting[path]} more already on {args.changed_since}, not counted)"
                     if preexisting.get(path) else "")
-            print(f"workflow-gate: {len(findings)} new finding(s) in {path}{note}")
+            print(f"workflow-gate: {len(findings)} {'new ' if args.changed_since else ''}finding(s) in {path}{note}")
     return 1 if failures else 0
 
 
