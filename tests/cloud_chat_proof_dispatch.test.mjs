@@ -183,6 +183,11 @@ test('the job timeout outlasts finding the run, the whole wait and the report', 
     `timeout-minutes ${timeout} < ${findMinutes} + ${proof.WAIT_MINUTES} + 3 x ${retryMinutes}`);
 });
 
+test('the budget wrapper lets the rotating fallback see a rate-limited primary write', () => {
+  assert.match(workflowScript(), /GH_BUDGET_WAIT_ATTEMPTS: '1'/);
+  assert.match(workflowScript(), /budget\.install\(\{ github: fallback, core \}\)/);
+});
+
 test('an expired cmux-bot token mid-wait moves to github.token and the verdict still lands', async () => {
   const proof = await import('../scripts/ci/cloud_chat_proof_dispatch.mjs');
   const primary = fakeGitHub({ faults: { get: [httpError(401, 'Bad credentials')] } });
