@@ -53,6 +53,9 @@ public final class UpdaterService {
     }
     /// A newer build already installed in this app's bundle on disk (``checkInstalledBuild()``).
     public internal(set) var installedNewerBuild: InstalledBuild?
+    /// Verified release notes for the newer build already on disk, loaded once when it is detected.
+    public internal(set) var installedBuildNotes: ReleaseNotes?
+    @ObservationIgnored var installedBuildNotesTask: (build: String, task: Task<Void, Never>)?
     /// Relaunches into the installed build: quits (keeping every session) and opens the bundle again
     /// (``InstalledBuildRelaunch``); tests replace it.
     @ObservationIgnored var relaunchInstalledBuild: (() -> Void)? = { _ = InstalledBuildRelaunch.relaunch(bundle: Bundle.main.bundleURL) }

@@ -216,6 +216,7 @@ export type PaneComposerDeps = {
   harnessHealth: HarnessHealth | undefined;
   healthHarness: string | undefined;
   recheckHealth: () => void;
+  harnessUpdated: () => void;
   setUpdateOffer: React.Dispatch<React.SetStateAction<UpdateOffer | undefined>>;
   setSignInNoticeVisible: React.Dispatch<React.SetStateAction<boolean>>;
   rulesLocal: boolean;
@@ -496,6 +497,7 @@ export function drawPaneComposer({
   harnessHealth,
   healthHarness,
   recheckHealth,
+  harnessUpdated,
   setUpdateOffer,
   setSignInNoticeVisible,
   rulesLocal,
@@ -870,7 +872,7 @@ export function drawPaneComposer({
                 native={callNative}
                 {...(chatSignIns.healthSignIn && { signIn: chatSignIns.healthSignIn })}
                 turnRunning={snapshot.isWorking}
-                onUpdated={recheckHealth}
+                onUpdated={harnessUpdated}
                 onOffer={setUpdateOffer}
                 onSignInVisible={setSignInNoticeVisible}
               />

@@ -930,6 +930,7 @@ import {
 } from "./pane/useCloudSend";
 import { postOpenInWindow, quickChatName, postStartInBackground } from "./pane/quickHost";
 import { knownHarnessHealth, knownGithubRepositories, trustSource } from "./pane/trustHost";
+import { notifyHarnessHealthChanged, subscribeHarnessHealth } from "./harnessHealthStore";
 import { rememberRepositories } from "../../githubReferences";
 import { readFolderStatus, checkpointDiff } from "./pane/hostBindings";
 import { letGoHeldWorked, shapeAhead, turnActionsFrom, turnRowsShownFrom } from "./pane/useTurnActions";
@@ -2127,6 +2128,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [healthRecheck, setHealthRecheck] = useState(0);
   const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  useEffect(() => subscribeHarnessHealth(recheckHealth), [recheckHealth]);
+  const harnessUpdated = useCallback(() => notifyHarnessHealthChanged(), []);
   const recheckAuth = useCallback(() => {
     setAuthRouteVersion((version) => version + 1);
     setHealthRecheck((count) => count + 1);
@@ -2245,7 +2248,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     own: healthHarness,
     nameFor: harnessName,
     native: callNative,
-    onUpdated: recheckHealth,
+    onUpdated: harnessUpdated,
     offered: harnessOffered,
     // A one-agent app look (Claude Code app profile) offers only the chat's own agent's update.
     ownOnly: ownHarnessUpdatesOnly,
@@ -4389,6 +4392,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     healthLocal,
     healthHarness,
     recheckHealth,
+    harnessUpdated,
     connected,
     cloudMachineID,
     cloudTeamMachine,
