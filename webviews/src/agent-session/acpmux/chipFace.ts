@@ -1,9 +1,11 @@
-// Lawrence 2026-11-10, on a composer chip that drew the OpenAI logo beside "Opus 5.5 Medium": "need to
-// make this state impossible". The chip's logo, its model's name and its effort are one value, a
-// ``ChipFace``, made only here and only from the model the chip names: the logo is that model's own
-// provider, read off its id (never its display name, which a live list may shorten, and never the
-// harness that runs it: a Codex harness behind a router runs Opus, and Opus is Claude's). Only a chip
-// that names no model (a harness still starting, the bare harness name) draws its harness's mark.
+// The model chip's logo, name and effort are one value, a ``ChipFace``, made only here, so a caller
+// never sets a logo by hand (Lawrence 2026-11-10: "need to make this state impossible").
+//
+// The logo is the mark of the harness the chat runs on, as its tab, sidebar row, picker rail and
+// notifications draw it (cmux#80027): an Antigravity chat on Opus 5.5 draws Antigravity, a Codex
+// harness behind a router running Opus draws Codex. The model's maker shows only where no harness
+// mark is known, and for a model cmux includes with a plan, which the picker lists under cmux's own
+// entry (cloudV2Inference.ts INCLUDED_MARK). The name says which model runs.
 import { providerMarkId } from "../shared/harnessIcons";
 
 declare const chipFaceBrand: unique symbol;
@@ -12,7 +14,7 @@ declare const chipFaceBrand: unique symbol;
 export type ChipFace = {
   readonly mark: string | undefined;
   readonly name: string;
-  /// The model the face names, when it names one; its provider chose `mark`.
+  /// The model the face names, when it names one.
   readonly model?: string;
   /// The effort level the chip writes after the name ("Medium"), when there is one.
   readonly detail?: string;
@@ -58,11 +60,14 @@ function markOf(raw: string): string | undefined {
   return undefined;
 }
 
-/// The face of a chip that names `model` as `name`. Its logo is the model's provider; only a model
-/// no known provider makes takes `harnessMark` (it is that harness's own model).
+/// The face of a chip that names `model` as `name`. Its logo is `harnessMark`, the harness the chat
+/// runs on; the model's provider only when no harness mark is given, or when the model is one cmux
+/// includes (the picker's cmux entry is then what the person picked).
 export function modelFace(model: string, name: string, harnessMark: string | undefined, detail: Detail = {}): ChipFace {
+  const provider = providerMark(model);
+  const included = provider !== undefined && provider === providerMarkId("cmux");
   return {
-    mark: providerMark(model) ?? harnessMark,
+    mark: included ? provider : (harnessMark ?? provider),
     name,
     model,
     ...(detail.detail ? { detail: detail.detail } : {}),

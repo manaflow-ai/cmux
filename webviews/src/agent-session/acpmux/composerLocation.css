@@ -733,8 +733,8 @@
    (styles.css); a chip draws no fill or ring until it is hovered, keyboard-focused, pressed or
    open. The model's name
    (any form of it) is muted like effort and the mode, and Plan when on is accent text only. The
-   model keeps its provider's logo left of its name (cmux#38053: Claude's for Claude models, OpenAI's
-   for Codex and GPT) in its brand colors, as the model menu draws it, and the mode keeps its symbol
+   model keeps its harness's logo left of its name (cmux#80027: the harness the chat runs on, as its
+   tab draws it, whichever maker's model it runs) in its brand colors, and the mode keeps its symbol
    beside its label, Codex's "(!) Full access" (Leo 2026-10-21: "symbol plus its label"). Hover,
    keyboard focus and an open menu draw the row's wash. Once the row's fit steps (composerRowFit.ts:
    the composer's container queries, or data-fit-model / data-fit-access when a label is too long for
