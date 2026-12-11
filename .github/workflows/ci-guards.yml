@@ -2434,6 +2434,7 @@ jobs:
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_next_github_feed_attempt.py
