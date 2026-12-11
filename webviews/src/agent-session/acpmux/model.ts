@@ -1736,6 +1736,10 @@ export type AcpmuxSnapshot = {
     /** Those modes (`reported.modes`): a new chat's Mode menu before any chat of the harness is open.
      * Present with `reportsModes`. */
     reportedModes?: { id: string; name?: string; description?: string }[];
+    /** Its reasoning option as its startup probe reported it (`reported.configOptions`, the
+     * `thought_level` one): a harness no open chat runs still lists its levels (Antigravity's low,
+     * medium and high showed "None"). */
+    reportedEffort?: { id: string; category?: string; options?: { value: string; name?: string }[] }[];
     /** Mode the harness's own `session/new` starts in when acpmux sets none (`reported.startModeId`):
      * Antigravity's Default. */
     ownStartMode?: string;

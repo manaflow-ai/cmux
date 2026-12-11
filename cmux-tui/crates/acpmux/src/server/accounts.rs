@@ -490,6 +490,26 @@ pub(crate) struct Login {
     pub(crate) email: Option<String>,
 }
 
+/// Antigravity's own sign-in on this machine (`agy`): `~/.gemini/antigravity-cli/antigravity-oauth-token`,
+/// whose `id_token_email` names the Google account. Reads only that name, never the token.
+pub(crate) fn antigravity_login() -> Login {
+    dirs::home_dir().map_or_else(Login::default, |home| antigravity_login_in(&home))
+}
+
+pub(crate) fn antigravity_login_in(home: &Path) -> Login {
+    let file = home.join(".gemini/antigravity-cli/antigravity-oauth-token");
+    let Ok(text) = std::fs::read_to_string(file) else { return Login::default() };
+    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let signed_in = v.get("token").is_some_and(|t| !t.is_null());
+    let email = v
+        .get("id_token_email")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Login { signed_in: signed_in || email.is_some(), plan: None, email }
+}
+
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
 /// its id token names.
 pub(crate) fn codex_login(folder: &Path) -> Login {

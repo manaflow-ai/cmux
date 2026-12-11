@@ -349,12 +349,22 @@ impl Hub {
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
-                match tokio::time::timeout(
-                    std::time::Duration::from_secs(60),
-                    hub.probe_one_at(&name, &profile, !wait),
-                )
-                .await
-                {
+                let probe = || {
+                    tokio::time::timeout(
+                        std::time::Duration::from_secs(60),
+                        hub.probe_one_at(&name, &profile, !wait),
+                    )
+                };
+                let mut outcome = probe().await;
+                // One slow start (a cold CLI beside every other launch probe) is no verdict: a
+                // harness that timed out once is probed again before it is called unavailable,
+                // which otherwise held until the next probe 15 minutes on (Antigravity's
+                // `agy acp`, signed in and answering in seconds, showed "unavailable").
+                if probe_timed_out(&outcome) {
+                    tracing::info!(agent = %name, "model probe timed out; probing once more");
+                    outcome = probe().await;
+                }
+                match outcome {
                     Ok(Ok((reported_models, kept_models))) => {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
                         hub.clear_probe_error(&name).await;
@@ -857,3 +867,13 @@ pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duratio
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_probe_tests.rs"]
 mod tests;
+
+/// A probe that ran out of time (the outer 60 s bound, or the probe's own 50 s list wait), not one
+/// that failed with an answer.
+fn probe_timed_out<T>(outcome: &Result<anyhow::Result<T>, tokio::time::error::Elapsed>) -> bool {
+    match outcome {
+        Err(_) => true,
+        Ok(Err(e)) => format!("{e:#}").contains("model probe timed out"),
+        Ok(Ok(_)) => false,
+    }
+}

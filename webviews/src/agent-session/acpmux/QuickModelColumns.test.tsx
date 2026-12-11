@@ -1186,7 +1186,7 @@ test("the inline accounts view lists active and other accounts, and Add account 
   const names = [...panel.querySelectorAll(".acpmux-cols-accounts-body [role=button] .acpmux-cols-name")].map(
     (node) => node.textContent,
   );
-  expect(names).toEqual(["Max", "CLI login", "Work key"]);
+  expect(names).toEqual(["Max", "Signed in", "Work key"]);
   const add = panel.querySelector<HTMLElement>(".acpmux-cols-add")!;
   expect(add.querySelector(".acpmux-cols-name")?.textContent).toBe("Add another Claude account");
   expect(add.querySelector(".acpmux-cols-add-hint")?.textContent).toBe("Browser, token, or key");
@@ -1262,7 +1262,7 @@ test("single-account footer splits active account from a direct + Add account bu
   const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
   const trigger = profileFooter()!;
   expect(trigger.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
-  expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("CLI login");
+  expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Signed in");
   expect(trigger.querySelector(".acpmux-cols-profile-chev")).toBeNull();
   expect(foot.querySelector(".acpmux-cols-profile-divider")).not.toBeNull();
   const directAdd = foot.querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!;
@@ -1326,12 +1326,12 @@ const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 a
 test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   const footer = profileFooter()!;
-  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
+  expect(footer.getAttribute("aria-label")).not.toContain("Signed in");
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("Claude Code (sr2 internal)");
   expect(who.detail).toBe("Claude Code");
-  expect(who.rows).not.toContain("CLI login");
+  expect(who.rows).not.toContain("Signed in");
 });
 
 // A chat on sr2 listed Claude Code (another harness) under "Other Claude Code accounts", and its
@@ -1412,7 +1412,7 @@ test("a Codex chat, whose sign-in acpmux does not report, keeps its own CLI logi
     accounts: { accounts: [], family: "codex" },
   });
   await openCard();
-  expect(cardWho().name).toBe("CLI login");
+  expect(cardWho().name).toBe("Signed in");
   expect(cardWho().detail).toBe("Codex");
 });
 
@@ -1428,7 +1428,7 @@ test("a bound route still names the account; the default row stays the harness l
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
   expect(cardWho().name).toBe("Max");
-  expect(cardWho().rows[0]).toBe("CLI login");
+  expect(cardWho().rows[0]).toBe("Signed in");
 });
 
 test("back to the default in this opening, the old route's reported sign-in is not shown as the login (#63167)", async () => {
@@ -1436,11 +1436,11 @@ test("back to the default in this opening, the old route's reported sign-in is n
   await openCard();
   await click(
     [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find(
-      (node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login",
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in",
     )!,
   );
   await openCard();
-  expect(cardWho().name).toBe("CLI login");
+  expect(cardWho().name).toBe("Signed in");
 });
 
 for (const [why, signIn] of [
@@ -1450,7 +1450,7 @@ for (const [why, signIn] of [
   test(`with ${why} the card keeps the harness login (#63167)`, async () => {
     await openMenu([claudeCode, codex], "medium", undefined, { accounts: noRoutes, ...(signIn ? { signIn } : {}) });
     await openCard();
-    expect(cardWho().name).toBe("CLI login");
+    expect(cardWho().name).toBe("Signed in");
     expect(cardWho().detail).toBe("Claude Code");
   });
 }
@@ -1822,7 +1822,7 @@ test("inline accounts view hides unavailable and legacy Gemini CLI routes beside
   });
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("CLI login");
+  expect(who.name).toBe("Signed in");
   expect(who.detail).toBe("Antigravity");
   expect(who.rows).toContain("Work");
   expect(who.rows).not.toContain("Antigravity");
@@ -1853,7 +1853,7 @@ test("account card hides working legacy Gemini CLI route when Antigravity is ava
   });
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("CLI login");
+  expect(who.name).toBe("Signed in");
   expect(who.detail).toBe("Antigravity");
   expect(who.rows).not.toContain("Antigravity");
 });
@@ -1988,7 +1988,7 @@ test("an entry the plan includes names that in its profile footer, never CLI log
   await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
   const footer = profileFooter()!;
   expect(footer.getAttribute("title")).toBe("Particle Included with your plan");
-  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
+  expect(footer.getAttribute("aria-label")).not.toContain("Signed in");
 });
 
 test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
@@ -2505,7 +2505,7 @@ test("switching back to built-in is enabled when scope is family and clears fami
   await openCard();
   const builtinRow = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
-  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in")!;
   expect(builtinRow.getAttribute("aria-disabled")).toBeNull();
   await click(builtinRow);
   expect(familyCalls.routes).toEqual([null]);
@@ -2525,7 +2525,7 @@ test("switching back to built-in stays disabled when scope is workspace", async 
   await openCard();
   const wsBuiltin = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
-  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in")!;
   expect(wsBuiltin.getAttribute("aria-disabled")).toBe("true");
 });
 
@@ -2828,7 +2828,7 @@ test("a signed-out one-login agent's Log In opens its own card in the picker, no
   expect(terminal).toBe(0);
   const card = popup().querySelector<HTMLElement>('[data-testid="add-account-agent-card"]');
   expect(card).not.toBeNull();
-  expect(popup().textContent).not.toContain("CLI login");
+  expect(popup().textContent).not.toContain("Signed in");
 });
 
 // Copilot's device code runs in Settings > Models: the picker's Log In opens its panel, which says so

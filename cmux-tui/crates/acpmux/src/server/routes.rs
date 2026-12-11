@@ -155,6 +155,17 @@ fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
         entry.insert("plan".into(), json!(plan));
     }
     map.insert("claude".into(), Value::Object(entry));
+    // Antigravity's own Google sign-in: the account the picker names instead of "CLI login".
+    let agy = super::accounts::antigravity_login();
+    if agy.signed_in || agy.email.is_some() {
+        let mut entry = serde_json::Map::new();
+        entry.insert("enabled".into(), json!(true));
+        entry.insert("signedIn".into(), json!(agy.signed_in));
+        if let Some(email) = agy.email {
+            entry.insert("email".into(), json!(email));
+        }
+        map.insert("antigravity".into(), Value::Object(entry));
+    }
     Value::Object(map)
 }
 

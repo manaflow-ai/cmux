@@ -1620,7 +1620,13 @@ function Columns({
   const builtinMeta = addFamily ? accounts.list?.builtins?.[addFamily] : undefined;
   const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
   const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
-  const login = customBuiltinLabel || builtinEmail || t("picker.harnessLogin");
+  // The agent's own sign-in, by account: its email, else whether it is signed in. Never "CLI login",
+  // which said neither (Leo 2026-12-10: "never say cli login, tell me the account").
+  const builtinStatus =
+    ownerHealthAuth === "signedOut" || ownerHealthAuth === "expired" || (!!owner?.note && !!owner.logIn)
+      ? t("picker.acctStatus.signedOut")
+      : t("picker.acctStatus.signedIn");
+  const login = customBuiltinLabel || builtinEmail || builtinStatus;
   const builtinFace: Face | undefined =
     (customBuiltinLabel || builtinEmail) && builtinId
       ? { id: builtinId, name: customBuiltinLabel || builtinEmail! }
@@ -1697,7 +1703,7 @@ function Columns({
         cells: tableCells(group, emailDiffers ? email : undefined, kindLabel(choice.kind), plan),
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : builtinStatus);
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     const detail = custom

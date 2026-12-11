@@ -580,7 +580,10 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     members.find((entry) => entry.id === harness.id) ??
     members[0];
   const probed = chosen?.models ?? (harness.modelSource === "probe" ? feedModels(harness.id, join.catalog) : []);
-  const live = session?.harness !== undefined && chosen?.id === session.harness ? session.configOptions : undefined;
+  const live =
+    session?.harness !== undefined && chosen?.id === session.harness
+      ? session.configOptions
+      : (chosen?.reportedEffort as ConfigOptions | undefined);
   const runs = chosen?.id === session?.harness ? runningModel(session, live) : undefined;
   // An ACP harness that reported its own menu lists only the catalog models it reported, as acpmux
   // does (models_view.rs `offered`): Codex names what this account runs, and on a ChatGPT account it
@@ -655,7 +658,10 @@ function feedModels(harnessId: string, catalog: ModelCatalog): AcpmuxModel[] {
 }
 
 function uncataloguedHarness(entry: AcpmuxHarness, join: Join): PickerHarness {
-  const live = entry.id === join.session?.harness ? join.session.configOptions : undefined;
+  const live =
+    entry.id === join.session?.harness
+      ? join.session.configOptions
+      : (entry.reportedEffort as ConfigOptions | undefined);
   const runs = entry.id === join.session?.harness ? runningModel(join.session, live) : undefined;
   // A profile of a catalogued agent ("claude-sr2" is Claude Code) runs that agent's releases: they
   // name the release its session pins, and the aliases the agent names as one fold into it.

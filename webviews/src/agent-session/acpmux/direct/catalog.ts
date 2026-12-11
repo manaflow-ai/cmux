@@ -147,6 +147,7 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     // Its chats (or its startup probe) report permission modes: a new chat holds its Mode chip.
     ...(reportsModes(harness.reported) ? { reportsModes: true as const } : {}),
     ...(reportsModes(harness.reported) ? reportedModes(harness.reported) : {}),
+    ...(reportedEffort(harness.reported) ? { reportedEffort: reportedEffort(harness.reported) } : {}),
     ...(typeof harness.auth?.login === "string" && harness.auth.login.trim()
       ? { auth: { login: harness.auth.login.trim() } }
       : {}),
@@ -155,6 +156,24 @@ function catalogEntry(harness: any): AcpmuxSnapshot["catalog"][number] {
     ...(harnessRefusal(harness) ? { unavailable: harnessRefusal(harness) } : {}),
     ...(!harness.unavailable && harnessRefusal(harness) ? { probeFailed: true } : {}),
   };
+}
+
+/// A harness row's reported reasoning option (`reported.configOptions`: the `thought_level` one, or
+/// one named effort), with its choices' values, for a harness no open chat runs.
+function reportedEffort(reported: any): AcpmuxSnapshot["catalog"][number]["reportedEffort"] {
+  const options: any[] = Array.isArray(reported?.configOptions) ? reported.configOptions : [];
+  const option = options.find(
+    (o) => o?.category === "thought_level" || o?.id === "effort" || o?.id === "reasoning_effort",
+  );
+  const choices = (Array.isArray(option?.options) ? option.options : []).flatMap((choice: any) =>
+    typeof choice?.value === "string"
+      ? [{ value: choice.value, ...(typeof choice.name === "string" ? { name: choice.name } : {}) }]
+      : [],
+  );
+  if (!option || typeof option.id !== "string" || choices.length === 0) return undefined;
+  return [
+    { id: option.id, ...(typeof option.category === "string" ? { category: option.category } : {}), options: choices },
+  ];
 }
 
 /// A harness row's reported modes as a new chat's Mode menu rows, and the mode the harness starts a
