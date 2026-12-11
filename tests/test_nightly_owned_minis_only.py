@@ -363,7 +363,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 allowed = (credential_names(job) if name in CMUX_LINUX_CREDENTIAL_JOBS
                            else CMUX_LINUX_READ_SECRETS.get(name, set()))
                 if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(expected)) or not credential_names(job) <= allowed:
-                    failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
+                    failures[name] = ("a cmux-linux control takes only cmux-linux and holds no secret; "
+                                      f"actual={workflow_jobs.runs_on_cells(job)!r} "
+                                      f"accepted={sorted(route_variants(expected))!r}")
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
             cells, routes = workflow_jobs.runs_on_cells(job), manaflow_routes(name)
