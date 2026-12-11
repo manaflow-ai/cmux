@@ -24,6 +24,8 @@ import UIKit
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`idle,stream`; `longstream` is a reader beside one long fast answer;
+/// `stream4k`, `stream4kabove` and `stream4kburst` are one 4,000-word answer followed, read two screens above, and
+/// streamed 2,000 characters a delta, a phase per tenth of it;
 /// `giantstream` is one answer of giant blocks, followed and then read beside: each phase's `counts` say
 /// what showing more of it cost, `reloadMs` over `reloads`;
 /// `toptap` is a tap on the status bar, from the newest row, from the middle of the history and while a
@@ -90,6 +92,12 @@ final class ChatScrollBench: NSObject {
         case streamLong
         /// The stress Mac streams one answer of giant blocks (`StressCodexMac.Stream.giant`).
         case streamGiant
+        /// The stress Mac streams one answer of about 4,000 words and no turn after it
+        /// (`StressCodexMac.Stream.fourK`; `burst`: 2,000 characters a delta): waits for it to start.
+        case streamFourK(burst: Bool)
+        /// Nothing moves the offset until the store has that answer's part `index` of ten (the sizes
+        /// its prompt lists), or the step's time is up.
+        case part(Int)
         /// A finger beside a streaming answer: up at 2,400 pt/s for half a second, back down for
         /// 0.45 s, and again, a screen or two off the newest row (the `longstream` pass).
         case sway
@@ -176,6 +184,15 @@ final class ChatScrollBench: NSObject {
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
+        /// Following: frames the rows moved back down (and the most), frames by how far they moved
+        /// (to 4 pt, to 12, to 40), the points they moved and the content grew, and the largest moves.
+        var followBack = 0, followBackWorst = 0.0, followSmall = 0, followMid = 0, followLarge = 0
+        var followMoved = 0.0, followGrew = 0.0
+        var followBig: [[String: Any]] = []
+        /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
+        /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
+        var bytesStart = 0
+        var wallStart = 0.0
         var seedMissKinds: [String: Int] = [:]
         var worstFrames: [[String: Any]] = []
         /// Frames by the main thread's own CPU time in them (what a loaded host cannot add to): a
@@ -382,6 +399,32 @@ final class ChatScrollBench: NSObject {
                     Step(pass: name, name: "swayBesideFastStream", drive: .sway, seconds: 14),
                     Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
                 ]
+                continue
+            }
+            if name == "stream4k" || name == "stream4kburst" || name == "stream4kabove" {
+                // One answer of about 4,000 words whose first and last tenths are the same blocks
+                // (`StressCodexMac.fourKAnswer`), a phase per tenth: what showing more of it costs the
+                // main thread as it grows (`mainCpuPct`, `frameCpu`, `counts` over `stream.bytes`),
+                // how the rows move while the chat follows (`follow`), whether anything moves or is
+                // drawn again two screens above it (`shift`, `counts.cellNative`), and what the end of
+                // the turn costs. `stream4kburst`: 2,000 characters a delta.
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1.5, quiet: true),
+                    Step(pass: name, name: "fourKOn", drive: .streamFourK(burst: name == "stream4kburst"), seconds: 20, quiet: true),
+                ]
+                if name == "stream4kabove" {
+                    steps.append(Step(pass: name, name: "follow-p1", drive: .part(0), seconds: 40))
+                    steps.append(Step(pass: name, name: "dragUpTwoScreens", drive: .drag(velocity: -2 * screen / 0.8), seconds: 0.8, quiet: true))
+                    for part in 1..<10 { steps.append(Step(pass: name, name: "above-p\(part + 1)", drive: .part(part), seconds: 40)) }
+                    steps.append(Step(pass: name, name: "turnEndAbove", drive: .rest, seconds: 3))
+                } else if name == "stream4kburst" {
+                    for part in 0..<10 { steps.append(Step(pass: name, name: "burst-p\(part + 1)", drive: .part(part), seconds: 40)) }
+                    steps.append(Step(pass: name, name: "turnEndBurst", drive: .rest, seconds: 3))
+                } else {
+                    for part in 0..<10 { steps.append(Step(pass: name, name: "follow-p\(part + 1)", drive: .part(part), seconds: 40)) }
+                    steps.append(Step(pass: name, name: "turnEnd", drive: .rest, seconds: 3))
+                }
                 continue
             }
             if name == "giantstream" {
@@ -700,6 +743,22 @@ final class ChatScrollBench: NSObject {
                 stats.reversals += 1
             }
             velocity = zigzagLeg % 2 == 0 ? -2400 : 2400
+        case .streamFourK(let burst):
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "fourk": true, "burst": burst])
+            }
+            if store.isRunning, Self.partMarks(store) != nil {
+                // The one answer is under way: no turn follows it.
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
+                done = true
+            }
+        case .part(let index):
+            if let marks = Self.partMarks(store), index < marks.count {
+                if Self.answerBytes(store) >= marks[index] { done = true }
+            } else if stepFrames > 60 {
+                done = true
+            }
         case .streamLong:
             checksAnchors = false
             if stepFrames == 0 {
@@ -890,6 +949,23 @@ final class ChatScrollBench: NSObject {
         return true
     }
 
+    /// The newest turn's answer in the store, in UTF-8 bytes (its longest message).
+    private static func answerBytes(_ store: AgentChatStore) -> Int {
+        var most = 0
+        for item in store.turns.last?.items ?? [] {
+            if case .message(_, let markdown) = item { most = max(most, markdown.utf8.count) }
+        }
+        return most
+    }
+
+    /// The sizes of the 4,000-word answer's ten parts, from the newest turn's prompt
+    /// (`StressCodexMac.fourKAnswer`), or nil when that turn is not one.
+    private static func partMarks(_ store: AgentChatStore) -> [Int]? {
+        guard let prompt = store.turns.last?.prompt, let bar = prompt.lastIndex(of: "|") else { return nil }
+        let marks = prompt[prompt.index(after: bar)...].split(separator: ",").compactMap { Int($0) }
+        return marks.count == 10 ? marks : nil
+    }
+
     /// The stress Mac's stream switch (CmuxMobileLive `StressCodexMac.streamNotification`).
     private static let streamNotification = Notification.Name("cmux.stress.stream")
 
@@ -926,6 +1002,8 @@ final class ChatScrollBench: NSObject {
         stats.cpuStart = Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID)
         stats.mainCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         stepStart = now
+        if let store = port.list?.store { stats.bytesStart = Self.answerBytes(store) }
+        stats.wallStart = CACurrentMediaTime()
         stepFrames = 0
         edgeFrames = 0
         edgeWaitRun = 0
@@ -1005,6 +1083,24 @@ final class ChatScrollBench: NSObject {
                 if abs(moved) > 40 { stats.followSnaps += 1 }
                 if moved > 1, lastFollowMove < -1 { stats.followJitters += 1 }
                 if abs(moved) > 1 { lastFollowMove = moved }
+                if moved > 0.5 {
+                    stats.followBack += 1
+                    stats.followBackWorst = max(stats.followBackWorst, moved)
+                }
+                stats.followMoved += abs(moved)
+                stats.followGrew += Double(max(contentDelta, 0))
+                switch abs(moved) {
+                case ..<0.5: break
+                case ..<4: stats.followSmall += 1
+                case ..<12: stats.followMid += 1
+                default: stats.followLarge += 1
+                }
+                if abs(moved) >= 12, stats.followBig.count < 5 || abs(moved) > abs((stats.followBig.last?["pt"] as? NSNumber)?.doubleValue ?? 0) {
+                    stats.followBig.append(["pt": num(moved, 1), "grewPt": num(Double(contentDelta), 1), "atMs": num((now - stepStart) * 1000, 0),
+                                            "tail": rows.max { $0.frame.minY < $1.frame.minY }.flatMap { port.list?.row($0.id)?.costKind } ?? "?"])
+                    stats.followBig.sort { abs(($0["pt"] as? NSNumber)?.doubleValue ?? 0) > abs(($1["pt"] as? NSNumber)?.doubleValue ?? 0) }
+                    if stats.followBig.count > 5 { stats.followBig.removeLast() }
+                }
             }
             return
         }
@@ -1155,6 +1251,21 @@ final class ChatScrollBench: NSObject {
             let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
                                          "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters]
             line["follow"] = follow
+            var moves: [String: Any] = ["back": stats.followBack, "backWorstPt": num(stats.followBackWorst, 1), "to4": stats.followSmall,
+                                        "to12": stats.followMid, "over12": stats.followLarge, "movedPt": num(stats.followMoved, 0),
+                                        "grewPt": num(stats.followGrew, 0)]
+            if !stats.followBig.isEmpty { moves["big"] = stats.followBig }
+            line["followMoves"] = moves
+        }
+        if case .part = step.drive {
+            let bytes = Self.answerBytes(store)
+            line["stream"] = ["bytes": bytes - stats.bytesStart, "bytesEnd": bytes, "running": store.isRunning] as [String: Any]
+        }
+        // With `ChatFrameSampler` on: the app's functions by the samples under each, over the whole step.
+        var streams = false
+        if case .part = step.drive { streams = true }
+        if streams || step.name.hasPrefix("turnEnd"), let raw = ChatFrameSampler.take(from: stats.wallStart, to: CACurrentMediaTime()) {
+            line["profile"] = ChatFrameSampler.inclusive(raw)
         }
         if !stats.worstShifts.isEmpty {
             let worst: [[String: Any]] = stats.worstShifts.prefix(3).map { $0.json }

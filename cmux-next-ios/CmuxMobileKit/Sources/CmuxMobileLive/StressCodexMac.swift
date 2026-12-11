@@ -77,6 +77,12 @@ public actor StressCodexMac {
         /// scroll bench's `giantstream` pass: what showing more of an answer costs as its last
         /// block grows).
         case giant
+        /// One answer of about 4,000 words (`4k`): eight sections of one shape and a long paragraph
+        /// between them, three words at a time at about 75 words a second (the chat scroll bench's
+        /// `stream4k` passes: what a streamed delta costs as the answer grows).
+        case fourK
+        /// The same answer 2,000 characters at a time, one delta every 0.4 s (`4kburst`).
+        case fourKBurst
 
         public init(environment value: String?) {
             switch value {
@@ -84,6 +90,8 @@ public actor StressCodexMac {
             case "1", "on": self = .continuous
             case "long": self = .long
             case "giant": self = .giant
+            case "4k": self = .fourK
+            case "4kburst": self = .fourKBurst
             default: self = .normal
             }
         }
@@ -345,6 +353,11 @@ public actor StressCodexMac {
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
             return
         }
+        if stream == .fourK || stream == .fourKBurst {
+            let turn = Self.fourKAnswer(burst: stream == .fourKBurst)
+            start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
+            return
+        }
         let pool = stream == .continuous ? turns.filter { !$0.asks } : turns
         guard !pool.isEmpty else { return }
         let turn = pool[rng.below(pool.count)]
@@ -506,6 +519,77 @@ public actor StressCodexMac {
         }
         emit()
         return Turn(prompt: "bench: one giant answer", records: records, result: .object(["status": .string("completed")]),
+                    afterAllow: nil, afterDecline: nil)
+    }
+
+    /// One message of about 4,000 words: sections 1 to 4, one 640-word paragraph, sections 5 to 8.
+    /// Every section has the same shape (two paragraphs, a list, a code block, a table, a longer
+    /// paragraph), so the first tenth of the answer and the last are the same work on a shorter and
+    /// a longer answer. Three words at a time, 25 times a second (about 75 words a second);
+    /// `burst`: 2,000 characters at a time, one delta every 0.4 s.
+    ///
+    /// The prompt ends with `|` and the answer's size in UTF-8 bytes at the end of each of its ten
+    /// parts (the four sections, the paragraph's two halves, the four sections): the chat scroll
+    /// bench cuts its phases where the store has received each.
+    static func fourKAnswer(burst: Bool) -> Turn {
+        let words = ["the", "retry", "budget", "is", "**per host**,", "with", "*full jitter*", "between", "attempts;", "`frame.rs`",
+                     "costs", "five", "and", "six", "a", "turn,", "holds,", "snake_case", "stays,", "[the policy](https://example.com/retry)",
+                     "says", "~~never~~", "once", "when", "rows", "keep", "their", "place", "under"]
+        func prose(_ count: Int, from start: Int) -> String {
+            (0..<count).map { words[(start + $0 * 7) % words.count] }.joined(separator: " ")
+        }
+        func section(_ number: Int) -> String {
+            var text = "## Section \(number): what one streamed delta costs\n\n"
+            text += prose(60, from: number) + ".\n\n" + prose(50, from: number + 3) + ".\n\n"
+            for item in 1...6 { text += "- `row \(number).\(item)`: " + prose(8, from: item) + ".\n" }
+            text += "\n```swift\n"
+            for line in 1...10 {
+                text += "    let height\(line) = measure(rows[\(number * 100 + line)], width: width) // section \(number)\n"
+            }
+            text += "```\n\n| File | Before | After |\n| --- | ---: | ---: |\n"
+            for row in 1...6 { text += "| `src/store/row\(number)_\(row).rs` | \(row * 7) ms | \(row) ms |\n" }
+            return text + "\n" + prose(90, from: number + 5) + ".\n\n"
+        }
+        var text = ""
+        var marks: [Int] = []
+        for number in 1...4 {
+            text += section(number)
+            marks.append(text.utf8.count)
+        }
+        text += prose(320, from: 11) + " "
+        marks.append(text.utf8.count)
+        text += prose(320, from: 13) + ".\n\n"
+        marks.append(text.utf8.count)
+        for number in 5...8 {
+            text += section(number)
+            marks.append(text.utf8.count)
+        }
+        var records: [JSONValue] = []
+        var chunk = ""
+        var spaces = 0
+        func emit() {
+            guard !chunk.isEmpty else { return }
+            let update: JSONValue = .object([
+                "content": .object(["text": .string(chunk), "type": .string("text")]),
+                "messageId": .string("fourk_1"), "sessionUpdate": .string("agent_message_chunk"),
+            ])
+            records.append(.object([
+                "dir": .string("in"), "kind": .string("agent_message_chunk"), "pauseMs": .number(burst ? 400 : 40),
+                "msg": .object(["jsonrpc": .string("2.0"), "method": .string("session/update"),
+                                "params": .object(["sessionId": .string(""), "update": update])]),
+            ]))
+            chunk = ""
+            spaces = 0
+        }
+        for character in text {
+            chunk.append(character)
+            guard character == " " || character == "\n" else { continue }
+            spaces += 1
+            if burst ? chunk.utf8.count >= 2000 : spaces >= 3 { emit() }
+        }
+        emit()
+        let prompt = "bench: one 4,000-word answer |" + marks.map(String.init).joined(separator: ",")
+        return Turn(prompt: prompt, records: records, result: .object(["status": .string("completed")]),
                     afterAllow: nil, afterDecline: nil)
     }
 
@@ -786,7 +870,10 @@ public enum StressCodexLink {
             let on = note.userInfo?["on"] as? Bool ?? false
             let long = note.userInfo?["long"] as? Bool ?? false
             let giant = note.userInfo?["giant"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (giant ? .giant : long ? .long : .continuous) : .off) }
+            let fourK = note.userInfo?["fourk"] as? Bool ?? false
+            let burst = note.userInfo?["burst"] as? Bool ?? false
+            let kind: StressCodexMac.Stream = fourK ? (burst ? .fourKBurst : .fourK) : giant ? .giant : long ? .long : .continuous
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? kind : .off) }
         }
         makeMac = {
             StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in

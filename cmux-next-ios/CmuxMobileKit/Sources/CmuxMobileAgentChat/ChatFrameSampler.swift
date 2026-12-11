@@ -120,6 +120,51 @@ enum ChatFrameSampler {
         return ["samples": raw.stacks.count, "idle": idle, "top": ranked]
     }
 
+    /// A stretch's samples by the app's own functions: `count` samples (about a millisecond each)
+    /// with the function anywhere on the stack, each function once a sample, the most first.
+    /// `busy` is the samples the thread was not asleep in; `self` the app function innermost.
+    @MainActor
+    static func inclusive(_ raw: Raw, top: Int = 28) -> [String: Any] {
+        let app = "/\(Bundle.main.bundleURL.lastPathComponent)/"
+        func name(_ address: UnsafeMutableRawPointer) -> (name: String, own: Bool) {
+            if let known = names[address] { return known }
+            var info = Dl_info()
+            var made: (name: String, own: Bool) = ("?", false)
+            if dladdr(address, &info) != 0 {
+                let path = info.dli_fname.map { String(cString: $0) } ?? "?"
+                let symbol = info.dli_sname.map { demangle(String(cString: $0)) } ?? (path as NSString).lastPathComponent
+                made = (symbol, path.contains(app))
+            }
+            names[address] = made
+            return made
+        }
+        var under: [String: Int] = [:]
+        var innermost: [String: Int] = [:]
+        var leaves: [String: Int] = [:]
+        var idle = 0
+        for addresses in raw.stacks {
+            let stack = addresses.map(name)
+            if stack.contains(where: { $0.name == "mach_msg2_trap" || $0.name == "mach_msg_overwrite" || $0.name == "__CFRunLoopServiceMachPort" }) {
+                idle += 1
+                continue
+            }
+            let held = stack.drop { $0.name.contains("ChatFrameSampler.startIfRequested") || $0.name == "_sigtramp" || $0.name == "?" }
+            var seen = Set<String>()
+            var first = true
+            for frame in held where frame.own && frame.name != "main" {
+                let short = short(frame.name)
+                if first { innermost[short, default: 0] += 1; first = false }
+                if seen.insert(short).inserted { under[short, default: 0] += 1 }
+            }
+            if first { leaves[held.prefix(4).map { short($0.name) }.joined(separator: " < "), default: 0] += 1 }
+        }
+        func ranked(_ counts: [String: Int], _ top: Int) -> [String] {
+            counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(top).map { "\($0.value) \($0.key)" }
+        }
+        return ["samples": raw.stacks.count, "idle": idle, "busy": raw.stacks.count - idle, "under": ranked(under, top),
+                "self": ranked(innermost, 12), "system": ranked(leaves, 10)]
+    }
+
     @MainActor private static var names: [UnsafeMutableRawPointer: (name: String, own: Bool)] = [:]
 
     private static func short(_ symbol: String) -> String {
