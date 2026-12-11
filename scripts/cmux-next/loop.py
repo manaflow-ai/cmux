@@ -65,6 +65,7 @@ cleanly, so the slot compiles the PR's own change, not every commit between the 
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -72,6 +73,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -150,6 +152,8 @@ EXIT_NONE_FREE = 4
 EXIT_LEASED = 5
 # The slot's lock is held (Busy): its JSON names who holds it, what it is doing and since when.
 EXIT_BUSY = 6
+# The Mac is under glaeda's host reservation marker: a build no one waits on (keep-warm, prebuild) is refused.
+EXIT_RESERVED = 7
 # A push by the lease's own holder waits this long for that lease's setup or an earlier push to let go of the slot.
 HOLDER_WAIT_S = 1800
 MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
@@ -194,6 +198,73 @@ KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 
 def log(msg: str) -> None:
     print(f"loop {time.strftime('%H:%M:%S')} {msg}", file=sys.stderr, flush=True)
+
+
+# glaeda's host reservation marker (glaeda-reservation/v1): `glaeda-mini-fleet reserve`, or the build fleet worker
+# for a fleet lease, writes it when a person holds the whole Mac. The controller claims nothing there and glaeda's
+# runner gate admits no GitHub job; a build no one waits on (keep-warm, prebuild) starts nothing there either.
+# 2026-12-11: a prebuild started cargo and an xcodebuild on a reserved fleet Mac whose timing runs needed a quiet
+# host. A lease and a person's push are not gated: someone waits on those. The rules are build-fleet
+# internal/reservation's (Read): a missing or expired marker holds nothing, and one it cannot trust holds the Mac,
+# so a typo never frees a held host.
+RESERVATION = Path(os.environ.get("LOOP_RESERVATION_FILE", "/Users/Shared/cmux-build-fleet/reservation.json"))
+RESERVATION_SCHEMA = "glaeda-reservation/v1"
+RESERVATION_MAX_BYTES = 64 << 10
+
+
+def reservation() -> dict | None:
+    """The marker as build-fleet's reader sees it: None (no marker, or expired), {"state": "reserved", owner,
+    purpose, since, until}, or {"state": "invalid", "error"}."""
+    def invalid(why: str) -> dict:
+        return {"state": "invalid", "error": why}
+
+    try:
+        fd = os.open(RESERVATION, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        return invalid("marker is not a regular file" if e.errno == errno.ELOOP else str(e))
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return invalid("marker is not a regular file")
+            body = fh.read(RESERVATION_MAX_BYTES + 1)
+    except OSError as e:
+        return invalid(str(e))
+    if len(body) > RESERVATION_MAX_BYTES:
+        return invalid("marker too large")
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return invalid("marker is not valid JSON")
+    if not isinstance(doc, dict) or doc.get("schema") != RESERVATION_SCHEMA:
+        return invalid(f"unsupported schema {str(doc.get('schema') if isinstance(doc, dict) else None)[:256]!r}")
+    for k in ("owner", "purpose"):
+        if not isinstance(doc.get(k, ""), (str, type(None))):
+            return invalid(f"{k} is not a string")
+    epoch = {k: doc.get(k) for k in ("since", "until")}
+    for k, v in epoch.items():
+        # Go's reader takes 1 to 12 digits; a larger until would also overflow time.localtime below.
+        if type(v) is not int or not 0 <= v <= 999_999_999_999:
+            return invalid(f"{k} is not integer epoch seconds")
+    if time.time() >= epoch["until"]:
+        return None
+    return {"state": "reserved", "owner": (doc.get("owner") or "")[:256],
+            "purpose": (doc.get("purpose") or "")[:256], **epoch}
+
+
+def reservation_hold(holder: str | None = None) -> str | None:
+    """Why a build no one waits on may not start on this Mac, or None. An active marker of `holder` (the slot's own
+    lease holder) does not hold its own slot."""
+    r = reservation()
+    if r is None:
+        return None
+    if r["state"] != "reserved":
+        return f"host reservation marker invalid ({r['error']}); a background build waits until it is fixed"
+    if holder and r["owner"] == holder:
+        return None
+    until = time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(r["until"]))
+    return f"host reserved by {r['owner']} until {until} ({r['purpose']}); background builds wait for its end"
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
@@ -1286,8 +1357,9 @@ def classify(rows: list[tuple[str, str]]) -> str:
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
     # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
-    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
-           for s, f in live):
+    if (any(live_swift_module(f) for _, f in live) and any(f.startswith(WEB_LIVE_PREFIX) for _, f in live)
+            and all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+                    for s, f in live)):
         return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
@@ -1902,7 +1974,7 @@ def web_reload(p, state, files: list[str]) -> dict:
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
-                with urllib.request.urlopen(url, timeout=10) as r:
+                with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
                 break
             except OSError:
@@ -1934,7 +2006,7 @@ def web_served(port: int, timeout: float = 5) -> str:
     import urllib.request
     url = f"http://127.0.0.1:{port}/{WEB_CANARY[len('webviews/'):]}"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(url, timeout=timeout) as r:  # user-agent: loopback Vite dev server
             return r.read().decode("utf-8", "replace")
     except OSError as e:
         return f"<{e}>"
@@ -2522,6 +2594,11 @@ def remote_apply(args) -> int:
         return EXIT_LEASED
     if lease:
         out["lease"] = lease.get("id")
+    # A build no one waits on (keep-warm, `push --owner prebuild`, prebuild) never starts on a reserved Mac.
+    if yields(getattr(args, "owner", None)) and (held := reservation_hold(lease.get("holder") if lease else None)):
+        out.update(error=held, reservation=reservation())
+        print(json.dumps(out))
+        return EXIT_RESERVED
     T = time.monotonic()
     if args.background:
         os.environ["LOOP_BACKGROUND"] = "1"
@@ -2771,12 +2848,17 @@ TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+# The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
+# disk cleaner cannot reclaim units the build holds open. While it runs, keep-warm's own build stops when the
+# volume falls under this bound (default half the floor).
+DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
 
 
 def apply_size_bounds() -> None:
     """Re-read the disk bounds after setup --size changed the environment in this same run."""
-    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H, DISK_STOP_GB
     DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
@@ -3033,6 +3115,47 @@ def disk_alarm(free: float, report: list) -> None:
     log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm builds nothing")
 
 
+class DiskWatch:
+    """While keep-warm builds: every `interval` seconds read the free space, and under DISK_STOP_GB stop every
+    process under this one (xcodebuild, cargo and their compilers; incremental state survives, as for a lease's
+    preempt) and write a disk alarm. Only keep-warm's own tree: never a push, a lease or another job's build."""
+
+    def __init__(self, interval: float = 10.0, free=None, kill=None):
+        self.interval, self.free = interval, free or free_gb
+        self.kill = kill or self._kill_own_tree
+        self.tripped: float | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="keep-warm-disk-watch", daemon=True)
+
+    @staticmethod
+    def _kill_own_tree() -> None:
+        import signal
+        me = os.getpid()
+        for target in descendants(me):
+            if target != me:
+                try:
+                    os.kill(target, signal.SIGTERM)
+                except OSError:
+                    pass
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            free = self.free()
+            if free < DISK_STOP_GB:
+                self.tripped = free
+                disk_alarm(free, [{"why": f"keep-warm build stopped under the {DISK_STOP_GB:g} GiB stop bound"}])
+                self.kill()
+                return
+
+    def __enter__(self) -> "DiskWatch":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
@@ -3139,6 +3262,8 @@ def remote_keep_warm(args) -> int:
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
     cpu = host_capacity()["cpu"]
+    # Read once per tick: a slot reaching a build here is unleased (a live lease is skipped above), so no holder.
+    held = reservation_hold()
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -3190,6 +3315,9 @@ def remote_keep_warm(args) -> int:
         if disk["low"]:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
+        if held:
+            report.append({"slot": slot, "skipped": held})
+            continue
         # In use: a person's push or setup in the last --idle-after seconds; keep-warm's own builds do not count.
         own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
             str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
@@ -3219,8 +3347,18 @@ def remote_keep_warm(args) -> int:
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        report.append(refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
-                                   owner=KEEP_WARM_OWNER))
+        with DiskWatch() as watch:
+            row = refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
+                               owner=KEEP_WARM_OWNER)
+        if watch.tripped is not None:
+            # Stopped for disk, not failed: the next tick with room builds the same target again.
+            fresh = load_state(p)
+            if (fresh.get("last") or {}).get("ok") is False:
+                fresh["last"]["ok"] = None
+                fresh["last"]["stopped"] = "disk"
+                save_state(p, fresh)
+            row["disk_stopped_gb"] = round(watch.tripped, 1)
+        report.append(row)
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
@@ -3303,6 +3441,10 @@ def remote_refresh(args) -> int:
         save_state(p, state)
         # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
         # tick (remote_keep_warm) instead of building beside CI, NIGHTLY or another slot's push.
+        if held := reservation_hold():
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"{held}; keep-warm moves it to the base "
+                              f"after the reservation"}))
+            return 0
         cpu = host_capacity()["cpu"]
         if not cpu["startable"]:
             print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on "
@@ -3522,6 +3664,9 @@ def remote_prebuild(args) -> int:
     if state.get("busy") and not yields(state.get("owner")):
         print(json.dumps({"ok": False, "slot": args.slot, "error": f"busy: {state.get('owner')}"}))
         return EXIT_BUSY
+    if held := reservation_hold():
+        print(json.dumps({"ok": False, "slot": args.slot, "error": held, "reservation": reservation()}))
+        return EXIT_RESERVED
     args.branch, args.sha = None, None
     sha, label = fetch_target(p, args)
     if sha == state.get("built_sha"):
