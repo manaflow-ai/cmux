@@ -563,9 +563,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIn("background_build.py join", run_body(steps[join]))
         self.assertIn("bash32-parse", run_body(steps[join]))
         self.assertNotIn("continue-on-error", steps[join])
-        first_secret = next(i for i, step in enumerate(steps) if "secrets." in str(step.get("env") or "")
-                            and i > compile_step)
-        self.assertLess(join, first_secret)
+        # Before the stray-process check that guards the signing secrets, and before the certificate import.
+        self.assertLess(join, names.index("Refuse stray processes before secrets"))
+        self.assertLess(join, next(i for i, n in enumerate(names) if n.startswith("Import signing cert")))
 
     def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
         steps = self.job.get("steps") or []
