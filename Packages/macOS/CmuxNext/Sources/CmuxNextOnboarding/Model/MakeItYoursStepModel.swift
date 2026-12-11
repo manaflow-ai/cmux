@@ -1,3 +1,4 @@
+public import CmuxNextDesign
 public import CmuxNextSettings
 public import Foundation
 public import Observation
@@ -63,6 +64,8 @@ public struct FirstRunChoices: Sendable, Equatable {
     public var material: FirstRunMaterial?
     /// Where a new chat runs (`agentPane.newChatsIn`); this Mac unless the person picks Cloud.
     public var chatsRunIn: ChatsRunIn
+    /// The window chrome style (`appearance.chromeStyle`): Flat, Shell, or Connected Tab Sheet.
+    public var chromeStyle: ChromeStyle
 
     /// GUI-first, Default density, no background, the theme's opacity and material: what a person
     /// gets who skips on a new Mac.
@@ -71,7 +74,7 @@ public struct FirstRunChoices: Sendable, Equatable {
     public static let defaultDensity = "cozy"
 
     public init(workStyle: WorkStyle, density: String, background: String?, opacity: Double? = nil, material: FirstRunMaterial? = nil,
-                chatsRunIn: ChatsRunIn = .local, textSize: Double? = nil) {
+                chatsRunIn: ChatsRunIn = .local, textSize: Double? = nil, chromeStyle: ChromeStyle = ChromeStyleSetting.fallback) {
         self.workStyle = workStyle
         self.density = density
         self.textSize = textSize
@@ -79,6 +82,7 @@ public struct FirstRunChoices: Sendable, Equatable {
         self.opacity = opacity.map { min(max($0, 0), 1) }
         self.material = material
         self.chatsRunIn = chatsRunIn
+        self.chromeStyle = chromeStyle
     }
 }
 
@@ -214,11 +218,21 @@ public final class MakeItYoursStepModel {
         refresh = nil
     }
 
+    /// Re-reads the live shared settings into `choices` (used when entering Make cmux yours after
+    /// Splash/Tour's temporary factory defaults have been restored back to the user's real settings).
+    public func syncChoicesFromSource() {
+        guard let source else { return }
+        choices = source.currentChoices()
+        walk = source.walkValues()
+        densities = source.densities()
+    }
+
     /// The Opacity slider's value: the one set, else what the window shows.
     public var shownOpacity: Double? { choices.opacity ?? source?.shownOpacity() }
 
     public func setWorkStyle(_ value: WorkStyle) { update { $0.workStyle = value } }
     public func setChatsRunIn(_ value: ChatsRunIn) { update { $0.chatsRunIn = value } }
+    public func setChromeStyle(_ value: ChromeStyle) { update { $0.chromeStyle = value } }
 
     /// An id the step does not offer is refused.
     @discardableResult
