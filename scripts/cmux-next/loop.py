@@ -361,6 +361,12 @@ def all_slots(hosts: list[str]) -> list[dict]:
                 s["load"] = out.get("load")
                 s["capacity"] = out.get("capacity")
                 s["disk"] = out.get("disk")
+                # The host's running DEV apps (one list per host): each slot row carries its own, the host's others
+                # (Linux-slot apps, iOS pairs, try installs) go on its first row, so a flat reader counts each once.
+                apps = [{**a, "host": host} for a in (out.get("dev_apps") or [])]
+                mine = [a for a in apps if a.get("slot") == s.get("slot")]
+                rest = [a for a in apps if not a.get("slot")] if s is out["slots"][0] else []
+                s["dev_apps"] = mine + rest
                 slots.append(s)
         else:
             slots.append({"host": host, "slot": None, "error": out.get("error") if isinstance(out, dict) else str(out)})
