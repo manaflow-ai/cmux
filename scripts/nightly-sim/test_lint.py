@@ -114,26 +114,68 @@ def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
     assert not bad, bad
 
 
-def test_comment_and_echo_message_are_no_script_start():
-    # Run 48810296423 (cmux#80645): cmux-tui-artifacts.yml tree-preflight names cut-rc.sh only in text.
-    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
-           {"name": "R", "run": "# An RC head is its own commit (scripts/ci/x.sh makes one)\n"
-                                "echo \"::error::cut it (scripts/ci/x.sh ${REF}) first\"\nexit 1"})
-    assert "script-not-checked-out" not in rules(w)
-    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
-           {"name": "R", "run": "echo \"$(bash scripts/ci/x.sh)\"; (scripts/ci/y.sh)"})
-    assert rules(w).count("script-not-checked-out") >= 1
+def test_comment_and_quoted_text_are_not_script_invocations():
+    # cmux-tui-artifacts.yml tree-preflight mentions (scripts/release/cut-rc.sh) in a # comment and
+    # inside a double-quoted echo "::error::..." string; neither executes the script.
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w["jobs"]["j"]["steps"][-1] = {
+        "name": "Advise",
+        "run": (
+            "# Cut with (scripts/release/cut-rc.sh makes one)\n"
+            'echo "::error::cut with (scripts/release/cut-rc.sh)"\n'
+            "echo 'hint: (scripts/release/cut-rc.sh)'\n"
+        ),
+    }
+    found = lint.lint(w, ROOT, None)
+    assert not any(f["rule"] in {"script-not-checked-out", "script-missing"} for f in found), found
+
+    # Command substitutions inside double quotes and directly quoted script paths still count.
+    w_exec = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w_exec["jobs"]["j"]["steps"][-1] = {
+        "name": "Exec",
+        "run": (
+            'out="$(bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh)"\n'
+            'bash "scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh"\n'
+        ),
+    }
+    exec_found = [f for f in lint.lint(w_exec, ROOT, None) if f["rule"] == "script-not-checked-out"]
+    assert len(exec_found) == 2, exec_found
 
 
-def test_reusable_workflow_outputs_count_as_declared():
-    w = {"jobs": {"build": {"uses": "./.github/workflows/cmux-tui-build-package.yml"},
-                  "after": {"needs": ["build"], "if": "needs.build.outputs.fixit_nofix == 'true'",
-                            "runs-on": "x", "steps": [{"run": "true"}]},
-                  "bad": {"needs": ["build"], "if": "needs.build.outputs.no_such_output == 'true'",
-                          "runs-on": "x", "steps": [{"run": "true"}]}}}
-    found = [(f["rule"], f["job"]) for f in lint.lint(w, ROOT, None)]
-    assert ("output-undefined", "after") not in found, found
-    assert ("output-undefined", "bad") in found, found
+def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / ".github/workflows/callee.yml").write_text(
+        "on:\n  workflow_call:\n    outputs:\n      built:\n        value: ${{ jobs.b.outputs.built }}\n"
+        "jobs:\n  b:\n    runs-on: x\n    outputs:\n      built: true\n    steps:\n      - run: echo ok\n"
+    )
+    ok_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.built == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.built }}"}],
+            },
+        }
+    }
+    assert not [f for f in lint.lint(ok_wf, d, None) if f["rule"] == "output-undefined"]
+
+    bad_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.nope == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.also_nope }}"}],
+            },
+        }
+    }
+    bad = [f for f in lint.lint(bad_wf, d, None) if f["rule"] == "output-undefined"]
+    assert len(bad) == 2, bad
 
 
 if __name__ == "__main__":
