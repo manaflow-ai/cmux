@@ -3,6 +3,7 @@ import AppKit
 @testable import CmuxNextBrowser
 @testable import CmuxNextDaemon
 import CmuxNextDesign
+@testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
@@ -57,6 +58,7 @@ import Testing
         var bar: CGRect?
         var page: CGRect?
         var barInset: CGFloat
+        var leadingBorderMaxX: CGFloat
 
         var description: String {
             func f(_ v: CGFloat) -> String { String(format: "%.2f", v) }
@@ -102,10 +104,15 @@ import Testing
         let sidebar = topLeft(fixture.controller.sidebar.container, in: window)
         let chrome = views(BrowserChromeView.self, in: content).first
         let barInset = chrome.map { (max($0.addressBar.bounds.height, $0.reloadButton.bounds.height) - $0.addressBar.bounds.height) / 2 } ?? 0
+        let card = topLeft(root.contentHost, in: window)
+        let handle = fixture.controller.sidebar.container.handle
+        let borderLine = (Metrics.sidebarBorderWidth > 0 && !CornerFlush.isShellActive && !handle.isHiddenOrHasHiddenAncestor)
+            ? handle.convert(handle.resolvedLineFrame(restingWidth: Metrics.sidebarBorderWidth), to: nil) : .zero
+        let leadingBorderMaxX = (!borderLine.isEmpty && borderLine.minX <= card.minX && card.minX < borderLine.maxX) ? borderLine.maxX : card.minX
         return Row(scale: scale, rim: WindowTitlebar.topRowRim(in: window), gap: PaneChromeMetrics.current.tabGap(scale: scale),
-                   lights: lights, toggle: toggle, pill: pill, sidebarEdge: sidebar.maxX, card: topLeft(root.contentHost, in: window),
+                   lights: lights, toggle: toggle, pill: pill, sidebarEdge: sidebar.maxX, card: card,
                    bar: chrome.map { topLeft($0.addressBar, in: window) }, page: chrome.map { topLeft($0.contentContainer, in: window) },
-                   barInset: barInset)
+                   barInset: barInset, leadingBorderMaxX: leadingBorderMaxX)
     }
 
     /// One device pixel of the user's 2x display: a 1x worker rounds to whole points, so its own pixel would hide a
@@ -134,8 +141,10 @@ import Testing
         expectOneLine(row, density.id, "at rest")
         #expect(abs((row.pill.minY - row.rim) - row.gap) <= pixel(row),
                 "\(density.id): \(row.pill.minY - row.rim) pt between the window's top edge and the first tab, the strip padding is \(row.gap)")
-        #expect(abs((row.pill.minX - row.card.minX) - row.gap) <= pixel(row),
-                "\(density.id): \(row.pill.minX - row.card.minX) pt between the card's leading edge and the first tab, the strip padding is \(row.gap)")
+        let expectedLeading = CornerFlush.isShellActive ? 0 : row.gap
+        let visibleLeft = row.pill.minX - row.leadingBorderMaxX
+        #expect(abs(visibleLeft - expectedLeading) <= pixel(row),
+                "\(density.id): \(visibleLeft) pt between the leading border and the first tab, expected \(expectedLeading)")
         // The window shows an omnibar where its browser engine runs; the omnibar row's own gaps at every density are
         // `theOmnibarRowKeepsTheStripPadding`.
         if let bar = row.bar, let page = row.page {

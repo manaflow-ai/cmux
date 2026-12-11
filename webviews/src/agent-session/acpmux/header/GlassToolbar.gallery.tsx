@@ -44,7 +44,7 @@ const menu = (): ChatMenuItem[] => [
   { key: "rename", label: "Rename", icon: "action.edit", shortcutAction: "renameTab", onSelect: noop },
   { key: "pin", label: "Pin", icon: "action.pin", shortcutAction: "palette.toggleTabPin", onSelect: noop },
   "separator",
-  { key: "sideChat", label: "New side chat", icon: "agent.chat.new", onSelect: noop },
+  { key: "sideChat", label: "New Side Chat", icon: "agent.chat.new", onSelect: noop },
   { key: "fork", label: "Fork", icon: FORK_ICON, onSelect: noop },
   "separator",
   { key: "new-window", label: "Open in new window", icon: "app.open.external", onSelect: noop },

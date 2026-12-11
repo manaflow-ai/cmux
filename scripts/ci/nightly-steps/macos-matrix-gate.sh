@@ -18,7 +18,7 @@
 # that loads a page, Cmd+T and typing in the omnibar, a split, Settings, quit and relaunch restores the session,
 # with a screenshot per check.
 #
-# Where (Lawrence, 2026-12-03): "the gate runs on cmux-lawrence-2 as its own fleet job, and nightly publish waits
+# Where (Lawrence, 2026-12-03): "the gate runs on [a fleet Mac] as its own fleet job, and nightly publish waits
 # on that job's verdict ... Run one version at a time. Fetch one image, run it, delete it, then the next. That
 # keeps the Mac above its 100 GB floor without exempting it." So, one major at a time:
 #   fetch   its pinned image (ref@digest) into a Tart home of its own, NIGHTLY_MATRIX_ROOT/cache/<major>, only
@@ -161,6 +161,9 @@ take_slot() {
       # A slot with no pid yet is being taken; one older than a minute with none is a holder that died in between.
       if { [ -n "$pid" ] && ! alive "$pid"; } || { [ -z "$pid" ] && [ -n "$(find "$slot" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
         [ "$(cat "$slot/pid" 2>/dev/null)" = "$pid" ] && rm -rf "$slot"
+        # Take the freed slot in this pass: left to the next one, a deadline that SECONDS crossed meanwhile (a short
+        # wait, a loaded host) returns 1, a noroom with the slot free (cmux-infra run 48358880840).
+        if mkdir "$slot" 2>/dev/null; then echo "$$" > "$slot/pid"; echo "$slot"; return 0; fi
       fi
     done
     [ "$SECONDS" -lt "$until" ] || return 1
@@ -232,8 +235,22 @@ cleanup() {
   rm -rf "${zip:-}" "$dir/dmg" "$dir/dmg.zip" "$dir"/attempt-*/work-*  # the evidence upload takes what is left
 }
 trap cleanup EXIT
-trap 'exit 143' TERM INT
+# Each phase is named; the step's timeout (or a cancel) ends the leg as cannot-run "hung at <phase>", so the leg's
+# report says where it stood instead of a bare cancel (Leo, 2026-12-06: "HOW ARE YOU NOT GOING IN TO THESE JOBS AND
+# LOOKING IN TO THE GRANULAR INDIVIDUAL FUCKING JOBS").
+phase="start"
 reason=""
+# set_phase NAME: the phase this leg is in, also in $dir/phase for the step after a timeout (nightly.yml).
+set_phase() { phase="$1"; mkdir -p "$dir" 2>/dev/null; printf '%s
+' "$1" > "$dir/phase" 2>/dev/null; return 0; }
+hung() {
+  trap - TERM INT
+  reason="hung at $phase"
+  echo "::error title=nightly-next macOS matrix::hung at $phase on $host_label (the step's timeout or a cancel)"
+  summary "### macOS matrix: hung at $phase on $host_label"
+  finish cannot-run 143
+}
+trap hung TERM INT
 finish() {  # finish VERDICT EXIT-CODE
   output verdict "$1"
   # leg.json: what nightly.yml's retry route and aggregator read (the evidence keeps it too).
@@ -314,7 +331,7 @@ read -r -a list < <(for m in ${majors//,/ }; do echo "$(gate need-gb --images "$
 
 # make_room GB: ask the host's own reclaimer (cmux-disk, the fleet's glaeda-disk) to free GB before an image comes
 # down. It deletes only what its verdicts call reproducible and idle (job leftovers, build caches, old logs) and
-# stops at the need. Why (2026-12-03, run 47187656696): cmux-lawrence-2 sat at 135 GB free, 8 GB short of the 43 GB
+# stops at the need. Why (2026-12-03, run 47187656696): the gate's Mac sat at 135 GB free, 8 GB short of the 43 GB
 # macOS 27 image plus the 100 GB floor, while its caches held more than that; the gate refused the fetch and the
 # nightly went unpublished. The floor itself stays: a host still short after the pass is refused as before.
 # NIGHTLY_MATRIX_RECLAIM_BIN names another reclaimer (tests); none on the host: nothing to do.
@@ -389,6 +406,7 @@ nobody_waits() {
   summary "### macOS matrix: stopped" "" "$waiter finished, so nobody waits for this verdict; stopped $1."
   finish none 0
 }
+set_phase preflight
 nobody_waits "before the first fetch"
 
 # Host preflight, before the DMG wait: Tart answers on this host, and the largest image is on it (cached, or fetched
@@ -399,6 +417,7 @@ nobody_waits "before the first fetch"
 # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-host-preflight.md
 TART_HOME="$cache/${list[0]}" bounded 60 "$tart" list --quiet > /dev/null 2>&1 \
   || cannot_run "host preflight: Tart at $tart did not answer \`tart list\` in 60 s"
+set_phase "fetch macOS ${list[0]}"
 fetch "${list[0]}" "$pull_s" > "$dir/fetch-${list[0]}.txt" 2>&1; prefetched=$?
 cat "$dir/fetch-${list[0]}.txt"
 [ "$prefetched" -ne 2 ] || noroom "host preflight: macOS ${list[0]}: $(tail -1 "$dir/fetch-${list[0]}.txt")"
@@ -406,7 +425,8 @@ cat "$dir/fetch-${list[0]}.txt"
 if [ -n "$artifact" ]; then
   names=()
   for pair in ${artifact//,/ }; do names+=(--name "${pair#*=}"); done
-  answer="$(gh_gate await-artifact "${names[@]}" --producers "$producers" --wait-minutes "${NIGHTLY_MATRIX_DMG_WAIT_MINUTES:-240}")"
+  set_phase dmg-wait
+  answer="$(gh_gate await-artifact "${names[@]}" --producers "$producers" --wait-minutes "${NIGHTLY_MATRIX_DMG_WAIT_MINUTES:-20}")"
   case $? in
     0) ;;
     3) echo "::notice title=nightly-next macOS matrix::${answer#gone }: nothing to check"
@@ -417,6 +437,7 @@ if [ -n "$artifact" ]; then
   read -r _ artifact_name artifact_id artifact_digest < <(printf '%s\n' "$answer")
   for pair in ${artifact//,/ }; do [ "${pair#*=}" = "$artifact_name" ] && output checked "${pair%%=*}"; done
   echo "macOS matrix: checking the DMG of $artifact_name"
+  set_phase dmg-download
   mkdir -p "$dir/dmg"
   for try in 1 2 3; do
     gh_gate download-artifact --id "$artifact_id" --digest "${artifact_digest:-}" --out "$dir/dmg.zip" && break
@@ -430,6 +451,7 @@ fi
 [ -n "$dmg" ] && [ -f "$dmg" ] || cannot_run "no DMG at ${dmg:-the handed-over artifact}"
 echo "macOS matrix: checking $dmg (sha256 $(shasum -a 256 "$dmg" | cut -d' ' -f1)) on macOS $majors, one at a time"
 deadline=$(( $(date +%s) + ${NIGHTLY_MATRIX_SECONDS:-7200} ))
+set_phase vm-check
 
 # The app is copied out of the DMG once.
 zip="$dir/app.zip"
@@ -447,6 +469,7 @@ check() {
   local major="$1" out="$dir/attempt-$2" run
   mkdir -p "$out"
   local left=$(( deadline - $(date +%s) )) wait_s="$slot_wait_s"
+  set_phase "slot-wait macOS $major"
   [ "$wait_s" -lt "$left" ] || wait_s="$left"
   if ! vm_slot="$(take_slot vm "$vm_slots" "$wait_s")"; then
     vm_slot=""
@@ -455,6 +478,7 @@ check() {
     noslot=1
     return
   fi
+  set_phase "vm-run macOS $major"
   TART_HOME="$cache/$major" TART_BIN="$tart" FUZZ_HOST_LOCK=none \
     bounded "$(( deadline - $(date +%s) ))" "$vm_sh" --majors "$major" --suite basics --work "$out/work-$major" "$zip" \
     > "$out/vm-$major.log" 2>&1
@@ -480,10 +504,12 @@ for i in "${!list[@]}"; do
     fetched="$prefetched"
     # A preflight fetch that failed for another reason than room (the network dropped) gets one more try now.
     if [ "$fetched" -ne 0 ]; then
-      fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
+      set_phase "fetch macOS $major"
+    fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
       cat "$dir/fetch-$major.txt"
     fi
   else
+    set_phase "fetch macOS $major"
     fetch "$major" "$left" > "$dir/fetch-$major.txt" 2>&1; fetched=$?
     cat "$dir/fetch-$major.txt"
   fi

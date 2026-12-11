@@ -20,10 +20,6 @@
 
 use super::*;
 
-/// Auto mode's import of a chat's Cloud copy: it settles an open turn as this file does.
-#[path = "auto_import.rs"]
-mod auto_import;
-
 /// What a deferred start read before its ready line, for the chat logs read after it.
 #[derive(Default)]
 pub(crate) struct LoadPlan {
@@ -163,7 +159,9 @@ impl Hub {
             adopted.as_mut().enable();
             {
                 let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
-                if !plan.adopting.contains(id) || plan.adopted.contains(id) {
+                if plan.adopted.contains(id)
+                    || (!plan.adopting.contains(id) && (!plan.listed || *ready.borrow()))
+                {
                     return;
                 }
             }
@@ -785,7 +783,7 @@ impl Hub {
                 "trigger":"system", "quiet":false, "reason":"exit"
             }));
         }
-        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
+        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "stopCause": super::stop_cause::StopCause::Restart.as_str(), "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
         if rerun && let Some(fields) = result.as_object_mut() {
             fields.insert(super::open_delivery::RERUN_ON_RESEND.into(), Value::Bool(true));
         }
@@ -878,4 +876,22 @@ struct OpenTurn {
     prompt_id: Value,
     trigger: bool,
     hidden: bool,
+}
+
+/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
+/// leaves the daemon on the session list and whatever the load finished before the panic
+/// (the logs on disk are untouched; the next start reads them again), and says so in the
+/// daemon log: an answer from that state beats `attach` and prompts that never answer.
+struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
+
+impl Drop for LogsReady<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            tracing::error!(
+                "reading the chat logs panicked; chats answer from the session list without \
+                 the rest of the load (queues, cut-off turns, log tails)"
+            );
+        }
+        self.0.send_replace(true);
+    }
 }

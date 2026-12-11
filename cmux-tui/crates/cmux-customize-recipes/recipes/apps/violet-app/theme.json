@@ -12,7 +12,7 @@
 
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
 
   "appearance.sidebarSurface": "separate",

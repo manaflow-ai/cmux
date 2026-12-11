@@ -322,20 +322,14 @@
   margin-bottom: var(--ds-space-3);
 }
 
-/* Look's characters keep clear of the Bubble Style row's hairline. */
-.group.chief-pet.ui-glass > :not(.rows):has(+ .rows) {
-  margin-bottom: var(--ds-space-4);
-}
-
-/* A Chief row lays out across (picture, name and role, backend, Locked): `.row` above stacks a
-   row's lines and loads after styles.css's .chiefs-row, so the row drew every part centred down
+/* An Environments project row lays out across (icon, title/path, meta, chevron): `.row` above
+   stacks a row's lines and loads after styles.css, so the row drew every part centred down
    the card. */
-.rows > .chiefs-row {
+.rows > .project-setup-list-row {
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
 }
-
 .rows > .row:first-child,
 .rows > :where(.card-busy:first-child) > .row:first-child {
   border-top-left-radius: var(--card-radius);
@@ -401,7 +395,8 @@
 
 /* A search category not drawn yet (GroupList's SearchCategory): one box under its title, about as
    tall as its matching groups would be (each a box as below, its card's border and spacing, and a
-   title line for the titled ones). */
+   title line for the titled ones). A card's border is its 1px top and bottom edges: 2px, the
+   half-step token. */
 .search-results {
   /* A group's spacing below its card, and a titled group's title line and its spacing, as the look
      draws them (look.css sets the refined look's). */
@@ -410,7 +405,7 @@
 }
 .category-sketch {
   height: calc(
-    var(--sketch-groups, 1) * (2px + var(--sketch-group-gap)) +
+    var(--sketch-groups, 1) * (var(--grid-half-step) + var(--sketch-group-gap)) +
       var(--sketch-titled, 0) * var(--sketch-title) +
       var(--sketch-rows, 1) *
       max(
@@ -1193,134 +1188,6 @@
     padding: var(--ds-space-4) var(--page-edge) var(--content-pad-end);
     --content-fade-top: var(--ds-space-3);
   }
-}
-
-/* Chief Pet (ChiefPetCard): the pet's own page, after ChatGPT's Mini & Pets. */
-.chief-pet-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-4);
-  margin: 0 var(--page-size-2) var(--ds-space-3);
-}
-
-.chief-pet-lede {
-  margin: 0;
-  color: var(--muted-text);
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-}
-
-.chief-pet-preview {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ds-space-2);
-  height: var(--page-size-160);
-  margin-bottom: var(--page-size-26);
-  border: 1px solid var(--border);
-  border-radius: var(--card-radius);
-}
-
-.chief-pet-art,
-.chief-pet-choice-art img {
-  image-rendering: pixelated;
-  object-fit: contain;
-}
-
-.chief-pet-art {
-  width: var(--page-size-88);
-  height: var(--page-size-80);
-}
-
-.chief-pet-rail {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ds-space-3);
-  height: var(--ds-space-6);
-  padding: 0 var(--page-size-14);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--ds-radius-full, 999px);
-  color: var(--text);
-}
-
-.chief-pet-rail i {
-  height: var(--page-size-14);
-  border-left: 1px solid var(--border-strong);
-}
-
-.chief-pet-up {
-  transform: rotate(180deg);
-}
-
-
-.chief-pet-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--page-size-176), 1fr));
-  gap: var(--ds-space-3);
-}
-
-.chief-pet-choice {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--page-size-6);
-  padding: var(--page-size-18) var(--page-size-14) var(--ds-space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--card-radius);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  position: relative;
-  text-align: center;
-  cursor: default;
-  transition: border-color var(--motion-hover) var(--motion-ease);
-}
-
-.chief-pet-choice:hover:not(:disabled) {
-  border-color: var(--border-strong);
-}
-
-.chief-pet-choice[aria-pressed="true"] {
-  border-color: var(--text);
-}
-
-/* The chosen character's check, top right (ChatGPT's picker marks its pick the same way). */
-.chief-pet-choice[aria-pressed="true"]::after {
-  content: "✓";
-  position: absolute;
-  top: var(--ds-space-2);
-  right: var(--page-size-10);
-  color: var(--text);
-  font-size: var(--text-body);
-  font-weight: 600;
-  letter-spacing: var(--text-body--letter-spacing);
-}
-
-.chief-pet-choice-art {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: var(--page-size-76);
-}
-
-.chief-pet-choice-art img {
-  width: var(--page-size-72);
-  height: var(--page-size-66);
-}
-
-.chief-pet-choice strong {
-  font-size: var(--text-body);
-  font-weight: 600;
-  letter-spacing: var(--text-body--letter-spacing);
-}
-
-.chief-pet-choice-help {
-  color: var(--muted-text);
-  font-size: var(--text-caption);
-  line-height: 1.35;
-  letter-spacing: var(--text-caption--letter-spacing);
 }
 
 /* An accent's swatch: the color it gives the app theme (AccentPicker draws it, and Art Color's hue
