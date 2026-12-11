@@ -73,7 +73,7 @@ pub fn meta(
 
 /// Puts a session of `meta` in `hub`, as a store load does.
 pub fn insert(hub: &Hub, meta: crate::store::SessionMeta) {
-    hub.insert_test_session(meta);
+    hub.load_test_session(meta);
 }
 
 /// A peer `name` that listed `rows` (v1 rows, each with `sessionId`) and is down now: its
@@ -363,7 +363,10 @@ async fn relay(
     let down = async move {
         let mut buf = vec![0_u8; 64 * 1024];
         while let Ok(n) = server_read.read(&mut buf).await {
-            if n == 0 || client_write.write_all(&buf[..n]).await.is_err() {
+            let Some(read) = buf.get(..n).filter(|read| !read.is_empty()) else {
+                break;
+            };
+            if client_write.write_all(read).await.is_err() {
                 break;
             }
             total.fetch_add(n as u64, Ordering::Relaxed);
@@ -385,8 +388,8 @@ pub fn emit(name: &str, small: &[Vec<u128>], god: &[Vec<u128>], unit: &str) -> (
 }
 
 /// [`emit`] and, beside the best rounds, the god side's p95 over every sample of every round
-/// (`god_p95_all`, a row's `ratio_all`): a slow round the best one hides still shows. The
-/// best p95s and that one.
+/// (`god_p95_all`, a row's `ratio_all`): a slow round the best one hides still shows. Answers
+/// the small and god best p95s, then `god_p95_all`.
 pub fn emit_with_all(
     name: &str,
     small: &[Vec<u128>],

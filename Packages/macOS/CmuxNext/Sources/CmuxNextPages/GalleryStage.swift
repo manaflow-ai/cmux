@@ -81,7 +81,7 @@ public final class GalleryStageTabs {
     public static var noPane: String { t("galleryStage.refusal.noPane", "This window has no pane for the stage.") }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .module)
+        String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 }
 
@@ -114,14 +114,14 @@ public final class GalleryStageView: NSView, WKNavigationDelegate {
         webView.autoresizingMask = [.width, .height]
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsLinkPreview = false
-        PageWebView.clearBackground(of: webView)
+        webView.clearPageBackground()
         webView.isInspectable = true
         webView.pageZoom = DesignSettings.shared.uiScale
         addSubview(webView)
         webView.load(URLRequest(url: url))
         // task-owner: one per stage view; ends with the view (weak self) or its deinit
         scaleObservation = Task { [weak self] in
-            for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale) }) {
+            for await _ in ObservationStream({ (DesignSettings.shared.uiScale, Typography.pageScale, Typography.pageDensityScale, Typography.pageDensityTextScale, Typography.pageRowTextScale) }) {
                 guard let self else { return }
                 self.applyScale()
             }

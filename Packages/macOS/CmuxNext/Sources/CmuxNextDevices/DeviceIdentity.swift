@@ -1,4 +1,3 @@
-internal import CCmuxLayoutReducerFFI
 public import CmuxNextCompat
 public import CryptoKit
 public import Foundation
@@ -107,8 +106,25 @@ extension DeviceIdentity {
     /// the Keychain under `<bundleIdentifier>.device-hub`, created on first
     /// use. A missing or unreadable part makes a new identity (a new device).
     public static func forApp(bundleIdentifier: String, loginKeychain: LoginKeychain) throws -> DeviceIdentity {
-        try load(keychain: DeviceKeychain(service: bundleIdentifier + ".device-hub", loginKeychain: loginKeychain), keys: .enclave)
+        try load(keychain: DeviceKeychain(service: bundleIdentifier + ".device-hub", loginKeychain: loginKeychain), keys: .enclave,
+                 refusalRenews: signedAdHoc)
     }
+
+    /// Whether this running build is ad hoc signed, with no team (a DEV build): its login items trust its code
+    /// hash alone, and every rebuild has a new one, so a read the Keychain refuses it (errSecAuthFailed) is an item
+    /// an earlier build made, refused for good. A team-signed build (NIGHTLY, release) keeps reading its items
+    /// across updates, and a refusal there can pass (hq#8831), so it never renews for one.
+    static let signedAdHoc: Bool = {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let signing = info as? [String: Any] else { return false }
+        let team = signing[kSecCodeInfoTeamIdentifier as String] as? String
+        return team?.isEmpty ?? true
+    }()
 
     /// Forgets this app's identity and makes a new one: the hub refused the old
     /// id (`device_removed`, `device_key_mismatch`), so this is a new device.
@@ -125,17 +141,32 @@ extension DeviceIdentity {
     }
 
     /// The newest generation's identity (Rust's `current`); a missing or unreadable part of it renews, never
-    /// reading an older generation.
-    static func load(keychain: any DeviceIdentityKeychain, keys: DeviceKeyBlobs) throws -> DeviceIdentity {
+    /// reading an older generation. `refusalRenews` (``signedAdHoc``): a read the Keychain refuses this build
+    /// is unreadable too.
+    static func load(keychain: any DeviceIdentityKeychain, keys: DeviceKeyBlobs, refusalRenews: Bool = false) throws -> DeviceIdentity {
+        let read = { (account: String) in try readable(account, in: keychain, refusalRenews: refusalRenews) }
         if let current = try Slots.ask(accounts: try keychain.accountsThrowing()).current,
-           let idText = try keychain.read(current.id).flatMap({ String(data: $0, encoding: .utf8) }),
+           let idText = try read(current.id).flatMap({ String(data: $0, encoding: .utf8) }),
            let id = UUID(uuidString: idText),
-           let signingBlob = try keychain.read(current.signingKey),
-           let agreementBlob = try keychain.read(current.agreementKey),
+           let signingBlob = try read(current.signingKey),
+           let agreementBlob = try read(current.agreementKey),
            let material = try keys.open(signingBlob, agreementBlob) {
             return DeviceIdentity(deviceID: id, keys: material)
         }
         return try renew(keychain: keychain, keys: keys)
+    }
+
+    /// The item's data; nil when it is missing, or when `refusalRenews` and the Keychain refuses this build its
+    /// data (errSecAuthFailed), so the identity renews. The items an earlier build of a DEV tag made refuse every
+    /// rebuild's read without a prompt, and `load` threw that status on every try, so a rebuilt tag's Mac never
+    /// started its device hub (gcp-default-1121, 2026-11-28: "device hub identity unavailable:
+    /// device_identity_keychain_-25293" every 30 s, on 5 running tags).
+    private static func readable(_ account: String, in keychain: any DeviceIdentityKeychain, refusalRenews: Bool) throws -> Data? {
+        do {
+            return try keychain.read(account)
+        } catch let Failure.keychain(status) where refusalRenews && status == errSecAuthFailed {
+            return nil
+        }
     }
 
     private static func make(at slot: Slots.Generation, keychain: any DeviceIdentityKeychain,
@@ -167,30 +198,9 @@ extension DeviceIdentity {
         static func ask(accounts: [String] = [], deletes: [Delete] = []) throws -> Slots {
             struct Request: Encodable { var accounts: [String], deletes: [Delete] }
             guard let request = try? JSONEncoder().encode(Request(accounts: accounts, deletes: deletes)),
-                  let reply = call("cloud_identity_device_slots", request),
+                  let reply = AppRules.call("cloud_identity_device_slots", request),
                   let slots = try? JSONDecoder().decode(Slots.self, from: reply) else { throw Failure.rulesUnanswered }
             return slots
-        }
-
-        /// One JSON call of the app FFI (`cmux_layout_reducer_json`); nil when it does not answer.
-        private static func call(_ operation: String, _ request: Data) -> Data? {
-            var capacity = 4096
-            for _ in 0..<2 {
-                var output = [UInt8](repeating: 0, count: capacity)
-                var length = 0
-                let code: Int32 = request.withUnsafeBytes { bytes in
-                    operation.withCString { op in
-                        output.withUnsafeMutableBytes { out in
-                            cmux_layout_reducer_json(bytes.bindMemory(to: UInt8.self).baseAddress, request.count, op,
-                                                     out.bindMemory(to: UInt8.self).baseAddress, out.count, &length)
-                        }
-                    }
-                }
-                if code == CMUX_LAYOUT_REDUCER_ERR_BUFFER, length > capacity { capacity = length; continue }
-                guard code == CMUX_LAYOUT_REDUCER_OK, length <= capacity else { return nil }
-                return Data(output.prefix(length))
-            }
-            return nil
         }
     }
 }

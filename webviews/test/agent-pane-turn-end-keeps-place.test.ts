@@ -99,9 +99,12 @@ await requireBrowserLane("agent-pane-turn-end-keeps-place.test.ts", async () => 
     );
     record("mux", "turn_result", { status: "completed" });
   }
-  // The running turn: notes and tool calls, taller than the view.
+  // The running turn: notes and tool calls, taller than the view. They stream in while the pane
+  // shows the chat (`open`): a turn's work read when the chat opened draws folded from the first
+  // frame (#53933, direct.ts `noteReadWork`), and this test is about work the reader watched.
   record("mux", "user_message", { text: "Find every retry loop and fix the cap", promptId: "p-live" });
   record("mux", "turn_started", {});
+  const watched = events.length;
   for (let step = 0; step < 14; step++) {
     record(
       "in",
@@ -117,6 +120,7 @@ await requireBrowserLane("agent-pane-turn-end-keeps-place.test.ts", async () => 
   /// The running turn's live line, the last row while it runs.
   const LIVE = "[data-row-id='thinking-live']";
   const opened = events.length;
+  const work = events.slice(watched, opened);
   const REPLY =
     "Every retry loop now shares one capped backoff. The fetch client, the socket reconnect and the upload " +
     "queue each called their own sleep; they now call `backoff(attempt)`, which stops at eight seconds.\n\n" +
@@ -129,7 +133,7 @@ await requireBrowserLane("agent-pane-turn-end-keeps-place.test.ts", async () => 
       case "_acpmux/watch":
         return { sessions: [summary()] };
       case "_acpmux/attach":
-        return { session: summary(), lastSeq: opened, events: events.slice(0, opened) };
+        return { session: summary(), lastSeq: watched, events: events.slice(0, watched) };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: events.length };
       default:
@@ -314,16 +318,27 @@ await requireBrowserLane("agent-pane-turn-end-keeps-place.test.ts", async () => 
       event.kind === "tool_call" && (event.msg.params as { update: { toolCallId: string } }).update.toolCallId === MID,
   );
   async function open(name: string, midRunning = false) {
-    events.length = opened;
+    events.length = watched;
     status = "running";
-    // A command in an earlier run that still runs (a parallel `cp` while later calls go on): the
-    // live line names it, and its run draws no row for it (turns.ts `codexRuns`, `lineCall`).
-    events[midCall] = { ...events[midCall]!, msg: ran(MID, midRunning ? "in_progress" : "completed") };
     const page = await browsers.get(name)!.newPage({ viewport: { width: 900, height: 640 } });
+    // These pin the open live-turn arm: they read a running turn's work drawn in full, which the
+    // shipped folded arm keeps under its Working for line (liveTurnWork.experiment.ts).
+    await page.addInitScript(() => Object.assign(window, { cmuxExperiments: { "live-turn-work": "open" } }));
     await installPaintedFrames(page);
     await page.goto(url());
     await page.locator(LIVE).waitFor();
     await page.mouse.move(0, 0);
+    await rest(page);
+    // The turn's work streams in while the reader watches at the end.
+    for (const [at, event] of work.entries())
+      emit(
+        event.dir,
+        event.kind,
+        // A command in an earlier run that still runs (a parallel `cp` while later calls go on): the
+        // live line names it, and its run draws no row for it (turns.ts `codexRuns`, `lineCall`).
+        watched + at === midCall ? ran(MID, midRunning ? "in_progress" : "completed") : event.msg,
+      );
+    await page.getByText("Checking call site 14").waitFor();
     await rest(page);
     // The reply streams in while the reader is at the end, before they scroll up.
     emit("in", "agent_message_chunk", chunk(REPLY));
@@ -511,13 +526,20 @@ await requireBrowserLane("agent-pane-turn-end-keeps-place.test.ts", async () => 
           await fold.waitFor();
           expect(result.lost).toEqual([]);
           expect(await fold.getAttribute("aria-expanded")).toBe("true");
-          // Back at the latest row, the work closes all the same (Lucas, 2026-11-11). These
-          // paragraphs contain findings about retry behavior, so they survive beside the final reply.
+          // Back at the latest row, the work closes all the same (Lucas, 2026-11-11). A closed Worked
+          // for keeps only the final answer in sight, so the turn's earlier messages fold with its work
+          // (#47642, Lawrence 2026-11-19: "in collapsed, literally everything but final assistant
+          // message should be collapsed").
           await scrollToEnd(page);
           await page.locator(".acpmux-worked button.cv-worked[aria-expanded='false']").last().waitFor();
           expect(await fold.getAttribute("aria-expanded")).toBe("false");
           await page.getByText("Final reply marker.").waitFor();
-          expect(await page.getByText(/^Checking call site \d+:/).count()).toBe(14);
+          expect(
+            await page
+              .getByText(/^Checking call site \d+:/)
+              .filter({ visible: true })
+              .count(),
+          ).toBe(0);
           expect(await page.locator("[data-step-call]").count()).toBe(0);
           expect(
             await page.locator(".acpmux-scroll").evaluate((node) => {

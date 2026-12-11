@@ -7,6 +7,7 @@ import CmuxNextSettings
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-12: "roundness of all buttons should match roundness of tabs/workspaces".
@@ -15,7 +16,7 @@ import Testing
 /// workspace rows share), at every density and corner setting. The test draws the real buttons (a dialog
 /// button, a keyed dialog button, a browser toolbar and text button, a sidebar card button) and reads the
 /// corner they drew. A button nested in a rounded shape stays concentric with it.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ButtonCornerRadiusTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ButtonCornerRadiusTests {
     private func load(radius: Double?, padding: Double?, density: Density) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
@@ -49,12 +50,15 @@ import Testing
         }
 
         // The browser's toolbar and text buttons, as drawn.
+        // Lucas 2026-11-15: they take the tab's ratio on their own side (one shape at every density), or the set radius.
         let toolbar = ChromeIconButton(icon: .navPreviousMatch, label: "Back", action: nil, target: nil, toolbar: true)
         toolbar.layoutSubtreeIfNeeded()
-        #expect(toolbar.layer?.cornerRadius == tab, "\(at): the toolbar button is \(String(describing: toolbar.layer?.cornerRadius)) pt")
+        let toolbarCorner = Metrics.buttonCornerRadius(proportionalTo: OmnibarStyle.buttonSize)
+        #expect(toolbar.layer?.cornerRadius == toolbarCorner, "\(at): the toolbar button is \(String(describing: toolbar.layer?.cornerRadius)) pt")
         let text = ChromeTextButton(title: "Allow", prominent: true, action: nil, target: nil)
         text.layoutSubtreeIfNeeded()
-        #expect(text.layer?.cornerRadius == tab, "\(at): a browser text button is \(String(describing: text.layer?.cornerRadius)) pt")
+        let textCorner = Metrics.buttonCornerRadius(proportionalTo: BrowserMetrics.controlHeight)
+        #expect(text.layer?.cornerRadius == textCorner, "\(at): a browser text button is \(String(describing: text.layer?.cornerRadius)) pt")
 
         // A sidebar card's button.
         let card = SidebarCardTextButton(frame: NSRect(x: 0, y: 0, width: 80, height: 22))

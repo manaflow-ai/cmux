@@ -111,29 +111,53 @@ fn read_git_head_file(git_dir: &Path) -> Option<GitHead> {
 
 /// Find the repository containing `directory` and read its HEAD without
 /// running git. A `.git` file (worktrees, submodules) names the git dir.
+#[cfg(test)]
 pub(crate) fn read_git_head(directory: &Path) -> Option<GitHead> {
+    read_git_head_at(directory).0
+}
+
+/// [`read_git_head`], with the directory whose change can change the answer: the git dir that
+/// holds the HEAD file, else the directory where a new `.git` would make a repository (the one
+/// whose `.git` could not be read, else `directory` itself). The HEAD cache watches it
+/// (git_heads.rs). The directory is its real path: a file watch names a changed file below the
+/// real path (FSEvents resolves `/var` to `/private/var` and each link), and the cache finds the
+/// directory by it.
+pub(crate) fn read_git_head_at(directory: &Path) -> (Option<GitHead>, std::path::PathBuf) {
     #[cfg(test)]
     git_head_probe::on_read(directory);
+    let (head, at) = find_and_read_git_head(directory);
+    let at = std::fs::canonicalize(&at).unwrap_or(at);
+    (head, at)
+}
+
+fn find_and_read_git_head(directory: &Path) -> (Option<GitHead>, std::path::PathBuf) {
     let mut current = Some(directory);
     while let Some(candidate) = current {
         let dot_git = candidate.join(".git");
         match std::fs::metadata(&dot_git) {
-            Ok(metadata) if metadata.is_dir() => return read_git_head_file(&dot_git),
+            Ok(metadata) if metadata.is_dir() => {
+                let head = read_git_head_file(&dot_git);
+                return (head, dot_git);
+            }
             Ok(metadata) if metadata.is_file() => {
-                let pointer = read_small_file(&dot_git)?;
-                let git_dir = pointer.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim();
-                let git_dir = Path::new(git_dir);
-                let git_dir = if git_dir.is_absolute() {
-                    git_dir.to_path_buf()
-                } else {
-                    candidate.join(git_dir)
+                let git_dir = read_small_file(&dot_git).and_then(|pointer| {
+                    let git_dir = pointer.lines().find_map(|line| line.strip_prefix("gitdir:"))?;
+                    let git_dir = Path::new(git_dir.trim());
+                    Some(if git_dir.is_absolute() {
+                        git_dir.to_path_buf()
+                    } else {
+                        candidate.join(git_dir)
+                    })
+                });
+                return match git_dir {
+                    Some(git_dir) => (read_git_head_file(&git_dir), git_dir),
+                    None => (None, candidate.to_path_buf()),
                 };
-                return read_git_head_file(&git_dir);
             }
             _ => current = candidate.parent(),
         }
     }
-    None
+    (None, directory.to_path_buf())
 }
 
 impl Deref for TreeDecorations {
@@ -198,7 +222,7 @@ pub(crate) fn tab_delta(
 ) -> Option<TreeDelta> {
     let pane = state.pane_of(surface)?;
     let (workspace, screen) = state.screen_of(pane)?;
-    let entity = crate::server::tree_entity_json(state, decorations, kind, surface)?;
+    let entity = crate::tree_wire::tree_entity_json(state, decorations, kind, surface)?;
     let index = state.panes.get(&pane)?.tabs.iter().position(|candidate| *candidate == surface);
     Some(TreeDelta {
         kind,
@@ -234,6 +258,45 @@ impl Mux {
         let snapshot = registry.presentation_snapshot()?;
         *self.presentation.lock().unwrap() = Arc::new(snapshot);
         Ok(())
+    }
+
+    /// Bring the presentation cache up to date by the rows one commit wrote, in place of
+    /// [`Self::reload_presentation`], which reads every row of every presentation table and so
+    /// costs each such commit the size of the session (a new browser or agent tab re-read about
+    /// 70,000 rows in a session of 15,000 workspaces). `patch` must leave the cache as a whole
+    /// reload would. The caller holds the registry lock, as for a reload, so no other commit
+    /// can interleave.
+    pub(crate) fn patch_presentation(&self, patch: impl FnOnce(&mut PresentationSnapshot)) {
+        let mut presentation = self.presentation.lock().unwrap_or_else(PoisonError::into_inner);
+        // In place unless a reader holds the snapshot now; then it copies.
+        patch(Arc::make_mut(&mut *presentation));
+    }
+
+    /// [`Self::patch_presentation`] after `put_frontend_browser` wrote the row of a browser that
+    /// no tab holds yet, with the conversation tab record its transaction wrote, if any.
+    pub(crate) fn patch_frontend_browser_registered(
+        &self,
+        browser_id: &str,
+        record: &FrontendBrowserRecord,
+        conversation: Option<&crate::state::conversation_tabs_store::ConversationTabRecord>,
+    ) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.insert(browser_id.to_string(), record.clone());
+            if let Some(conversation) = conversation {
+                snapshot.conversation_tabs.insert(browser_id.to_string(), conversation.clone());
+            }
+        });
+    }
+
+    /// [`Self::patch_presentation`] after `delete_frontend_browser` removed the rows of a
+    /// browser whose creation failed: every cached record that those tables feed.
+    pub(crate) fn patch_frontend_browser_deleted(&self, browser_id: &str) {
+        self.patch_presentation(|snapshot| {
+            snapshot.frontend_browsers.remove(browser_id);
+            snapshot.conversation_tabs.remove(browser_id);
+            snapshot.app_tabs.remove(browser_id);
+            snapshot.remote_terminals.remove(browser_id);
+        });
     }
 
     /// Notifications, presentation, and tab directories for serializing the
@@ -377,6 +440,24 @@ impl Mux {
         decorations
     }
 
+    /// [`Self::tree_decorations_placing`] for a delta that serializes the one tab `placing` (a
+    /// `pane-added` or `tab-added` entity holds that tab only): its marker, its directory and
+    /// its terminal's state, with no walk of the session's other surfaces.
+    #[track_caller]
+    pub(crate) fn tab_decorations_placing(&self, placing: &Surface) -> TreeDecorations {
+        let (mut decorations, mut directories) = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            self.tab_tree_decorations_parts(&state, &[placing.id])
+        };
+        if let Some(directory) = placing.presented_directory()
+            && !directories.iter().any(|(surface, _)| *surface == placing.id)
+        {
+            directories.push((placing.id, directory));
+        }
+        decorations.directories = self.resolve_tab_directories(directories, true);
+        decorations
+    }
+
     /// The same as [`Self::tree_decorations`] for a caller that already
     /// holds the state lock. It never touches the filesystem, so git HEADs
     /// come from the cache only.
@@ -394,6 +475,23 @@ impl Mux {
             terminal_ends,
             terminal_loss_causes: self.terminal_loss_causes_snapshot(),
         }
+    }
+
+    /// [`Self::tree_decorations_in_state`] for a delta that serializes the one workspace at
+    /// `workspace_index` (a rename, a move): the decorations of its tabs only.
+    pub(crate) fn workspace_tree_decorations_in_state(
+        &self,
+        state: &State,
+        workspace_index: usize,
+    ) -> TreeDecorations {
+        let surfaces = state
+            .workspaces
+            .get(workspace_index)
+            .into_iter()
+            .flat_map(|workspace| &workspace.screens)
+            .flat_map(|screen| screen_tabs(state, screen))
+            .collect::<Vec<_>>();
+        self.tab_tree_decorations_in_state(state, &surfaces)
     }
 
     /// Each placed PTY tab's git branch, from the HEAD cache only (no
@@ -759,7 +857,7 @@ impl Mux {
             state.workspace_revision = commit.revision;
             state.resource_revision = resource_revision;
             let decorations = self.tree_decorations_in_state(&state);
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &decorations,
                 TreeDeltaKind::WorkspaceMoved,
@@ -822,6 +920,9 @@ impl Mux {
         if let Some(marked_unread) = update.marked_unread {
             fingerprint.set("marked_unread", marked_unread.into());
         }
+        if let Some(keep_awake) = update.keep_awake {
+            fingerprint.set("keep_awake", keep_awake.into());
+        }
         let mut registry = self.workspace_registry.lock().unwrap();
         if let Some(commit) = registry.replay(mutation, &fingerprint)? {
             return workspace_mutation_result(&commit);
@@ -848,6 +949,9 @@ impl Mux {
             }
             if let Some(marked_unread) = update.marked_unread {
                 after.marked_unread = marked_unread;
+            }
+            if let Some(keep_awake) = update.keep_awake {
+                after.keep_awake = keep_awake;
             }
             let changed = before != after;
             let desired = self.registry_projection(&state);
@@ -879,7 +983,7 @@ impl Mux {
             state.workspace_revision = commit.revision;
             state.resource_revision = resource_revision;
             let decorations = self.tree_decorations_in_state(&state);
-            let entity = crate::server::tree_entity_json(
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &decorations,
                 TreeDeltaKind::WorkspaceChanged,
@@ -1011,7 +1115,7 @@ impl Mux {
         {
             let mut registry = self.workspace_registry.lock().unwrap();
             registry.put_frontend_browser(browser_id.as_str(), &record, None)?;
-            self.reload_presentation(&registry)?;
+            self.patch_frontend_browser_registered(browser_id.as_str(), &record, None);
         }
         match create(&browser_id, record.url.clone()) {
             Ok(surface) => {
@@ -1026,7 +1130,7 @@ impl Mux {
             Err(error) => {
                 let mut registry = self.workspace_registry.lock().unwrap();
                 if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
-                    let _ = self.reload_presentation(&registry);
+                    self.patch_frontend_browser_deleted(browser_id.as_str());
                 }
                 Err(error)
             }

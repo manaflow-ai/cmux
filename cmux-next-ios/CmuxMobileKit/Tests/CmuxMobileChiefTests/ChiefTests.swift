@@ -162,10 +162,25 @@ final class FakeDaemon: @unchecked Sendable {
     private var messages: [[String: Any]] = []
     private var rev = 0
     private(set) var commands: [String] = []
-    /// `conversation-attachment-upload`: open uploads and stored bytes by hash.
-    private var uploads: [String: (hash: String, bytes: Data)] = [:]
+    /// `conversation-attachment-upload`: open uploads and stored bytes by hash. A video's upload
+    /// carries its poster as a second piece; the poster is kept under the video's hash.
+    private struct Upload {
+        var hash: String
+        var mimeType: String
+        var pieces: [String: Data]
+        var poster: [String: Any]?
+    }
+    private var uploads: [String: Upload] = [:]
     private(set) var stored: [String: Data] = [:]
+    private(set) var storedPosters: [String: Data] = [:]
+    /// The kept record of each hash (`StoredAttachment`): the first one wins.
+    private var records: [String: [String: Any]] = [:]
     private(set) var sentParts: [[[String: Any]]] = []
+    /// Every `begin`, and every read as (hash, variant), in order.
+    private(set) var begins: [[String: Any]] = []
+    private(set) var reads: [(hash: String, variant: String)] = []
+    /// Chunks received, as (piece, byte count).
+    private(set) var chunks: [(piece: String, bytes: Int)] = []
 
     func line(_ object: [String: Any]) -> Data {
         var data = try! JSONSerialization.data(withJSONObject: object)
@@ -193,6 +208,21 @@ final class FakeDaemon: @unchecked Sendable {
             messages.append(message(author: "agent_mux", text: "", client: "seed-photo", parts: [[
                 "type": "attachment", "hash": hash, "name": "chart.png", "mime_type": "image/png",
                 "byte_count": bytes.count, "width": 4, "height": 3,
+            ]]))
+            return hash
+        }
+    }
+
+    /// A video Chief sent earlier (a screen recording), stored by the owner with its poster.
+    func seedChiefVideo(_ bytes: Data, poster: Data) -> String {
+        lock.withLock {
+            let hash = "chiefvideo"
+            stored[hash] = bytes
+            storedPosters[hash] = poster
+            messages.append(message(author: "agent_mux", text: "", client: "seed-video", parts: [[
+                "type": "attachment", "hash": hash, "name": "recording.mp4", "mime_type": "video/mp4",
+                "byte_count": bytes.count, "width": 1280, "height": 720, "duration_ms": 12_400,
+                "poster": ["hash": "chiefposter", "mime_type": "image/jpeg", "byte_count": poster.count],
             ]]))
             return hash
         }
@@ -292,28 +322,50 @@ final class FakeDaemon: @unchecked Sendable {
             case "conversation-attachment-upload":
                 switch object["op"] as! String {
                 case "begin":
-                    let upload = "up_\(uploads.count + 1)"
-                    uploads[upload] = (object["sha256"] as! String, Data())
-                    return [ok(["upload": upload, "needs": ["original"], "stored": NSNull()])]
+                    begins.append(object)
+                    let hash = object["sha256"] as! String
+                    // A hash the conversation holds: no upload, the kept record.
+                    if let record = records[hash] {
+                        return [ok(["upload": NSNull(), "needs": [], "stored": record])]
+                    }
+                    let upload = "up_\(uploads.count + begins.count)"
+                    let poster = object["poster"] as? [String: Any]
+                    uploads[upload] = Upload(hash: hash, mimeType: object["mime_type"] as? String ?? "image/png",
+                                             pieces: poster == nil ? ["original": Data()] : ["original": Data(), "poster": Data()],
+                                             poster: poster)
+                    return [ok(["upload": upload, "needs": poster == nil ? ["original"] : ["original", "poster"], "stored": NSNull()])]
                 case "chunk":
                     let upload = object["upload"] as! String
-                    guard object["offset"] as? Int == uploads[upload]?.bytes.count else {
+                    let piece = object["piece"] as? String ?? "original"
+                    guard object["offset"] as? Int == uploads[upload]?.pieces[piece]?.count else {
                         return [line(["id": id, "ok": false, "error": ["error_code": "attachment_rejected", "message": "bad_offset"]])]
                     }
-                    uploads[upload]!.bytes.append(Data(base64Encoded: object["data"] as! String)!)
-                    return [ok(["received": uploads[upload]!.bytes.count])]
+                    let bytes = Data(base64Encoded: object["data"] as! String)!
+                    chunks.append((piece, bytes.count))
+                    uploads[upload]!.pieces[piece]!.append(bytes)
+                    return [ok(["received": uploads[upload]!.pieces[piece]!.count])]
                 default:
                     let upload = uploads.removeValue(forKey: object["upload"] as! String)!
-                    stored[upload.hash] = upload.bytes
-                    return [ok(["stored": ["hash": upload.hash, "mime_type": "image/png", "byte_count": upload.bytes.count]])]
+                    let original = upload.pieces["original"] ?? Data()
+                    stored[upload.hash] = original
+                    var record: [String: Any] = ["hash": upload.hash, "mime_type": upload.mimeType, "byte_count": original.count]
+                    if let poster = upload.pieces["poster"], let declared = upload.poster {
+                        storedPosters[upload.hash] = poster
+                        record["poster"] = ["hash": declared["sha256"]!, "mime_type": declared["mime_type"]!, "byte_count": poster.count]
+                    }
+                    records[upload.hash] = record
+                    return [ok(["stored": record])]
                 }
             case "conversation-attachment-read":
-                let bytes = stored[object["hash"] as! String] ?? Data()
+                let hash = object["hash"] as! String
+                let variant = object["variant"] as? String ?? "original"
+                reads.append((hash, variant))
+                let bytes = (variant == "poster" ? storedPosters[hash] : stored[hash]) ?? Data()
                 let offset = object["offset"] as? Int ?? 0
                 let length = object["length"] as? Int ?? bytes.count
                 let piece = bytes.subdata(in: min(offset, bytes.count)..<min(bytes.count, offset + length))
-                return [ok(["hash": object["hash"]!, "mime_type": "image/png", "byte_count": bytes.count, "offset": offset,
-                            "data": piece.base64EncodedString(), "eof": offset + piece.count >= bytes.count])]
+                return [ok(["hash": hash, "mime_type": variant == "poster" ? "image/jpeg" : "image/png", "byte_count": bytes.count,
+                            "offset": offset, "data": piece.base64EncodedString(), "eof": offset + piece.count >= bytes.count])]
             case "conversation-op":
                 let op = object["op"] as! [String: Any]
                 ops.append(op)
@@ -640,22 +692,48 @@ let waitBackstop: Duration = .seconds(600)
     }
 }
 
-/// Audit B9: a message written to Chief before it connects is kept and sent
-/// once it does, never dropped.
-@Suite @MainActor struct ChiefOutboxTests {
-    @Test func waitsOnDiskAndSendsOnConnect() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json")
-        let outbox = ChiefOutbox(file: file)
-        let session = ChiefSession(backend: ChiefOfflineBackend(), outbox: outbox)
-        session.send(ConversationComposeMessage(text: "run the tests"))
-        #expect(session.outbox.count == 1)
-        #expect(outbox.load().map(\.message.text) == ["run the tests"])
-        // A relaunch keeps it.
-        #expect(ChiefSession(backend: ChiefOfflineBackend(), outbox: outbox).outbox.count == 1)
-        session.use(ChiefMockBackend(sleep: { _ in }))
-        try await waitUntil("the outbox message to go out") { session.store.messages.contains(where: { $0.text == "run the tests" && $0.seq != nil }) }
-        #expect(session.outbox.isEmpty)
-        #expect(outbox.load().isEmpty)
+/// A Mac Chief whose sends never come back (a link that died mid-send): the
+/// rest of the conversation is the mock Chief's.
+private final class StalledSendBackend: ConversationBackend, @unchecked Sendable {
+    let inner = ChiefMockBackend(sleep: { _ in })
+    func events() -> AsyncStream<ConversationBackendEvent> { inner.events() }
+    func history(beforeSeq: Int?, limit: Int) async throws -> ConversationHistoryPage { try await inner.history(beforeSeq: beforeSeq, limit: limit) }
+    func send(_ draft: ConversationOutgoingDraft) async throws -> ConversationMessage {
+        try await Task.sleep(for: .seconds(3600))
+        throw CancellationError()
+    }
+    func react(messageID: String, reaction: ConversationReaction?) async throws -> ConversationMessage { try await inner.react(messageID: messageID, reaction: reaction) }
+    func edit(messageID: String, text: String) async throws -> ConversationMessage { try await inner.edit(messageID: messageID, text: text) }
+    func unsend(messageID: String) async throws -> ConversationMessage { try await inner.unsend(messageID: messageID) }
+    func setTyping(_ isTyping: Bool) async { await inner.setTyping(isTyping) }
+    func markRead(upToSeq: Int) async { await inner.markRead(upToSeq: upToSeq) }
+    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment { try await inner.uploadImage(data, mimeType: mimeType) }
+    func close() { inner.close() }
+    func linkPreview(for url: URL) async throws -> ConversationLinkPreview? { nil }
+    func votePoll(messageID: String, optionID: String, selected: Bool) async throws -> ConversationMessage {
+        try await inner.votePoll(messageID: messageID, optionID: optionID, selected: selected)
+    }
+    func addPollOption(messageID: String, text: String) async throws -> ConversationMessage { try await inner.addPollOption(messageID: messageID, text: text) }
+    func scheduledMessages() async throws -> [ConversationMessage] { [] }
+    func scheduleSend(_ draft: ConversationOutgoingDraft, at date: Date) async throws -> ConversationMessage { try await inner.scheduleSend(draft, at: date) }
+    func reschedule(scheduledID: String, to date: Date) async throws -> ConversationMessage { try await inner.reschedule(scheduledID: scheduledID, to: date) }
+    func cancelScheduled(scheduledID: String) async throws { try await inner.cancelScheduled(scheduledID: scheduledID) }
+    func sendScheduledNow(scheduledID: String) async throws -> ConversationMessage { try await inner.sendScheduledNow(scheduledID: scheduledID) }
+}
+
+/// No outbox (Aziz 2026-11-14), and nothing lost on a backend swap: a send the old store never
+/// confirmed (the link died mid-send) comes back into Chief's composer, to send again.
+@Suite @MainActor struct ChiefSwapKeepsUnsentTextTests {
+    @Test(.timeLimit(.minutes(1))) func anUnconfirmedSendComesBackToTheComposer() async throws {
+        let session = ChiefSession(backend: StalledSendBackend())
+        defer { session.store.stop() }
+        try await waitUntil("Chief to connect") { session.store.meID != nil }
+        #expect(session.send(ConversationComposeMessage(text: "in flight when the link died"), asksForAlerts: false))
+        try await waitUntil("the send to show as sending") { session.store.messages.contains { $0.text == "in flight when the link died" } }
+        session.use(ChiefOfflineBackend())
+        #expect(session.takeUnsentText() == "in flight when the link died")
+        // Not resent on its own: the offline store has no message for it.
+        #expect(!session.store.messages.contains { $0.text == "in flight when the link died" && $0.seq == nil })
     }
 }
 

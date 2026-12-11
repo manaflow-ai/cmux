@@ -10,6 +10,16 @@
             "timeout": 120
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'i=$(cat); case $i in *\"pr merge\"*|*\"/merge\"*|*mergePullRequest*|*PullRequestAutoMerge*|*update-branch*) exit 0 ;; esac; d=${CLAUDE_PROJECT_DIR:-.}; f=$(mktemp) || exit 0; trap \"rm -f -- \\\"$f\\\"\" EXIT; git -C \"$d\" show origin/feat-cmux-next:scripts/ci/guards-from-base.sh > \"$f\" 2>/dev/null || exit 0; printf %s \"$i\" | bash \"$f\" \"$d\" || exit 0'",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PostToolUse": [

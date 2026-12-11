@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Projection window (cmuxterm-hq#7149 row L10): a worktree's change in a window of the running NIGHTLY.
 
-Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking hit it?" On a fresh home
+Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not hit it?" On a fresh home
 (fresh_home_launch_smoke.py launches the app, as the nightly gate does), with this checkout as the worktree:
 
   1. starts the worktree's webviews dev server (`bun run dev`) behind a logging TCP proxy, so every file the
@@ -9,7 +9,7 @@ Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking 
   2. opens a projection window on it (`action.run debug.projection --server <proxy> --worktree . --page
      settings --test ...`) and waits for the Settings page's document to come through the proxy;
   3. saves a file of the Settings page in the worktree and times save -> the page's first fetch of the
-     changed module (Vite HMR, `?t=`, or a full reload's document): `save_to_page_ms`, budget --budget-ms (5000);
+     changed module (Vite HMR) or Settings document (Vite full reload): `save_to_page_ms`, budget --budget-ms (5000);
   4. checks the main windows were not touched: the same windows as before plus one, and no request through
      the proxy before the projection opened (the main windows read the shipped pages);
   5. runs the one named test (`action.run debug.projection.runTest`), which writes a marker in the worktree;
@@ -40,6 +40,9 @@ sys.path.insert(0, str(HERE))
 ROOT = HERE.parent.parent
 PAGE = "settings"
 EDIT = ROOT / "webviews" / "src" / "pages" / PAGE / "main.tsx"
+SETTINGS_DOCUMENTS = {f"/{PAGE}", f"/{PAGE}/", f"/{PAGE}/index.html"}
+EDIT_MODULE = "/" + EDIT.relative_to(ROOT / "webviews").as_posix()
+SETTINGS_RELOAD_PATHS = SETTINGS_DOCUMENTS | {EDIT_MODULE}
 SHORTCUT_ACTION = "debug.projection.runTest"
 SHORTCUT = "cmd+shift+opt+9"  # the app reports modifiers as cmd, shift, opt, ctrl
 THEMES = ("Catppuccin Mocha", "Catppuccin Latte")
@@ -56,7 +59,7 @@ def free_port() -> int:
 
 
 class Proxy:
-    """A TCP proxy on 127.0.0.1:port to the dev server, logging each HTTP request line with its monotonic time.
+    """A TCP proxy on 127.0.0.1:port to the dev server, logging request paths with monotonic times.
     Raw bytes pass both ways, so Vite's HMR WebSocket works through it."""
 
     # A request line, at the end of a CRLF-terminated line: body bytes of an earlier request may come before it.
@@ -97,8 +100,9 @@ class Proxy:
                         pending = pending[-8192:]  # bounded, so a body or WebSocket frames never grow it
                         for line in lines:
                             if match := self.LINE.search(line):
+                                path = match.group(2).partition(b"?")[0].decode("latin-1")
                                 with self.lock:
-                                    self.requests.append((time.monotonic(), match.group(2).decode("latin-1")))
+                                    self.requests.append((time.monotonic(), path))
                     dst.write(data)
                     await dst.drain()
             except (ConnectionError, OSError):
@@ -163,11 +167,6 @@ def has_binding(answer, binding: str) -> bool:
     return False
 
 
-def config_file(env: dict) -> Path:
-    named = env.get("CMUX_NEXT_CONFIG_FILE")
-    return Path(named) if named else Path(env["HOME"]) / ".config" / "cmux" / "cmux-next.json"
-
-
 def write_config(path: Path, edit) -> None:
     try:
         data = json.loads(path.read_text())
@@ -188,6 +187,11 @@ def check(args) -> int:
     result: dict = {"budget_ms": args.budget_ms, "steps": {}}
     out = Path(args.out) if args.out else Path("/tmp/l10")
     out.mkdir(parents=True, exist_ok=True)
+
+    def prepare_home(env):
+        smoke.login_keychain(env)
+        # Give the app and probe the same file within this run's private home.
+        env["CMUX_NEXT_CONFIG_FILE"] = str(Path(env["HOME"]) / "cmux-next.json")
 
     def step(name: str, ok: bool, **fields) -> bool:
         row = {"step": name, "ok": ok, **fields}
@@ -221,7 +225,7 @@ def check(args) -> int:
                     result["verdict"] = "not-yet"
                 step("open", False, error=opened)
                 return [f"open: {opened}"]
-            doc = wait(lambda: [r for r in proxy.since(t_open) if f"/{PAGE}" in r[1]], 30)
+            doc = wait(lambda: [r for r in proxy.since(t_open) if r[1] in SETTINGS_DOCUMENTS], 30)
             if not doc:
                 # What the app answered and showed, and what reached the server, for the report.
                 topo = inst.topology() or {}
@@ -260,13 +264,19 @@ def check(args) -> int:
             def quiet():
                 last = proxy.since(0.0)
                 return bool(last) and time.monotonic() - last[-1][0] > 3.0
-            wait(quiet, 60, 0.25)
+            if not wait(quiet, 60, 0.25):
+                step("save-to-page", False, error="initial projection requests did not settle")
+                return [*failures, "save: the initial projection requests did not settle"]
             t_save = time.monotonic()
             EDIT.write_text(original + f"\n// l10 {time.time_ns()}\n")
-            # The edited module fetched again (HMR `?t=`, or a full reload's import of it).
-            changed = wait(lambda: [r for r in proxy.since(t_save) if f"pages/{PAGE}/main.tsx" in r[1]], 15)
+            # Vite can reload the document instead of sending a module update.
+            changed = wait(lambda: [r for r in proxy.since(t_save) if r[1] in SETTINGS_RELOAD_PATHS], 15)
             ms = int((changed[0][0] - t_save) * 1000) if changed else None
             if not step("save-to-page", ms is not None and ms < args.budget_ms, save_to_page_ms=ms, path=changed[0][1] if changed else None):
+                (out / "save-requests.json").write_text(json.dumps({
+                    "before": [path for at, path in proxy.since(t_open) if at < t_save][-40:],
+                    "after": [path for _, path in proxy.since(t_save)][-40:],
+                }, indent=2) + "\n")
                 failures.append(f"save: the change reached the page in {ms} ms (budget {args.budget_ms})")
             result["save_to_page_ms"] = ms
 
@@ -283,8 +293,9 @@ def check(args) -> int:
             current = inst.cmux("settings", "get", "appearance.theme")
             theme = THEMES[1] if THEMES[0] in json.dumps(current) else THEMES[0]
             t_cfg = time.monotonic()
-            write_config(config_file(env), lambda d: (d.setdefault("appearance", {}).__setitem__("theme", theme),
-                                                      d.setdefault("shortcuts", {}).setdefault("bindings", {}).__setitem__(SHORTCUT_ACTION, SHORTCUT)))
+            write_config(Path(env["CMUX_NEXT_CONFIG_FILE"]),
+                         lambda d: (d.setdefault("appearance", {}).__setitem__("theme", theme),
+                                    d.setdefault("shortcuts", {}).setdefault("bindings", {}).__setitem__(SHORTCUT_ACTION, SHORTCUT)))
             themed = wait(lambda: theme in json.dumps(inst.cmux("settings", "get", "appearance.theme")), 10, 0.2)
             keyed = wait(lambda: has_binding(inst.cmux("keybinding", "list", "--command", SHORTCUT_ACTION, "--source", "user"), SHORTCUT), 10, 0.2)
             if not step("config-live", bool(themed and keyed) and process.poll() is None and process.pid == pid,
@@ -299,7 +310,7 @@ def check(args) -> int:
                 pass
 
     smoke.AFTER_RENDER = journey
-    smoke.PREPARE_HOME = ui.login_keychain
+    smoke.PREPARE_HOME = prepare_home
     argv = ["--seconds", "1", *(["--dmg", args.dmg] if args.dmg else ["--app", args.app]), "--out", str(out)]
     status = smoke.main(argv)
     passed = status == 0 and len(result["steps"]) == 5 and all(s["ok"] for s in result["steps"].values())
