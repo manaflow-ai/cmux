@@ -26,11 +26,11 @@ test("sizes past the plan's largest are locked and name the smallest plan that i
     { size: "md", locked: false },
     { size: "lg", locked: true, upgradePlan: "next_pro" },
     { size: "xl", locked: true, upgradePlan: "next_max" },
-    { size: "2xl", locked: true },
+    { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
   expect(upgradePlanFor("md")).toBe("next_plus");
   expect(upgradePlanFor("xl")).toBe("next_max");
-  expect(upgradePlanFor("2xl")).toBeUndefined();
+  expect(upgradePlanFor("2xl")).toBe("next_max");
 });
 
 test("no Cloud plan locks every size and offers upgrades where available", () => {
@@ -39,7 +39,7 @@ test("no Cloud plan locks every size and offers upgrades where available", () =>
     { size: "md", locked: true, upgradePlan: "next_plus" },
     { size: "lg", locked: true, upgradePlan: "next_pro" },
     { size: "xl", locked: true, upgradePlan: "next_max" },
-    { size: "2xl", locked: true },
+    { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
 });
 

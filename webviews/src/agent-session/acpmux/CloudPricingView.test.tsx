@@ -106,11 +106,11 @@ test("Pro is featured and focused first with three direct plan cards", async () 
   expect(planButton("next_plus").textContent).toContain("Get Plus");
   expect(planButton("next_pro").textContent).toContain("Get Pro");
   expect(planButton("next_max").textContent).toContain("Get Max");
-  expect([...dialog().querySelectorAll<HTMLElement>(".acpmux-pricing-card")].map((el) => el.querySelector(".acpmux-pricing-card__price")?.textContent)).toEqual([
-    "$20/mo",
-    "$50/mo",
-    "$200/mo",
-  ]);
+  expect(
+    [...dialog().querySelectorAll<HTMLElement>(".acpmux-pricing-card")].map(
+      (el) => el.querySelector(".acpmux-pricing-card__price")?.textContent,
+    ),
+  ).toEqual(["$20/mo", "$50/mo", "$200/mo"]);
   expect(
     [...dialog().querySelectorAll<HTMLElement>(".acpmux-pricing-card")].map((el) =>
       Array.from(el.querySelectorAll(".acpmux-pricing-card__specs li"), (li) => li.textContent),
