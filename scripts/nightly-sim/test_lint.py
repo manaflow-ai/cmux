@@ -214,6 +214,21 @@ def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
     assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
 
 
+def test_lay_step_after_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284: a sparse checkout followed by "Lay ci-stable scripts/ci" (download-artifact into scripts/ci)
+    # has scripts/ci at run time; nightly-sim flagged 27 of these in cmux-next.yml (cmux#80527).
+    co = {"uses": "actions/checkout@v6", "with": {"sparse-checkout": "/scripts/ci/one.sh\n", "sparse-checkout-cone-mode": "false"}}
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    run = {"run": "bash scripts/ci/other.sh"}
+    job = {"steps": [co, lay, run]}
+    assert not list(lint.not_checked_out(job)), "the lay step lays scripts/ci"
+    job = {"steps": [co, run]}
+    assert list(lint.not_checked_out(job)), "without the lay step scripts/ci/other.sh is missing"
+    job = {"steps": [co, {**lay, "with": {**lay["with"], "path": "elsewhere"}}, run]}
+    assert list(lint.not_checked_out(job)), "a lay elsewhere does not cover scripts/ci"
+
+
 def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
     import expr
     import yaml
