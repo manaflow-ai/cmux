@@ -96,6 +96,50 @@ NS="$WORK/store/bucket/v1/TestOS-TestArch"
 fail() { echo "FAIL: $1"; exit 1; }
 output_of() { GITHUB_OUTPUT="$WORK/out" bash "$SCRIPT" "$@" >"$WORK/log" 2>&1; local rc=$?; cat "$WORK/out" 2>/dev/null; : > "$WORK/out"; return $rc; }
 
+# Exercise the real multipart part function with a local transport stub. A
+# multi-part archive is large enough to trigger SIGPIPE in the old tail | head
+# pipeline; a shortened archive must never upload an incomplete range.
+(
+  set -euo pipefail
+  source <(sed -n '/^upload_part() {/,/^# Prints the HTTP status:/p' "$SCRIPT")
+  part_work="$WORK/multipart-ranges"
+  mkdir -p "$part_work"
+  part_bytes=5242880
+  request() {
+    [[ "$1" == --dump-header && "$3" == -T ]]
+    cp "$4" "$4.uploaded"
+    printf 'etag: "test"\n' > "$2"
+    printf '200'
+  }
+  header() { printf '"test"'; }
+  python3 - "$part_work" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+parts = [bytes([i]) * n for i, n in enumerate((5242880, 5242880, 5242880, 2097152), 1)]
+(p / "archive").write_bytes(b"".join(parts))
+for i, part in enumerate(parts, 1):
+    (p / f"expected.{i}").write_bytes(part)
+PY
+  size=$(wc -c < "$part_work/archive" | tr -d ' ')
+  for n in 1 2 3 4; do
+    upload_part "$part_work/archive" https://example.invalid q "$part_work" "$n" "$(((n - 1) * part_bytes))" "$size" &
+  done
+  wait
+  for n in 1 2 3 4; do
+    cmp "$part_work/part.$n.uploaded" "$part_work/expected.$n"
+    [[ "$(cat "$part_work/part.$n.result")" == '200 "test"' ]]
+    [[ ! -e "$part_work/part.$n" ]]
+  done
+  rm -f "$part_work/part.4.uploaded" "$part_work/part.4.result"
+  python3 - "$part_work/archive" <<'PY'
+import os, sys
+os.truncate(sys.argv[1], 16 * 1024 * 1024)
+PY
+  upload_part "$part_work/archive" https://example.invalid q "$part_work" 4 "$((3 * part_bytes))" "$size"
+  [[ "$(cat "$part_work/part.4.result")" == 000 && ! -e "$part_work/part.4.uploaded" && ! -e "$part_work/part.4" ]]
+)
+echo "PASS: multipart ranges are exact under pipefail; short input never reaches transport"
+
 mkdir -p "$WORK/src/nested"
 echo alpha > "$WORK/src/a.txt"
 echo beta > "$WORK/src/nested/b.txt"

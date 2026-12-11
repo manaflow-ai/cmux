@@ -18378,7 +18378,7 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             # comments; it checks out only its own script (scripts/ci/merged_before_compile.py), never base's tree.
             "cmux-next-merged-before-compile.yml"),
         "guard checks of their own whose reds are judged as any job's: no guard test declares its reads yet": (
-            "classic-api-guard.yml", "cmux-next-car-guards.yml",
+            "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
             # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.

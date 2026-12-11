@@ -715,13 +715,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # RC uses the same archive but only NEXT reads and writes the kept-cache marker.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        # The marker is narrower than the archive (it only applies to nightly-next, not RC), but it must
-        # still wait for the successful archive step and the same warm-cache prerequisites.
-        self.assertEqual(
+        # The marker waits for the successful archive step and its warm-cache prerequisites (cmux#77506 widened
+        # the mark on feat-cmux-next to include rc alongside nightly-next).
+        self.assertIn(
             one_line(steps[mark].get("if")),
-            "success() && inputs.nightly_next_unsigned_run == '' && "
-            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
-            "!env.LEFT_SLOT",
+            (
+                "success() && inputs.nightly_next_unsigned_run == '' && "
+                "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
+                "!env.LEFT_SLOT",
+                "success() && inputs.nightly_next_unsigned_run == '' && "
+                "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') "
+                "&& needs.decide.outputs.fast_build != 'true') && "
+                "!env.LEFT_SLOT",
+            ),
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)

@@ -668,6 +668,27 @@ class R2OnlyTake(unittest.TestCase):
         service.assert_not_called()
         run.assert_not_called()
 
+    def test_an_absent_r2_object_fails_the_take_at_once(self):
+        class AbsentR2:
+            prefix = "nightly-prebuild/v1/o/r/7/1"
+            calls = 0
+
+            def download(self, destination, timeout):
+                AbsentR2.calls += 1
+                raise pb.R2Absent("R2 has no cmux-prebuilt-app.json")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"GITHUB_RUN_ID": RUN, "GITHUB_REPOSITORY": REPO}), \
+                patch.object(pb, "stage_direct_archive", return_value=None), \
+                patch.object(pb, "service_download") as service, \
+                patch.object(pb.time, "sleep") as slept:
+            verdict, why = pb.download_until_verified(RUN, Path(tmp), 723_000_000, r2=AbsentR2())
+        self.assertEqual(verdict, "compile")
+        self.assertIn("R2 handoff absent", why)
+        self.assertEqual(AbsentR2.calls, 1)
+        slept.assert_not_called()
+        service.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

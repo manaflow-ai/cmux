@@ -194,6 +194,16 @@ class R2Miss(RuntimeError):
     """The public R2 handoff is absent or could not be downloaded."""
 
 
+class R2Absent(R2Miss):
+    """R2 answered 404: the producer never published this object. Asking again cannot help."""
+
+
+class R2Refused(OSError):
+    """The take found no R2 handoff for a ready prebuild and never reads the GitHub artifact: it fails at once.
+    Run 48782874544 (2026-12-11): its producer predated the R2 publish step, each try 404'd, and the take asked R2
+    again every 15 s for the whole 24 min download budget before failing."""
+
+
 def r2_handoff_prefix(repository: str, run_id: str, run_attempt: str | None = None) -> str:
     """The immutable public-cache prefix for one workflow attempt."""
     owner, _, name = repository.partition("/")
@@ -252,7 +262,7 @@ class R2Handoff:
             r2_http.download(request, destination, timeout)
         except urllib.error.HTTPError as error:
             if error.code == 404:
-                raise R2Miss(f"R2 has no {name}") from error
+                raise R2Absent(f"R2 has no {name}") from error
             raise
         except (OSError, urllib.error.URLError) as error:
             raise R2Miss(f"R2 could not download {name}: {error}") from error
@@ -936,7 +946,11 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                 except (R2Miss, urllib.error.URLError) as error:
                     # Never fall back to the GitHub artifact: run 48757528629 (2026-12-11) had no R2 copy, read the
                     # 723 MB artifact at about 1 MB/s and timed out. A miss here is retried on R2 inside the budget
-                    # (download_until_verified) and then fails the take loudly.
+                    # (download_until_verified) and then fails the take loudly; an object R2 says it does not have
+                    # (404, R2Absent) fails it at once, since the take only starts once the prebuild finished.
+                    if isinstance(error, R2Absent):
+                        raise R2Refused(f"R2 handoff absent ({describe(error)}); the producer did not publish it and "
+                                        "the signer never downloads the GitHub artifact") from error
                     raise OSError(f"R2 handoff unavailable ({describe(error)}); the signer never downloads the "
                                   "GitHub artifact") from error
             if not r2_ready:
@@ -992,6 +1006,8 @@ def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
             return "compile", f"downloading the archive timed out after {timeout:.0f}s ({got(error, size)})"
         except reuse.reuse.Miss as miss:
             return "compile", str(miss)
+        except R2Refused as error:
+            return "compile", str(error)
         except subprocess.CalledProcessError as error:
             why = f"downloading the archive exited {error.returncode} ({got(error, size)})"
         except OSError as error:

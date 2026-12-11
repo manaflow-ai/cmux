@@ -202,7 +202,8 @@ class ShardTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()),
                   mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run):
                 self.assertEqual(self.step.main([]), 1)
-        self.assertEqual(run.call_args.args[0][6:], ["--path", failed])
+        # --budget (python_tests_reading_changes.BUDGET_SECONDS) bounds both runs inside the step's 900 s.
+        self.assertEqual(run.call_args.args[0][6:], ["--budget", str(self.step.BUDGET_SECONDS), "--path", failed])
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
