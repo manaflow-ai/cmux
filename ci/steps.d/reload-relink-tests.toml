@@ -10,11 +10,12 @@ inputs = [
   "ci/steps.d/reload-relink-tests.toml",
   "scripts/reload.sh",
   "scripts/lib/tagged-reload-lock.py",
+  "scripts/ci/new_red_only.sh",
   "tests/test-execution.d/reload.toml",
   "tests/test_reload_relink_keeps_output.py",
   "tests/test_reload_relink_keeps_tag_lock.py",
 ]
 run = '''
-python3 tests/test_reload_relink_keeps_output.py
-python3 tests/test_reload_relink_keeps_tag_lock.py
+scripts/ci/new_red_only.sh reload-relink-tests -- python3 tests/test_reload_relink_keeps_output.py
+scripts/ci/new_red_only.sh reload-relink-tests -- python3 tests/test_reload_relink_keeps_tag_lock.py
 '''
