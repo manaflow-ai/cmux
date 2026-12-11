@@ -771,7 +771,7 @@ fn a_catch_up_past_its_byte_bound_is_since_stale() {
     for (index, id) in ids.iter().enumerate() {
         assert!(mux.rename_workspace(*id, format!("renamed {index} {}", "long ".repeat(40))));
     }
-    let since: crate::workspace_delta::DeltaCursor =
+    let since: DeltaCursor =
         serde_json::from_value(json!({"epoch": first["epoch"], "seq": first["seq"]})).unwrap();
     let ask = |bytes: usize| {
         list_workspaces_reply_delta_within(
