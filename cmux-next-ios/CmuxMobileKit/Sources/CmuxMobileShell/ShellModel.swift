@@ -97,13 +97,14 @@ final class ShellModel {
     /// terminal tab hosts its own page), or SwiftUI traps with
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
+        willSet {
+            // `devswitch.shell.tabBarHide` = `before`: the bar hides while the path is still empty, so
+            // SwiftUI builds the page that is about to be pushed once, for the screen without the bar.
+            if workspacesPath.isEmpty, !newValue.isEmpty { TabBarEarlyHide.pathWillGrow() }
+        }
         didSet {
             updateInteractiveOpen()
             updateShownMacs()
-            #if os(iOS)
-            // `devswitch.shell.tabBarHide` = `before`: the bar hides before SwiftUI builds the page.
-            if workspacesPath.count > oldValue.count { TabBarEarlyHide.pathGrew() }
-            #endif
         }
     }
     /// The Workspaces tab shows the list beside the open workspace (a regular-width window:
