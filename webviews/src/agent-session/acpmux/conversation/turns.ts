@@ -4253,11 +4253,20 @@ function steeredLiveTurn(
   const sentAt = sentTime(steer, clockOffset);
   // The pane can draw the steer before acpmux records it. Rows that arrived in that gap can
   // therefore sit before the steer in `rows` even though their own timestamps are later. The
-  // send is the fixed point. Shape the earlier stretch from rows that began no later than the
-  // send, then continue with the later rows below the steer in their existing order.
+  // send is the fixed point. Shape the whole earlier stretch so its existing live projection
+  // still supplies an in-flight call or compaction, then relocate only rows that began after
+  // the send below the steer.
   const before = rows.slice(0, at);
   const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
-  console.log("DEBUG steered", user.id, at, sentAt, rows.map((row) => [row.id, row.kind, row.at]), before.map((row) => row.id), afterSend.map((row) => row.id));
+  const activeBefore = before.filter(
+    (row) =>
+      (row.kind === "activity" && (row.items ?? []).some((item) => goingAt(item, sentAt))) ||
+      (row.kind === "compaction" && row.compaction?.state === "running"),
+  );
+  const compactionAfter = rows.slice(at + 1, resumes);
+  const contextRows = [...activeBefore, ...compactionAfter];
+  const movedIds = new Set(afterSend.map((row) => row.id));
+  const contextIds = new Set(contextRows.map((row) => row.id));
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
@@ -4282,7 +4291,7 @@ function steeredLiveTurn(
       user,
       [...before, provisional],
       expanded,
-      true,
+      foldOpen || experimentArm(liveTurnWork) === "open",
       true,
       last,
       false,
@@ -4299,18 +4308,35 @@ function steeredLiveTurn(
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
     if (header >= 0 && user.kind === "user")
       ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
-    console.log("DEBUG ended", ended.map((row) => [row.id, row.kind, row.doingCall, row.items?.map((item) => item.tool?.id)]));
+    ended = ended.filter(
+      (row) =>
+        !movedIds.has(row.id) &&
+        !(row.kind === "compaction" && row.compaction?.state === "running"),
+    );
+    if (sentSteer(steer)) {
+      ended = ended.flatMap((row) => {
+        if (row.kind !== "activity") return [row];
+        const items = (row.items ?? []).filter((item) => !goingAt(item, sentAt));
+        if (items.length === 0) return [];
+        return [{ ...row, items, version: mixVersion(row.version, items.length) }];
+      });
+    }
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
     ...shapedLiveTurn(
       steer,
-      [...afterSend, ...rows.slice(resumes)],
+      [...afterSend, ...rows.slice(resumes), ...contextRows],
       [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
       drawnTurn(expanded, true),
+    ).filter(
+      (row) =>
+        !contextIds.has(row.id) &&
+        !(sentSteer(steer) && row.id === turnHeaderId(steer.id)),
     ),
   ];
-  console.log("DEBUG going", going.map((row) => [row.id, row.kind, row.doingCall, row.items?.map((item) => item.tool?.id)]));
+  if (contextRows.some((row) => row.kind === "compaction"))
+    console.log("DEBUG compact context", contextRows.map((row) => [row.id, row.compaction?.state]), going.map((row) => [row.id, row.kind, row.liveState]));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.
   const card = going.findIndex((row) => row.kind === NEXT_STEP);
@@ -4320,7 +4346,8 @@ function steeredLiveTurn(
     ended.splice(under + 1, 0, { ...going[card]!, id: `${NEXT_STEP}-${takeaway!.anchor.id}` });
     going.splice(card, 1);
   }
-  return [...ended, steer, ...rows.slice(at + 1, resumes), ...going];
+  const returnedCompaction = compactionAfter.filter((row) => row.compaction?.state !== "running");
+  return [...ended, steer, ...returnedCompaction, ...going];
 }
 
 /// Whether the running turn draws "Working for" over its work (`shapeLiveRows`). Only once the turn
