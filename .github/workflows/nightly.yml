@@ -3917,6 +3917,7 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-variant-${{ matrix.variant }}
+          compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
@@ -3930,6 +3931,7 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-variant-${{ matrix.variant }}
+          compression-level: 0
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
