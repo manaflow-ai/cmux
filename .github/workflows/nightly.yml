@@ -4146,7 +4146,8 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-final-dmg-nightly-comments.md
       smoked_in_job: ${{ steps.own-smoke.outcome == 'success' }}
     runs-on: *s-runs-on-3
-    timeout-minutes: ${{ 30 }}
+    # Give the RC ranged downloader its full size-scaled budget and keep time for fallback and verification.
+    timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 50 || 30 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
     env:
@@ -4184,7 +4185,8 @@ jobs:
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
         continue-on-error: true
-        timeout-minutes: 5
+        # The default ranged budget scales up to 900 s; allow time for digest and extraction too.
+        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
         env:
           ARTIFACT: *variant-artifact
