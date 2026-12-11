@@ -1085,9 +1085,11 @@ def pane_origin(pane, tab=None, seconds=20):
 
 
 def window_of_workspace(ws):
-    """The window that lists `ws`: its id, the Space it shows and the workspace it selects (C8's evidence)."""
-    return next(({"window": w.get("id"), "space": w.get("space"), "selected": w.get("selected")}
-                 for w in rpc("debug.windows").get("windows") or [] if ws in (w.get("workspaces") or [])), None)
+    """The window that lists `ws` (a topology id; debug.windows lists store keys): its id, the Space it shows and the
+    workspace it selects (C8's evidence)."""
+    key = (workspaces().get(ws) or {}).get("key")
+    return next(({"window": w.get("id"), "space": w.get("space"), "selected": w.get("selected"), "shows_it": w.get("selected") in (ws, key)}
+                 for w in rpc("debug.windows").get("windows") or [] if {ws, key} & set(w.get("workspaces") or [])), None)
 
 
 def bring_to_front(window):
