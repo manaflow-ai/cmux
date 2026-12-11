@@ -413,6 +413,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             // The first cell to show a seeded row measured it: how far off the seed was.
             let off = abs(preferred.size.height - heights[row])
             ChatPerfSignal.count("chat.seedChecked")
+            #if DEBUG
+            if item.id.hasPrefix("st-") { ChatPerfSignal.count("chat.seedCheckedSteer") }
+            #endif
             if off > 0.5 {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))

@@ -490,10 +490,17 @@ final class ChatShiftRecorder {
         }
         guard var following = drawn, let scroll = port.scrollView, let cell = port.list?.cell(for: following.row),
               moves(scroll.layer) || moves(cell.layer), following.frames < 240 else { return finishDrawn() }
-        let y = (cell.layer.presentation() ?? cell.layer).frame.minY - (scroll.layer.presentation() ?? scroll.layer).bounds.minY
-        if let before = following.y { following.worst = max(following.worst, abs(y - before)) }
-        following.y = y
         following.frames += 1
+        // Both as the display has them. A cell made in this pass (a page landed in the spring) has no
+        // drawn place yet, and its place in the layout against the offset as drawn is not a place on
+        // screen: read so, a page's 1,010 pt read as a step of the spring.
+        if let shownCell = cell.layer.presentation(), let shownScroll = scroll.layer.presentation() {
+            let y = shownCell.frame.minY - shownScroll.bounds.minY
+            if let before = following.y { following.worst = max(following.worst, abs(y - before)) }
+            following.y = y
+        } else {
+            following.y = nil
+        }
         drawn = following
     }
 

@@ -242,6 +242,10 @@ extension ChatTranscriptList {
         ChatShiftRecorder.cause("glideback")
         UIView.animate(springDuration: 0.4, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
             self.collectionView.contentOffset.y = edge
+        } completion: { [weak self] _ in
+            // Where the glide this took the place of would have ended: the list spills and trims as it does then.
+            guard let self, !self.collectionView.isTracking, !self.collectionView.isDecelerating else { return }
+            self.scrollViewDidEndDecelerating(self.collectionView)
         }
     }
     #endif

@@ -285,6 +285,9 @@ final class ChatScrollBench: NSObject {
     private var truthFrames = 0.0, truthPt = 0.0, truthWorst = 0.0
     private var truthEvents: [String] = []
     private var letGoAt: CFTimeInterval?
+    /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
+    private var runCounts: [String: Double] = [:]
+    private var runMissKinds: [String: Int] = [:]
     private let speed: CGFloat
     private let edgeSeconds: Double
     private let logURL: URL?
@@ -349,7 +352,10 @@ final class ChatScrollBench: NSObject {
 
     @objc private func perfEvent(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
-        if name == "chat.seedMiss" { stats.seedMissKinds[detail, default: 0] += 1 }
+        if name == "chat.seedMiss" {
+            stats.seedMissKinds[detail, default: 0] += 1
+            runMissKinds[detail, default: 0] += 1
+        }
         if name == "chat.edgeBlock" {
             emit(Self.line(["phase": "block", "change": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
@@ -381,8 +387,14 @@ final class ChatScrollBench: NSObject {
                 self.seedMissRows[index]["kindLater"] = self.port.list?.row(id).map { String(String(describing: $0.kind).suffix(200)) } ?? "?"
             }
         }
-        if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
-        if name == "chat.sizedOffWindowMiss", stats.seedMissKinds.count < 60 { stats.seedMissKinds["offWindow " + detail, default: 0] += 1 }
+        if name == "chat.resized", stats.seedMissKinds.count < 60 {
+            stats.seedMissKinds["r " + detail, default: 0] += 1
+            runMissKinds["r " + detail, default: 0] += 1
+        }
+        if name == "chat.sizedOffWindowMiss", runMissKinds.count < 60 {
+            stats.seedMissKinds["offWindow " + detail, default: 0] += 1
+            runMissKinds["offWindow " + detail, default: 0] += 1
+        }
         if name == "chat.shift" || name == "chat.shift.anim" {
             let text = (name == "chat.shift" ? "" : "anim ") + detail
             if stats.truthEvents.count < 6 { stats.truthEvents.append(text) }
@@ -394,6 +406,10 @@ final class ChatScrollBench: NSObject {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
+        if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
+            || name == "chat.lateRows" || name == "chat.forcedIn" {
+            runCounts[String(name.dropFirst(5)), default: 0] += by
+        }
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -1347,6 +1363,8 @@ final class ChatScrollBench: NSObject {
         summary["worstShifts"] = worst
         // The shift recorder over the whole run, the steps between phases too.
         summary["truth"] = ["frames": Int(truthFrames), "totalPt": num(truthPt, 1), "worstPt": num(truthWorst, 1), "events": truthEvents] as [String: Any]
+        summary["counts"] = runCounts.mapValues { num($0, 1) }
+        summary["seedMissKinds"] = runMissKinds
         summary["seedMissRows"] = seedMissRows
         results.append(summary)
         emit(Self.line(summary))
