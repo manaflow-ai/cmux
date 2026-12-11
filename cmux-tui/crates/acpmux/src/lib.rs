@@ -17,6 +17,40 @@
 // helpers the other shards use are unused there.
 #![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
+/// This crate's directory, read when the code runs rather than when it compiles.
+///
+/// Cargo and nextest set `CARGO_MANIFEST_DIR` for every test, bench and `cargo run`
+/// process. Read with `env!` it was baked into the test binary: the build cache
+/// (kache) keys `CARGO_MANIFEST_DIR` by its absolute path, by design, because an
+/// artifact that embeds it is only right in that one checkout. So the acpmux test
+/// binary was never reused from another checkout, and rebuilding it took ~500 s of
+/// a ~520 s warm build. Outside Cargo it falls back to the current directory.
+#[doc(hidden)]
+pub fn manifest_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| match std::env::var("CARGO_MANIFEST_DIR") {
+        Ok(dir) if !dir.is_empty() => dir,
+        _ => std::env::current_dir()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned()),
+    })
+}
+
+/// `manifest_dir()` joined with `suffix` (which starts with `/`), as the
+/// `concat!(env!("CARGO_MANIFEST_DIR"), suffix)` it replaces: one leaked string
+/// per distinct suffix.
+#[doc(hidden)]
+pub fn manifest_path(suffix: &'static str) -> &'static str {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static PATHS: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut paths =
+        PATHS.get_or_init(Default::default).lock().unwrap_or_else(|poison| poison.into_inner());
+    paths
+        .entry(suffix)
+        .or_insert_with(|| Box::leak(format!("{}{suffix}", manifest_dir()).into_boxed_str()))
+}
+
 pub mod abi_compat;
 pub mod abi_hello;
 pub use acpmux_sandbox::accept_errors;
@@ -207,6 +241,7 @@ pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
+pub(crate) mod forum_hosted_env;
 pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
@@ -299,6 +334,7 @@ mod home_writers_by_path_tests;
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
+pub mod host_label;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;

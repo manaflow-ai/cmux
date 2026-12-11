@@ -195,7 +195,6 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
     mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
@@ -313,6 +312,7 @@ function HandoffWaitNote({ state, send, strings }: { state: ImmersivePayload; se
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
+  { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
   { stageIndex: 5, label: "Make cmux yours" },
@@ -325,6 +325,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
     { stageIndex: 1, label: "Live Tour" },
+    { stageIndex: 2, label: "Agents" },
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });

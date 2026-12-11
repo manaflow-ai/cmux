@@ -118,9 +118,9 @@ public final class ImmersiveOnboardingController {
     private var layoutGeneration: Int = 0
 
     /// Stay above the Dock and Menu Bar even if the user clicks another display; only yield
-    /// floating level during Permissions, Pricing Wall or Cloud so System Settings or browser checkout can open in front.
+    /// floating level during Permissions or Pricing Wall so System Settings or browser checkout can open in front.
     var shouldFloatAboveDock: Bool {
-        handoff.isIdle && (isAppActive || (state.stage != .permissions && state.stage != .pricingWall && state.stage != .cloud))
+        handoff.isIdle && (isAppActive || (state.stage != .permissions && state.stage != .pricingWall))
     }
     /// Steps the stack aside for every hand-off to another app, panel or permission alert.
     let handoff = ImmersiveStageHandoff()
@@ -1049,7 +1049,7 @@ public final class ImmersiveOnboardingController {
             }
             syncOnboardingFocusAndRing(stage: .splash, beat: beat)
 
-        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .cloud, .welcomeCard:
+        case .agents, .permissions, .mobileQR, .importData, .pricingWall, .welcomeCard:
             isAnimatingSplashExpansion = false
             beat4RowTrackTask?.cancel()
             beat4RowTrackTask = nil
