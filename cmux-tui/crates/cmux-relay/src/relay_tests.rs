@@ -1373,12 +1373,12 @@ async fn silent_daemon_and_standby_expiry_send_nothing_until_daemon_speaks() {
     );
 
     // Simulating VM resume: daemon sends Ping -> relay immediately replies lease-expired.
-    send_control(&mut daemon, RelayControl::Ping { nonce: 42 }).await;
+    send_control(&mut daemon, RelayControl::Ping { nonce: 42, pausing: false }).await;
     assert!(matches!(
         receive_control(&mut daemon).await,
         RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
     ));
-    send_control(&mut standby, RelayControl::Ping { nonce: 43 }).await;
+    send_control(&mut standby, RelayControl::Ping { nonce: 43, pausing: false }).await;
     assert!(matches!(
         receive_control(&mut standby).await,
         RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
