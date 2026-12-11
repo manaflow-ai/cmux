@@ -83,14 +83,31 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_egress_gate.py", got)
 
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
-        """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
-        are its own plus exactly what the tests read, with no committed ci/test-reads.txt to drift."""
+        """The table builds the step's `inputs_from` as it loads (ci_steps.BUILT_INPUTS): its inputs are its own plus
+        exactly what the tests read, with no committed copy to drift."""
         import ci_steps
         import python_tests_reading_changes as step
-        table_step = ci_steps.load().steps["python-tests-reading-changes"]
-        self.assertEqual(table_step.inputs_from, step.INPUTS)
-        own = tuple(ci_steps.own_inputs("python-tests-reading-changes"))
-        self.assertEqual(table_step.inputs, own + tuple(step.derived_inputs()))
+        table = ci_steps.load()
+        names = [name for name, s in table.steps.items()
+                 if name == "python-tests-reading-changes" or name.startswith("python-tests-reading-changes-")]
+        self.assertTrue(names, "no python-tests-reading-changes step in the table")
+        derived = tuple(step.derived_inputs())
+        for name in names:
+            with self.subTest(step=name):
+                self.assertEqual(table.steps[name].inputs_from, step.INPUTS)
+                self.assertEqual(table.steps[name].inputs, tuple(ci_steps.own_inputs(name)) + derived)
+
+    def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
+        """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
+        refused the pull request until someone ran --write by hand (cmux#78782, cmux#78641)."""
+        import python_tests_reading_changes as step
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+                                 capture_output=True, text=True, check=True).stdout
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
+        readers = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if step.INPUTS in p.read_text())
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
 
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps
