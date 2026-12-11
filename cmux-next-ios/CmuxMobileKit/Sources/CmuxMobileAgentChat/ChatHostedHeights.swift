@@ -107,6 +107,8 @@ enum ChatHostedHeights {
     /// give or take the margin) and the gaps between them.
     private static func runningTool(_ call: ACPToolCall, width: CGFloat, styles: NativeTextStyles, disclosures: ChatDisclosures) -> CGFloat? {
         guard call.isRunning, disclosures.isOpen("tool-\(call.id)") != true, !disclosures.isSettling("tool-\(call.id)") else { return nil }
+        // "Exit 2" beside the object takes room from the verb: not counted here, so measured.
+        guard (call.exitCode ?? 0) == 0 else { return nil }
         return header(ToolWording().verb(call).0, styles.font(.subheadline), width: width - 26 - 8 - 14 - 8 - 4 - 8 - 18, margin: 20)
     }
 
