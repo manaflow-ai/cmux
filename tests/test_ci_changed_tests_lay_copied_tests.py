@@ -162,8 +162,9 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         self.assertIsNotNone(restore)
         run = str((restore or {}).get("run", ""))
         self.assertIn('"$RUNNER_TEMP/changed-tests-paths"', run)
-        self.assertIn("tests/test_ci_owned_mac_jobs_no_sudo.py", run)
-        self.assertNotIn("tests/*)", run)
+        self.assertIn('case "$path" in', run)
+        self.assertIn("tests/*)", run)
+        self.assertIn('git cat-file -e "HEAD:$path"', run)
         self.assertIn('git checkout -- "$path"', run)
 
     def test_the_guard_sees_each_miss(self) -> None:
