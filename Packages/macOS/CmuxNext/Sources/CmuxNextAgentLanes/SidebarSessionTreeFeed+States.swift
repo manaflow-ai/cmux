@@ -43,5 +43,15 @@ extension SidebarSessionTreeFeed {
         guard let observed, observed.listsEachIDOnce, joined.chats?.indices.contains(change.position) == true,
               joined.chats?[change.position] == change.old else { return settle() }
         joined.chats?[change.position] = change.new
+        // A workspace that shows no agent chat before or after changes nothing the pass reads.
+        if !change.old.refs.isEmpty || !change.new.refs.isEmpty { join(joined.chats) }
+    }
+
+    /// `chats` as the joined chats, and the workspaces of them that show an agent chat, written when they changed (the
+    /// captures' sample badges name every row: with the fixture on, every workspace).
+    func join(_ chats: [WorkspaceChats]?) {
+        joined.chats = chats
+        let withChats = SidebarPullRequestFixture.enabled ? chats : chats?.filter { !$0.refs.isEmpty }
+        if joined.withChats != withChats { joined.withChats = withChats }
     }
 }
