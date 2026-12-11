@@ -6,7 +6,7 @@ run-name: "base-red fix approve (${{ github.event_name == 'workflow_dispatch' &&
 # auto merged too", then "auto approved and stuff".
 #
 # A pull request into feat-cmux-next or main that fixes a base red, and does nothing else, gets an approving
-# review from the manaflow-cmux-pr-autofix App on its exact head commit; the land queue then merges it on green
+# review from the cmux-bot App on its exact head commit; the land queue then merges it on green
 # CI, as it merges anything approved. What qualifies is scripts/ci/base_red_fix_qualifier.py (its docstring has
 # the rules: claims a base red, the base is red at a commit the head contains, the head is finished and not red,
 # only tests, CI and measure scripts, ratchet lists and plain workflow lines, small, no security, CLA, secret,
@@ -133,7 +133,7 @@ jobs:
     name: approve qualifying base-red fixes
     needs: judge
     if: needs.judge.outputs.act == 'true' && !inputs.dry_run
-    # The environment that holds CMUX_PR_AUTOFIX_APP_ID/KEY; this job runs main's code only.
+    # The environment that holds CMUX_BOT_APP_KEY; this job runs main's code only.
     environment:
       name: cmux-pr-autofix
       deployment: false
@@ -166,18 +166,28 @@ jobs:
       # its owner's to change, not this file's: a refused mint now ends the job with a warning that names the missing
       # permission and lists the pull requests left unapproved, and approves nothing; any other step still fails red.
       - name: Mint the autofix App token
-        id: app-token
+        id: cmux-bot-token
         continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
+          permission-issues: write
           permission-pull-requests: write
 
+      # The App's spend line (scripts/ci/app_spend_mark.py), which HQ's spend publisher sums.
+      - name: Read the cmux-bot budget before the pass
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start base-red-fix-approve/approve
+
       - name: Say why nothing was approved
-        if: steps.app-token.outcome != 'success'
+        if: steps.cmux-bot-token.outcome != 'success'
         env:
           VERDICTS: ${{ needs.judge.outputs.verdicts }}
         run: |
@@ -188,11 +198,11 @@ jobs:
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Approve, or retract
-        if: steps.app-token.outcome == 'success'
+        if: steps.cmux-bot-token.outcome == 'success'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
           VERDICTS: ${{ needs.judge.outputs.verdicts }}
-          APP: manaflow-cmux-pr-autofix[bot]
+          APP: cmux-bot[bot]
           LABEL: base-red-auto-approved
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -219,3 +229,11 @@ jobs:
               echo "#$n: approval retracted at ${head:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
           done
+
+      - name: Print the cmux-bot spend of the pass
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end base-red-fix-approve/approve

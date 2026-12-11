@@ -135,6 +135,7 @@ class Workflows(unittest.TestCase):
     MARKED = [
         ("cmux-next-chromium-currency.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("rc-intel-dry-run.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("rc-intel-dry-run.yml", "build", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cmux-next-chromium-staleness.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cloud-vm-image-roll-tick-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("ci-cloud-overflow-probe.yml", "watch", "scripts/ci/app_spend_mark.py", "pass"),
@@ -153,6 +154,7 @@ class Workflows(unittest.TestCase):
         ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
         ("cmux-next-tip-swift-suite-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("base-red-fix-approve.yml", "approve", "scripts/ci/app_spend_mark.py", None),
     ]
 
     # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked

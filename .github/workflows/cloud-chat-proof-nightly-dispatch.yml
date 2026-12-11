@@ -94,17 +94,22 @@ jobs:
           github-token: ${{ steps.cmux-bot-token.outputs.token || github.token }}
           script: |
             // Reads fall over to github.token's budget when the cmux-bot installation's is spent (run 45848953731).
-            if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.FALLBACK_TOKEN ? getOctokit(process.env.FALLBACK_TOKEN) : undefined });
+            // The dispatcher also has writes (dispatches and issue reports). gh_budget_wait's spare is read-only,
+            // so let rotating() see a rate-limited primary write immediately instead of waiting 15 minutes on it.
+            const budget = process.env.GH_BUDGET_WAIT_JS ? require(process.env.GH_BUDGET_WAIT_JS) : undefined;
+            const fallback = process.env.FALLBACK_TOKEN ? getOctokit(process.env.FALLBACK_TOKEN) : undefined;
+            if (budget && fallback) {
+              const primaryEnv = fallback ? { ...process.env, GH_BUDGET_WAIT_ATTEMPTS: '1' } : process.env;
+              budget.install({ github, core, env: primaryEnv, spare: fallback });
+              budget.install({ github: fallback, core });
+            } else if (!fallback) {
+              if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
+            }
             const { owner, repo } = context.repo;
             const agent = process.env.AGENT;
             // GITHUB_RUN_ATTEMPT, not context: a rerun must never find the run an earlier attempt started.
             const requestId = `nightly-${context.runId}-${process.env.GITHUB_RUN_ATTEMPT}-${agent}`;
             const proof = await import(`${process.env.GITHUB_WORKSPACE}/.cloud-chat-proof-dispatch-${process.env.AGENT}/scripts/ci/cloud_chat_proof_dispatch.mjs`);
-            let fallback;
-            if (process.env.FALLBACK_TOKEN) {
-              fallback = getOctokit(process.env.FALLBACK_TOKEN);
-              if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github: fallback, core });
-            }
             const result = await proof.prove({ github, fallback, owner, repo, agent, requestId, log: core.info });
             core.notice(`Cloud chat proof, ${agent} from a folder on the published app: ${result.verdict} ${result.where}`);
             await proof.report({ github, owner, repo, agent, ...result, log: core.info });
