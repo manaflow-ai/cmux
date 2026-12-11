@@ -3,7 +3,7 @@
 # round trip, 1.5 Mbit/s), before and after the chat and body lanes: `link_chat_bench` once per
 # cell and policy. Prints one "RESULT {json}" line per run.
 #
-#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched|keys|loss|drops|reopen] [RUNS] [CELLS]
+#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched|order|keys|loss|drops|reopen] [RUNS] [CELLS]
 #
 # CELLS: a regular expression; only the cells whose name matches run.
 #
@@ -18,6 +18,7 @@
 # drops: the path passing nothing for 3 s every 30 s: the same traffic over 100 s.
 # reopen: the open chat's channel closed and opened again 10 s into the answer, beside 8 busy
 #        chats and a video: how long until the next word, and words lost or repeated.
+# order: the 12-11 13:04 slow first load replayed: a 1.1 MB list read beside a restart's burst.
 # sched: the tunnel's ranks between streams: a 600 KB list load alone, beside a 50 MB video, and
 #        the same with the ranks off (cells ending _noranks); the open chat beside both.
 set -euo pipefail
@@ -88,6 +89,16 @@ case "$group" in
   reopen)
     if [[ -z "${POLICIES:-}" ]]; then policies=(after after-main); fi
     run reopen_bg8_video50 --bg 8 --video-mb 50 --reopen-at-ms 10000 --limit 50
+    ;;
+  order)
+    # 12-11 13:04: a full read of the Workspaces list (1.1 MB) right after the Mac restarted,
+    # beside the restart's burst (every chat's row, Chief's photos) on a relayed path of about
+    # 107 KB/s: the list got 17 KB/s for 67 s. Then the same with the open chat busy too (the
+    # guard: it keeps a fifth while the list is read).
+    link=(--row turn --relay-rtt 300 --mbit 0.9)
+    run r1304_list_alone --words 0 --bg 0 --list-kb 1100 --media-at-ms 500 --limit 120
+    run r1304_burst --bg 8 --image-mb 2 --list-kb 1100 --keys 200 --limit 150
+    run r1304_burst_busy_chat --bg 8 --image-mb 2 --list-kb 1100 --words 30000 --word-ms 1 --keys 200 --limit 150
     ;;
   sched)
     policies=(after)

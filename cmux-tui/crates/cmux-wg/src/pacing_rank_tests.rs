@@ -15,8 +15,10 @@ const SEGMENT: u32 = 1200;
 const CHAT: u16 = 7430;
 const BODY: u16 = 7431;
 const PLAIN: u16 = 7420;
-/// A stream ranked between the strict ranks and the unranked one.
+/// The list's stream: a strict rank better than the chat's, which leaves the chat the guard.
 const LIST: u16 = 7432;
+/// A stream given the input rank where a test needs one.
+const INPUT: u16 = 7433;
 
 fn local(port: u16) -> u16 {
     40_000 + port % 100
@@ -39,7 +41,7 @@ fn ranked() -> Pacer {
     let mut pacer = Pacer::default();
     pacer.set_port_rank(CHAT, 50);
     pacer.set_port_rank(BODY, 200);
-    pacer.set_port_rank(LIST, 75);
+    pacer.set_port_rank(LIST, 40);
     pacer
 }
 
@@ -120,21 +122,58 @@ fn an_unranked_port_waits_for_a_strict_rank_and_shares_with_a_worse_one() {
     assert!((190..=210).contains(&plain), "{plain} of 300 were the unranked stream's");
 }
 
-/// The list's rank (75) is strict, as the open chat's is: its backlog leaves before any new
-/// data of the unranked stream or the body stream, and after the open chat's.
+/// The list's rank (40) is strict over the open chat's (50) and over the weighted ranks: its
+/// backlog leaves before any new data of the unranked stream or the body stream, and the
+/// open chat's backlog after it leaves before theirs too.
 #[test]
-fn the_lists_rank_is_strict_over_the_weighted_ranks_and_under_the_open_chats() {
+fn the_lists_rank_is_strict_over_the_open_chats_and_the_weighted_ranks() {
     let now = Instant::now();
     let mut pacer = ranked();
     push(&mut pacer, BODY, 0, 300, now);
     push(&mut pacer, PLAIN, 0, 300, now);
+    push(&mut pacer, CHAT, 0, 100, now);
     push(&mut pacer, LIST, 0, 200, now);
-    push(&mut pacer, CHAT, 0, 20, now);
     let order = drain(&mut pacer, now);
-    assert_eq!(order.len(), 820, "everything left");
-    assert!(last_of(&order, CHAT) < first_of(&order, LIST), "{order:?}");
-    let list_done = last_of(&order, LIST);
+    assert_eq!(order.len(), 900, "everything left");
+    let (list_done, chat_done) = (last_of(&order, LIST), last_of(&order, CHAT));
     assert!(list_done < first_of(&order, PLAIN) && list_done < first_of(&order, BODY), "{order:?}");
+    assert!(chat_done < first_of(&order, PLAIN) && chat_done < first_of(&order, BODY), "{order:?}");
+}
+
+/// The guard: while the list's backlog holds the open chat's, the chat still sends one
+/// packet in five, spread out, so a long list slows the chat on screen and never stops it.
+/// The weighted ranks get none of it, and the input rank (25) leaves the chat none.
+#[test]
+fn a_strict_rank_the_list_holds_keeps_a_fifth() {
+    let now = Instant::now();
+    let mut pacer = ranked();
+    push(&mut pacer, PLAIN, 0, 300, now);
+    push(&mut pacer, CHAT, 0, 300, now);
+    push(&mut pacer, LIST, 0, 400, now);
+    let order: Vec<u16> = (0..400).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
+    let chat = order.iter().filter(|port| **port == CHAT).count();
+    assert!((76..=84).contains(&chat), "{chat} of 400 were the chat's");
+    assert!(order.iter().all(|port| *port != PLAIN), "the unranked stream sent under the list");
+    let longest = order.split(|port| *port == CHAT).map(<[u16]>::len).max().unwrap();
+    assert!(longest <= 8, "{longest} list packets in a row");
+
+    // A chat that had no backlog banked nothing: it does not start with a burst.
+    let mut pacer = ranked();
+    push(&mut pacer, LIST, 0, 400, now);
+    for _ in 0..200 {
+        assert_eq!(pop_data(&mut pacer, now).unwrap().0, LIST);
+    }
+    push(&mut pacer, CHAT, 0, 300, now);
+    let order: Vec<u16> = (0..10).map(|_| pop_data(&mut pacer, now).unwrap().0).collect();
+    assert!(order.iter().filter(|port| **port == CHAT).count() <= 3, "{order:?}");
+
+    // The input rank is absolute: nothing of the chat's leaves under it.
+    let mut pacer = ranked();
+    pacer.set_port_rank(INPUT, 25);
+    push(&mut pacer, CHAT, 0, 100, now);
+    push(&mut pacer, INPUT, 0, 100, now);
+    let order = drain(&mut pacer, now);
+    assert!(last_of(&order, INPUT) < first_of(&order, CHAT), "{order:?}");
 }
 
 /// The ranks past the strict ones share by weight while each has a backlog: 6 to 3 for

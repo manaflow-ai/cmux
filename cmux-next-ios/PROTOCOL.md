@@ -1277,12 +1277,18 @@ channels of their own, but on the main stream too. Two more lanes:
   1. A connection with a short queue (4 packets or fewer, under 12 KB in
      flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
   2. Among connections with a backlog, each end ranks them (lower first):
-     input 25 (by the phone's port of that connection), `chat` 50, `list` 75,
-     main 100, `body` 200. Input, `chat` and `list` are strict: while one of
-     them has a backlog queued, a worse rank sends no new data. (The list is
-     strict because a list load is short and ends; sharing by weight made it
-     21.6 s instead of 13.0 s beside busy chats under 2% loss.)
-  3. The ranks after `list` share what the strict ones leave, by weight
+     input 25 (by the phone's port of that connection), `list` 40, what is on
+     screen 50 (`chat`; one class for whichever tab has focus: a terminal's
+     output, an agent chat or Chief, with no order among them), main 100,
+     `body` 200. The first three are strict: while one of them has a backlog
+     queued, a worse rank sends no new data. The `list` stream carries only a
+     full read of the Workspaces list (its pages); the list's deltas and the
+     chats off screen are on the main stream.
+     - Input is absolute. Keys are a few bytes, so they delay nothing.
+     - The guard: while `list` holds what is on screen, that still sends one
+       byte in five, so a long list on a bad link slows the open tab and never
+       stops it. Main and `body` get none of the guard.
+  3. The ranks after the strict ones share what those leave, by weight
      600/rank: main 6, `body` 3, so two thirds and one third while both are
      busy. A rank with nothing to send banks no credit: it joins at the
      other's current share when it starts.

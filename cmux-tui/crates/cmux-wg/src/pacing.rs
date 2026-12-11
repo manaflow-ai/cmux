@@ -47,6 +47,10 @@
 //! - Ranks up to [`STRICT_RANKS`] are strict. While a connection of such a
 //!   rank has a backlog here, every connection of a worse rank sends no
 //!   fresh data.
+//! - A strict rank past [`ABSOLUTE_RANKS`] leaves the strict ranks after it
+//!   one byte in [`GUARD_PART`] (the guard): a long transfer of a better
+//!   rank slows what the user looks at and never stops it. The weighted
+//!   ranks get none of it.
 //! - Ranks past [`STRICT_RANKS`] share what the strict ones leave, by weight
 //!   ([`weight_of`]: 600 / rank, so ranks 100 and 200 share 6 : 3).
 //!   Each has a virtual time, its bytes sent over its weight; the one that
@@ -107,7 +111,15 @@ pub const UNRANKED: u8 = 100;
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
 /// Ranks up to this one are strict; the ranks past it share by weight.
-pub const STRICT_RANKS: u8 = 75;
+pub const STRICT_RANKS: u8 = 50;
+/// Strict ranks up to this one hold every worse rank outright. A strict rank past it leaves
+/// the strict ranks after it the guard's share.
+pub const ABSOLUTE_RANKS: u8 = 25;
+/// The guard: of the bytes a strict rank past [`ABSOLUTE_RANKS`] and the strict ranks it
+/// holds send together, the held ones send one in this many (20%).
+const GUARD_PART: u64 = 5;
+/// The most the guard banks: two full packets, so the held ranks' share leaves spread out.
+const GUARD_MAX: u64 = 3000;
 /// Virtual time per byte at weight 1.
 const VTIME_SCALE: u64 = 64;
 /// How far ahead in virtual time a connection may be of one that could send: about one
@@ -122,6 +134,10 @@ fn weight_of(rank: u8) -> u64 {
 /// What may hold a connection for its rank at one moment ([`Pacer::holders`]).
 #[derive(Debug, Clone, Copy, Default)]
 struct Holders {
+    /// Bytes the guard has banked for the strict ranks `strict` holds ([`GUARD_PART`]).
+    guard: u64,
+    /// Whether a strict rank worse than `strict` has a backlog too.
+    strict_waits: bool,
     /// The best strict rank with a backlog.
     strict: Option<u8>,
     /// The least virtual time among the weighted connections with a backlog that could send.
@@ -373,10 +389,18 @@ impl Connection {
     /// backlog, or it shares by weight and is ahead of one that could send.
     fn held_by(&self, holders: Holders) -> bool {
         if holders.strict.is_some_and(|strict| self.rank > strict) {
-            return true;
+            return !self.on_guard(holders);
         }
         self.rank > STRICT_RANKS
             && holders.vtime.is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK))
+    }
+
+    /// Whether the guard lets this one's head leave although a better strict rank has a
+    /// backlog: a strict rank, held by one past [`ABSOLUTE_RANKS`], with the head's bytes banked.
+    fn on_guard(&self, holders: Holders) -> bool {
+        holders.strict.is_some_and(|strict| strict > ABSOLUTE_RANKS && self.rank > strict)
+            && self.rank <= STRICT_RANKS
+            && self.queue.front().is_some_and(|head| holders.guard >= head.len() as u64)
     }
 
     /// Whether its rank holds this one's head now ([`Self::held_by`]): its head is fresh data
@@ -670,6 +694,8 @@ pub(crate) struct Pacer {
     /// The virtual time of the weighted connection that sent last: where one that had
     /// nothing to send starts from.
     vclock: u64,
+    /// Bytes banked for the strict ranks a strict rank past [`ABSOLUTE_RANKS`] holds.
+    guard: u64,
 }
 
 impl Pacer {
@@ -688,10 +714,11 @@ impl Pacer {
 
     /// What holds connections for rank now; nothing when no rank is set.
     fn holders(&self) -> Holders {
-        let mut holders = Holders::default();
+        let mut holders = Holders { guard: self.guard, ..Holders::default() };
         if self.port_ranks.is_empty() {
             return holders;
         }
+        let mut worst = None::<u8>;
         for connection in self.connections.values() {
             if connection.queue.is_empty() || connection.interactive() {
                 continue;
@@ -699,6 +726,7 @@ impl Pacer {
             if connection.rank <= STRICT_RANKS {
                 holders.strict =
                     Some(holders.strict.map_or(connection.rank, |best| best.min(connection.rank)));
+                worst = Some(worst.map_or(connection.rank, |worst| worst.max(connection.rank)));
             } else if connection.window_open() {
                 // One its own delay window holds waits for an ACK: the others go on meanwhile.
                 holders.vtime = Some(
@@ -706,6 +734,7 @@ impl Pacer {
                 );
             }
         }
+        holders.strict_waits = worst > holders.strict;
         holders
     }
 
@@ -1164,15 +1193,32 @@ impl Pacer {
             // One its rank holds that may leave all the same (the starve rule, or a head
             // that is not fresh data) goes first: it is one packet. Then the strict ranks in
             // order, then the weighted ones by virtual time, then the shortest queue.
+            // One on the guard goes before the rank that holds it: its share is banked.
             .min_by_key(|(_, connection)| {
                 let tier = connection.rank.min(STRICT_RANKS.saturating_add(1));
                 let vtime = if connection.rank > STRICT_RANKS { connection.vtime } else { 0 };
-                (!connection.held_by(holders), tier, vtime, connection.queue.len())
+                let first = connection.held_by(holders) || connection.on_guard(holders);
+                (!first, tier, vtime, connection.queue.len())
             })
             .map(|(flow, _)| *flow)?;
         let ranked = !self.port_ranks.is_empty();
         let connection = self.connections.get_mut(&flow)?;
+        let on_guard = connection.on_guard(holders);
         let mut packet = connection.queue.pop_front()?;
+        if on_guard {
+            self.guard = self.guard.saturating_sub(packet.len() as u64);
+        } else if !interactive
+            && holders.strict == Some(connection.rank)
+            && connection.rank > ABSOLUTE_RANKS
+        {
+            // What the holder sends banks the held strict ranks their part; with none
+            // waiting nothing is banked.
+            self.guard = if holders.strict_waits {
+                (self.guard + packet.len() as u64 / (GUARD_PART - 1)).min(GUARD_MAX)
+            } else {
+                0
+            };
+        }
         if ranked && !interactive && connection.rank > STRICT_RANKS {
             self.vclock = connection.vtime;
             connection.vtime = connection
