@@ -70,6 +70,8 @@ OWN_REPOSITORY = {
         "fetches only into $GAP_REPO, the `git init --bare` repository it just made",
     "scripts/ios-live/host.sh": "fetches only into $base_root/hostsh.git, the `git init --bare` repository ios-live's host_boot made",
     "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
+    "scripts/measure/projection.sh": "fetches ci-infra/stable only into $mirror, the `git init --bare` mktemp directory it just made (#79378)",
+    "scripts/measure/projection.sh": "fetches ci-infra/stable only into $mirror, the `git init --bare` repository it just made",
     "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
                                                   "scratch repository",
     "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
