@@ -33,7 +33,8 @@ def step_script() -> str:
 
 
 class CiScriptsFetchFallback(unittest.TestCase):
-    def run_step(self, git_err: str, pin: str = "", only_ref_missing: str = "") -> tuple[int, str, Path]:
+    def run_step(self, git_err: str, pin: str = "", only_ref_missing: str = "",
+                 mirrors: str = "") -> tuple[int, str, Path]:
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
         ws = tmp / "ws"
@@ -72,7 +73,7 @@ class CiScriptsFetchFallback(unittest.TestCase):
             f.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(ws),
                "RUNNER_TEMP": str(tmp / "rt"), "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
-               "CI_INFRA_PIN": pin}
+               "CI_INFRA_PIN": pin, "CI_INFRA_HOST_MIRROR": mirrors}
         done = subprocess.run(["bash", "-c", step_script()], env=env, capture_output=True, text=True, timeout=120)
         self._log = log.read_text() if log.exists() else ""
         return done.returncode, done.stdout + done.stderr, ws
@@ -107,6 +108,40 @@ class CiScriptsFetchFallback(unittest.TestCase):
         self.assertIn("codeload.github.com/manaflow-ai/cmux/tar.gz/refs/heads/ci-infra/stable", self._log)
         self.assertIn("taking ci-infra/stable instead", out)
         self.assertNotIn("this job runs its in-tree scripts/ci", out)
+        self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "new\n")
+
+    def test_the_host_mirror_answers_with_no_github_request(self):
+        """RC run 48747967228 attempt 2 (2026-12-11): the proxy and github.com both stalled and the step hit its
+        3-minute bound. A host mirror holding ci-infra/stable serves it with no ls-remote, fetch or codeload."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
+        up = tmp / "up"
+        (up / "scripts/ci").mkdir(parents=True)
+        (up / "scripts/ci/tool.py").write_text("mirror\n")
+        (up / ".cmux-infra-sha").write_text(SHA + "\n")
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        for args in (["init", "-q", "-b", "ci-infra/stable"], ["add", "-A"], ["commit", "-q", "-m", "stable"]):
+            subprocess.run(["git", *args], cwd=up, check=True, env=env, capture_output=True)
+        mirror = tmp / "cmux.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(up), str(mirror)], check=True, capture_output=True)
+        (mirror / "glaeda-verified").write_text("")
+        code, out, ws = self.run_step("fatal: stalled", mirrors=str(mirror))
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("git fetch", self._log)
+        self.assertNotIn("curl", self._log)
+        self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "mirror\n")
+
+    def test_a_mirror_without_the_ref_falls_through_to_github(self):
+        """A mirror that predates glaeda's ci-infra/* refspec (or a Linux runner, with none) asks GitHub as before."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
+        mirror = tmp / "cmux.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True, capture_output=True)
+        (mirror / "glaeda-verified").write_text("")
+        code, out, ws = self.run_step("error: RPC failed; curl 28 Operation too slow.", mirrors=str(mirror))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self._log.count("git fetch"), 2)
         self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "new\n")
 
 
