@@ -7301,11 +7301,6 @@ jobs:
           NOTES_HEAD: *build-sha
           PUBLISHED_SHA: *same-published-sha-57
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" bases-start
-      # Why: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-one-overlap-keyless-deltas.md
-      - name: Start the nearest deltas and the notes fetch (no key, no token)
-        if: *same-if-36
-        env: *bases-start-env
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-start
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-1.md
       - name: Notarize app ticket through final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -7327,6 +7322,11 @@ jobs:
         run: ./scripts/ci/notarize-nightly-dmg.sh "$CHANNEL_APP_PATH" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_DMG_IMMUTABLE"
       - *x68
       - *x69
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-one-overlap-keyless-deltas.md
+      - name: Start the nearest deltas and the notes fetch (no key, no token)
+        if: *same-if-36
+        env: *bases-start-env
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-start
       - *x70
       - name: Point the verify steps at the restored signed app
         if: ${{ !env.LEFT_SLOT }}

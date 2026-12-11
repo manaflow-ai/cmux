@@ -56,11 +56,11 @@ impl Hub {
         peer: &str,
         generation: u64,
         mux_id: String,
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     ) -> Option<SessionChange> {
-        let summary = Self::remote_summary(peer, session);
+        let summary = Self::remote_summary(peer, Arc::unwrap_or_clone(session));
         let receipt = session_receipt(&summary)?;
         let id = receipt.qualified_id();
         let base = self.remote_sessions.read().find_mux(peer, &mux_id).map(|(_, r)| Arc::clone(r));
@@ -261,6 +261,7 @@ impl Hub {
             else {
                 continue;
             };
+            // The hub's own copy, only for the row it keeps (`peer_row_patch.rs`).
             if let Some(mut change) =
                 self.session_change_build(&peer, generation, mux_id, session, kind, seq)
             {
