@@ -137,9 +137,17 @@ public nonisolated struct DesktopPicture: Sendable {
     /// repeats. A file that does not decode passes the turn to the next one.
     static func shuffled(in folder: URL, named: [URL], every rotation: BackdropRotation, at date: Date, calendar: Calendar) -> URL? {
         if let file = DesktopStoreChoice.shownFiles(in: folder, named: named).lazy.compactMap({ decodable($0) }).first { return file }
-        let files = ((try? FileManager.checked.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? [])
-            .filter(isPictureName)
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let entries = (try? FileManager.checked.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        var files = entries.filter(isPictureName)
+        // A folder with no pictures of its own is the parent macOS reports for a folder set without
+        // a trailing slash (Idlesse restores it so): its subfolders' pictures are the rotation, so it
+        // still turns when the wallpaper store can't be read.
+        if files.isEmpty {
+            files = entries.filter(isFolder).flatMap { sub in
+                ((try? FileManager.checked.contentsOfDirectory(at: sub, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []).filter(isPictureName)
+            }
+        }
+        files.sort { ($0.deletingLastPathComponent().lastPathComponent, $0.lastPathComponent) < ($1.deletingLastPathComponent().lastPathComponent, $1.lastPathComponent) }
         guard let start = rotation.index(count: files.count, on: date, calendar: calendar) else { return nil }
         return (0..<files.count).lazy.compactMap { decodable(files[(start + $0) % files.count]) }.first
     }

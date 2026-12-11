@@ -1,3 +1,4 @@
+import AppKit
 import CmuxNextCompat
 public import Foundation
 import os
@@ -113,6 +114,13 @@ nonisolated struct DesktopStoreChoice: Equatable, Sendable {
             return DesktopStoreChoice(provider: choice?["Provider"] as? String, strings: found, options: options)
         }
         return nil
+    }
+
+    /// The choice for `screen`'s display, read now: a read before the desktop watch's first
+    /// reading takes the store's folder and shuffle too.
+    @MainActor static func current(for screen: NSScreen?) -> DesktopStoreChoice? {
+        let display = screen.flatMap(DesktopWallpaperWatch.displayID).flatMap(DesktopWallpaperWatch.displayUUID)
+        return DesktopStoreCache().choice(display: display)
     }
 
     /// The files the store names inside a rotating folder, in order: the first that decodes is

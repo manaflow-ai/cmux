@@ -482,7 +482,7 @@ public final class DesktopWallpaperWatch {
     }
 
     /// The UUID string the wallpaper store keys a display by.
-    private nonisolated static func displayUUID(_ id: UInt32) -> String? {
+    nonisolated static func displayUUID(_ id: UInt32) -> String? {
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
         return CFUUIDCreateString(nil, uuid) as String?
     }

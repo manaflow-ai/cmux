@@ -184,6 +184,17 @@ import CmuxNextWakeupsTestSupport
         }
     }
 
+    @Test func aReportedParentWithNoPicturesTurnsThroughItsSubfolderWithoutTheStore() throws {
+        // The store unreadable: macOS reports only the parent of the folder Idlesse restored.
+        let names = ["a.png", "b.png", "c.png"]
+        let parent = folder.appendingPathComponent("Parent", isDirectory: true)
+        _ = try pictures(names, in: parent.appendingPathComponent("Rotation", isDirectory: true))
+        let picture = DesktopPicture(reportedURL: parent, fillColor: nil, fallbackFolder: folder, shuffle: .hourly)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let shown = (0..<3).compactMap { picture.resolvedURL(at: start.addingTimeInterval(3_600 * Double($0)), calendar: utc)?.lastPathComponent }
+        #expect(Set(shown) == Set(names), "never the fill color, never one picture")
+    }
+
     @Test func aFileMacOSReportsShowsOverTheStoreFolder() throws {
         // Idlesse sets one still while it runs; the store's folder must not hide it.
         let rotation = try pictures(["a.png", "b.png"], in: folder.appendingPathComponent("Rotation", isDirectory: true))
