@@ -8902,6 +8902,27 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - *ci-infra-scripts
+
+      # The retry dispatch must use the release App's separate installation quota. The job's github.token
+      # can be exhausted by the failed build before this control step runs (run 48712495851).
+      - name: Mint the release App token for retry dispatches
+        id: retry-gh-app-token
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: *a-app-token
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-actions: write
+
+      - name: Send retry gh calls as the release App, github.token as the fallback
+        env:
+          GH_APP_TOKEN: ${{ steps.retry-gh-app-token.outputs.token }}
+          GH_FALLBACK_TOKEN: ${{ github.token }}
+        run: if [ -f scripts/ci/gh_app_token.sh ]; then bash scripts/ci/gh_app_token.sh --install; fi
       - *wait-through-github-api-rate-l
       - name: Ask the push group for the newest head
         run: bash scripts/ci/nightly-steps/retry-ask-push-group.sh
