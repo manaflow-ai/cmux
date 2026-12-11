@@ -8,6 +8,10 @@ test("the shipped table classifies both defaults and Leo's schemes", () => {
   expect(themeSide("Apple System Colors Light")).toBe("light");
   expect(themeSide("Claude Light")).toBe("light");
   expect(themeSide("Catppuccin Mocha")).toBe("dark");
+  // cmux's own themes (Resources/cmux-themes) have a side too, not both.
+  expect(themeSide("Clay Orange")).toBe("dark");
+  expect(themeSide("Clay Orange Light")).toBe("light");
+  expect(themeSide("Soft Blue Light")).toBe("light");
   expect(themeSide("My Own Theme")).toBeNull();
   expect(sides.light.length + sides.dark.length).toBeGreaterThan(600);
 });
