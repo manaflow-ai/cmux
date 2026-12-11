@@ -762,7 +762,7 @@ def main() -> int:
         print(f"harness.py: macOS only; variants are {', '.join(ALL_VARIANTS)}", file=sys.stderr)
         return 2
     repo = Path(args.repo)
-    cache = Path(os.environ.get("CMUX_COOKIE_SURVIVAL_CACHE") or Path.home() / "Library/Caches/cmux/cookie-survival")
+    cache = Path(os.environ.get("CMUX_COOKIE_SURVIVAL_CACHE") or Path.home() / "Library/Caches/com.cmuxterm.cookie-survival")
     # Not under /tmp or /var: macOS reports a home there as /tmp/... (NSSearchPathForDirectoriesInDomains), the
     # resolved root is /private/tmp/..., and Chromium compares the two as written, so it would take every root for
     # a custom one and pick "v11" whatever the Info.plist says. Run.check_layout refuses such a layout.
