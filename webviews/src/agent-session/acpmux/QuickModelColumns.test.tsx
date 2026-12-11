@@ -193,6 +193,7 @@ function Harness({
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
+      if (session.setDefault) await session.setDefault(family, routeId);
       if (session.failSwitch) throw new Error("route.unavailable");
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
@@ -313,6 +314,7 @@ type Session = {
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
   failSwitch?: boolean;
+  setDefault?: (family: string, routeId: string | null) => Promise<void>;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
@@ -2642,6 +2644,53 @@ test("New Tab lists and switches family accounts via listFamily and setDefault w
     "Personal Codex",
   ]);
   expect(rows[2]!.hasAttribute("data-current")).toBe(true);
+});
+
+
+test("rapid family account picks keep the latest selection and serialize mutations", async () => {
+  let finishFirst: () => void = () => {};
+  let finishSecond: () => void = () => {};
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: (family) => ({
+      family,
+      active: "initial",
+      scope: "family",
+      accounts: [
+        { id: "initial", name: "Initial", kind: "direct-subscription" },
+        { id: "first", name: "First account", kind: "direct-subscription" },
+        { id: "second", name: "Second account", kind: "direct-subscription" },
+      ],
+    }),
+    setDefault: (_family, routeId) => new Promise<void>((resolve, reject) => {
+      if (routeId === "first") finishFirst = () => reject(new Error("route.unavailable"));
+      else finishSecond = resolve;
+    }),
+  });
+  const chooseAccount = async (name: string) => {
+    await openCard();
+    const accountRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === name,
+    )!;
+    await click(accountRow);
+  };
+  const activeName = () => profileFooter()!.querySelector(".acpmux-cols-profile-name")?.textContent;
+  await chooseAccount("First account");
+  expect(activeName()).toBe("First account");
+  await chooseAccount("Second account");
+  expect(activeName()).toBe("Second account");
+  expect(calls.defaults).toEqual(["codex:first"]);
+  await act(async () => finishFirst());
+  await settle();
+  expect(calls.defaults).toEqual(["codex:first", "codex:second"]);
+  expect(accountsPanel()).toBeNull();
+  expect(activeName()).toBe("Second account");
+  await act(async () => finishSecond());
+  await settle();
+  expect(activeName()).toBe("Second account");
+  expect(accountsPanel()).toBeNull();
 });
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
