@@ -55,6 +55,20 @@ int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+// Link opens may share a URL across browser profiles. Only correlate records from
+// the new tab's own request context; a known opener is more specific still.
+std::function<bool(int)> LinkOpenContext(CefRefPtr<CefBrowser> browser) {
+  CefRefPtr<CefRequestContext> context = browser ? browser->GetHost()->GetRequestContext() : nullptr;
+  int known = browser ? browser->GetHost()->GetOpenerIdentifier() : 0;
+  return [context, known](int opener) {
+    if (!context || (known > 0 && opener != known)) return false;
+    auto it = browsers().find(opener);
+    if (it == browsers().end() || !it->second) return false;
+    auto other = it->second->GetHost()->GetRequestContext();
+    return other && context->IsSame(other);
+  };
+}
+
 }  // namespace
 
 void RememberPopup(int opener, int popup_id, const std::string& url, int disposition, bool user_gesture,
@@ -97,7 +111,8 @@ int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::str
   if (CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry()) {
     visible = entry->GetURL().ToString();
   }
-  return TakeCreatedBy(pending_popups(), browser->GetHost()->GetOpenerIdentifier(), visible, NowMs(), features, url);
+  return TakeCreatedBy(pending_popups(), browser->GetHost()->GetOpenerIdentifier(), visible, NowMs(), features, url,
+                       LinkOpenContext(browser));
 }
 
 void ForgetPopups(int opener) {
@@ -120,12 +135,18 @@ int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string
       visible = entry->GetURL().ToString();
     }
   }
-  return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url);
+  return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url,
+                               LinkOpenContext(it == browsers().end() ? nullptr : it->second));
 }
 
 int PeekUnmatchedLinkOpenOpener(int browser_id, const std::string& url) {
-  if (!unmatched_tabs().count(browser_id)) return 0;
-  return pending_popups().PeekLinkOpenOpener(url, NowMs());
+  auto noted = unmatched_tabs().find(browser_id);
+  if (noted == unmatched_tabs().end()) return 0;
+  const int64_t now = NowMs();
+  if (now - noted->second > PendingPopups::kLifetimeMs || now < noted->second) return 0;
+  auto it = browsers().find(browser_id);
+  if (it == browsers().end()) return 0;
+  return pending_popups().PeekLinkOpenOpener(url, now, LinkOpenContext(it->second));
 }
 
 bool IsWindowCommand(int command_id) {

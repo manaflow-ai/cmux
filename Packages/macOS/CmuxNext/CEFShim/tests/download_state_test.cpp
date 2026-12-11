@@ -364,6 +364,26 @@ static void NavigationGuardInheritsSynchronouslyWithoutOverwriting() {
   Check(table.Mode(11) == 0, "forget clears child guard");
 }
 
+static void SameUrlLinkOpensStayInTheirOwnContext() {
+  PendingPopups popups;
+  popups.Remember(5, Popup(PendingPopups::kLinkOpen, "https://a.example/", 4, true, 1000));
+  popups.Remember(6, Popup(PendingPopups::kLinkOpen, "https://a.example/", 4, true, 1001));
+  auto firstContext = [](int opener) { return opener == 5; };
+  auto secondContext = [](int opener) { return opener == 6; };
+  auto unknownContext = [](int) { return false; };
+  std::string features, url;
+  Check(popups.PeekLinkOpenOpener("https://a.example/", 1100, secondContext) == 6,
+        "peek ignores the earlier link in another context");
+  Check(popups.PeekLinkOpenOpener("https://a.example/", 1100, unknownContext) == 0,
+        "unmatched context inherits no opener");
+  std::map<int, int64_t> unmatched{{9, 1050}};
+  auto inserted = TakeInsertedCreatedBy(popups, unmatched, 9, 0, "https://a.example/", 1100,
+                                       &features, &url, secondContext);
+  Check(inserted >> 32 == 6, "insertion takes the same context as the peek");
+  auto created = TakeCreatedBy(popups, 0, "https://a.example/", 1100, &features, &url, firstContext);
+  Check(created >> 32 == 5, "other context retains its own pending link");
+}
+
 int main() {
   TokensAreUniqueAcrossProfiles();
   TokensAreNeverReused();
@@ -387,6 +407,7 @@ int main() {
   APopupTabTakesItsPopupBeforeTheLinkOpen();
   PeekLinkOpenOpenerFindsWithoutConsuming();
   NavigationGuardInheritsSynchronouslyWithoutOverwriting();
+  SameUrlLinkOpensStayInTheirOwnContext();
   std::printf("%d/%d cases passed\n", cases - failures, cases);
   return failures == 0 ? 0 : 1;
 }
