@@ -31,13 +31,17 @@ const OUTPUT_MAX: u64 = 1 << 20;
 const OUTPUT_DEFAULT: u64 = 64 << 10;
 /// The tail each listed task shows.
 pub(super) const LIST_TAIL: u64 = 1 << 10;
+use super::bg_notify::task_watch::STOP_WAIT;
+pub(super) use super::bg_notify::task_watch::{bg_gone, bg_wait_gone};
+
 /// How long a start waits for its runner's answer.
-const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+pub(super) const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Who a background task starts as: a workflow's stable id, or the Claude Code subagent
 /// (`{id, type}`, plain words) whose MCP call starts it.
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
+    timeout_seconds: Option<u64>,
     subagent: Option<Value>,
     /// The harness tool call that started it (`bg_run::Spec::tool_call_id`).
     tool_call_id: Option<String>,
@@ -148,8 +152,9 @@ impl Hub {
         subagent: Option<Value>,
         tool_call_id: Option<String>,
         class: crate::session_budget::TaskClass,
+        timeout_seconds: Option<u64>,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class };
+        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class, timeout_seconds };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -168,7 +173,13 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class: Default::default() };
+        let spawn = BgSpawn {
+            fixed_id,
+            subagent,
+            tool_call_id: None,
+            class: Default::default(),
+            timeout_seconds: None,
+        };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -182,10 +193,13 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let BgSpawn { fixed_id, subagent, tool_call_id, class } = spawn;
+        let BgSpawn { fixed_id, subagent, tool_call_id, class, timeout_seconds } = spawn;
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
+        let (command, timeout_seconds) =
+            bg_run::wait_command::prepare(command, fixed_id.is_some(), timeout_seconds)?;
+        let command = command.as_ref();
         // One start at a time: a purge's stop sees every task.
         let _one = self.bg_starts.lock().await;
         // A chat stopped before a restart is Closed with no closing flag: both count.
@@ -265,6 +279,7 @@ impl Hub {
             env,
             segment,
             retain_all: fixed_id.is_some(),
+            timeout_seconds,
             generation,
             gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),
@@ -903,43 +918,6 @@ fn bg_cleared(dir: &std::path::Path) -> Result<(), RpcError> {
             dir.display()
         ))),
     }
-}
-
-/// How long a stop waits for the task's runner to exit: its two graces and 10 s.
-const STOP_WAIT: std::time::Duration =
-    std::time::Duration::from_secs(bg_run::GRACE.as_secs() * 2 + START_WAIT.as_secs());
-/// How often that wait looks at the lock.
-const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// Whether the task's runner is surely gone: its lock is free or missing. A lock that cannot be
-/// probed proves nothing, so it never counts. Counts and lists ask the folder's look instead
-/// (`BgTask::gone`, `bg_folder.rs`), which keeps the answer; a stop's wait and a sweep ask here.
-pub(super) fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
-    #[cfg(unix)]
-    {
-        matches!(
-            crate::agent_host::liveness_of(&bg_run::lock_path(dir, id)),
-            crate::agent_host::Liveness::Dead
-        )
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, id);
-        true
-    }
-}
-
-/// Waits until the task's runner exited (nothing holds its lock), at most [`STOP_WAIT`]: a
-/// non-blocking look every [`STOP_LOOK`], so no thread or descriptor outlives the wait.
-pub(super) async fn bg_wait_gone(dir: &std::path::Path, id: &str) -> bool {
-    let deadline = tokio::time::Instant::now() + STOP_WAIT;
-    while !bg_gone(dir, id) {
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(STOP_LOOK).await;
-    }
-    true
 }
 
 /// Workflow results are collected after the runner releases its liveness lock. Decode once:
