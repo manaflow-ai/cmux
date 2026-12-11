@@ -384,12 +384,8 @@ notes = "The work account"
         json!({"source": "route", "id": "proxy-a", "name": "Proxy A", "kind": "subrouter"}),
         "{preview}"
     );
-    assert_eq!(
-        preview["accountPreviews"]["fake-alternate"]["id"], "proxy-b", "{preview}"
-    );
-    assert_eq!(
-        preview["accountPreviews"]["fake-codex"]["id"], "codex-login", "{preview}"
-    );
+    assert_eq!(preview["accountPreviews"]["fake-alternate"]["id"], "proxy-b", "{preview}");
+    assert_eq!(preview["accountPreviews"]["fake-codex"]["id"], "codex-login", "{preview}");
     // A session started with an explicit workspace env uses the workspace's route instead.
     let scoped = local
         .ok(

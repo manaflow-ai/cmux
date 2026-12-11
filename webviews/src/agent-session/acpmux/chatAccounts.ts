@@ -28,9 +28,7 @@ export type ChatAccount = {
   builtin?: boolean;
 };
 
-export type AccountPreview =
-  | ({ source: "route" } & ChatAccount)
-  | { source: "profile" | "unavailable" };
+export type AccountPreview = ({ source: "route" } & ChatAccount) | { source: "profile" | "unavailable" };
 
 export type AccountPreviews = ReadonlyMap<string, AccountPreview>;
 

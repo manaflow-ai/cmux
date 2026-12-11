@@ -1542,13 +1542,7 @@ pub(crate) fn launch_route(
     let managed = matches!(family, "github-copilot" | "openrouter");
     choose_spawn_route(bindings, session, workspace, family, profile_env)
         .filter(|(_, scope)| !managed || *scope == "chat")
-        .or_else(|| {
-            if managed {
-                automatic().map(|id| (id, "profile"))
-            } else {
-                None
-            }
-        })
+        .or_else(|| if managed { automatic().map(|id| (id, "profile")) } else { None })
 }
 
 pub fn bindings(home: &Path) -> Bindings {

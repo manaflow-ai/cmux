@@ -66,14 +66,11 @@ impl Hub {
         let (dir, state) = routes::places(&*self.config.read().await);
         let family = crate::config::derive_family(harness, profile);
         let bindings = routes::bindings(&state);
-        let Some((id, scope)) = routes::launch_route(
-            &bindings,
-            session,
-            workspace,
-            &family,
-            &profile.env,
-            || routes::automatic_connection(dir.as_deref(), &bindings, &family),
-        ) else {
+        let Some((id, scope)) =
+            routes::launch_route(&bindings, session, workspace, &family, &profile.env, || {
+                routes::automatic_connection(dir.as_deref(), &bindings, &family)
+            })
+        else {
             return Ok(None);
         };
         let route = if let Some(session) = session.filter(|_| scope == "chat") {
