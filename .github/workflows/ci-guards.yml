@@ -2165,6 +2165,10 @@ jobs:
         if: ${{ matrix.group == 'release-tooling' }}
         run: ./tests/test_ci_ghosttykit_checksum_present.sh
 
+      - name: Validate rc-dry-sim workflow overlay, sparse checkout, and bash 3.2 guards
+        if: ${{ matrix.group == 'release-tooling' }}
+        run: python3 tests/test_rc_dry_sim_workflow.py
+
       - name: Validate Swift warning budget guard
         if: ${{ matrix.group == 'release-notary' }}
         run: ./tests/test_ci_swift_warning_budget.sh
