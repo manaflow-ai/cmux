@@ -92,10 +92,9 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas',
-                      # #78082: cancels older queued nightly-next runs with an actions: write token, on the same JIT
-                      # anchor as admit-nightly-next-source (every manaflow-ai attempt takes RESERVED_LINUX).
-                      'supersede-queued-nightly-next')
+                      'republish-nightly-deltas')
+# supersede-queued-nightly-next (#78082) holds no secret, only its job's actions: write token; it left RESERVED_LINUX
+# for the nightly-only Mac pool after it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-need-secret-nightly first: one-job GCE VMs (no service account, no
@@ -729,8 +728,6 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
                                                    HOSTED_TAIL_JOBS)
-        # supersede-queued-nightly-next (#78082) holds only an actions: write token, on the same JIT anchor; it is in
-        # test_nightly_owned_minis_only's hosted lists now, so no exception is left here.
         self.assertEqual(set(HOSTED_SECRET_JOBS),
                          set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
                          | set(HOSTED_RESTORE_JOBS))
