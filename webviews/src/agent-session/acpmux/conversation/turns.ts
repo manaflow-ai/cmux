@@ -4253,10 +4253,12 @@ function steeredLiveTurn(
   const sentAt = sentTime(steer, clockOffset);
   const before = rows.slice(0, at);
   const openWork = experimentArm(liveTurnWork) === "open";
-  const startsAfterSend = (row: AcpmuxRow) =>
-    hasTimestamp(row.at) && hasTimestamp(sentAt) && row.at > sentAt;
-  const beforeSend = openWork ? before.filter((row) => !startsAfterSend(row)) : before;
-  const afterSend = openWork ? before.filter(startsAfterSend) : [];
+  // Split calls and thoughts with the canonical item-level send rule. A row can start before the
+  // steer and still have work after it, so a row timestamp cannot decide which stretch owns it.
+  const split = openWork ? afterSends([...before, steer], clockOffset) : undefined;
+  const splitAt = split?.findIndex((row) => row.id === steer.id) ?? -1;
+  const beforeSend = split && splitAt >= 0 ? split.slice(0, splitAt) : before;
+  const afterSend = split && splitAt >= 0 ? split.slice(splitAt + 1) : [];
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
