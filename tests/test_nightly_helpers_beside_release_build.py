@@ -226,13 +226,16 @@ class WorkflowStructureTests(unittest.TestCase):
             with self.subTest(name=name):
                 step = self.step(name)
                 self.assertIn("inputs.nightly_next_unsigned_run == ''", step["if"])
-                run = step["run"]
+                # Documentation can name a helper without executing it.
+                run = "\n".join(line for line in step["run"].splitlines()
+                                if not line.lstrip().startswith("#"))
                 self.assertIn("background_build.py start", run)
                 before, command = run.split("background_build.py start", 1)
                 start_line = command.split("\n", 2)[1]
                 if '"${build[@]}"' in start_line:
-                    self.assertIn("build=(", before)
-                    self.assertIn(script, before, "the build array carries the build script")
+                    self.assertTrue(any(line.lstrip().startswith("build=(") and script in line
+                                        for line in before.splitlines()),
+                                    "the build array carries the build script")
                 else:
                     self.assertIn(script, start_line, "the build script runs only inside the start command")
                 self.assertEqual(run.count(script), 1)

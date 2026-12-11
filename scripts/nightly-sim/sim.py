@@ -45,6 +45,25 @@ REPO = HERE.parents[1]
 DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
 PUBLISHERS = ("nightly-next-one", "publish-nightly")
+DEFAULT_RUNNER_LABELS = ["cmux-linux"]
+_VCPU_LABEL = re.compile(r"^(?:cmux-linux|cmux-owned-build-x64)-(\d+)vcpu$")
+_VCPU_NEED = re.compile(r"^cmux-need-(\d+)c$")
+_VCPU_ALIASES = {"cmux-s": 2, "cmux-m": 4, "cmux-l": 8, "cmux-xl": 16, "cmux-2xl": 32}
+
+
+def label_vcpu(labels: list[str] | None) -> int:
+    """The largest vCPU size LABELS name (cmux-*-Nvcpu, cmux-need-Nc, cmux-s..cmux-2xl), 0 for none."""
+    required = 0
+    for label in labels or []:
+        match = _VCPU_LABEL.match(str(label)) or _VCPU_NEED.match(str(label))
+        cores = int(match.group(1)) if match else _VCPU_ALIASES.get(str(label), 0)
+        required = max(required, cores)
+    return required
+
+
+def vcpu_fits(labels: list[str] | None, ncpu: int) -> bool:
+    """Return whether the largest size named by LABELS fits on a host with NCPU."""
+    return label_vcpu(labels) <= ncpu
 # Steps whose real script runs (gh, curl and the signer tools stubbed). one-job.sh `paths` ("Point the signing steps
 # at the build products") reads decide's variants: cmux-infra 18fbf09826 made decide name ["arm64","x86_64"] for
 # nightly-next while `paths` takes one thin variant, and every GitHub-path NIGHTLY failed there on 12-10 (run
@@ -79,6 +98,16 @@ def load_scenario(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------- world ----
+# No network: anything not stubbed fails fast, as an unreachable service does, and with no retry sleeps.
+# nightly_version.py retries a transit failure after 2, 5 and 10 s; decide reads the feed through it (cmux#79982),
+# so every simulated decide slept 17 s and nightly-sim ran 5 min instead of 10 s (runs 48722265488, 48722650397).
+NO_NETWORK = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+              "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+              "NO_PROXY": "", "no_proxy": "",
+              "ALL_PROXY": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9",
+              "CMUX_NIGHTLY_FEED_RETRY_DELAYS": ""}
+
+
 class World:
     """What GitHub, the feed and the branches hold, over simulated minutes."""
 
@@ -165,6 +194,12 @@ class Sim:
         # can start).
         self.runner_hosts = self._runner_hosts(scenario)
         self.controller_labels = self._controller_key_labels(scenario)
+        # Per-job controller key_labels ({"build": [...]} or {"jobs": {...}}): the labels the controller recorded
+        # for a job whose runs-on cannot be rendered offline (e.g. it names a needs output).
+        self.runner_config = runners if isinstance(runners, dict) else {}
+        controller = scenario.get("controller") if isinstance(scenario.get("controller"), dict) else {}
+        self.controller_key_labels = next((m for m in (controller.get("key_labels"), self.runner_config.get("key_labels"),
+                                                       scenario.get("key_labels")) if isinstance(m, dict)), {})
 
     # --- graph
     @staticmethod
@@ -372,12 +407,14 @@ class Sim:
                 js.why = self.explain_false(run, name)
                 return True
             # runs-on
-            labels = self._labels(run, name, job, ev)
+            labels, resolution = self._resolve_labels(run, name, job, ev)
             route_reason = self._route_failure(run, name, job, ev, labels)
             if route_reason:
                 js.state = "waiting"
                 js.why = route_reason
                 return True
+            if resolution:
+                js.why = resolution
         if js.state == "waiting" and js.why.startswith("queued:"):
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
@@ -492,21 +529,113 @@ class Sim:
         return [dict(host) for host in source if isinstance(host, dict)]
 
     def _runs_on_value(self, run: Run, job: dict, ev) -> Any:
+        return self._render_runs_on(job, ev)[0]
+
+    def _render_runs_on(self, job: dict, ev) -> tuple[Any, str | None]:
         # A job-level value wins over the workflow default.  Both are rendered
         # here so a top-level expression gets the same GitHub context as a job
         # expression, including inputs and needs.
         value = job["runs-on"] if "runs-on" in job else self.wf.get("runs-on")
         try:
-            return expr.render(value, ev)
-        except expr.ExprError:
-            return None
+            return expr.render(value, ev), None
+        except expr.ExprError as error:
+            return None, str(error)
 
-    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
-        value = self._runs_on_value(run, job, ev)
+    def _recorded_labels(self, run: Run, name: str, job: dict) -> list[str]:
+        sources = [job.get("labels")]
+        for spec in (run.spec, self.sc):
+            for key in ("labels", "recorded_labels"):
+                value = spec.get(key)
+                if isinstance(value, dict):
+                    sources.extend((value.get(name), value.get(job.get("name"))))
+                else:
+                    sources.append(value)
+            jobs = spec.get("jobs")
+            if isinstance(jobs, dict):
+                override = jobs.get(name)
+                if isinstance(override, dict):
+                    sources.append(override.get("labels"))
+        for value in sources:
+            labels = self._label_list(value)
+            if labels:
+                return labels
+        return []
+
+    def _controller_job_labels(self, run: Run, name: str, job: dict) -> list[str]:
+        mapping = self.controller_key_labels
+        if isinstance(mapping.get("jobs"), dict):
+            mapping = mapping["jobs"]
+        workflow = run.spec.get("workflow") or self.wf.get("name") or ""
+        keys = [job.get("key"), run.spec.get("key"), name, job.get("name")]
+        if workflow:
+            keys.extend((f"{workflow}|{name}", f"{workflow}:{name}"))
+        for key in keys:
+            if key is None or not isinstance(key, str):
+                continue
+            labels = self._label_list(mapping.get(key))
+            if labels:
+                return labels
+        return []
+
+    def _resolve_labels(self, run: Run, name: str, job: dict, ev) -> tuple[list[str], str]:
+        """Labels for JOB and, when runs-on could not be rendered, a note on where they came from instead:
+        rendered runs-on, then recorded labels, then the controller's key_labels for the job, then its global
+        key labels, then DEFAULT_RUNNER_LABELS when runs-on failed to render."""
+        value, workflow_error = self._render_runs_on(job, ev)
         if isinstance(value, dict):
             value = value.get("labels", value.get("key_labels", []))
         labels = self._label_list(value)
-        return labels or list(self.controller_labels)
+        if labels:
+            return labels, ""
+        labels = self._recorded_labels(run, name, job)
+        if labels:
+            return labels, ""
+        labels = self._controller_job_labels(run, name, job) or list(self.controller_labels)
+        if labels:
+            if workflow_error:
+                return labels, f"runs-on unresolved ({workflow_error}); using controller key_labels"
+            return labels, ("runs-on unresolved; using controller key_labels"
+                            if "runs-on" in job or "runs-on" in self.wf else "")
+        if workflow_error:
+            return list(DEFAULT_RUNNER_LABELS), f"runs-on unresolved ({workflow_error}); using default labels"
+        return [], ""
+
+    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
+        return self._resolve_labels(run, name, job, ev)[0]
+
+    def _host_can_run(self, labels: list[str]) -> tuple[bool, str]:
+        """Whether one scenario host serves every label and fits the vCPU size they name, else why not."""
+        missing = []
+        too_small = []
+        required = self._required_vcpu({}, None, labels)
+        for host in self.runner_hosts or []:
+            served = self._label_list(host.get("served_labels", host.get("labels", [])))
+            absent = [label for label in labels if not self._label_is_served(label, served)]
+            name = host.get("name", "runner")
+            if absent:
+                missing.append(f"{name} missing {absent}")
+            elif self._host_vcpu_fits(host, required):
+                return True, ""
+            else:
+                too_small.append(f"{name} has {host.get('ncpu', host.get('vcpu_fits', host.get('vcpu')))} vCPU")
+        if too_small and not missing:
+            return False, "requested vCPU size exceeds " + ", ".join(too_small)
+        details = [*missing, *too_small]
+        return False, "; ".join(details) if details else "scenario runners has no hosts"
+
+    @staticmethod
+    def _label_is_served(label: str, served: list[str]) -> bool:
+        if any(label == value or fnmatch.fnmatch(label, value) for value in served):
+            return True
+        # Size labels route by capacity: an alias or cmux-need-Nc is a size request any host may meet, and
+        # cmux-linux-16vcpu is served by a host that serves cmux-linux or another cmux-linux-*vcpu size.
+        if label in _VCPU_ALIASES or _VCPU_NEED.match(label):
+            return True
+        match = _VCPU_LABEL.match(label)
+        if not match:
+            return False
+        prefix = label.rsplit("-", 1)[0]
+        return prefix in served or any(item.startswith(prefix + "-") for item in served)
 
     @staticmethod
     def _vcpu_number(value: Any) -> float | None:
@@ -536,12 +665,15 @@ class Sim:
         for label in labels:
             found.extend(float(m.group(1)) for m in re.finditer(r"(?:^|[-_])(\d+)vcpu(?:s)?(?:[-_]|$)", label,
                                                                 flags=re.IGNORECASE))
+        named = label_vcpu(labels)
+        if named:
+            found.append(float(named))
         return max(found) if found else None
 
     def _host_vcpu_fits(self, host: dict, required: float | None) -> bool:
         fit = host.get("vcpu_fits")
         if fit is None:
-            fit = host.get("vcpu", host.get("vcpus"))
+            fit = host.get("vcpu", host.get("vcpus", host.get("ncpu")))
         if isinstance(fit, dict):
             for key in ("fits", "fit", "ok", "available"):
                 if key in fit and isinstance(fit[key], bool):
@@ -565,8 +697,7 @@ class Sim:
             any_vcpu_fit = False
             for host in self.runner_hosts:
                 served = self._label_list(host.get("served_labels", host.get("labels", [])))
-                missing = [label for label in labels if not any(
-                    label == value or fnmatch.fnmatch(label, value) for value in served)]
+                missing = [label for label in labels if not self._label_is_served(label, served)]
                 if missing:
                     label_missing.extend(missing)
                     continue
@@ -762,6 +893,7 @@ class Sim:
                 env[k] = ""
         env["JOB_END_EPOCH"] = str(int(__import__("time").time()) + 3000)
         env.setdefault("NIGHTLY_NEXT_FEED_BASE", "https://example.invalid/nightly-next")
+        env.update(NO_NETWORK)
         return env
 
     def drive_decide(self, run: Run, step: dict, ev):
@@ -816,9 +948,7 @@ class Sim:
                    # The world is one snapshot per step: no minute passes inside it, so a step's own wait for another
                    # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
                    "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
-                   # No network: anything not stubbed fails fast, as an unreachable service does.
-                   "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-                   "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
+                   **NO_NETWORK}
             if name == "nightly-next-one":
                 env["IN_SLOT"] = "1"
                 env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))
@@ -1146,7 +1276,9 @@ def _in_comment_or_quotes(line: str, pos: int) -> bool:
 
 
 def scripts_invoked(text: str):
-    """(path, exit code when missing, guarded) for each script a run: block starts."""
+    """(path, exit code when missing, guarded) for each script a run: block starts. A shell comment line
+    starts nothing (a `# ... scripts/x.sh makes one` note is prose)."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for m in _INVOKE.finditer(text):
         line_start = text.rfind("\n", 0, m.start(2)) + 1
         line_end = text.find("\n", m.start(2))
