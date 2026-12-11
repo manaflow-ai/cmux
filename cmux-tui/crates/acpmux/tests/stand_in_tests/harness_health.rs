@@ -162,6 +162,13 @@ fn hub_for(root: &Path, user: &Path, home: &Path) -> Arc<Hub> {
     hub
 }
 
+/// A native Claude Code install's newest version, answered where acpmux reads it: the native
+/// installer's release bucket (`<claude>/latest`, or `<claude>/stable` when this machine's
+/// Claude settings pick the stable channel), never npm's `latest` (#77481).
+fn claude_native_latest(version: Value) -> Vec<(&'static str, Value)> {
+    vec![("/claude/latest", version.clone()), ("/claude/stable", version)]
+}
+
 /// The path this machine's Antigravity release manifest is read from under the loopback server.
 fn antigravity_manifest() -> &'static str {
     let platform =
