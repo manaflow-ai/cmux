@@ -174,6 +174,14 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
+            # post holds the App key and a statuses write, so it reads the hosted gate switch (Blacksmith, then the gate
+            # label on attempt 1, Namespace on a re-run) like pr-router's gate jobs, not cmux-linux (cmux#77433; Leo,
+            # 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least").
+            # tests/test_ci_namespace_overflow_read.py holds its exact tail.
+            if key == "post":
+                self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
+                              "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
                 continue
@@ -812,7 +820,8 @@ class WorkflowShape(unittest.TestCase):
             for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
                         "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
                         "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py"):
+                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
+                        "scripts/ci/pr_head_ref.py"):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / rel, repo / rel)
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
@@ -3210,10 +3219,6 @@ class CargoLocksGateTest(unittest.TestCase):
         self.assertIn("locks=true", route)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MergedTreeCompile(unittest.TestCase):
     """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level stuff you would've seen block
     scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
@@ -3246,9 +3251,72 @@ class MergedTreeCompile(unittest.TestCase):
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
-        # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
+        # webviews/ participates in the merged-tree TypeScript compile route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
-                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": "webviews"})
+
+    def test_shared_package_compile_inputs_route_like_macos_packages(self):
+        # CmuxNext links local Shared packages; their native sources and package
+        # metadata must reach the compile gate, while documentation must not.
+        inputs = ("Sources/Theme.swift", "Package.swift", "Package.resolved",
+                  "Sources/C/a.m", "Sources/C/a.mm", "Sources/C/a.c",
+                  "Sources/C/a.cc", "Sources/C/a.cpp", "Sources/C/a.h",
+                  "Sources/C/a.hpp", "Sources/C/module.modulemap")
+        for tree in ("macOS", "Shared"):
+            for relative in inputs + ("README.md",):
+                path = f"Packages/{tree}/Example/{relative}"
+                with self.subTest(path=path):
+                    expected = "false" if relative == "README.md" else "true"
+                    self.assertEqual(self.module.compile_route([path])["swift"], expected)
+
+    def test_compile_route_executes_the_overlay_in_both_checkout_layouts(self):
+        steps = self.jobs["compile-route"]["steps"]
+        route = next(s for s in steps if s.get("id") == "route")
+        overlay = next(s for s in reversed(steps[:steps.index(route)])
+                       if s.get("name") == "Lay ci-stable scripts/ci (RFD 0284)")
+
+        def runner_path(value, pool):
+            if not value.startswith("${{"):
+                return value
+            match = re.fullmatch(
+                r"\$\{\{ startsWith\(runner.name, 'cmux-runner-pool-'\) && '([^']+)' \|\| '([^']+)' \}\}(.*)",
+                value)
+            self.assertIsNotNone(match, value)
+            return match.group(1 if pool else 2) + match.group(3)
+
+        for pool in (False, True):
+            with self.subTest(pool=pool), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cwd = root / runner_path(route["working-directory"], pool)
+                scripts = cwd / "scripts/ci"
+                scripts.mkdir(parents=True)
+                # The checked-in copy must not win over the downloaded artifact.
+                names = ("compile_test_plan.py", "cmux_next_fast_gates.py", "fast_gate_static_checks.py")
+                for name in names:
+                    (scripts / name).write_text("raise SystemExit('stale checkout script ran')\n", encoding="utf-8")
+                destination = root / runner_path(overlay["with"]["path"], pool)
+                destination.mkdir(parents=True, exist_ok=True)
+                for name, output in zip(names, ("Packages/Shared/OverlayPlan", "ts_workspaces=overlay", "false")):
+                    (destination / name).write_text(f"print({output!r})\n", encoding="utf-8")
+                bin_dir = root / "bin"
+                bin_dir.mkdir()
+                fake_git = bin_dir / "git"
+                fake_git.write_text("#!/bin/sh\ncase $1 in\n"
+                                    "rev-parse) echo base ;;\n"
+                                    "diff) echo Packages/Shared/Example/Sources/Change.swift ;;\n"
+                                    "*) exit 1 ;;\nesac\n", encoding="utf-8")
+                fake_git.chmod(0o755)
+                out = root / "output"
+                env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                       "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out)}
+                result = subprocess.run(["bash", "-c", route["run"]], cwd=cwd, env=env,
+                                        capture_output=True, text=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                values = dict(line.split("=", 1) for line in out.read_text().splitlines())
+                self.assertEqual(values["swift"], "true")
+                self.assertEqual(values["swift_test_packages"], "OverlayPlan")
+                self.assertEqual(values["ts_workspaces"], "overlay")
+                self.assertEqual(values["static"], "false")
 
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
@@ -3413,8 +3481,9 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),
                          ["cmux-tui-bindings-ts", "cmux-tui-frontends-web"])
-        # Prose, webviews/ and web/ (their own typechecks) route nothing.
-        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), [])
+        # Prose and web/ (its own typecheck) route nothing; webviews/ has a compile route.
+        self.assertEqual(route(["mux/README.md", "web/app/page.tsx"]), [])
+        self.assertEqual(route(["webviews/src/a.ts"]), ["webviews"])
         self.assertEqual(route(None), list(self.module.TS_WORKSPACES))
         self.assertEqual(self.module.compile_route(["mux/src/a.ts", "backend/apps/api/x.ts"])["ts_workspaces"],
                          "backend,mux")
@@ -3645,10 +3714,15 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         self.assertIn("steps.route.outputs.static", route["outputs"]["static"])
         route_step = next(s for s in route["steps"] if s.get("id") == "route")
         self.assertIn('fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt"', route_step["run"])
+        # The step that runs the guards; #76594's "Key the fallback concurrency comparison" step also calls the script,
+        # with --concurrency-key, only to name the reuse key, and runs under the same controller condition.
         guard_steps = [s for s in static["steps"]
-                       if "fast_gate_static_checks.py" in s.get("run", "")]
+                       if "fast_gate_static_checks.py" in s.get("run", "") and "--concurrency-key" not in s["run"]]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
+        key_steps = [s for s in static["steps"] if "--concurrency-key" in s.get("run", "")]
+        for step in key_steps:
+            self.assertIn("steps.controller.outputs.verdict != 'pass'", step["if"])
 
         # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
@@ -3662,3 +3736,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         for mode in ("static-checks", "compile-rust"):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

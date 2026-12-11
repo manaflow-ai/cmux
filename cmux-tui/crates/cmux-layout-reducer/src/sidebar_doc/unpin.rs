@@ -72,9 +72,10 @@ fn unpin_order(doc: &Doc, ids: &[ItemId]) -> Result<Vec<ItemId>, Refusal> {
     Ok(ordered)
 }
 
-/// Unpin. A member an older daemon pinned in its group (`extra.pinned`) goes
-/// right under the group's other pinned members; any other group member is not
-/// pinned and stays (a tree pinned with its top group unpins with it). A
+/// Unpin. A member pinned in its group (`extra.pinned`) stays a member and goes
+/// right under the group's other pinned members, first among the unpinned ones;
+/// any other group member is not pinned and stays (a tree pinned with its top
+/// group unpins with it, and its members keep their own pins). A
 /// workspace in the Pinned band (or a custom section) always goes to the top of
 /// its own machine section (preserving selection order for a batch), rather
 /// than returning to its original position. A group goes back where it was

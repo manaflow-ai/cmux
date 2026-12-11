@@ -8,6 +8,11 @@ out="${GITHUB_OUTPUT:-/dev/null}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 unavailable() {
   echo "verdict=unavailable" >>"$out"
+  if [[ "${SWIFT_SUITES_ONLY:-}" == 1 ]]; then
+    echo "::warning title=cmux-next swift test (build fleet)::$1; no Swift suite ran for this pull request (the Mac job skips a feat-cmux-next base); they run in the tip suite after the merge"
+    echo "### cmux-next swift test on the build fleet: unavailable ($1); no Swift suite ran" >>"$summary"
+    exit 0
+  fi
   echo "::warning title=cmux-next swift test (build fleet)::$1; cmux-next swift test runs on its Mac runner"
   echo "### cmux-next swift test on the build fleet: unavailable ($1)" >>"$summary"
   exit 0
@@ -19,11 +24,26 @@ log="${RUNNER_TEMP:-/tmp}/swift-test-fleet.log"
 # The Mac job's CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: 27 for an Xcode 27 app, else 26.
 sdk=26
 [[ "${XCODE_APP:-}" == *Xcode_27* ]] && sdk=27
+# A pull request's changed suites: the fleet takes an env value of at most 1024 bytes (cmux-ci ciStepMaxEnvValue),
+# so a longer filter keeps the suites that fit, as the tip suite's does (classify-pull-request-paths.sh), and names the
+# rest; they run in the tip suite after the merge.
+if [[ "${SWIFT_SUITES_ONLY:-}" == 1 && ${#SWIFT_PRIORITY_FILTER} -gt 1014 && "$SWIFT_PRIORITY_FILTER" =~ ^\.\*\((.*)\)\\\.$ ]]; then
+  listed="${BASH_REMATCH[1]}"
+  IFS='|' read -r -a suites < <(printf '%s\n' "$listed")
+  kept="" cut=()
+  for suite in "${suites[@]}"; do
+    candidate="${kept:+$kept|}$suite"
+    if (( ${#candidate} + 6 > 1014 )); then cut+=("$suite"); else kept="$candidate"; fi
+  done
+  SWIFT_PRIORITY_FILTER=".*($kept)\\."
+  echo "::warning title=cmux-next swift test (build fleet)::${#cut[@]} changed suite(s) left out to keep the filter within 1024 bytes: ${cut[*]}"
+fi
 status=0
 "$client" run --class isolated --script scripts/ci/cmux-next-steps/swift-test-fleet-step.sh --ref "$REF" \
   --timeout 8100 --queue-timeout 1800 \
   --env "SWIFT_TARGETS=${SWIFT_TARGETS:-}" --env "SWIFT_FILTER=${SWIFT_FILTER:-}" \
-  --env "SWIFT_PRIORITY_FILTER=${SWIFT_PRIORITY_FILTER:-}" --env "CMUX_CI_XCODE_APP=${XCODE_APP:-}" \
+  --env "SWIFT_PRIORITY_FILTER=${SWIFT_PRIORITY_FILTER:-}" --env "SWIFT_SUITES_ONLY=${SWIFT_SUITES_ONLY:-}" \
+  --env "CMUX_CI_XCODE_APP=${XCODE_APP:-}" \
   --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=$sdk" --env LAYOUT_REDUCER=1 \
   2>&1 | tee "$log" || status=${PIPESTATUS[0]}
 # The step script prints this line last; without it the step never finished, so there is no verdict.
