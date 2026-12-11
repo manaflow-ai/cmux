@@ -577,6 +577,7 @@ tests/test_nightly_sign_runner.py
 tests/test_nightly_signed_unnotarized_artifact.py
 tests/test_nightly_signer_jobs.py
 tests/test_nightly_sim_scenarios.py
+tests/test_nightly_timing.py
 tests/test_nightly_sparkle_key.sh
 tests/test_nightly_step_coverage.py
 tests/test_nightly_stop_if_publish_doomed.py

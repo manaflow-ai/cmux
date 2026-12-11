@@ -90,5 +90,30 @@ class PrHeadRefMissing(unittest.TestCase):
         self.assertEqual(git(clone, "rev-parse", "HEAD^2"), self.head)
 
 
+    def test_live_base_merge_carries_the_laid_ci_stable_overlay(self):
+        """cmux#79380 edits scripts/ci/pr_router.json; the laid ci-stable copy left it modified and the checkout of
+        the live tip refused (web bundle build red at 2e65afc9 and 75406a28, 2026-12-10/11)."""
+        git(self.work, "checkout", "-q", "lane/x")
+        (self.work / "scripts/ci").mkdir(parents=True)
+        (self.work / "scripts/ci/router.json").write_text("head\n")
+        git(self.work, "add", "scripts/ci/router.json")
+        git(self.work, "commit", "-q", "-m", "head edits router")
+        head = git(self.work, "rev-parse", "HEAD")
+        git(self.work, "checkout", "-q", gates.BRANCH)
+        tip = commit(self.work, "tip2")  # the base moves on; it does not touch the router
+        git(self.work, "push", "-q", "--force", str(self.remote), f"{gates.BRANCH}:{gates.BRANCH}", "lane/x:lane/x")
+        clone = self.tmp / "clone2"
+        subprocess.run(["git", "clone", "-q", self.url, str(clone)], check=True, env=ENV)
+        git(clone, "checkout", "-q", "--detach", self.base)
+        git(clone, "fetch", "-q", "origin", head)
+        git(clone, "merge", "-q", "--no-ff", "--no-edit", head)
+        (clone / "scripts/ci/router.json").write_text("stable\n")  # Lay ci-stable scripts/ci
+        (clone / "scripts/ci/only_stable.py").write_text("stable\n")
+        self.assertEqual(preflight.cmd_merge_live_base(clone, gates.BRANCH, "79380"), 0)
+        self.assertEqual(git(clone, "rev-parse", "HEAD^1"), tip)
+        self.assertEqual(git(clone, "rev-parse", "HEAD^2"), head)
+        self.assertEqual((clone / "scripts/ci/router.json").read_text(), "stable\n")
+        self.assertEqual((clone / "scripts/ci/only_stable.py").read_text(), "stable\n")
+
 if __name__ == "__main__":
     unittest.main()
