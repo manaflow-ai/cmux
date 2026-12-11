@@ -9,6 +9,7 @@
 //
 //   cookie-probe --root=DIR --profile=DIR --keychain-account=BUNDLE [--load=URL]... [--password=URL|USER|PASS]
 //                [--report=FILE] [--late=URL] [--hang] [--hold=SECONDS] [--log=FILE] [--switch=NAME[=VALUE]]...
+//                [--mock-keychain] [--timeout=SECONDS]
 // Steps, in order: load each --load URL (main frame and its subframes), import --password, FlushStore, print
 // "FLUSHED"; then --late (load, print "LATE_SET", no flush), --report (every cookie with its value, the
 // partitioned list where the fork has it, every saved sign-in's password), --hold, and a clean quit unless --hang
@@ -87,6 +88,7 @@ struct Options {
   std::vector<std::string> loads, switches;
   std::vector<PasswordEntry> passwords;
   bool hang = false;
+  bool mock_keychain = false;  // Chromium's mock keychain, where no disposable keychain is usable (harness.py)
   int hold = 0;
 } g;
 
@@ -463,6 +465,7 @@ int main(int argc, char* argv[]) {
       p.realm = p.url.substr(0, slash) + "/";
       g.passwords.push_back(p);
     } else if (a == "--hang") g.hang = true;
+    else if (a == "--mock-keychain") g.mock_keychain = true;
     else {
       fprintf(stderr, "cookie-probe: unknown argument %s\n", a.c_str());
       return 2;
@@ -488,8 +491,8 @@ int main(int argc, char* argv[]) {
   if (auto version = reinterpret_cast<int (*)()>(Sym("cmux_cef_api_version"))) g_fork_api = version();
   // cmux's own Safe Storage item, as CEFRuntime.applyKeychainItem: before CefInitialize, on its thread.
   auto set_item = reinterpret_cast<KeychainFn>(Sym("cmux_set_keychain_item"));
-  const bool item = set_item && set_item("cmux Safe Storage", g.account.c_str()) == 1;
-  Say(std::string("KEYCHAIN_ITEM ") + (item ? "own" : "refused"));
+  const bool item = !g.mock_keychain && set_item && set_item("cmux Safe Storage", g.account.c_str()) == 1;
+  Say(std::string("KEYCHAIN_ITEM ") + (g.mock_keychain ? "mock" : item ? "own" : "refused"));
   // What Chromium's GetDefaultUserDataDirectory reads (chrome_paths_mac.mm): Application Support and the outer
   // bundle's CrProductDirName. The harness compares their join with --root to predict the Safe Storage key.
   @autoreleasepool {

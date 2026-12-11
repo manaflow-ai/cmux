@@ -73,6 +73,14 @@ class CannotRun(Exception):
     """An engine, a commit or a tool is unavailable: the gate cannot judge (exit 69)."""
 
 
+class KeychainUnusable(Exception):
+    """A disposable keychain cannot stand in for a login keychain in this session (a CI runner's daemon session)."""
+
+
+# What Chromium logs when its Safe Storage key never came from the keychain.
+KEYCHAIN_FAILED = ("Keychain add failed", "Keychain lookup failed", "Encryption is not available")
+
+
 def log(message: str) -> None:
     print(f"cookie-survival: {message}", file=sys.stderr, flush=True)
 
@@ -256,9 +264,20 @@ class Side:
 # A HOME like a person's: Application Support and a login keychain, both throwaway
 
 
+def user_keychain_settings(env: dict) -> tuple[str, str]:
+    """This account's keychain search list and default keychain as `security` reads them with `env`."""
+    read = [subprocess.run(["security", command, "-d", "user"], env=env, capture_output=True, text=True,
+                           timeout=30).stdout.strip() for command in ("list-keychains", "default-keychain")]
+    return read[0], read[1]
+
+
 class Home:
-    def __init__(self, path: Path):
+    """A throwaway HOME. With `keychain`, a disposable keychain is its default and its whole search list, written to
+    its own Library/Preferences only: the job account's own settings are read before and after and must not move."""
+
+    def __init__(self, path: Path, keychain: bool = True):
         self.path = path
+        self.has_keychain = keychain
         # Not named login.keychain: securityd unlocks a keychain of that name as the account's own login keychain, so
         # `unlock-keychain` with its password answers "The user name or passphrase you entered is not correct" and
         # Chromium's lookup gets errSecInteractionNotAllowed (seen 2026-12-10). It is this HOME's default keychain
@@ -274,6 +293,10 @@ class Home:
         self.env = {"HOME": str(path), "CFFIXED_USER_HOME": str(path), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                     "USER": os.environ.get("USER", ""), "TMPDIR": str(path / "tmp")}
         (path / "tmp").mkdir(exist_ok=True)
+        if not keychain:
+            return
+        own_env = dict(os.environ)
+        before = user_keychain_settings(own_env)
         # Unlocked in this process's security session, the one every probe this run starts is in (a keychain
         # unlocked in another session is locked in the app's: docs/handbook/keychain-unlocked-in-another-session.md).
         for args in (["create-keychain", "-p", password, str(self.keychain)],
@@ -282,10 +305,20 @@ class Home:
                      ["default-keychain", "-d", "user", "-s", str(self.keychain)],
                      ["set-keychain-settings", str(self.keychain)]):
             self.security(*args)
+        after = user_keychain_settings(own_env)
+        if after != before:
+            # This session's `security` wrote the account's own settings, not the HOME's: put them back, use none.
+            paths = [p.strip().strip('"') for p in before[0].splitlines() if p.strip()]
+            if paths:
+                subprocess.run(["security", "list-keychains", "-d", "user", "-s", *paths], env=own_env, timeout=30)
+            if before[1]:
+                subprocess.run(["security", "default-keychain", "-d", "user", "-s", before[1].strip().strip('"')],
+                               env=own_env, timeout=30)
+            raise KeychainUnusable("this session's keychain settings are the account's, not the test HOME's")
         listed = subprocess.run(["security", "default-keychain", "-d", "user"], env=self.env, capture_output=True,
                                 text=True, timeout=30).stdout
         if "cookie-gate.keychain" not in listed:
-            raise CannotRun(f"the test home's default keychain did not stick: {listed.strip() or 'none'}")
+            raise KeychainUnusable(f"the test home's default keychain did not stick: {listed.strip() or 'none'}")
 
     def security(self, *args: str) -> None:
         done = subprocess.run(["security", *args], env=self.env, capture_output=True, text=True, timeout=30,
@@ -294,6 +327,8 @@ class Home:
             raise CannotRun(f"security {args[0]} in the test home failed: {done.stderr.strip()[:300]}")
 
     def add_item(self, bundle: str, cdhashes: list[str]) -> None:
+        if not self.has_keychain:
+            return
         """cmux's own Safe Storage item for `bundle`, as an install that ran before has, readable without a prompt by
         both probes, as each Developer ID update of cmux reads its channel's item (same team partition). The probes
         are ad hoc signed, so the item's partition list names each one's cdhash; without that, Chromium's lookup
@@ -319,7 +354,8 @@ class Probe:
                    f"--keychain-account={bundle}", f"--log={logs / (name + '.chromium.log')}",
                    "--switch=ignore-certificate-errors",
                    f"--switch=host-resolver-rules=MAP a.test 127.0.0.1, MAP b.test 127.0.0.1",
-                   "--switch=disable-gpu", "--switch=no-first-run", *args]
+                   "--switch=disable-gpu", "--switch=no-first-run",
+                   *([] if home.has_keychain else ["--mock-keychain"]), *args]
         self.stderr = open(logs / (name + ".stderr.log"), "w")
         self.process = subprocess.Popen(command, env=home.env, stdout=subprocess.PIPE, stderr=self.stderr, text=True,
                                         start_new_session=True)
@@ -414,7 +450,7 @@ def rows(profile: Path) -> dict:
 
 
 class Run:
-    def __init__(self, previous: Side, new: Side, site: Site, work: Path):
+    def __init__(self, previous: Side, new: Side, site: Site, work: Path, keychain: str = "auto"):
         self.sides = {"previous": previous, "new": new}
         self.site, self.work = site, work
         self.apps = work / "apps"
@@ -423,9 +459,41 @@ class Run:
         self.failures: list[str] = []
         self.results: dict[str, dict] = {}
         self.cdhashes = sorted({previous.cdhash, new.cdhash})
+        self.mode = keychain
+        self.keychain_note = f"{keychain} keychain (asked)"
 
     def home(self, name: str) -> Home:
-        return Home(self.work / "homes" / name)
+        return Home(self.work / "homes" / name, keychain=self.keychain_mode() == "real")
+
+    def keychain_mode(self) -> str:
+        """real: a disposable login keychain with cmux's own item per test bundle, Chromium's key from it, as on a
+        person's Mac. mock: Chromium's mock keychain (a fixed password), where this session cannot use a disposable
+        keychain (a CI runner in a daemon session: "Keychain add failed ... wrPermErr", run 48729924079). The key
+        CHOICE (v10, v11, which one is unavailable) is Chromium's either way, and that is what dropped every cookie on
+        Dec 7; only where the password comes from differs. auto (the default): real when a preflight probe on a
+        scratch root got its key from the disposable keychain, else mock, said in the summary."""
+        if self.mode in ("real", "mock"):
+            return self.mode
+        reason = ""
+        try:
+            home = Home(self.work / "homes" / "preflight", keychain=True)
+            bundle = "com.cmuxterm.cookiegate.preflight"
+            home.add_item(bundle, self.cdhashes)
+            root, profile = home.root(bundle), home.root(bundle) / "Profile-PREFLIGHT"
+            root.mkdir(parents=True, exist_ok=True)
+            probe = self.probe("new", home, bundle, root, profile, ["--timeout=90"], "preflight")
+            probe.finish(120)
+            text = (self.logs / "preflight.chromium.log").read_text(errors="replace") if (self.logs / "preflight.chromium.log").exists() else ""
+            failed = [m for m in KEYCHAIN_FAILED if m in text]
+            if probe.process.returncode != 0 or failed or "KEYCHAIN_ITEM own" not in probe.lines:
+                reason = f"preflight: exit {probe.process.returncode}, {', '.join(failed) or 'no own item'}"
+        except KeychainUnusable as error:
+            reason = str(error)
+        self.mode = "mock" if reason else "real"
+        self.keychain_note = (f"mock keychain ({reason})" if reason else
+                              "disposable login keychain, cmux's own item per bundle")
+        log(f"keychain: {self.keychain_note}")
+        return self.mode
 
     def profile(self, home: Home, bundle: str) -> tuple[Path, Path]:
         root = home.root(bundle)
@@ -457,6 +525,7 @@ class Run:
         probe = self.probe(side, home, bundle, root, profile, self.set_args(tag) + (extra or []), name)
         code = probe.finish()
         self.check_layout(side, root, probe.lines)
+        self.environment(name)
         return {"exit": code, "lines": probe.lines}
 
     def check(self, side: str, home: Home, bundle: str, root: Path, profile: Path, tag: str, name: str,
@@ -467,6 +536,7 @@ class Run:
                            [f"--load={self.site.url('a.test', '/check/' + tag)}", f"--report={report}", *(extra or [])],
                            name)
         code = probe.finish()
+        self.environment(name)
         data = {}
         if report.exists():
             try:
@@ -474,6 +544,20 @@ class Run:
             except json.JSONDecodeError as error:
                 data = {"unreadable": str(error)}
         return {"exit": code, "lines": probe.lines, "server": self.site.take(tag), "report": data}
+
+    def keychain_failed(self, name: str) -> list[str]:
+        """In real mode, what a probe's Chromium logged when it got no key from the disposable keychain."""
+        log_file = self.logs / f"{name}.chromium.log"
+        if self.mode != "real" or not log_file.exists():
+            return []
+        text = log_file.read_text(errors="replace")
+        return [m for m in KEYCHAIN_FAILED[:2] if m in text]
+
+    def environment(self, name: str) -> None:
+        failed = self.keychain_failed(name)
+        if failed:
+            raise CannotRun(f"{name}: Chromium got no key from the disposable keychain after the preflight did "
+                            f"({', '.join(failed)}): the session, not the engine")
 
     def verdict(self, tag: str, seen: dict, *, label: str, expect_late: bool | None = None) -> dict:
         """Which of the tag's cookies and its sign-in came back with their values."""
@@ -642,6 +726,8 @@ def summary(run: Run, previous: Side, new: Side, variants: list[str]) -> str:
            f" CrProductDirName `{previous.product_dir_name}`", "",
            f"NEW `{new.ref[:12]}` {new.manifest.get('version')} (Chromium {new.manifest.get('chromium')}),"
            f" CrProductDirName `{new.product_dir_name}`", ""]
+    out.append(f"Keychain: {run.keychain_note}")
+    out.append("")
     out.append("**PASS**: every cookie and sign-in survived." if not run.failures else "**FAIL**:")
     out += [f"- {f}" for f in run.failures]
     recorded = []
@@ -668,6 +754,7 @@ def main() -> int:
     parser.add_argument("--variants", default=",".join(ALL_VARIANTS))
     parser.add_argument("--summary")
     parser.add_argument("--json")
+    parser.add_argument("--keychain", choices=("auto", "real", "mock"), default="auto")
     parser.add_argument("--keep", action="store_true", help="keep the work folder (homes, profiles, logs)")
     args = parser.parse_args()
     variants = [v for v in args.variants.split(",") if v]
@@ -689,7 +776,7 @@ def main() -> int:
         previous = Side("previous", previous_ref, repo, work, cache)
         new = Side("new", new_ref, repo, work, cache)
         site = Site(work)
-        run = Run(previous, new, site, work)
+        run = Run(previous, new, site, work, args.keychain)
         for name in variants:
             log(f"== {name}")
             run.results[name] = getattr(run, name)()
@@ -703,7 +790,8 @@ def main() -> int:
             handle.write(text)
     if args.json:
         Path(args.json).write_text(json.dumps({"previous": previous.describe(), "new": new.describe(),
-                                               "failures": run.failures, "results": run.results}, indent=1, default=str))
+                                               "keychain": run.keychain_note, "failures": run.failures,
+                                               "results": run.results}, indent=1, default=str))
     if not args.keep and not args.work:
         shutil.rmtree(work, ignore_errors=True)
     return 1 if run.failures else 0

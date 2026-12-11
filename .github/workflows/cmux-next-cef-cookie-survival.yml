@@ -12,8 +12,10 @@ name: cmux next CEF cookie survival
 # (CEFKeyTagMigration, #77869), which CEFSafeStorageKeyTagTests and safe_storage_keys.py cover.
 #
 # Required check name (for a ruleset on feat-cmux-next): "CEF cookie survival". It starts only on the paths below.
-# Cost: one job on an owned Mac, 4 cores and 8 GiB (RFD 0106 packs it beside others), about 10 min with the engines
-# cached (the fleet cache, else the controller's artifact store), never a whole Mac.
+# Cost: one job in one owned Mac runner slot (never a whole Mac), headless, about 3 min of probes plus the two engine
+# fetches (the host's cache, else the controller's artifact store, sha256-checked). The keychain: a disposable login
+# keychain with cmux's own item where the runner's session can use one, else Chromium's mock keychain (said in the
+# summary); the key Chromium chooses, which is what failed on Dec 7, is the engine's either way.
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -95,8 +97,13 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.new || github.event.pull_request.head.sha || github.sha }}
-          # Both commits' manifests and Info.plists are read with git show.
-          fetch-depth: 0
+          # The head and its parent; the previous commit is fetched by sha below (a full clone took over 5 min).
+          fetch-depth: 2
+      - name: Fetch the previous commit
+        run: |
+          set -euo pipefail
+          if [[ -z "$PREVIOUS" || "$PREVIOUS" =~ ^0+$ ]]; then exit 0; fi
+          git cat-file -e "$PREVIOUS^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$PREVIOUS"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -133,21 +140,24 @@ jobs:
     if: ${{ github.repository_owner == 'manaflow-ai' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       selftest: ${{ steps.decide.outputs.selftest }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+      # No checkout (a clone of this repository is minutes): the compare API lists the changed files.
       - id: decide
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -uo pipefail
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then echo "selftest=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          changed="$(git diff --name-only "$BASE" HEAD -- scripts/cmux-next/cookie-survival .github/workflows/cmux-next-cef-cookie-survival.yml 2>/dev/null || echo unknown)"
+          # Unknown (an API error, a new branch) runs the self-test: it costs two Mac jobs, a missed break costs more.
+          changed="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --paginate --jq '.files[].filename' 2>/dev/null \
+            | grep -E '^(scripts/cmux-next/cookie-survival/|\.github/workflows/cmux-next-cef-cookie-survival\.yml$)' || true)"
+          if ! gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq .status >/dev/null 2>&1; then changed=unknown; fi
           echo "selftest=$([[ -n "$changed" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "gate files changed: ${changed:-none}"
 
@@ -185,7 +195,9 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: 1
+      - name: Fetch the pair's commits
+        run: git fetch --no-tags --depth=1 origin "$PREVIOUS" "$NEW"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
