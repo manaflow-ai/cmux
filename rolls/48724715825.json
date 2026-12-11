@@ -1,0 +1,122 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48724715825",
+  "recorded_at": "2026-12-11T06:11:58Z",
+  "reason": "cmux-tui 2657ae1f0935 changes the image's cmux-tui (pinned 4100ee4669c9)",
+  "dry_run": false,
+  "cmux_tui": "2657ae1f0935b2ae2b14cf9d346fa872573ea8ec",
+  "fixes": [
+    {
+      "sha": "2657ae1f0935b2ae2b14cf9d346fa872573ea8ec",
+      "mergedAt": "2026-12-11T04:57:38Z",
+      "subject": "acpmux: put socket_probe_tests behind the shard gate the checker reads (base red next-acpmux-test-shards) (#80067)"
+    },
+    {
+      "sha": "7b46b4f28f713d50e6845b7772408e69e71e9568",
+      "mergedAt": "2026-12-11T04:44:12Z",
+      "subject": "acpmux collate slice 2: gh reads shared in flight, gh api GETs revalidated by ETag (flag, off) (#70890)"
+    },
+    {
+      "sha": "d345f856e2be0773cfcab5895b7df5a884ba29bc",
+      "mergedAt": "2026-12-11T04:27:27Z",
+      "subject": "acpmux: a chat brought back stays out of the cold pass after a daemon restart (#79543)"
+    },
+    {
+      "sha": "bd054c889e04dc37e4c5f9086f7259bad46334fa",
+      "mergedAt": "2026-12-11T04:27:14Z",
+      "subject": "cmux-tui: reuse provider snapshot revisions (#76277)"
+    },
+    {
+      "sha": "7bfd61b8c7d8baec4f4938554a3d1b632419bc33",
+      "mergedAt": "2026-12-11T04:26:20Z",
+      "subject": "acpmux: the daemon's socket probe runs on the hub's scope (spawn-owner base red) (#79816)"
+    },
+    {
+      "sha": "ac5647dfe8ba94e7d75afd85adfcdfee73d64bff",
+      "mergedAt": "2026-12-11T04:20:44Z",
+      "subject": "ci(next): retry-prompt-ok reasons on the prompts whose retry has a side effect (#80126)"
+    },
+    {
+      "sha": "a364b1039dd506734d9f4bc1c4d612947bd58798",
+      "mergedAt": "2026-12-11T04:13:07Z",
+      "subject": "acpmux: queue a held create for a slot; back off a late start's retry by host load (#79592)"
+    },
+    {
+      "sha": "599467dceb9c85b93fc800968aae43952820866a",
+      "mergedAt": "2026-12-10T20:10:30-08:00",
+      "subject": "cmux app perf: compare, ab, sim; doctor --probe and --gpu (#77946)"
+    },
+    {
+      "sha": "b2531b81cb72ffb1254436b31b04f763689d83c1",
+      "mergedAt": "2026-12-10T20:10:15-08:00",
+      "subject": "Antigravity and Gemini CLI: the picker names which Google account a chat runs as (#69996)"
+    },
+    {
+      "sha": "0764377ea76a06759386090c2aa230f785bf2c56",
+      "mergedAt": "2026-12-10T20:01:35-08:00",
+      "subject": "Preserve selected account across fork after rate limit (#79900)"
+    },
+    {
+      "sha": "8f4e7a7575fe6248cfa46c1e763708f286113c82",
+      "mergedAt": "2026-12-11T04:01:21Z",
+      "subject": "acpmux: first Codex move to Cloud no longer refused team-unreachable (#79495)"
+    },
+    {
+      "sha": "e4c9447c77735e426499a003dba60b4ebe80288b",
+      "mergedAt": "2026-12-11T03:40:49Z",
+      "subject": "fix(acpmux): carry session model controls through mesh hub (CLA-clean replacement) (#79703)"
+    },
+    {
+      "sha": "cd3806ae2a74bc76c030c83d4442c4ed34dfed18",
+      "mergedAt": "2026-12-11T03:37:33Z",
+      "subject": "acpmux: an open's turn opener reads back one turn when the newest segment has no turn index (#79565)"
+    },
+    {
+      "sha": "ef24b08f458b18ea62e2de1699bef8c550240c26",
+      "mergedAt": "2026-12-10T19:35:57-08:00",
+      "subject": "fix(next): a group member placed after a pin keeps its order (classic import) (#79979)"
+    },
+    {
+      "sha": "476984ac64403be84161a71da364a0999d38c97c",
+      "mergedAt": "2026-12-11T03:34:44Z",
+      "subject": "tailnet handoff: disco-ping each peer until two pongs, then start the handshake: no 5 s retry on moves (RFD 0169) (#71594)"
+    },
+    {
+      "sha": "e690ff42d39b56e4a231649ea7edbff21e9ffb22",
+      "mergedAt": "2026-12-11T03:29:44Z",
+      "subject": "acpmux run_elsewhere: heredoc body follows its opener; an empty patch sends no apply step (#79946)"
+    },
+    {
+      "sha": "05c46b7c5d13c95fe279240bf411a36d2bf392dd",
+      "mergedAt": "2026-12-11T03:28:06Z",
+      "subject": "computer-use upgrade: never write into a signed app bundle (RFD 0224) (#79666)"
+    },
+    {
+      "sha": "276ccd03804f354451487d6df08964bfe6586d96",
+      "mergedAt": "2026-12-11T03:17:57Z",
+      "subject": "cmux-tui: unbundled cmux with a NIGHTLY env and no socket reaches the answering NIGHTLY (#79492)"
+    },
+    {
+      "sha": "b37bc752c503c8f312d7f7339039501cb166b542",
+      "mergedAt": "2026-12-11T03:14:54Z",
+      "subject": "fix(acpmux): preserve provider name after failed turns (#79825)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T06:11:58Z",
+    "snapshot_id": "sh-904eb69c117f444289480507491a5e9c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48724715825): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0beb0de5fd45ae028f84939db9131fa48ce85135",
+    "image": "cloud-native-auto-2657ae1f-48724715825-1",
+    "revision": "ci-48724715825-1",
+    "at": "2026-12-11T06:11:58Z"
+  },
+  "rolled_back": false
+}
