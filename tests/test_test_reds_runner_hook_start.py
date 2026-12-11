@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """A job the runner hook could not start (controller 503, no machine) is infra, no verdict (hq#53221)."""
+import os
+import sys
 import importlib.util
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
 class RunnerHookStartInfra(unittest.TestCase):

@@ -26,16 +26,11 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "scripts/ci/node_product_cache.py"
-spec = importlib.util.spec_from_file_location("node_product_cache", MODULE)
-cache = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = cache
-spec.loader.exec_module(cache)
+sys.path.insert(0, str(MODULE.parent))
+import node_product_cache as cache  # by name: one module object per file (tests/test_script_module_loads.py)
 
 PEER_MODULE = ROOT / "scripts/ci/peer_product_source.py"
-peer_spec = importlib.util.spec_from_file_location("peer_product_source", PEER_MODULE)
-peer = importlib.util.module_from_spec(peer_spec)
-sys.modules[peer_spec.name] = peer
-peer_spec.loader.exec_module(peer)
+import peer_product_source as peer  # by name: one module object per file (tests/test_script_module_loads.py)
 
 
 class ConfiguredRootTests(unittest.TestCase):

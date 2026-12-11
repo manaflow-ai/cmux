@@ -10,6 +10,7 @@ v* tag push could not build. The guard under test reproduces GitHub's rule for e
 
 from __future__ import annotations
 
+import os
 import importlib.util
 import re
 import subprocess
@@ -613,11 +614,12 @@ GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
 
 
 def _gate():
-    gate_spec = importlib.util.spec_from_file_location("cmux_prepush_gate_for_perms", GATE)
-    assert gate_spec and gate_spec.loader
-    gate = importlib.util.module_from_spec(gate_spec)
-    sys.modules[gate_spec.name] = gate
-    gate_spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        gate_spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
+        gate = importlib.util.module_from_spec(gate_spec)
+        sys.modules['prepush_gate'] = gate
+        gate_spec.loader.exec_module(gate)
     return gate
 
 

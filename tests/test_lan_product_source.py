@@ -19,16 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
-def load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-cache = load("node_product_cache", ROOT / "scripts/ci/node_product_cache.py")
-peer = load("peer_product_source", ROOT / "scripts/ci/peer_product_source.py")
+import node_product_cache as cache  # by name: one module object per file (tests/test_script_module_loads.py)
+import peer_product_source as peer  # noqa: E402
 
 # Stands in for glaeda-lan-fetch: `product SHA256 DEST`. FAKE_MODE picks the behaviour; FAKE_LOG records
 # the arguments and the environment it saw.

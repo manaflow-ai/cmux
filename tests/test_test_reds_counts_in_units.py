@@ -7,6 +7,8 @@ feat-cmux-next failed the same test on the same file, at 480,086 bytes. The offe
 byte counts, so the same file over the same limit read as a new offender. A number outside a path (a count, a size)
 is masked like a line number; the file and the rule still decide, so another workflow over the limit is the head's own.
 """
+import os
+import sys
 import contextlib
 import importlib.util
 import io
@@ -14,9 +16,8 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
 
 JOB = "pr pipeline / linux"
 NAME = ("test_every_workflow_is_under_the_limit_with_room "

@@ -40,9 +40,12 @@ BASE_BRANCH = "origin/feat-cmux-next"
 
 
 def load_test_reds():
-    spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("test_reds")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["test_reds"] = module
+        spec.loader.exec_module(module)
     return module
 
 

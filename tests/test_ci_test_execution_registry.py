@@ -45,11 +45,8 @@ import validate_test_execution_registry as validator  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 RUNNER = ROOT / "scripts" / "ci" / "run_python_test_lane.py"
-runner_spec = importlib.util.spec_from_file_location("run_python_test_lane", RUNNER)
-assert runner_spec and runner_spec.loader
-runner = importlib.util.module_from_spec(runner_spec)
-sys.modules[runner_spec.name] = runner
-runner_spec.loader.exec_module(runner)
+sys.path.insert(0, os.path.dirname(str(RUNNER)))
+import run_python_test_lane as runner  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 GUARD_WORKFLOW = """\

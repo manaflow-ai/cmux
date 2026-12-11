@@ -34,10 +34,8 @@ SCRIPT = ROOT / "scripts/ci/cmux_tui_tree_handoff.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
-spec = importlib.util.spec_from_file_location("handoff", SCRIPT)
-handoff = importlib.util.module_from_spec(spec)
-sys.modules["handoff"] = handoff
-spec.loader.exec_module(handoff)
+sys.path.insert(0, str(SCRIPT.parent))
+import cmux_tui_tree_handoff as handoff  # by name: one module object per file (tests/test_script_module_loads.py)
 KEY = "d65ec728a5e4d6e819e95e46cdd94bb8a7fe00fb"
 
 # A fake gh: answers from $FAKE_STATE (a JSON file) and logs every call to $FAKE_LOG, and the token of every

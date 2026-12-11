@@ -1804,9 +1804,12 @@ def source_text_if_present(repo: str, ref: str, path: str, github) -> str | None
     return github.blob_if_present(repo, ref, path)
 
 
-_spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
-test_reds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(test_reds)
+test_reds = sys.modules.get("test_reds")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if test_reds is None:
+    _spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
+    test_reds = importlib.util.module_from_spec(_spec)
+    sys.modules["test_reds"] = test_reds
+    _spec.loader.exec_module(test_reds)
 # Which step of a job printed each line of its log (step_owners) and the log without its passing steps' lines
 # (failed_steps_log): one standard-library file, the source cmuxterm-hq and leo-workspace vendor whole.
 _spec = importlib.util.spec_from_file_location("failed_steps_log", Path(__file__).with_name("failed_steps_log.py"))

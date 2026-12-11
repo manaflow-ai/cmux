@@ -24,6 +24,7 @@ its start); and a few fixed sleeps of single tests that give another process its
 """
 from __future__ import annotations
 
+import importlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -47,9 +48,8 @@ SCRIPT = ROOT / "scripts" / "ci" / "fresh_home_launch_smoke.py"
 # 5490aa2042ea, 2026-11-11): the crash of nightly 4294166855401. Only the fields a reader needs; the host's and the
 # account's identifiers are left out. Its process is pid 79502, a child of the validator (pid 78738).
 REAL_REPORT = ROOT / "tests" / "fixtures" / "launch-smoke" / "cmux-dev-cookie-sync-crash.ips"
-spec = importlib.util.spec_from_file_location("fresh_home_launch_smoke", SCRIPT)
-smoke = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(smoke)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import fresh_home_launch_smoke as smoke  # by name: one module object per file (tests/test_script_module_loads.py)
 
 BUNDLE = "com.example.fresh-smoke-stub"
 

@@ -1,14 +1,13 @@
 """A bun run with no summary: a fail-fast stop is no cut-short run; a killed one names what killed it (test_reds)."""
+import os
 import importlib.util
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-sys.modules["test_reds"] = reds
-spec.loader.exec_module(reds)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+import test_reds as reds  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 RUN = ["bun test v1.4.4 (38afee6c8)", "", "##[group]tests/a.test.ts:", "(pass) a > b [1.00ms]"]
 

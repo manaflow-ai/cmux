@@ -1019,10 +1019,12 @@ class VarsReadOracle(unittest.TestCase):
 
 
 def load_gate():
-    spec = importlib.util.spec_from_file_location("prepush_gate_single_host", ROOT / "scripts" / "cmux-next" / "prepush-gate.py")
-    gate = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = gate
-    spec.loader.exec_module(gate)
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        spec = importlib.util.spec_from_file_location('prepush_gate', ROOT / "scripts" / "cmux-next" / "prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        sys.modules['prepush_gate'] = gate
+        spec.loader.exec_module(gate)
     return gate
 
 
