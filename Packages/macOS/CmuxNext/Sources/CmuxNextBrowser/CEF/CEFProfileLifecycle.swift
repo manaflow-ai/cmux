@@ -269,7 +269,7 @@ nonisolated struct BrowserProfileCookieDrop: Hashable, Sendable {
     }
 }
 
-extension BrowserProfileCookieDrop {
+nonisolated extension BrowserProfileCookieDrop {
     init?(detector object: [String: Any]) {
         func int(_ key: String) -> Int? { (object[key] as? NSNumber)?.intValue }
         guard let before = int("before"), let after = int("after") else { return nil }

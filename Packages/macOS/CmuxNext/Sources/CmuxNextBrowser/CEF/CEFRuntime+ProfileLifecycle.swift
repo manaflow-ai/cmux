@@ -165,7 +165,7 @@ extension CEFRuntime {
     }
 }
 
-extension CEFSwitches {
+nonisolated extension CEFSwitches {
     /// The fork's switch (with `use-mock-keychain`) that makes every Safe Storage key read fail (`cef_cmux.h`, API 25).
     static let mockKeychainUnavailable = "cmux-mock-keychain-unavailable"
 }
