@@ -87,9 +87,9 @@ jobs:
       PREVIOUS: ${{ inputs.previous || github.event.pull_request.base.sha || github.event.before }}
       NEW: ${{ inputs.new || github.event.pull_request.head.sha || github.sha }}
       VARIANTS: ${{ inputs.variants || 'upgrade,crash,downgrade,channel,concurrent' }}
-      # The engines come from the fleet cache or the controller's artifact store (sha256-checked against each
-      # manifest); no R2 key and no GitHub token in this job.
-      CMUX_CEF_NO_R2: "1"
+      # The engines: the host's cache, the controller's artifact store, else the read-only R2 key (the harness step's
+      # env only; an older pin, CEF 157 for the self-test, is in R2 alone). Every source is sha256-checked against
+      # the manifest. The probes run with a scrubbed environment, so no key reaches Chromium.
       CMUX_CEF_R2_ENV_FILE: /dev/null
       CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
     steps:
@@ -111,6 +111,10 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       - name: Cookies and sign-ins of the previous CEF survive the new one
+        env:
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
         run: |
           set -uo pipefail
           if [[ -z "$PREVIOUS" || "$PREVIOUS" =~ ^0+$ ]]; then PREVIOUS="$(git rev-parse "$NEW^")"; fi
@@ -184,7 +188,6 @@ jobs:
             new: head
             expect: 0
     env:
-      CMUX_CEF_NO_R2: "1"
       CMUX_CEF_R2_ENV_FILE: /dev/null
       CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
       PREVIOUS: ${{ matrix.previous }}
@@ -205,6 +208,10 @@ jobs:
           merge-multiple: true
           path: scripts/ci
       - name: The gate's verdict on a known pair
+        env:
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
         run: |
           set -uo pipefail
           status=0
