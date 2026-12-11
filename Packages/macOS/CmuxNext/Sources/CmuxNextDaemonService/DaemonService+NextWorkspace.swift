@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+import CmuxNextCompat
 import Foundation
 
 // The create path of a new workspace (Cmd-N): what the app asks the daemon service around it.
@@ -7,11 +8,20 @@ extension DaemonService {
     /// not paused by the chat renderer recycle (memory pressure is the app's check: `MemoryPressureEvents.allowsWarming`).
     public var reservesWorkspace: Bool { connection != nil && store.isLoaded && !store.reservationPaused }
 
-    /// Waits until this daemon's store applied every event before now (a create's reply) and says whether it did
-    /// (``DaemonStore/appliedThrough(_:since:)``): false when the connection changed first.
-    public func settled() async -> Bool {
-        let epoch = store.connectionEpoch
-        return await store.appliedThrough(await connection?.eventSequence(), since: epoch)
+    /// Waits until this daemon's store applied every event before now (a create's reply,
+    /// ``DaemonStore/appliedThrough(_:since:)``), across reconnects: when the connection changes during the wait, it waits for the next connection
+    /// and its events (that connection's first snapshot holds every workspace the host still has), never giving up on a
+    /// cut. True once the store caught up; false only when this daemon's link has failed for good and no connection
+    /// came again. Event driven (the store's connection state), no clock.
+    public func caughtUp() async -> Bool {
+        let store = store
+        // main-hop-allow: an ObservationStream read of the store's connection per change: each connection's epoch once,
+        // which also ends a catch-up that a reconnect cut short (the next connection tries again).
+        for await epoch in ObservationStream({ store.isConnected ? store.connectionEpoch : nil }) {
+            guard let epoch else { continue }
+            if await store.appliedThrough(await connection?.eventSequence(), since: epoch) { return true }
+        }
+        return false
     }
 
     /// The check that this daemon's store has applied every event before now (a create's reply): a write barrier

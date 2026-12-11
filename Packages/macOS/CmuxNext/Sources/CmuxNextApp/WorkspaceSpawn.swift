@@ -82,7 +82,7 @@ struct WorkspaceSpawner {
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }
                 }, settle: { await daemon.settledCheck() }) { try await named.create(key, rule: rule) }
-                if !daemon.isLocal { Task { if await daemon.settled(), services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up or its connection changed; caught up and not listed: closed on its host first, so its claim goes
+                if !daemon.isLocal { Task { if await daemon.caughtUp(), services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up, across reconnects; caught up and not listed: closed on its host first, so its claim goes
                 return id
             } catch {
                 windows.forgetCreate(key.rawValue)

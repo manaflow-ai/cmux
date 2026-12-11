@@ -24,7 +24,7 @@ struct RemoteSpaceWindows {
         if let pick = visible.first(where: { daemon.store.workspace(id: $0) != nil }) { if selects { windows.select(pick, in: windowState) }; return }
         let first = windows.services.remoteSpaces.coordinator.firstWorkspaces, id = windowState.id // one on its way here: if it fails and the window still shows the Space, look again
         if first.ifFailed(of: space, window: id, then: { if windows.states[id]?.profileID == space { showReady(space: space, daemon: daemon, preferredWindowID: id, makesWorkspace: true, selects: false) } }) { return }
-        first.start(space: space, windowID: windowState.id, on: daemon) { key in var spawn = WorkspaceSpawn(profile: space, newTabPage: false); spawn.key = key; return windows.startWorkspace(spawn, on: daemon, into: windowState.id) }
+        first.start(space: space, windowID: windowState.id, on: daemon, reason: "host ready") { key in var spawn = WorkspaceSpawn(profile: space, newTabPage: false); spawn.key = key; return windows.startWorkspace(spawn, on: daemon, into: windowState.id) }
     }
 
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,

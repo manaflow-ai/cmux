@@ -197,7 +197,9 @@ public final class RemoteSpaceCoordinator {
     /// Notifies ``Host/onSpaceReady`` for window `windowID`, which makes its first workspace unless new workspaces waiting
     /// there own it (every one of them runs again on this same arrival).
     private func ready(_ space: ProfileID, _ daemon: DaemonService, _ windowID: String?) {
-        host.onSpaceReady(space, daemon, windowID, retriesOwnReady.removeValue(forKey: SpaceWindow(space: space, windowID: windowID)) == nil)
+        let makes = retriesOwnReady.removeValue(forKey: SpaceWindow(space: space, windowID: windowID)) == nil
+        firstWorkspaces.noteReady(space: space, window: windowID, makesWorkspace: makes)
+        host.onSpaceReady(space, daemon, windowID, makes)
     }
 
     /// One waiting new workspace gave up (its host did not come in time).
