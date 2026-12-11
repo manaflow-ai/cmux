@@ -41,6 +41,11 @@ class Relay(unittest.TestCase):
         git(self.tool, "commit", "-qm", "workflow commit")
         (self.tool / "scripts/ci/spm_artifact_preflight.py").write_text("fixed\n")
         (self.tool / "scripts/ci/new_in_infra.py").write_text("new\n")
+        (self.tool / ".cmux-infra-scripts.list").write_text(
+            "scripts/ci/new_in_infra.py\n"
+            "scripts/ci/same.sh\n"
+            "scripts/ci/spm_artifact_preflight.py\n"
+        )
         # The workspace after the warm checkout: the build sha's pinned copies, and a file only cmux has.
         for name in ("spm_artifact_preflight.py", "same.sh"):
             (self.ws / "scripts/ci" / name).write_text("pinned\n")
@@ -69,10 +74,12 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
         self.assertNotIn("::warning", r.stdout)
 
-    def test_a_tooling_dir_that_is_not_git_warns_by_name(self) -> None:
+    def test_a_mirror_served_tooling_without_git_warns_and_leaves_pinned_files(self) -> None:
         subprocess.run(["mv", str(self.tool / ".git"), str(self.tmp / "gone")], check=True)
         r = self.run_relay(CI_INFRA_SHA=SHA)
-        self.assertIn("::warning title=infra overlay lost::", r.stdout)
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
+        self.assertEqual(self.read("scripts/ci/new_in_infra.py"), "new\n")
+        self.assertIn("::warning", r.stdout)
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
 
 
@@ -81,7 +88,6 @@ class Wiring(unittest.TestCase):
         text = (STEPS / "warm-checkout.sh").read_text()
         self.assertIn("relay-infra-overlay.sh", text)
         self.assertLess(text.index('git reset -q --hard "$BUILD_SHA"'), text.index("relay-infra-overlay.sh"))
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -101,6 +101,7 @@ class DedicatedBuilder(unittest.TestCase):
         self.workspace.mkdir()
         self.git('init', '-q')
         self.commit({'Sources/a.swift': 'let a = 1\n', 'Package.resolved': '{}\n',
+                     'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n',
                      state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_A')})
         saved = {name: os.environ.pop(name) for name in state.BUILD_SETTINGS if name in os.environ}
         self.addCleanup(os.environ.update, saved)
@@ -191,12 +192,21 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertEqual(self.build()[0], 'mode=clean')
 
     def test_a_module_or_link_structure_change_makes_it_clean(self):
-        for name in ('Packages/macOS/CmuxNext/Package.swift', 'cmux.xcodeproj/project.pbxproj', 'Config/Release.xcconfig',
+        for name in ('cmux.xcodeproj/project.pbxproj', 'Config/Release.xcconfig',
                      'Sources/module.modulemap'):
             with self.subTest(name=name):
                 self.build()
                 self.commit({name: f'changed {name}\n'})
                 self.assertEqual(self.build()[0], 'mode=clean')
+
+    def test_a_package_manifest_rebuilds_affected_targets_incrementally(self):
+        # SwiftPM feeds the changed manifest into its package graph and Xcode recompiles the affected target.
+        # The kept DerivedData remains available for unrelated targets, so a manifest-only edit must not force a
+        # whole-app clean build. Package.resolved remains a clean trigger because it can move every package binary.
+        self.build()
+        self.commit({'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n// add one dependency\n'})
+        mode, kept_object, _ = self.build()
+        self.assertEqual((mode, kept_object), ('mode=incremental', True))
 
     def test_a_prototype_package_or_import_change_stays_incremental(self):
         self.build()
@@ -617,8 +627,11 @@ class HostBuildRoot(unittest.TestCase):
 
     def test_a_structure_change_since_the_hosts_last_build_is_clean(self):
         self.build('1')
-        self.commit({'Package.swift': '// targets\n'})
-        self.assertIn('NEXT Release build: clean DerivedData (Package.swift changed', self.build('2'))
+        self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})
+        out = self.build('2')
+        self.assertIn('NEXT Release build: incremental DerivedData (1 since the last clean build; cmux.xcodeproj/project.pbxproj changed: '
+                      'Xcode rebuilds what it reaches)', out)
+        self.assertIn('kept=yes', out)
 
     def test_an_unfinished_host_build_makes_the_next_one_clean(self):
         self.build('1', succeed=False)
@@ -688,8 +701,11 @@ class HostBuildRoot(unittest.TestCase):
         self.commit({'Sources/a.swift': 'import Foundation\nlet a = 3\n'})
         self.assertIn('an import or a conditional-compilation line in Sources/a.swift', self.build('2'))
         self.build('1', succeed=False, status=65)
-        self.commit({'Package.swift': '// targets\n'})
-        self.assertIn('NEXT Release build: clean DerivedData (Package.swift changed', self.build('2'))
+        self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})
+        out = self.build('2')
+        self.assertIn('NEXT Release build: incremental DerivedData (1 since the last clean build; cmux.xcodeproj/project.pbxproj changed: '
+                      'Xcode rebuilds what it reaches)', out)
+        self.assertIn('kept=yes', out)
 
     def test_a_failure_after_a_finished_build_changes_nothing(self):
         self.build('1')
