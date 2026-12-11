@@ -124,6 +124,8 @@ public final class AcpmuxHub {
                 if open == self.openTold { break }
                 self.openTold = open
                 _ = try? await connection.request(Self.openChatsMethod, .object(["sessionIds": .array(open.sorted().map(JSONValue.string))]))
+                // The channel read that hint: the chats it left on the wrong connection move.
+                self.moveChats()
             }
             self?.tellingOpen = false
         }
@@ -253,28 +255,20 @@ public final class AcpmuxHub {
         case sessionsRead([AcpmuxSession])
     }
 
-    /// The bound channel when it gives the chats on screen a connection of their own.
+    /// The bound channel when it gives the open chats a connection of their own. It reads
+    /// which chats are open from ``openChatsChanged(again:)``'s own message.
     @ObservationIgnored private var onScreenChannel: (any OnScreenChats)?
-    /// The acpmux session ids of the chats on screen.
-    @ObservationIgnored private var onScreen: Set<String> = []
-    /// Says so in order: one change at a time.
-    @ObservationIgnored private var onScreenTask: Task<Void, Never>?
 
-    /// A chat came on screen or left it. The channel is told, then the chat attaches again from
-    /// its last record (``AcpmuxSessionSource/refill()``): that attach moves its records to the
-    /// connection for chats on screen, or back, with none lost, doubled or out of order
+    /// The chats the channel says are on the wrong connection attach again from their last
+    /// record (``AcpmuxSessionSource/refill()``): that attach moves a chat's records to the
+    /// connection for open chats, or back, with none lost, doubled or out of order
     /// (cmux-mobile-link `chat_split`, "Handover").
-    func setOnScreen(_ sessionID: String, _ on: Bool) {
-        guard on != onScreen.contains(sessionID) else { return }
-        if on { onScreen.insert(sessionID) } else { onScreen.remove(sessionID) }
+    private func moveChats() {
         guard let channel = onScreenChannel else { return }
-        let sessions = onScreen.sorted()
-        let before = onScreenTask
-        onScreenTask = Task { [weak self] in
-            await before?.value
-            await channel.setOnScreen(sessions)
-            guard let self, self.onScreenChannel === channel else { return }
-            for source in self.liveSources where source.sessionID == sessionID { source.refill() }
+        Task { [weak self] in
+            let moved = Set(await channel.chatsToMove())
+            guard let self, self.onScreenChannel === channel, !moved.isEmpty else { return }
+            for source in self.liveSources where moved.contains(source.sessionID) { source.refill() }
         }
     }
 
@@ -317,16 +311,6 @@ public final class AcpmuxHub {
         for source in liveSources { source.linkDown() }
         onScreenChannel = channel as? any OnScreenChats
         guard let channel else { return }
-        // The chats already on screen are this channel's from its first attach.
-        if let onScreenChannel {
-            if !onScreen.isEmpty { await onScreenChannel.setOnScreen(onScreen.sorted()) }
-            // A chat that attached before its connection opened moves to it now.
-            Task { [weak self] in
-                let moved = Set(await onScreenChannel.chatsToMove())
-                guard let self, self.onScreenChannel === onScreenChannel, !moved.isEmpty else { return }
-                for source in self.liveSources where moved.contains(source.sessionID) { source.refill() }
-            }
-        }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
         self.connection = connection
         await connection.start()
@@ -1851,10 +1835,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// here. One request at a time, each seq once; a read while one is on its way goes after it.
     /// The Mac's refusal is final for that seq (three in a row stop it for the chat); a dropped
     /// link waits for the next read, which the reattach's events bring while the person reads.
-    public func setOnScreen(_ onScreen: Bool) {
-        hub?.setOnScreen(sessionID, onScreen)
-    }
-
     public func markSeen() {
         guard !seenUnsupported, lastSeq > seenSent else { return }
         // A Mac that lists its surfaces and not this one has no `_acpmux/seen` (capabilities.rs).

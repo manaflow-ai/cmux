@@ -308,14 +308,14 @@ extension MacLink {
     }
 }
 
-/// A chats channel that gives the chats on screen an acpmux connection of their own
-/// (``MacLink/openChatsChannel(args:)``).
+/// A chats channel that gives the open chats an acpmux connection of their own
+/// (``MacLink/openChatsChannel(args:)``). It reads which chats are open from the client's own
+/// `_cmux/open_chats` as it passes.
 public protocol OnScreenChats: AnyObject, Sendable {
-    /// The acpmux session ids of the chats on screen now. A chat that came on or left must then
-    /// be attached again from its last record: that attach is what moves it.
-    func setOnScreen(_ sessions: [String]) async
-    /// Once the connection for chats on screen is open (or will not be): the chats on screen
-    /// that attached before it was. Each is attached again, which moves it there.
+    /// Once the connection for open chats is up (or will not be): the chats on the wrong
+    /// connection, each named once (open but attached on the shared one, or closed and detached
+    /// from the other). Each is attached again from its last record, which moves it. Asked
+    /// after each `_cmux/open_chats`.
     func chatsToMove() async -> [String]
 }
 

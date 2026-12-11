@@ -340,10 +340,6 @@ final class FFISplitChannel: LinkChannel, OnScreenChats, @unchecked Sendable {
         await handle.close(code: code, reason: reason)
     }
 
-    func setOnScreen(_ sessions: [String]) async {
-        await handle.setOnScreen(sessions: sessions)
-    }
-
     func chatsToMove() async -> [String] {
         await handle.chatsToMove()
     }

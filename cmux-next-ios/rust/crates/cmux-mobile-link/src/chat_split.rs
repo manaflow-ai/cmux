@@ -14,9 +14,12 @@
 //! the phone applies a record only when its `seq` is above the last one it applied. So a chat
 //! moves without a lost, doubled or reordered record like this:
 //!
-//! 1. The chat comes on screen: [`Router::set_active`] names it. The phone's client then
-//!    attaches again from the last record it applied (what it already does after a lagged
-//!    connection). [`Router::client`] sends that attach to the chats-on-screen connection and,
+//! 1. The chat opens: the client's own `_cmux/open_chats {sessionIds}` (the hint it sends the
+//!    Mac's host when a chat gains its first reader or loses its last) names it, and the router
+//!    reads that hint as it passes ([`Router::set_active`]). A chat that attaches after the hint
+//!    is on the right connection at once. One that attached before it is named by
+//!    [`Router::take_stranded`], and the client attaches it again from the last record it
+//!    applied (what it already does after a lagged connection). [`Router::client`] sends that attach to the chats-on-screen connection and,
 //!    behind it, an `_acpmux/detach` of the same session to the shared one.
 //! 2. Until the detach lands, both connections carry the chat's records. Each is in order and
 //!    without gaps from where it started, and the new one starts at or before the next record
@@ -56,6 +59,8 @@ pub const OWN_ID: &str = "cmux-split-";
 const ATTACH: &str = "_acpmux/attach";
 const DETACH: &str = "_acpmux/detach";
 const INITIALIZE: &str = "initialize";
+/// The client's hint of which chats are open (cmux-mobile-host answers it; `acpmux_row_pace.rs`).
+const OPEN_CHATS: &str = "_cmux/open_chats";
 /// The reads whose answers are large bodies: an image a prompt sent, whole, as base64.
 const BODY_READS: [&str; 1] = ["_acpmux/attachment"];
 
@@ -72,9 +77,11 @@ pub struct Router {
     attached_own: BTreeSet<String>,
     /// The connection for large answers is open.
     body: bool,
-    /// Sessions on screen that attached on the shared connection because the other was not
-    /// open yet.
-    stranded: BTreeSet<String>,
+    /// Sessions attached on the shared connection.
+    attached_shared: BTreeSet<String>,
+    /// Sessions detached from the chats-on-screen connection because they left the screen,
+    /// until the client attaches them again (on the shared one) or is told to.
+    moved_back: BTreeSet<String>,
     next_id: u64,
 }
 
@@ -141,7 +148,7 @@ impl Router {
     {
         let next: BTreeSet<String> = sessions.into_iter().map(Into::into).collect();
         let left: Vec<String> = self.attached_own.difference(&next).cloned().collect();
-        self.stranded.retain(|session| next.contains(session));
+        self.moved_back.extend(left.iter().cloned());
         self.active = next;
         let mut out = Vec::new();
         for session in left {
@@ -153,13 +160,21 @@ impl Router {
         out
     }
 
-    /// The sessions on screen that attached on the shared connection before the other opened
-    /// (each once): the client attaches them again, which moves them.
+    /// The sessions on the wrong connection now (each once): on screen but attached on the
+    /// shared connection (they attached before the hint, or before the other connection
+    /// opened), or off screen and detached from the other. The client attaches each again,
+    /// which moves it.
     pub fn take_stranded(&mut self) -> Vec<String> {
-        if !self.own {
-            return Vec::new();
+        let mut moved = std::mem::take(&mut self.moved_back);
+        if self.own {
+            let stranded: Vec<String> = self.active.intersection(&self.attached_shared).cloned().collect();
+            for session in stranded {
+                // Named once: its next attach goes to its own connection.
+                self.attached_shared.remove(&session);
+                moved.insert(session);
+            }
         }
-        std::mem::take(&mut self.stranded).into_iter().collect()
+        moved.into_iter().collect()
     }
 
     /// Whether `session` is on screen and its messages go to the chats-on-screen connection.
@@ -186,23 +201,42 @@ impl Router {
             }
             return out;
         }
+        if method == OPEN_CHATS {
+            let sessions: Vec<String> = value
+                .get("params")
+                .and_then(|params| params.get("sessionIds"))
+                .and_then(Value::as_array)
+                .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default();
+            let mut out = self.set_active(sessions);
+            out.push((To::Shared, message.to_vec()));
+            return out;
+        }
         // A large body never rides a connection that carries a chat's words, on screen or not.
         if self.body && BODY_READS.contains(&method) {
             return vec![(To::Body, message.to_vec())];
         }
         let session = value.get("params").and_then(|params| params.get("sessionId")).and_then(Value::as_str);
         let Some(session) = session.filter(|session| self.is_own(session)).map(str::to_owned) else {
-            if method == ATTACH
-                && let Some(session) = session.filter(|session| self.active.contains(*session))
-            {
-                self.stranded.insert(session.to_owned());
+            if let Some(session) = session {
+                match method {
+                    ATTACH => {
+                        self.attached_shared.insert(session.to_owned());
+                        self.moved_back.remove(session);
+                    }
+                    DETACH => {
+                        self.attached_shared.remove(session);
+                    }
+                    _ => {}
+                }
             }
             return vec![(To::Shared, message.to_vec())];
         };
-        self.stranded.remove(&session);
         let mut out = vec![(To::Own, message.to_vec())];
         if method == ATTACH {
             self.attached_own.insert(session.clone());
+            self.attached_shared.remove(&session);
+            self.moved_back.remove(&session);
             out.push((To::Shared, self.own_request(DETACH, json!({"sessionId": session}))));
         }
         out
@@ -409,6 +443,39 @@ mod tests {
         // Attached again, it is on its own connection.
         let again = rpc(3, ATTACH, Some("a"));
         assert_eq!(router.client(&again).first(), Some(&(To::Own, again.clone())));
+        assert!(router.take_stranded().is_empty());
+    }
+
+    #[test]
+    fn the_clients_open_chats_hint_says_which_chats_are_on_screen() {
+        let hint = |id: u64, sessions: &[&str]| {
+            json!({"jsonrpc": "2.0", "id": id, "method": OPEN_CHATS, "params": {"sessionIds": sessions}})
+                .to_string()
+                .into_bytes()
+        };
+        let mut router = Router::new();
+        router.own_opened();
+        // "a" attached before the hint named it: it is on the shared connection, and named to move.
+        router.client(&rpc(1, ATTACH, Some("a")));
+        let first = hint(2, &["a"]);
+        assert_eq!(router.client(&first), vec![(To::Shared, first.clone())], "the hint goes on to the Mac");
+        assert_eq!(router.take_stranded(), vec!["a".to_owned()]);
+        let again = rpc(3, ATTACH, Some("a"));
+        assert_eq!(router.client(&again).first(), Some(&(To::Own, again.clone())));
+        // "b" is named first and attaches after: on its own connection at once, nothing to move.
+        let second = hint(4, &["a", "b"]);
+        router.client(&second);
+        let attach = rpc(5, ATTACH, Some("b"));
+        assert_eq!(router.client(&attach).first(), Some(&(To::Own, attach.clone())));
+        assert!(router.take_stranded().is_empty());
+        // "a" closes: detached from its connection, named to attach on the shared one (once).
+        let third = hint(6, &["b"]);
+        let out = router.client(&third);
+        let [(To::Own, detach), (To::Shared, passed)] = out.as_slice() else { panic!("{out:?}") };
+        assert_eq!(parsed(detach)["method"], DETACH);
+        assert_eq!(parsed(detach)["params"]["sessionId"], "a");
+        assert_eq!(passed, &third);
+        assert_eq!(router.take_stranded(), vec!["a".to_owned()]);
         assert!(router.take_stranded().is_empty());
     }
 

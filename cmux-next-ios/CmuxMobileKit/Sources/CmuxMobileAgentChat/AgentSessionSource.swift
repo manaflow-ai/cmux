@@ -384,9 +384,6 @@ public protocol AgentSessionSource: AnyObject {
     /// The person stopped reading the chat: a read the source still owes its Mac (the link was
     /// down) is not sent later.
     func stoppedReading()
-    /// The chat came on screen or left it (a view shows it, app active): a source with a Mac
-    /// gives the chats on screen a connection of their own, so their words wait behind nothing.
-    func setOnScreen(_ onScreen: Bool)
 }
 
 extension AgentSessionSource {
@@ -397,7 +394,6 @@ extension AgentSessionSource {
     public var earlierShare: Double? { nil }
     public func markSeen() {}
     public func stoppedReading() {}
-    public func setOnScreen(_ onScreen: Bool) {}
     public var loadsHistory: Bool { false }
     public var isStarting: Bool { false }
     public var awaitsFirstPrompt: Bool { false }

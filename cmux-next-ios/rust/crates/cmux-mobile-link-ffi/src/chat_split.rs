@@ -232,7 +232,8 @@ impl AcpmuxSplitHandle {
         }
     }
 
-    /// The acpmux session ids of the chats on screen now (empty: none). A chat that came on
+    /// The acpmux session ids of the chats on screen now (empty: none), for a caller that
+    /// sends no `_cmux/open_chats` (the split reads that hint by itself). A chat that came on
     /// or left must be attached again by the caller, from the last record it applied: that
     /// attach is what moves it (`cmux_mobile_link::chat_split`, "Handover").
     pub async fn set_on_screen(&self, sessions: Vec<String>) {
@@ -246,8 +247,10 @@ impl AcpmuxSplitHandle {
     }
 
     /// Waits until the chats-on-screen connection is open (or will not be), then names the
-    /// chats on screen that attached before it was: the caller attaches each again, which
-    /// moves it there. Empty when none did, or without that connection.
+    /// chats that are on the wrong connection (each once): open but attached on the shared
+    /// one, or closed and detached from the other. The caller attaches each again from its
+    /// last record, which moves it. Call it after each `_cmux/open_chats` it sent. Empty when
+    /// nothing moved, or without that connection.
     pub async fn chats_to_move(&self) -> Vec<String> {
         let shared = Arc::clone(&self.shared);
         on_runtime(async move {
