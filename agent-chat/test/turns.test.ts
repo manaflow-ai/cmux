@@ -3,7 +3,7 @@ import { activityRowHoverTitle, activityRowLabel, groupTurns, summarizeTurnActiv
 import { measureVirtualRow, measureVirtualRowFromResize, scrollCompensationDelta, virtualFirstVisibleIndex, virtualRange } from "../src/hooks/useVirtualTurns";
 
 (globalThis as any).location ??= { pathname: "/" };
-const { disclosureHeightKeyframes, disclosureShouldRender, disclosureSnapshotStyle } = await import("../src/components/Transcript");
+const { DISCLOSURE_COLLAPSE_MS, DISCLOSURE_OPEN_MS, disclosureHeightKeyframes, disclosureShouldRender, disclosureSnapshotStyle } = await import("../src/components/Transcript");
 
 const activity: Block[] = [
   { kind: "tool", toolId: "read", name: "cat", detail: "AGENTS.md", status: "ok" },
@@ -253,6 +253,13 @@ const reopenFromMidClose = disclosureHeightKeyframes(true, Number.parseFloat(mid
 if (reopenFromMidClose[0].height !== "110px" || reopenFromMidClose[0].opacity !== 0.42 || reopenFromMidClose[1].height !== "149px") {
   throw new Error(`interrupted reopen should continue from current height instead of snap to start: ${JSON.stringify(reopenFromMidClose)}`);
 }
+const instantOpen = disclosureHeightKeyframes(true, 0, 149);
+if (instantOpen[0].opacity !== 1 || instantOpen[1].opacity !== 1) {
+  throw new Error(`opening disclosure must stay visible while height reveals: ${JSON.stringify(instantOpen)}`);
+}
+if (DISCLOSURE_OPEN_MS >= 100 || DISCLOSURE_COLLAPSE_MS >= 100) {
+  throw new Error(`disclosure motion should complete within one perceptual beat: ${DISCLOSURE_OPEN_MS}/${DISCLOSURE_COLLAPSE_MS}ms`);
+}
 
 // cmux agent messages stay visible at the top of the turn they arrived in; a
 // message that woke an idle agent, or continued it after its reply, starts a turn.
@@ -275,6 +282,17 @@ const expectedShape = [
 ];
 if (JSON.stringify(turnShape) !== JSON.stringify(expectedShape)) {
   throw new Error(`agent messages grouped wrong: ${JSON.stringify(turnShape)}`);
+}
+
+const sameTurnMessages = groupTurns([
+  { kind: "user", text: "keep these in order" },
+  { kind: "message", id: "m1", from: "one", body: "first" },
+  { kind: "message", id: "m2", from: "two", body: "second" },
+  { kind: "message", id: "m3", from: "three", body: "third" },
+  { kind: "assistant", text: "done", open: false },
+], "idle");
+if (JSON.stringify(sameTurnMessages[0]?.messages?.map((message) => message.id)) !== JSON.stringify(["m1", "m2", "m3"])) {
+  throw new Error("agent messages in one turn lost their arrival order");
 }
 
 // A sender name is shown as written, even with replacement patterns in it.

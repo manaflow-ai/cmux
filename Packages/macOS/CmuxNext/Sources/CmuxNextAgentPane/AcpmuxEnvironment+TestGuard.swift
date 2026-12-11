@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Foundation
 
@@ -11,20 +12,12 @@ import Foundation
 /// test names its own `ACPMUX_HOME` (or a `CMUX_NEXT_ACPMUX_ROOT`); CI gives each job that runs
 /// these tests one under its temp folder (tests/test_ci_acpmux_job_home.py).
 nonisolated extension AcpmuxEnvironment {
-    /// The person's home folder (the account's, not `HOME`) in a test process (`swift test`,
-    /// `xctest`); nil in the app, where nothing is refused.
+    /// The person's home folder (the account's, not `HOME`) in a test process (``TestProcess``: `swift test`,
+    /// `xctest`, an XCTest host or an app a test launched); nil in the app, where nothing is refused.
     static let testProcessPersonsHome: URL? = {
-        let process = ProcessInfo.processInfo
-        guard isTestProcess(name: process.processName, environment: process.environment) else { return nil }
+        guard TestProcess.isCurrent else { return nil }
         return accountHome() ?? FileManager.default.homeDirectoryForCurrentUser
     }()
-
-    /// `swift test` runs Swift Testing in `swiftpm-testing-helper` and XCTest in `xctest`; Xcode's
-    /// test host has the XCTest variables.
-    static func isTestProcess(name: String, environment: [String: String]) -> Bool {
-        ["swiftpm-testing-helper", "xctest"].contains(name)
-            || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"].contains { environment[$0] != nil }
-    }
 
     /// Whether `home` is `<personsHome>/.acpmux` or a folder below it (symlinks resolved).
     static func isPersonsAcpmuxHome(_ home: URL, personsHome: URL) -> Bool {

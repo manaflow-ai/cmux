@@ -65,9 +65,9 @@ br_main() {
   [[ "$settle" =~ ^[0-9]+$ && "$settle" -ge 1 && "$settle" -le 120 ]] || { echo "settle= takes 1 to 120 seconds" >&2; exit 2; }
   [[ -z "$headsha" || ( "$dmg" == build && "$headsha" =~ ^[0-9a-f]{40}$ ) ]] || { echo "head= takes a 40-hex commit, with dmg=build" >&2; exit 2; }
   local list=() seen=" "
-  IFS=, read -r -a list <<<"$arms"
+  IFS=, read -r -a list < <(printf '%s\n' "$arms")
   [[ ${#list[@]} -gt 0 ]] || { echo "arms= names at least one of cold, hide, close, quit" >&2; exit 2; }
-  for arm in "${list[@]}"; do
+  for arm in ${list[@]+"${list[@]}"}; do
     case "$arm" in cold|hide|close|quit) ;; *) echo "arms= takes cold, hide, close, quit: not $arm" >&2; exit 2 ;; esac
     case "$seen" in *" $arm "*) echo "arms= names $arm twice" >&2; exit 2 ;; esac
     seen="$seen$arm "
@@ -88,6 +88,7 @@ br_main() {
   cp scripts/perf-bench/procs.py "$out/procs.py"
   cp scripts/measure/launch-ready-defaults.py "$out/defaults.py"
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
+  cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
   br_get_dmg "$out" "$dmg" "$headsha" || exit 3
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3
@@ -95,12 +96,12 @@ br_main() {
   mkdir -p "$mount"
   hdiutil attach "$out/head.dmg" -nobrowse -readonly -mountpoint "$mount" >/dev/null || { echo "BR attach failed"; exit 3; }
   found="$(find "$mount" -maxdepth 1 -name '*.app' | head -1)"
-  for arm in "${list[@]}"; do
+  for arm in ${list[@]+"${list[@]}"}; do
     mkdir -p "$out/$arm" && ditto "$found" "$out/$arm/$(basename "$found")" || { hdiutil detach -force "$mount" >/dev/null; exit 3; }
   done
   hdiutil detach "$mount" >/dev/null || hdiutil detach -force "$mount" >/dev/null
   echo "BR app $(basename "$found") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$out/${list[0]}/$(basename "$found")/Contents/Info.plist" 2>/dev/null)"
-  for arm in "${list[@]}"; do
+  for arm in ${list[@]+"${list[@]}"}; do
     br_arm "$out" "$arm" "$runs" "$settle" "$idle" "$([[ "$arm" == quit ]] && echo "$setting")" || rc=1
   done
   touch "$out/runs.jsonl" "$out/idle.jsonl"
@@ -143,7 +144,7 @@ br_get_dmg() {
     here="$(git rev-parse HEAD)"
     head="${headsha:-$here}"
     git cat-file -e "$head^{commit}" 2>/dev/null \
-      || git fetch --quiet https://github.com/manaflow-ai/cmux.git "$head" || { echo "BR cannot fetch $head"; return 3; }
+      || git fetch --quiet --recurse-submodules=no https://github.com/manaflow-ai/cmux.git "$head" || { echo "BR cannot fetch $head"; return 3; }
     git -c advice.detachedHead=false checkout --quiet --detach "$head" || return 3
     build_dmg "$out" head release; rc=$?
     git -c advice.detachedHead=false checkout --quiet --detach "$here" || return 3

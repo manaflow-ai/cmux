@@ -3,103 +3,97 @@ import Foundation
 import Testing
 
 /// The edges of "a pulled build is never offered, kept or installed" (``UpdaterService/followPulled()``)
-/// and "one click ends on the newest build" (``StagedUpdateRefresh/beforeInstall(updater:install:)``):
-/// a slow pulled list, an installer this app cannot cancel, and a found build that waits on its ask.
+/// and the install click's use of earlier reads (``StagedUpdateRefresh/beforeInstall(updater:install:)``):
+/// a slow refresh, an installer this app cannot cancel, and a found build that waits on its ask.
 @MainActor @Suite(.serialized) struct UpdatePulledEdgesTests {
     typealias Click = UpdateClickInstallsNewestTests
 
-    /// A pulled-list read that waits until ``open()``, then answers with `pulled`.
-    final class HeldList: @unchecked Sendable {
-        let (stream, continuation) = AsyncStream<Void>.makeStream()
-        let data: Data?
-        init(pulled: [String]? = nil) {
-            data = pulled.map { try! JSONSerialization.data(withJSONObject: $0.map { ["build": $0, "reason": "crashed at launch"] }) }
-        }
+    /// A pulled-list read that stays pending until ``open()``.
+    struct HeldList: Sendable {
+        let stream: AsyncStream<Void>
+        let continuation: AsyncStream<Void>.Continuation
+        // A struct cannot bind two stored properties from one initializer expression.
+        init() { (stream, continuation) = AsyncStream<Void>.makeStream() }
         func fetch() async -> Data? {
             for await _ in stream { break }
-            return data
+            return nil
         }
         func open() { continuation.finish() }
     }
 
-    func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-        return condition()
-    }
-
-    /// The appcast answers at once with newer build 500, and the pulled list takes past the click's
-    /// deadline: the click still gives way to 500 instead of installing stale staged build 300.
+    /// A feed read already found 500. A pending pulled-list read should not delay the swap.
     @Test func aSlowPulledListDoesNotLoseANewerBuild() async throws {
         let (h, installs) = Click.make(newer: true)
         let list = HeldList()
         defer { list.open() }
         h.updater.pulledWatch.fetch = { _ in await list.fetch() }
+        await Click.readAhead(h, list: false)
+
         h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && h.updater.lastProbe != nil }, "the click never read the feed")
-        for _ in 0..<40 where installs.count == 0 && h.sparkle.cancels == 0 {
-            try await Task.sleep(for: .milliseconds(20))
-            h.clock.advance(by: .seconds(1))
-        }
-        #expect(installs.count == 0, "the slow pulled list made the click install stale build 300")
-        #expect(h.sparkle.cancels == 1, "staged build 300 did not give way to 500")
+
+        #expect(installs.count == 0)
+        #expect(h.sparkle.cancels == 1)
+        #expect(h.updater.newestFetch == .click)
     }
 
-    /// The appcast answers at once with nothing newer, and the pulled list (which lists staged build
-    /// 300) takes past the click's deadline: the click waits for the list and never installs 300.
-    @Test func aSlowPulledListStillKeepsAPulledStagedBuildFromInstalling() async throws {
-        let (h, installs) = Click.make(newer: false)
-        let list = HeldList(pulled: ["300"])
+    /// An unanswered refresh does not clear a prior read that marked the staged build pulled.
+    @Test func aSlowPulledListStillKeepsAKnownPulledStagedBuildFromInstalling() async throws {
+        let (h, installs) = Click.make(newer: false, pulled: ["300"])
+        let cancel = h.updater.cancelStaged
+        h.updater.cancelStaged = { false }
+        await Click.readAhead(h)
+        try #require(h.updater.pulledWatch.isPulled("300"))
+        h.updater.cancelStaged = cancel
+        let list = HeldList()
         defer { list.open() }
         h.updater.pulledWatch.fetch = { _ in await list.fetch() }
+        let refresh = h.updater.pulledWatch.refresh()
+
         h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && h.updater.lastProbe != nil }, "the click never read the feed")
-        for _ in 0..<10 {
-            try await Task.sleep(for: .milliseconds(20))
-            h.clock.advance(by: .seconds(1))
-        }
-        #expect(installs.count == 0, "the deadline installed staged build 300 before the pulled list answered")
+
+        #expect(installs.count == 0)
+        #expect(h.sparkle.cancels == 1)
         list.open()
-        #expect(await eventually { h.sparkle.cancels == 1 }, "pulled build 300 was kept after the list answered")
-        #expect(installs.count == 0, "the click installed pulled build 300")
+        await refresh.value
     }
 
-    /// Sparkle stages pulled build 400 while the click waits for the pulled list: the click judges
-    /// 400, not the 300 it began with, and never installs it.
-    @Test func aPulledBuildStagedWhileTheClickWaitsIsNotInstalled() async throws {
-        let (h, installs) = Click.make(newer: false)
-        let list = HeldList(pulled: ["400"])
-        defer { list.open() }
-        h.updater.pulledWatch.fetch = { _ in await list.fetch() }
-        h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && h.updater.lastProbe != nil }, "the click never read the feed")
+    /// The pulled-list check applies to the build staged when the person clicks.
+    @Test func aPulledBuildStagedAfterTheReadIsNotInstalled() async throws {
+        let (h, installs) = Click.make(newer: false, pulled: ["400"])
+        await Click.readAhead(h)
+        try #require(h.updater.pulledWatch.isPulled("400"))
         h.sparkle.staged = "400"
-        list.open()
-        #expect(await eventually { h.sparkle.cancels == 1 }, "pulled build 400 was kept")
-        #expect(installs.count == 0, "the click installed pulled build 400")
+
+        h.updater.installClicked()
+
+        #expect(h.sparkle.cancels == 1)
+        #expect(installs.count == 0)
     }
 
-    /// Newer build 500 is on the appcast but no installer this app holds can be cancelled, and the
-    /// pulled list (listing staged 300) is slow: the click waits for the list instead of installing 300.
-    @Test func aNewerBuildWithNoCancellableInstallerStillWaitsForThePulledList() async throws {
-        let (h, installs) = Click.make(newer: true)
+    /// cmux#41013 review F2: a rollback's quit with `updates.installOnQuit` on cancels staged build
+    /// 300 instead of letting it install over the build just put in place.
+    @Test func aRollbackQuitCancelsTheStagedUpdate() {
+        let (h, installs) = Click.make(newer: false)
+        h.updater.rollbackQuitPending = true
+        #expect(h.updater.prepareForQuit() == .cancelPendingInstall)
+        #expect(h.sparkle.cancels == 1)
+        #expect(installs.count == 0)
+    }
+
+    /// A newer build is available and the staged one is known pulled. If Sparkle holds an
+    /// installer this app cannot cancel, the click opens the update sheet in the same turn.
+    @Test func aNewerBuildWithNoCancellableInstallerShowsTheSheet() async throws {
+        let (h, installs) = Click.make(newer: true, cancellable: false, pulled: ["300"])
+        h.updater.cancelStaged = { false }
+        await Click.readAhead(h)
+        try #require(h.updater.pulledWatch.isPulled("300"))
         var sheets = 0
         h.updater.presentUpdateUI = { sheets += 1 }
-        h.updater.stagedRefresh.cancellable = { false }
-        h.updater.cancelStaged = { false }
-        let list = HeldList(pulled: ["300"])
-        defer { list.open() }
-        h.updater.pulledWatch.fetch = { _ in await list.fetch() }
+
         h.updater.installClicked()
-        try #require(await eventually { h.feed.fetches == 1 && h.updater.lastProbe != nil }, "the click never read the feed")
-        for _ in 0..<10 {
-            try await Task.sleep(for: .milliseconds(20))
-            h.clock.advance(by: .seconds(1))
-        }
-        #expect(installs.count == 0, "the deadline installed staged build 300 before the pulled list answered")
-        list.open()
-        #expect(await eventually { sheets == 1 }, "the click ended in silence")
-        #expect(installs.count == 0, "the click installed pulled build 300")
+
+        #expect(sheets == 1)
+        #expect(installs.count == 0)
     }
 
     /// The list says running build 100 was pulled while a check runs: once that check ends with
@@ -173,18 +167,18 @@ import Testing
         #expect(installs.count == 0)
     }
 
-    /// No installer this app can cancel (Sparkle's own silent driver), and the pulled list not read
-    /// yet: the click reads it first, and a pulled staged build is still never installed; the update
-    /// sheet opens instead.
-    @Test func aPulledBuildWithNoCancellableInstallerIsNotInstalled() async throws {
-        let (h, installs) = Click.make(newer: false, pulled: ["300"])
-        var sheets = 0
-        h.updater.presentUpdateUI = { sheets += 1 }
-        h.updater.stagedRefresh.cancellable = { false }
+    /// The click hands off the staged build in the same turn when its first pulled-list read
+    /// is still pending, including when this app holds no cancellable installer.
+    @Test func anUnreadPulledListDoesNotDelayAnInstallerSparkleHolds() async {
+        let (h, installs) = Click.make(newer: false, cancellable: false)
         h.updater.cancelStaged = { false }
+        let list = HeldList()
+        defer { list.open() }
+        h.updater.pulledWatch.fetch = { _ in await list.fetch() }
+
         h.updater.installClicked()
-        #expect(await eventually { sheets == 1 }, "the click ended in silence")
-        #expect(installs.count == 0, "the click installed pulled build 300")
+
+        #expect(installs.count == 1)
     }
 
     /// With downloads asking, a cached appcast offers known-pulled build 500: it is not shown as
