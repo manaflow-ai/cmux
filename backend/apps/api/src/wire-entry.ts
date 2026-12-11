@@ -2,6 +2,7 @@ import type { Principal } from "@cmux/ownership"
 import { spaceOf, spacedEnv } from "./build-space.ts"
 import { floorRefusal, noteClient } from "./client-census.ts"
 import type { Env, RawEnv } from "./env.ts"
+import { markUnchecked } from "./front-link.ts"
 import { isMachineInstallKind } from "./machine-installs.ts"
 import { isCloudPath, platformForward } from "./platform-forward.ts"
 import { signInRules, ssoGate, versionRefusal } from "./policy-gate.ts"
@@ -37,7 +38,11 @@ const wire = async (request: Request, env: Env, spent: SpentTicket | undefined, 
   if (!authenticatedToken?.user || !authenticatedToken.team) return wireUnauthenticated()
   // A session names a shared team with the `team.<id>` subprotocol; TeamDO confirms the membership (team-select.ts).
   const selected = await selectTeam(env, { ...authenticatedToken, user: authenticatedToken.user, team: authenticatedToken.team }, protocols.find((p) => p.startsWith(TEAM_SUBPROTOCOL_PREFIX))?.slice(TEAM_SUBPROTOCOL_PREFIX.length))
-  if (!selected.ok) return Response.json({ error: { code: selected.code, message: selected.message } }, { status: selected.code === "owner.unreachable" ? 503 : 403 })
+  if (!selected.ok) {
+    const refused = Response.json({ error: { code: selected.code, message: selected.message } }, { status: selected.code === "owner.unreachable" ? 503 : 403 })
+    // The front's FRONT_LINK call failed: front.ts forwards the request to the API instead of sending this.
+    return selected.unchecked ? markUnchecked(refused) : refused
+  }
   const authenticated = selected.principal
   // A VM install has no socket (review P1): it reaches only the cloud.vm.* ops.
   if (isMachineInstallKind(authenticated.install_kind)) return Response.json({ error: { code: "auth.forbidden", message: "a VM install has no socket" } }, { status: 403 })
@@ -128,11 +133,14 @@ export const rootResponse = (): Response => new Response(null, { status: 404 })
 /** What `entry` leaves for the caller's own routes: the request's spaced env, its URL and the ticket it spent. */
 export type Entered = { readonly env: Env; readonly url: URL; readonly spent: SpentTicket | undefined }
 
+/** A response that ends the request; a socket's carries its spaced env and the ticket it spent (front.ts reissues it to forward an `unchecked` one). */
+export type Ended = { readonly response: Response; readonly env?: Env; readonly spent?: SpentTicket }
+
 /**
  * The start of every request, in order: the build space, the wire ticket spend, the platform cutover, the NEXT
  * Cloud refusal, the wire ticket mint and the wire sockets. A response ends the request; else the caller routes on.
  */
-export const entry = async (request: Request, raw: RawEnv): Promise<{ readonly response: Response } | Entered> => {
+export const entry = async (request: Request, raw: RawEnv): Promise<Ended | Entered> => {
   // The request's build space (build-space.ts): every object it reaches is that space's. Production refuses a dev space.
   const space = spaceOf(request, raw)
   if (!space.ok) return { response: space.response }
@@ -149,6 +157,6 @@ export const entry = async (request: Request, raw: RawEnv): Promise<{ readonly r
   // A single-use wire ticket for a browser socket (wire-ticket.ts): Authorization header only.
   if (url.pathname === "/v1/wire/ticket") return { response: await handleWireTicket(request, env) }
   const route = wireRoute(request, url.pathname)
-  if (route) return { response: await wire(request, env, spent, route.scope, route.id) }
+  if (route) return { response: await wire(request, env, spent, route.scope, route.id), env, ...(spent ? { spent } : {}) }
   return { env, url, spent }
 }

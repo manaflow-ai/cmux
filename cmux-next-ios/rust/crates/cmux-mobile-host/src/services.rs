@@ -1107,7 +1107,7 @@ fn daemon_exposure_refusal(
 /// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
 /// carries the line's text without its newline: the phone reads where it ends from its header.
 async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
-    if !deflate || line.len() < crate::link_deflate::MIN_BYTES {
+    if !deflate || line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
         return Bytes::from(line);
     }
     let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
@@ -1361,6 +1361,8 @@ async fn acpmux(
     let mut message = MessageAssembler::default();
     // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
     let mut asked = crate::chat_traffic::Asked::default();
+    // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
+    let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
     let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
@@ -1392,6 +1394,16 @@ async fn acpmux(
             event = receiver.recv() => match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
+                    // Which chats the phone shows (`acpmux_row_pace.rs`): answered here, it
+                    // changes only when a row goes, and acpmux never sees it.
+                    if let Some(reply) = rows.note_hint(&text, std::time::Instant::now()) {
+                        if let Some(reply) = reply
+                            && sender.send(Bytes::from(reply.into_bytes())).await.is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
                         tracing::warn!("acpmux request refused: its session could not be resolved");
@@ -1432,12 +1444,34 @@ async fn acpmux(
                         if methodless { for id in crate::acpmux_policy::response_ids(&text) { server_reply_ids.remove(&id); } }
                     }
                     asked.note(&text);
+                    rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }
                 }
                 _ => break,
             },
+            // A held row's interval ended.
+            _ = async {
+                match rows.due(std::time::Instant::now()) {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let mut lost = false;
+                // Judged again by what the phone may see now, not when the row was held.
+                let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                for text in rows.flush(std::time::Instant::now()) {
+                    let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
+                        lost = true;
+                        break;
+                    }
+                }
+                if lost { break; }
+            }
             message = ws_source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
@@ -1457,6 +1491,7 @@ async fn acpmux(
                             }
                         }
                     }
+                    let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
                     let framed = crate::link_deflate::frame(deflate, &text).await;
                     crate::chat_traffic::count(&text, framed.len(), &mut asked);
                     if sender.send(framed).await.is_err() {
@@ -1480,6 +1515,20 @@ async fn acpmux(
         }
     }
     let _ = ws_sink.close().await;
+    let paced = rows.stats();
+    if paced.replaced > 0 || paced.told > 0 {
+        tracing::info!(
+            phone = %peer.device_id,
+            every_ms = rows.every().as_millis() as u64,
+            rows_sent = paced.sent,
+            rows_sent_bytes = paced.sent_bytes,
+            rows_replaced = paced.replaced,
+            rows_replaced_bytes = paced.replaced_bytes,
+            open_told = paced.told,
+            open_last = paced.open,
+            "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
+        );
+    }
     if restarting {
         // The daemon is being taken over (RFD 0082 path 5): the phone opens a fresh channel at
         // once and asks its reads in flight again there, instead of reading an `eof` as a lost
@@ -2699,7 +2748,7 @@ mod session_exposure_queue_tests {
         use flate2::read::DeflateDecoder;
         use std::io::Read as _;
         let line = page_line(200);
-        assert!(line.len() >= crate::link_deflate::MIN_BYTES);
+        assert!(line.len() >= crate::link_deflate::DAEMON_MIN_BYTES);
         let framed = daemon_frame(true, line.clone()).await;
         assert_eq!(framed[0], crate::link_deflate::MARKER);
         let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
@@ -2721,7 +2770,7 @@ mod session_exposure_queue_tests {
         assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
         let large = page_line(200);
         assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
-        let mut binary = vec![0xFF; crate::link_deflate::MIN_BYTES + 10];
+        let mut binary = vec![0xFF; crate::link_deflate::DAEMON_MIN_BYTES + 10];
         binary.push(b'\n');
         assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
     }
