@@ -1,0 +1,20 @@
+# #78535 removed the relink's stream handoff after #78258 added its detector, but no lane ran that detector.
+# Run both relink handoff regressions on changes that can lose the caller's output or reacquire its own lock.
+[step.reload-relink-tests]
+job = "linux"
+land_gate = true
+timeout = 120
+title = "Reload relink preserves caller output and tag lock"
+about = "Existing relink regressions exercise the caller stream handoff and the real tag lock without a native build"
+inputs = [
+  "ci/steps.d/reload-relink-tests.toml",
+  "scripts/reload.sh",
+  "scripts/lib/tagged-reload-lock.py",
+  "tests/test-execution.d/reload.toml",
+  "tests/test_reload_relink_keeps_output.py",
+  "tests/test_reload_relink_keeps_tag_lock.py",
+]
+run = '''
+python3 tests/test_reload_relink_keeps_output.py
+python3 tests/test_reload_relink_keeps_tag_lock.py
+'''
