@@ -63,7 +63,11 @@ class HandoffQueue(unittest.TestCase):
             conc = job.get("concurrency")
             self.assertIsInstance(conc, dict, f"{name}: a callee job carries the handoff queue")
             self.assertIn(f"-{name}-", conc["group"], name)  # one group per job: a shared one would cancel its siblings
-            key = "needs.route.outputs.qkey || github.run_id" if name != "pipeline-fail-fast" else VAR
+            if name == "ci-infra-overlay":
+                # This setup callee runs before route, so it mirrors route.outputs.qkey directly.
+                key = "github.event.pull_request.head.sha || github.run_id"
+            else:
+                key = "needs.route.outputs.qkey || github.run_id" if name != "pipeline-fail-fast" else VAR
             self.assertIn(key, conc["group"], name)
             self.assertIs(conc["cancel-in-progress"], False, name)
 

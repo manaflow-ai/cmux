@@ -60,6 +60,10 @@ env:
 jobs:
   ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
+    concurrency:
+      # This setup callee runs before route, so it mirrors route.outputs.qkey directly instead of using needs.route.
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-ci-infra-overlay-${{ (github.event.action == 'ready_for_review' || github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0' && github.event.pull_request.head.sha || github.run_id }}
+      cancel-in-progress: false
     with:
       name: pr-router
       # The route waits on this job: on the shared cmux-linux pool it sat queued 35+ min behind 756 runs (2026-12-09)
