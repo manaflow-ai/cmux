@@ -418,6 +418,7 @@ export function AddAccountPanel({
       sending.current = false;
       setPendingState(false);
       setError(
+        // retry-prompt-ok: saving again submits the account credentials again: the person chooses
         t("environment.saveFailed", { reason: failure instanceof Error ? failure.message : t("picker.accountFailed") }),
       );
       return;
@@ -431,6 +432,7 @@ export function AddAccountPanel({
         },
         (failure: unknown) => {
           setError(
+            // retry-prompt-ok: saving again submits the account credentials again: the person chooses
             t("environment.saveFailed", {
               reason: failure instanceof Error ? failure.message : t("picker.accountFailed"),
             }),
