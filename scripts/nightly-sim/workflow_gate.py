@@ -219,6 +219,34 @@ def changed_workflows(root: Path, revision: str, candidates: tuple[str, ...] = D
     return [workflow for workflow in candidates if workflow in changed]
 
 
+def finding_key(finding: dict[str, str], root: Path) -> tuple[str, str, str]:
+    """A finding without the checkout's own path, so the same finding at the base and the head compare equal."""
+    message = finding.get("message", "").replace(str(root), "<root>")
+    return (finding.get("rule", ""), finding.get("job", ""), message)
+
+
+def baseline_findings(root: Path, revision: str, workflow_names: list[str]) -> dict[str, set[tuple[str, str, str]]]:
+    """The findings each workflow already had at ``revision`` (its base): those fail the base, not this change.
+
+    The base tree is written out once (the paths the lint and the simulator read); a workflow absent at the base has
+    no baseline, so every finding in it is new.
+    """
+    known: dict[str, set[tuple[str, str, str]]] = {}
+    with tempfile.TemporaryDirectory(prefix="workflow-gate-base-") as directory:
+        base = Path(directory)
+        archive = subprocess.run(["git", "archive", "--format=tar", revision, "--", ".github", "scripts"],
+                                 cwd=root, capture_output=True, check=True, timeout=120)
+        subprocess.run(["tar", "-x", "-C", str(base)], input=archive.stdout, check=True, timeout=120)
+        for node_version in (".node-version",):
+            if (root / node_version).exists():
+                (base / node_version).write_bytes((root / node_version).read_bytes())
+        for name in workflow_names:
+            path = base / name
+            if path.exists():
+                known[name] = {finding_key(f, base) for f in check_workflow(path, base)}
+    return known
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=REPO)
@@ -242,14 +270,27 @@ def main(argv: list[str] | None = None) -> int:
             print("workflow-gate: no named expensive workflow changed")
         return 0
     report = {str(path): check_workflow(path, root) for path in workflows}
-    failures = sum(len(items) for items in report.values())
+    # With --changed-since, only a finding the base did not have fails: a pull request that touches one line of a
+    # named workflow is not red for the base's own findings (cmux#79855 was, for 27 in cmux-next.yml and 5 in
+    # cmux-tui-artifacts.yml, none on a line it changed). The base's findings still print, as known.
+    known: dict[str, set[tuple[str, str, str]]] = {}
+    if args.changed_since:
+        known = baseline_findings(root, args.changed_since, workflow_names)
+    failures = 0
+    for name, (path, findings) in zip(workflow_names, report.items()):
+        base_keys = known.get(name, set())
+        for finding in findings:
+            finding["known"] = finding_key(finding, root) in base_keys
+        failures += sum(1 for finding in findings if not finding["known"])
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         for path, findings in report.items():
             for finding in findings:
-                print(f"{finding['rule']}: [{path}:{finding['job']}] {finding['message']}")
-            print(f"workflow-gate: {len(findings)} finding(s) in {path}")
+                tag = " (on the base too)" if finding["known"] else ""
+                print(f"{finding['rule']}: [{path}:{finding['job']}] {finding['message']}{tag}")
+            new = sum(1 for finding in findings if not finding["known"])
+            print(f"workflow-gate: {len(findings)} finding(s) in {path}, {new} new over the base")
     return 1 if failures else 0
 
 
