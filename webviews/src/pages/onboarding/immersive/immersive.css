@@ -1706,6 +1706,29 @@ html.cmux-immersive cmux-live-note {
   color: #ffffff;
 }
 
+.imm-yours-collapse-btn {
+  min-width: 48px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px; /* radius-allow: approved full-screen onboarding studio control */
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.72);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.imm-yours-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
 /* Settings-style discrete Text size slider (A ····· A  14 pt) right below Density */
 .imm-textsize-slider-wrap {
   display: inline-flex;

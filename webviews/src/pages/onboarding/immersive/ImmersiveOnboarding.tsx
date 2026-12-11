@@ -549,11 +549,7 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
 
 function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   if (!state.showDevBar) {
-    return (
-      <Button bare type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>
-        Dev
-      </Button>
-    );
+    return null;
   }
   const activeStages = resolveActiveStages(state);
   return (
@@ -649,8 +645,9 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 }
 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  if (state.stageIndex === 0 || state.stageIndex === 1) return null;
   const classicImporting = state.classicImport?.phase === "importing";
-  const stages = resolveActiveStages(state);
+  const stages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {stages.map((step, idx) => (
@@ -1140,7 +1137,8 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
 }
 
 function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const qrUrl = state.mobileQRURL || "https://cmux.com/ios";
+  const qrUrl =
+    state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
@@ -1841,6 +1839,16 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
                   </Button>
                 </Tooltip>
               )}
+              <Button
+                bare
+                type="button"
+                className="imm-yours-collapse-btn"
+                aria-label={panelHidden ? "Expand Make cmux yours" : "Collapse Make cmux yours"}
+                aria-expanded={!panelHidden}
+                onClick={() => handleTogglePanel()}
+              >
+                {panelHidden ? "Open" : "Hide"}
+              </Button>
             </div>
           </div>
 
