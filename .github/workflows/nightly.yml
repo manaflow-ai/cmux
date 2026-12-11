@@ -3563,7 +3563,8 @@ jobs:
         run: s=scripts/ci/nightly-steps/sign-refuse-superseded-resume.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
       # Why: docs/ci/nightly-workflow-notes.md#note-7
-      - name: Restore pinned Node from the CI cache bucket
+      - &restore-pinned-node-22
+        name: Restore pinned Node 22 from the CI cache bucket
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         continue-on-error: true
@@ -7259,6 +7260,7 @@ jobs:
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
         run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
       - *lint-report
+      - *restore-pinned-node-22
       - *set-up-node
       - *x56
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
