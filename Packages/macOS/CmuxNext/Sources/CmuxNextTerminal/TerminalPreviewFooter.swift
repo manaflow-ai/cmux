@@ -8,7 +8,7 @@ final class TerminalPreviewFooter: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()
+        NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()  // glass-opaque-allow: DEBUG fixture chrome surface keeps footer text legible
         bounds.fill()
         NSString(string: "Connected   UTF-8   LF   120 × 36").draw(at: CGPoint(x: 16, y: 7), withAttributes: [
             .font: Typography.system(.monospaced, size: TypeScale.caption, weight: TypeScale.regular),

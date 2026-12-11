@@ -16,7 +16,7 @@ final class TerminalFixtureGridView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let background = NSColor.textBackgroundColor
+        let background = NSColor.textBackgroundColor  // glass-opaque-allow: DEBUG terminal grid fixture needs an opaque text surface for deterministic cell contrast
         let foreground = NSColor.textColor
         background.setFill()
         bounds.fill()
