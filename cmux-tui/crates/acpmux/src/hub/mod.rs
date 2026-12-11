@@ -369,6 +369,7 @@ mod prompt_accept_tests;
 // The account's rate limit holds every turn of a chat until its reset.
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
+mod prompt_dedupe_index;
 pub(crate) mod prompt_images;
 mod prompt_ledger;
 mod prompt_line;
