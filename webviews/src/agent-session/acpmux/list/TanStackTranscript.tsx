@@ -1162,6 +1162,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
       const header = event.target;
       if (!(header instanceof Element) || header.closest(".acpmux-scroll") !== el) return;
+      // PromptText holds the whole user bubble because its Show more/less control sits below the
+      // text. Other disclosures, including inline tool groups, own their header and keep the list's
+      // bottom glide. Releasing follow for every anchored disclosure cancels that glide at the end.
+      const isPromptBubble = header.matches(".cv-user__bubble");
+      if (!isPromptBubble) return;
       // Release follow before an open is measured, so the hold and the bottom pin never compete.
       if (opening) {
         stopFollowing();
