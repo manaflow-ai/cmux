@@ -617,8 +617,11 @@ jobs:
               # --arg (HTTP 400 "arg \"\" is not allowed"), so every such row failed before it was sent (run
               # 47550391938, CmuxConnectivityTelemetry and CmuxMobileKit). The rerun script reads a missing
               # third argument as no filter.
+              # Mac fallback rows are pull-request recovery work. Rank them with PR jobs and give each row the
+              # same deadline as its timeout budget, so a busy Mac queue cannot consume the whole job before the
+              # row gets a chance to run.
               bash scripts/ci/timeout.sh --kill-after=30 "$left" \
-                python3 "$client/ci-client.py" run --class light --kinds mac \
+                python3 "$client/ci-client.py" run --class light --kinds mac --priority pr --deadline "${budget}s" \
                 --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?
