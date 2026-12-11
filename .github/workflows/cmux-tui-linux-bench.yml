@@ -19,7 +19,9 @@ permissions:
 
 jobs:
   redirect:
-    runs-on: ubuntu-latest # github-hosted-required: a one-line message, no checkout and no secret
+    # A one-line message, no checkout and no secret: the gate label other light jobs read (ci-failure-attribution.yml),
+    # never a GitHub-hosted label (a billing block must not stop CI).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     steps:
       - name: Point at feat-cmux-next
