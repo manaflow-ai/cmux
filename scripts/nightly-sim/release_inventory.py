@@ -12,12 +12,14 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ("precomputable", "reusable", "simulatable", "irreducible")
+NIGHTLY = ".github/workflows/nightly.yml"
 
 
 def digest(value: object) -> str:
@@ -35,6 +37,11 @@ def load_workflow(path: Path) -> dict:
 def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> list[dict]:
     rows = []
     context = {k: v for k, v in definition.items() if k != "jobs"}
+    # Mirror nightly_timing.py's historical job-name normalization for collision detection.
+    def historical_name(name: str) -> str:
+        return re.sub(r"\s*\(.*\)$", "", re.sub(r"\$\{\{.*?\}\}", "", name)).strip()
+
+    job_names = Counter(historical_name(j.get("name") or k) for k, j in definition["jobs"].items())
     for job_id, job in definition["jobs"].items():
         if jobs and job_id not in jobs:
             continue
@@ -44,17 +51,30 @@ def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> 
         operations = [("step", s) for s in job.get("steps", [])]
         if not operations:
             operations = [("job", job_context)]
+        display_job = job.get("name") or job_id
+        step_names = Counter(s.get("name") for kind, s in operations if kind == "step")
         occurrences: Counter = Counter()
         for kind, operation in operations:
             label = operation.get("id") or operation.get("name") or operation.get("uses") or "unnamed"
             occurrences[(kind, label)] += 1
             key = f"{workflow}:{job_id}:{kind}:{label}#{occurrences[(kind, label)]}"
+            step_name = operation.get("name") if kind == "step" else None
+            # Historical timing is keyed by display names, not source or matrix identity.
+            # A normalized matrix job or duplicate display name can misattribute time.
+            timing_eligible = (
+                kind == "step" and bool(step_name) and step_names[step_name] == 1
+                and historical_name(display_job) == display_job and job_names[display_job] == 1
+                and "${{" not in display_job
+                and "${{" not in step_name and "matrix" not in (job.get("strategy") or {})
+            )
             rows.append({
                 "key": key,
                 "workflow": workflow,
                 "job": job_id,
                 "kind": kind,
                 "name": operation.get("name", label),
+                "job_name": display_job,
+                "timing_eligible": timing_eligible,
                 "fingerprint": digest([context, job_context, operation]),
             })
     return rows
@@ -89,15 +109,57 @@ def report(rows: list[dict], reviews: dict) -> dict:
             "unmatched_reviews": sorted(set(reviews) - keys), "operations": rows}
 
 
+def attach_timing(result: dict, history: dict) -> None:
+    """Join nightly_timing.py history as name-only evidence, never as release proof.
+
+    Rank medians for review; they overlap and cannot be summed into wall time.
+    Missing/ambiguous names and matrix legs remain visibly unmeasured.
+    """
+    if not isinstance(history, dict) or not isinstance(history.get("jobs"), dict):
+        raise ValueError("timing history must contain a jobs object")
+    jobs = history["jobs"]
+    measured = []
+    coverage: Counter = Counter()
+    for row in result["operations"]:
+        row["historical_median_seconds"] = None
+        if row["workflow"] != NIGHTLY:
+            status = "different_workflow"
+        elif not row["timing_eligible"]:
+            status = "ambiguous_or_opaque"
+        else:
+            h = jobs.get(row["job_name"], {})
+            if not isinstance(h, dict) or not isinstance(h.get("steps", {}), dict):
+                raise ValueError(f"invalid timing history for job: {row['job_name']}")
+            value = h.get("steps", {}).get(row["name"])
+            if value is None:
+                status = "missing_history"
+            else:
+                if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"invalid timing duration: {row['key']}")
+                status = "historical_name_match"
+                row["historical_median_seconds"] = value
+                measured.append(row)
+        row["timing_status"] = status
+        coverage[status] += 1
+    ranked = sorted(measured, key=lambda r: (-r["historical_median_seconds"], r["key"]))
+    result["timing"] = {
+        "source": "nightly_timing.py history (display-name match; no source identity)",
+        "coverage": dict(sorted(coverage.items())),
+        "review_priority": [r["key"] for r in ranked if r["classification"] != "irreducible"],
+        "warning": "Overlapping historical step medians are not critical-path contributions or savings.",
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workflow", action="append", help="repo-relative workflow path; repeatable")
     parser.add_argument("--job", action="append", help="job ID filter; repeatable")
     parser.add_argument("--reviews", type=Path, help="optional JSON review ledger")
+    parser.add_argument("--timing-history", type=Path, help="optional nightly_timing.py history JSON")
     parser.add_argument("--strict", action="store_true", help="fail on unreviewed/stale operations or unmatched reviews")
     args = parser.parse_args()
     rows = []
-    for workflow in args.workflow or [".github/workflows/nightly.yml"]:
+    for workflow in args.workflow or [NIGHTLY]:
         path = (ROOT / workflow).resolve()
         relative = path.relative_to(ROOT).as_posix()
         rows.extend(inventory(relative, load_workflow(path), set(args.job) if args.job else None))
@@ -105,6 +167,8 @@ def main() -> int:
         parser.error("no operations matched")
     reviews = json.loads(args.reviews.read_text()) if args.reviews else {}
     result = report(rows, reviews)
+    if args.timing_history:
+        attach_timing(result, json.loads(args.timing_history.read_text()))
     print(json.dumps(result, indent=2))
     incomplete = result["unmatched_reviews"] or any(
         row["status"] != "reviewed" for row in result["operations"]
