@@ -6394,7 +6394,6 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
@@ -6829,7 +6828,7 @@ jobs:
 
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild]
     if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     environment: ${{ needs.decide.outputs.environment }}
     # Why: docs/ci/nightly-workflow-notes/concurrency.md
@@ -6921,7 +6920,13 @@ jobs:
         run: |
           ws="${GITHUB_WORKSPACE:-$PWD}"
           if [ ! -d "$ws/.git" ] || ! git -C "$ws" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
-            echo "runner workspace: no checkout yet (the warm checkout below fetches it)"; exit 0
+            if [ -d "$ws/.git" ]; then
+              echo "::warning title=runner workspace reset::incomplete .git without HEAD commit in ${ws}; clearing so warm checkout clones fresh"
+              find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+            else
+              echo "runner workspace: no checkout yet (the warm checkout below fetches it)"
+            fi
+            exit 0
           fi
           why=""
           if ! git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null; then why="HEAD's tree is not readable (objects missing)"
@@ -6931,7 +6936,20 @@ jobs:
             why="HEAD has scripts/ci and the working tree does not"
           fi
           if [ -n "$why" ]; then
-            echo "::error title=runner workspace corrupt::runner workspace corrupt on ${RUNNER_NAME%%-*} (${RUNNER_NAME}): ${why} in ${ws}; the next nightly-next pick skips this host"
+            # Self-heal before hard-failing: restore HEAD's tree+index if objects are readable, else clear the corrupt
+            # workspace so warm-checkout.sh clones fresh from the host mirror. Only fail if recovery itself fails.
+            if git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null \
+                && git -C "$ws" -c core.hooksPath=/dev/null reset -q --hard HEAD 2>/dev/null \
+                && [ -f "$ws/.git/index" ] && { ! git -C "$ws" cat-file -e HEAD:scripts/ci 2>/dev/null || [ -d "$ws/scripts/ci" ]; }; then
+              echo "::warning title=runner workspace recovered::recovered corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) via git reset --hard HEAD"
+              exit 0
+            fi
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+            if [ ! -e "$ws/.git" ]; then
+              echo "::warning title=runner workspace reset::cleared corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) so warm checkout clones fresh"
+              exit 0
+            fi
+            echo "::error title=runner workspace corrupt::runner workspace corrupt on ${RUNNER_NAME%%-*} (${RUNNER_NAME}): ${why} in ${ws} (recovery failed); the next nightly-next pick skips this host"
             exit 1
           fi
           echo "runner workspace: whole (HEAD $(git -C "$ws" rev-parse --short HEAD), index present, scripts/ci present)"
@@ -7019,6 +7037,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           LOOP_RETRY: *same-loop-retry-47
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
+          PREBUILT_APP: ${{ needs.nightly-next-build.result == 'success' && needs.nightly-next-build.outputs.app_sha256 != '' && '1' || '' }}
           IN_SLOT: 1
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
@@ -7102,14 +7121,22 @@ jobs:
           [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly signer::the build job's digest is not a sha256"; exit 1; }
           echo "PREBUILT_APP_SHA256=$DIGEST" >> "$GITHUB_ENV"
       # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
-      - &one-product
-        name: Take the prebuilt app
+      - name: Take the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: *pool-spares-5
+          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
+          PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}
+          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ needs.nightly-next-build.outputs.contract || needs.nightly-next-prebuild.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7359,9 +7386,20 @@ jobs:
         env:
           CMUX_STAPLE_APP_IN_DMG: "true"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg && bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg.sh"
+      - name: Check whether this attempt skipped the macOS matrix DMG wait
+        id: matrix-dmg-consumer
+        if: ${{ !env.LEFT_SLOT }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'; then
+            echo 'skipped=true' >> "$GITHUB_OUTPUT"
+          fi
       # macos-matrix-nightly checks it while this job goes on.
       - name: Hand the final DMG to the macOS matrix job
-        if: ${{ !env.LEFT_SLOT }}
+        if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         uses: *a-upload
         with:
           name: macos-matrix-dmg-${{ github.run_attempt }}
@@ -7561,6 +7599,7 @@ jobs:
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      # Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
       - name: Build, sign, notarize and upload the pre-warming .pkg
         id: one-pkg
         if: "steps.one-pkg-fence.outcome == 'success'"
@@ -7620,7 +7659,7 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-05-shadow-release-publisher.md
   shadow-release-publisher:
-    needs: [decide, nightly-next-one]
+    needs: [decide, nightly-next-one, publish-nightly]
     if: always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next'
     environment:
       name: ${{ needs.decide.outputs.environment }}
@@ -7637,6 +7676,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 60
+          filter: blob:none
       - *ci-infra-scripts
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
@@ -7646,6 +7686,7 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           RUN_ID: ${{ github.run_id }}
           SHADOW_DEPTH: "40"
+          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
         run: python3 scripts/ci/shadow_release_publisher.py
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild.md
@@ -7661,6 +7702,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
+      source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
+      contract: ${{ steps.prebuild-pack.outputs.contract }}
+      manifest: ${{ steps.prebuild-pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: &prebuild-steps
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-overlay-runs-once-after-the.md
@@ -7708,7 +7756,17 @@ jobs:
       - *x4
       - *pb3
       - *x5
-      - *one-product
+      - &one-product-no-handoff
+        name: Take the prebuilt app
+        if: ${{ !env.LEFT_SLOT }}
+        id: nightly-product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          # Producer and hedge jobs do not call prebuild-take.sh's take path, so they have no producer needs to read.
+          NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
+        run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - *x15
       - *x16
@@ -7761,8 +7819,19 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-build-clean-env.md
           CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-prebuild-publishes-r2.md
+      - name: Publish the prebuilt app to R2
+        id: prebuild-publish
+        if: ${{ !env.LEFT_SLOT }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
+        run: python3 scripts/ci/nightly_prebuild.py publish
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
+        id: up_app
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
@@ -7770,6 +7839,18 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
+      - name: Seed the direct LAN handoff
+        if: ${{ !env.LEFT_SLOT && steps.up_app.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.prebuild-pack.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ steps.prebuild-pack.outputs.sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ steps.prebuild-pack.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.prebuild-pack.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
   # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
@@ -7787,6 +7868,10 @@ jobs:
     outputs:
       app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
+      contract: ${{ steps.prebuild-pack.outputs.contract }}
+      manifest: ${{ steps.prebuild-pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: *prebuild-steps
 
@@ -7913,7 +7998,7 @@ jobs:
       - *one-helper-build
       - *x4
       - *x5
-      - *one-product
+      - *one-product-no-handoff
       - *x14
       - *x15
       - *x16
@@ -8132,7 +8217,6 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/cmux-next/lib
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
 
       - *ci-infra-scripts
@@ -8869,7 +8953,6 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
-            /scripts/ci/
       - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication
