@@ -70,10 +70,7 @@ const SIDE_WITHIN: Duration = Duration::from_secs(3);
 
 /// Copies of this daemon's listening sockets, kept to hand over.
 static OFFERED: Mutex<Option<(OwnedFd, Option<OwnedFd>)>> = Mutex::new(None);
-pub(crate) use crate::daemon_parts::listener_slots::{
-    OFFERED_EGRESS, OFFERED_MCP_GATEWAY, RECEIVED_MCP_GATEWAY, offer_egress, offer_mcp_gateway,
-    take_mcp_gateway,
-};
+use crate::daemon_parts::listener_slots::{OFFERED_EGRESS, OFFERED_MCP_GATEWAY, RECEIVED_MCP_GATEWAY};
 
 /// The pid this daemon handed its listeners to (0: none).
 static HANDED_TO: AtomicU32 = AtomicU32::new(0);
