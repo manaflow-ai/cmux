@@ -110,7 +110,7 @@ final class AgentPageChats {
         }
         let connector = SettingsModels.cloudSetup(
             environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-            openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
+            openSignInPage: { [weak services] url in DefaultBrowserSignIn.open(url) { services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) } })
         connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
         connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }
