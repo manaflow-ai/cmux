@@ -916,6 +916,9 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1081,6 +1084,9 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1323,6 +1329,9 @@
         }
       },
       "publish-nightly": {
+        "Restore RC DMG aliases for publication": {
+          "plumbing": true
+        },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
         },

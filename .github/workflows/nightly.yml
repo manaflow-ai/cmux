@@ -3920,6 +3920,11 @@ jobs:
           fi
 
 
+      - name: Check RC DMG aliases before deduplicating upload
+        id: rc-dmg-alias
+        if: needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SINGLE_DMG_HANDOFF == '1' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
+        run: bash .nightly-signing-control/scripts/nightly/rc-dmg-alias.sh check . "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
+
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
@@ -3930,6 +3935,7 @@ jobs:
           compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
+            ${{ steps.rc-dmg-alias.outputs.exclude }}
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
             appcast*.xml
           if-no-files-found: error
@@ -4203,6 +4209,12 @@ jobs:
         with:
           name: *variant-artifact
           path: final-dmg
+
+      - name: Restore RC DMG alias for verification
+        if: needs.decide.outputs.track == 'rc' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
+        env:
+          NIGHTLY_BUILD: *same-nightly-build-42
+        run: bash .publish-tooling/scripts/nightly/rc-dmg-alias.sh restore final-dmg "$CHANNEL_DMG_PREFIX" "$NIGHTLY_VARIANT" "$NIGHTLY_BUILD"
 
       - name: Verify final DMG artifact
         if: *shared-if-12
@@ -5393,6 +5405,15 @@ jobs:
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
           SOURCE: ${{ steps.source.outputs.source }}
         run: bash .publish-tooling/scripts/nightly/publish-choose-variants.sh
+
+      - name: Restore RC DMG aliases for publication
+        if: ${{ !env.LEFT_SLOT && needs.decide.outputs.track == 'rc' && steps.source.outputs.source == 'own' }}
+        env:
+          RC_BUILD: ${{ steps.source.outputs.build }}
+        run: |
+          for variant in $NIGHTLY_PUBLISH_VARIANTS; do
+            bash .publish-tooling/scripts/nightly/rc-dmg-alias.sh restore nightly-out "$CHANNEL_DMG_PREFIX" "$variant" "$RC_BUILD" || exit
+          done
 
       - &x80
         name: Require every DMG to match a tested digest
