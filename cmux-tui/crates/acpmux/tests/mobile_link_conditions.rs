@@ -1303,9 +1303,8 @@ struct Notice {
     session: String,
     /// A row's `recordKind` (else its `kind`).
     kind: String,
-    /// The JSON text, and what it takes on the phone's link.
+    /// The JSON text's bytes (the link's own are counted per message type, `TapInner`).
     text: u64,
-    link: u64,
     /// The bytes of the row's `timeBreakdown`, 0 without one.
     breakdown: u64,
     /// The JSON text itself, kept only for a capture (`TapInner::capture`).
@@ -1422,7 +1421,6 @@ impl Tap {
                         session,
                         kind: kind.to_owned(),
                         text: text.len() as u64,
-                        link,
                         breakdown,
                         body,
                     });
