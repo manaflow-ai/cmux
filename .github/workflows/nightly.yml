@@ -6762,6 +6762,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - *reserve-next-build-source
 
   release-manual-nightly-next-source:
@@ -6778,6 +6779,7 @@ jobs:
       contents: read
     steps:
       - *checkout-nightly-source-admission
+      - *ci-infra-scripts
       - name: Release the manual build source after split publication
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
