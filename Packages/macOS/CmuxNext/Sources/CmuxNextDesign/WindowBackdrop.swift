@@ -1,3 +1,4 @@
+import Foundation
 public import CoreGraphics
 public import CmuxNextDesignTokens
 
@@ -80,7 +81,11 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// cards lift with the native ones.
     public func cardLift(_ tokens: ThemeTokens) -> Double {
         guard selection != nil, !isOpaque, !tokens.isDark else { return 0 }
-        return automaticCardLift ?? Self.lightCardLift(tokens, tint: tintOpacity)
+        switch UserDefaults.standard.string(forKey: "variantVeilMode") ?? "auto" {
+        case "before": return 0
+        case "80104": return Self.lightCardLift
+        default: return automaticCardLift ?? Self.lightCardLift(tokens, tint: tintOpacity)
+        }
     }
 
     /// The lift a light theme's card needs over a picture under a tint of alpha `tint`: the least in
@@ -187,14 +192,22 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
         let resolvedSelection = selection ?? art.map(BackdropSelection.art)
         // A light theme over a picture whose stats are read, with no Opacity of the person's own: the automatic veil
         // (``PictureLegibility``), the lightest wash that keeps the theme's text readable over this picture.
-        let automatic = resolvedSelection != nil && workspaceTint == nil && tokens.backgroundOpacity >= 1
+        // DO NOT MERGE: gallery knob. variantVeilMode: before (0.56 floor, film cards), 80104 (fixed wash, 0.6 lift), auto.
+        let variantMode = UserDefaults.standard.string(forKey: "variantVeilMode") ?? "auto"
+        let automatic = resolvedSelection != nil && workspaceTint == nil && tokens.backgroundOpacity >= 1 && variantMode == "auto"
             ? legibility?.veil(tokens) : nil
+        let fixedWash: Double = {
+            guard variantMode == "before", !tokens.isDark else { return tokens.wallpaperTintOpacity }
+            let headroom = min(max((tokens.textPrimary.contrast(with: tokens.windowBackground) - 4.5) / 8, 0), 1)
+            let bias = min(max((tokens.windowBackground.relativeLuminance - 0.18) * 0.12, -0.03), 0.08)
+            return min(max(0.56 + (1 - headroom) * 0.10 + bias, 0.52), 0.76)
+        }()
         let opacity = if resolvedSelection != nil, let workspaceTint {
             min(max(workspaceTint, 0), Self.maximumWorkspaceTint)
         } else if resolvedSelection == nil || tokens.backgroundOpacity < 1 {
             tokens.backgroundOpacity
         } else {
-            automatic?.wash ?? tokens.wallpaperTintOpacity
+            automatic?.wash ?? fixedWash
         }
         self.init(backgroundOpacity: opacity, backgroundBlur: tokens.backgroundBlur,
                   reduceTransparency: reduceTransparency)
