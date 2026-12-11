@@ -131,7 +131,7 @@ extension NewTabPage {
         let services = source.services, machineID = source.daemon.machineID, content = source.workspace, previous = content?.pendingCreate
         let work: ActionWork = Task { @MainActor [weak source] in
             _ = await previous?.value
-            guard !Task.isCancelled, source != nil, await LayoutSizingCoordinator.waitUntil(timeout: .seconds(15), owner: "NewTabPage.moveToSplit", { source == nil || services.locateTab(key, onMachine: machineID) != nil }),
+            guard !Task.isCancelled, source != nil, await LayoutSizingCoordinator.waitUntil(timeout: .seconds(15), owner: "NewTabPage.moveToSplit", { source == nil || services.locateTab(key, onMachine: machineID) != nil }), // timeout: split relocation yields if the source tab never appears
                   source != nil, case let (tab, pane)? = services.locateTab(key, onMachine: machineID) else {
                 services.keyRouter.newTabInputCoordinator.endIncoming(keys, pageMade: false); return nil
             }
