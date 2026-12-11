@@ -185,7 +185,7 @@ for setting in "${fleet_cache_settings[@]}"; do
 done
 while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
 cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
-if [[ "${BUILD_TRACK:-}" == nightly-next && "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
   cas_limit_bytes=10737418240
 fi
 echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} KiB free under ${cas_dir:-/})" >&2

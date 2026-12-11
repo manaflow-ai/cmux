@@ -181,8 +181,21 @@ def flagged() -> bool:
     return os.environ.get(KEEP_STATE_FLAG) == '1'
 
 
+NEXT_STATE_TRACKS = ('nightly-next', 'rc')
+
+
 def state_key(runner: str) -> str:
     return ONE_JOB_STATE if flagged() else runner
+
+
+def track_state_key(runner: str, track: str = 'nightly-next') -> str:
+    """Keep RC DerivedData separate from nightly-next (different ARCHS/defines/icon) while sharing notices crates."""
+    base = state_key(runner)
+    return f'rc-{base}' if track == 'rc' else base
+
+
+def runner_state_roots(home: Path, runner: str) -> tuple[Path, ...]:
+    return tuple((home / STATE_ROOT / track_state_key(runner, t)).resolve() for t in NEXT_STATE_TRACKS)
 
 
 def one_job_host_root(home: Path) -> Path:
@@ -568,7 +581,7 @@ def mark_built(workspace: Path, home: Path, runner: str) -> bool:
     if not (dedicated(runner) or flagged()) or not derived.is_symlink():
         return False
     state_file = derived.resolve().parent / INCREMENTAL_STATE
-    if (home / STATE_ROOT / state_key(runner)).resolve() not in state_file.parents:
+    if not any(root in state_file.parents for root in runner_state_roots(home, runner)):
         return False
     state = read_state(state_file)
     if not checkpoint_complete(state):
@@ -640,9 +653,9 @@ def notices_cache(home: Path, runner: str) -> Path:
 
 
 def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str) -> bool:
-    if not (keeps_state(runner) or flagged()) or track != 'nightly-next':
+    if not (keeps_state(runner) or flagged()) or track not in NEXT_STATE_TRACKS:
         return False
-    runner_state = home / STATE_ROOT / state_key(runner)
+    runner_state = home / STATE_ROOT / track_state_key(runner, track)
     if flagged():
         runner_state.mkdir(parents=True, exist_ok=True)
         for private in (home / STATE_ROOT, runner_state):
@@ -702,22 +715,29 @@ def toolchain_identity() -> str:
 
 
 def seed_packages(packages: Path, workspace: Path) -> None:
-    """The host's package checkouts, seeded once from this slot's own (a clone, so nothing is fetched again),
-    without the slot's workspace-state.json."""
+    """The host's package checkouts, seeded once from this slot's own (or sibling nightly-next host root for rc)
+    as a clone so nothing is fetched again, without workspace-state.json."""
     if packages.exists():
         return
-    slot = workspace / '.spm-cache'
-    if slot.is_dir():
+    candidates = [workspace / '.spm-cache']
+    if packages.parent.name == 'rc':
+        candidates.append(packages.parent.parent / 'nightly-next' / 'SourcePackages')
+    for slot in candidates:
+        if not slot.is_dir():
+            continue
+        resolved = slot.resolve()
+        if not any(resolved.iterdir()):
+            continue
         staging = packages.with_name(f'{packages.name}.seed.{os.getpid()}')
         remove(staging)
         try:
             import apfs_clone
-            cloned = apfs_clone.clone_directory(slot.resolve(), staging)
+            cloned = apfs_clone.clone_directory(resolved, staging)
         except (ImportError, OSError):
             cloned = False
         try:
             if not cloned:
-                shutil.copytree(slot.resolve(), staging, symlinks=True)
+                shutil.copytree(resolved, staging, symlinks=True)
             # workspace-state.json holds the slot's absolute artifact paths; kept, every slot of the Mac read
             # that one slot's artifacts (run 43304572615). The build's resolve writes this tree's own.
             remove(staging / 'workspace-state.json')
@@ -924,7 +944,7 @@ def finish_host(root: Path, workspace: Path, home: Path, runner: str) -> None:
     derived = workspace / 'build-universal'
     if derived.is_symlink():
         slot = derived.resolve()
-        if (home / STATE_ROOT / state_key(runner)).resolve() in slot.parents:
+        if any(r in slot.parents for r in runner_state_roots(home, runner)):
             remove(slot.parent / INCREMENTAL_STATE)
             remove(slot)
     remove(derived)
@@ -944,7 +964,7 @@ def main(argv: list[str]) -> int:
     workspace = Path(os.environ.get('GITHUB_WORKSPACE', '.')).resolve()
     if len(argv) == 3 and argv[1] == 'prepare':
         runner = os.environ.get('RUNNER_NAME', '')
-        if (keeps_state(runner) or flagged()) and argv[2] == 'nightly-next':
+        if (keeps_state(runner) or flagged()) and argv[2] in NEXT_STATE_TRACKS:
             if prepare(workspace, Path.home(), runner, argv[2], toolchain_identity()):
                 cache = notices_cache(Path.home(), runner)
                 print(f'NEXT third-party notices read crate sources kept in {cache}')

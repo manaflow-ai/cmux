@@ -767,6 +767,47 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn('root=\n', self.build('1'))
         self.assertFalse(self.host.exists())
 
+    def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
+        """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
+        the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
+        nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-6'
+        self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
+        derived = self.slots['1'] / 'build-universal'
+        self.assertTrue(derived.is_symlink())
+        self.assertIn(f'rc-{nightly_only}', str(derived.resolve()))
+        self.assertTrue(state.mark_built(self.slots['1'], self.home, nightly_only))
+
+        # Host root SourcePackages for rc seeds from sibling nightly-next/SourcePackages when workspace .spm-cache is empty.
+        fleet_root = self.root / 'fleet-xcode'
+        nn_pkg = fleet_root / 'nightly-next' / 'SourcePackages'
+        (nn_pkg / 'checkouts/pkg').mkdir(parents=True)
+        (nn_pkg / 'checkouts/pkg/source.swift').write_text('seeded from nightly-next')
+        (nn_pkg / 'workspace-state.json').write_text('{"stale": true}')
+        rc_root = fleet_root / 'rc'
+        rc_root.mkdir(parents=True)
+        empty_ws = self.root / 'empty-rc-ws'
+        empty_ws.mkdir()
+        state.seed_packages(rc_root / 'SourcePackages', empty_ws)
+        self.assertEqual((rc_root / 'SourcePackages/checkouts/pkg/source.swift').read_text(), 'seeded from nightly-next')
+        self.assertFalse((rc_root / 'SourcePackages/workspace-state.json').exists())
+
+        # Compilation cache key matches between nightly-next and rc on owned minis.
+        fake_bin = self.root / 'fake-bin'
+        fake_bin.mkdir()
+        (fake_bin / 'xcodebuild').write_text('#!/bin/sh\necho "Xcode 26.6"\n')
+        (fake_bin / 'xcodebuild').chmod(0o755)
+        keys = {}
+        for track in ('nightly-next', 'rc'):
+            out_file = self.root / f'out-{track}.txt'
+            out_file.write_text('')
+            env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
+                   'RUNNER_NAME': 'cmux7s-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
+                   'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
+            subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
+                           env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)
+            keys[track] = out_file.read_text().strip()
+        self.assertEqual(keys['nightly-next'], keys['rc'])
+
 
 if __name__ == '__main__':
     unittest.main()
