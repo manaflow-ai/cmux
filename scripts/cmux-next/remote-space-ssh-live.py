@@ -55,7 +55,9 @@ T5's time (link drop to link back, and to the link leaving connected) is kept fo
 The chat's agent is a scripted stand-in (remote-space-proof/agent.py over acpmux's fake_agent.py): no model, no
 credentials, nothing copied from a Mac but the two scripts. One line per check: `LANE <lane> <id> PASS|FAIL|
 UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`, default $NX_ARTIFACTS):
-app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png.
+app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png,
+app-unified.log (the app's remote chat start and daemon timeout lines) and host-slow-requests.txt (the host daemon's
+slow request log), so a chat that never got a session or a timed-out terminal create leaves its cause.
 Exits 1 unless every check passes. The app quits and the tag's daemons stop at the end; the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
@@ -478,6 +480,7 @@ app = subprocess.Popen([BINARY], env={
     "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,860"},
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+RUN_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")  # the start of app-unified.log
 safe_print(f"app pid {app.pid}, port {PORT}, out {opts.out}", flush=True)
 procs = {}
 
@@ -1408,6 +1411,19 @@ finally:
         safe_print(ssh(f"kill {S['server_pid']}; true"), flush=True)
     with open(os.path.join(opts.out, "hop.jsonl"), "w") as f:
         f.write(ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true") + "\n")
+    # The app's remote chat start lines and daemon timeouts, and the host daemon's slow request log (C1, T8 causes).
+    try:
+        unified = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", RUN_STARTED, "--predicate",
+                                  f'processID == {app.pid} AND subsystem == "com.cmuxterm.app.next" AND '
+                                  'category IN {"agent-pane.remote", "daemon", "slow-requests"}'],
+                                 capture_output=True, text=True, timeout=120).stdout
+    except subprocess.TimeoutExpired:
+        unified = "log show timed out after 120 s\n"
+    with open(os.path.join(opts.out, "app-unified.log"), "w") as f:
+        f.write(unified)
+    with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
+        f.write(ssh("for f in $(find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 2>/dev/null); do "
+                    "echo \"== $f\"; tail -n 120 \"$f\"; done", timeout=90) + "\n")
     if S.get("harness_written"):
         ssh(f"rm -f {HARNESS_FILE}")
     if not opts.keep_host_files:
