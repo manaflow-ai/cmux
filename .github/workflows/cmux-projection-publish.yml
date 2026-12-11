@@ -43,8 +43,9 @@ jobs:
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
-    # Why: needs Docker (container); our own Docker hosts on attempt 1, a fresh Namespace VM of the job's measured size on a re-run (owned_linux_spill.py), Blacksmith only through the CI_OVERFLOW_LINUX switch.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && fromJSON('["cmux-linux","cmux-has-docker"]') || 'nscloud-ubuntu-24.04-amd64-4x16' }}
+    # Why: needs Docker (container). Attempt 1 runs on our own Docker hosts: cmux-has-netem keeps it on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker); a re-run gets a fresh Namespace VM of the job's measured size (owned_linux_spill.py); Blacksmith only through the CI_OVERFLOW_LINUX switch.
+    # As backend.yml's Docker jobs ask: cmux-has-docker alone is not in .github/live-runner-labels.txt (tests/test_ci_runs_on_live_set.py), and a runner gets cmux-has-netem only beside a Docker daemon its user can use.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && fromJSON('["cmux-linux","cmux-has-netem"]') || 'nscloud-ubuntu-24.04-amd64-4x16' }}
     timeout-minutes: 60
     container: public.ecr.aws/docker/library/rust:1.95.0-bullseye@sha256:28afaeb8445f2a2e7d878bd34ed39ba02bb517efb29986188cbd59b7cf4f2fdf
     outputs:
