@@ -41,7 +41,9 @@ class NoPinFile(unittest.TestCase):
 
     def test_nothing_names_a_pin_file(self) -> None:
         excludes = [f":(exclude){p}" for p in (*EXEMPT_PREFIXES, *EXEMPT)]
-        out = subprocess.run(["git", "-C", str(ROOT), "grep", "-n", "-I", "-E", PIN_PATH.pattern.replace(r"\b", ""),
+        # --cached: what cmux commits. CI's ci-infra overlay lays cmux-infra's tests over the working tree only
+        # (tests/test_ci_copy_guard_runs_on_every_pr.py among them); those are edited in cmux-infra, not here.
+        out = subprocess.run(["git", "-C", str(ROOT), "grep", "--cached", "-n", "-I", "-E", PIN_PATH.pattern.replace(r"\b", ""),
                               "--", ".", *excludes], capture_output=True, text=True)
         self.assertIn(out.returncode, (0, 1), out.stderr)
         found = [":".join(line.split(":", 2)[:2]) for line in out.stdout.splitlines()
