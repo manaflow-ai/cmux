@@ -528,6 +528,109 @@
 .acpmux-composer .acpmux-composer-remote-note {
   margin: 0 0 var(--ds-space-fixed-1);
 }
+/* Fused 1-line Attached Top Strip inside the composer box (Unsigned Account Prompt: attached-top-bar). */
+.acpmux-composer-remote-note.acpmux-unsigned-top-strip,
+.acpmux-composer .acpmux-composer-remote-note.acpmux-unsigned-top-strip {
+  --acpmux-unsigned-strip-h: 38px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  height: var(--acpmux-unsigned-strip-h);
+  margin: 0;
+  padding: 7px 8px 7px 12px;
+  box-sizing: border-box;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  background: var(--ds-surface-inset);
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--ds-color-divider, var(--acpmux-composer-edge));
+  color: var(--agent-muted);
+  font-size: var(--text-detail, 12px);
+  line-height: 16px;
+}
+.acpmux-unsigned-top-strip-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.acpmux-unsigned-top-strip-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--acpmux-warning, var(--agent-status-warning));
+}
+.acpmux-unsigned-top-strip-copy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-unsigned-top-strip-copy strong {
+  color: var(--agent-text);
+  font-weight: 500;
+}
+.acpmux-unsigned-top-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.acpmux-unsigned-strip-ghost,
+.acpmux-unsigned-strip-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 24px;
+  border: 0;
+  border-radius: var(--ds-radius-md, 6px);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+.acpmux-unsigned-strip-ghost {
+  padding: 0 8px;
+  background: transparent;
+  color: var(--agent-muted);
+}
+.acpmux-unsigned-strip-ghost:hover {
+  background: var(--ds-surface-hover);
+  color: var(--agent-text);
+}
+.acpmux-unsigned-strip-primary {
+  padding: 0 9px;
+  background: var(--ds-color-fg);
+  color: var(--ds-color-surface);
+}
+.acpmux-unsigned-strip-primary:hover {
+  opacity: 0.88;
+}
+.acpmux-unsigned-strip-ghost:focus-visible,
+.acpmux-unsigned-strip-primary:focus-visible {
+  outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus, var(--agent-text));
+  outline-offset: -1px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .acpmux-unsigned-strip-ghost {
+    transition:
+      background-color var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out),
+      color var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out);
+  }
+  .acpmux-unsigned-strip-primary {
+    transition: opacity var(--agent-motion-hover, 80ms) var(--agent-ease-out, ease-out);
+  }
+}
 /* Context (ComposerContext.tsx): composerLocation.css. */
 /* Legacy strip rules kept for ToolCards and NewTabScreen; TrustAsk itself now uses `<Surface role="ask">`. */
 .acpmux-trust-ask:not([data-surface-role]){display:flex;align-items:center;gap:var(--ds-space-fixed-1);min-height:34px;margin-bottom:var(--ds-space-fixed-2);padding:var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-1) var(--ds-space-fixed-3);box-sizing:border-box;border-radius:var(--acpmux-composer-radius,12px);background:var(--acpmux-composer-tray);color:var(--acpmux-composer-dim);font-size:13px}.acpmux-trust-ask-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.acpmux-tool-card .acpmux-trust-ask-text{padding:var(--ds-space-fixed-1) 0;white-space:normal;overflow-wrap:anywhere}.acpmux-tool-card-input{flex:0 1 220px;min-width:80px;height:26px;padding:0 var(--ds-space-fixed-2);box-sizing:border-box;border:1px solid var(--acpmux-composer-hover);border-radius:6px;background:var(--agent-page-bg,var(--acpmux-base));color:var(--agent-text);font:inherit}.acpmux-tool-card-input:focus{outline:none}.acpmux-tool-card:is(:focus-visible, :has(:focus-visible)) .acpmux-tool-card-input{border-color:var(--agent-text)}.acpmux-trust-ask-action:not(.ui-btn):disabled{opacity:.5;cursor:default}.acpmux-trust-ask-action:not(.ui-btn){flex:none;display:inline-flex;align-items:center;justify-content:center;gap:var(--ds-space-1);height:26px;padding:0 10px;border:0;border-radius:calc(var(--acpmux-composer-radius,12px) - 4px) /* radius-allow: concentric child of the 4px-padded composer-radius strip */;background:none;color:var(--agent-text);font:inherit;cursor:default}.acpmux-trust-ask-action:not(.ui-btn):hover{background:var(--acpmux-composer-hover)}.acpmux-trust-ask-action:not(.ui-btn):active{background:color-mix(in srgb,var(--agent-text) 20%,var(--agent-page-bg,var(--acpmux-base)))}.acpmux-trust-ask-action:not(.ui-btn):focus-visible{outline:1.5px solid var(--agent-text);outline-offset:1px}@media (prefers-reduced-motion:no-preference){.acpmux-trust-ask-action:not(.ui-btn){transition:background-color var(--agent-motion-hover,80ms) var(--agent-ease-out,ease-out)}}

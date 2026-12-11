@@ -302,12 +302,14 @@ extension LiveCoordinator {
         let auth = await pairing?.open(link: link, macID: macID)
         ConnectTimeline.shared.mark("pairing_opened")
         do {
-            let channel = try await link.openChannel(service: "daemon", args: DeflatedMessage.channelArgs)
+            let args = WorkspaceSync.channelArgs()
+            let channel = try await link.openChannel(service: "daemon", args: args)
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                                                                        pages: pages, known: known)))
+                                                                                        pages: pages, known: known,
+                                                                                        compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -502,7 +504,7 @@ extension LiveCoordinator {
                 }
                 await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
-                let daemon = try await link.openChannel(service: "daemon", args: DeflatedMessage.channelArgs)
+                let daemon = try await link.openChannel(service: "daemon", args: WorkspaceSync.channelArgs())
                 ConnectTimeline.shared.mark("daemon_channel_open")
                 // The link moved on, or this bind was ended (Retry, a new link), while the channel
                 // opened: it never binds over the list's current channel (review M2).
@@ -855,12 +857,26 @@ extension LiveCoordinator {
         let after = store.macStarting[session.macID] != nil ? max(after, Self.macStartingDeadline) : after
         session.workspacesTimeout = Task { [weak self, weak session, clock] in
             var heard = await Self.workspacesProgress(session)
+            // Windows in a row with nothing of the list on a link that still answered.
+            var quiet = 0
             while true {
                 do { try await clock.sleep(for: after) } catch { return }
                 guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
                 let now = await Self.workspacesProgress(session)
-                guard now.isProgress(since: heard) else { break }
-                heard = now
+                if now.isProgress(since: heard) {
+                    heard = now
+                    quiet = 0
+                    continue
+                }
+                // Nothing of the list for a window. A link that still carries frames from the Mac has
+                // the list's answer queued behind them (a chat's stream on a narrow relay: the setup's
+                // first answer took 10 to 29 s there, link_list_bench), or is changing paths: ending the
+                // try opens a new channel behind the same queue, every window, and the list never
+                // arrived (cellular, 2026-12-09). Such a link gets `workspacesQuietWindows` in all;
+                // a silent one fails at the first, as before.
+                quiet += 1
+                guard quiet < Self.workspacesQuietWindows, await WorkspaceSync.answers(link, within: after) else { break }
+                log.notice("workspaces: nothing of the list for \(quiet, privacy: .public) window(s) on a link that still answers: waiting")
             }
             guard let self, let session, session.currentLink === link, !self.listLive(session) else { return }
             // The Mac holds the daemon channel while its person answers "Allow … to connect?"
@@ -941,7 +957,9 @@ extension LiveCoordinator {
     static func workspacesProgress(_ session: MacSession?) async -> WorkspacesProgress {
         guard let client = session?.workspaces.daemon else { return WorkspacesProgress(channel: nil, bytes: 0) }
         let serial = session?.workspaces.connectionSerial
-        return WorkspacesProgress(channel: serial, bytes: await client.replyBytes)
+        // The list's pages come on a channel of their own (`WorkspaceListLane`): its bytes are the list's too.
+        let lane: UInt64 = await session?.workspaces.listLaneBytes ?? 0
+        return WorkspacesProgress(channel: serial, bytes: await client.replyBytes + lane)
     }
 
     /// Retry the Mac represented by the global connection banner.
@@ -1085,7 +1103,7 @@ extension LiveCoordinator {
     func publishPairing() {
         var state = focused.pairingState
         switch state {
-        case .idle, .paired: break
+        case .idle, .held, .paired: break
         default: if !asksPerson(about: focused) { state = .idle }
         }
         if pairingState != state { pairingState = state }
@@ -1115,7 +1133,12 @@ extension LiveCoordinator {
             guard let self, let session, session.currentLink === link else { return }
             self.setPairing(keys.takeReplaced() ? .waitingAfterNewKeys(mac: name) : .waiting(mac: name), for: session)
         }
-        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onWaiting: onWaiting) }
+        // Held while the Mac's app decides: the link waits, and nobody is asked to approve anything.
+        let onHeld: @MainActor @Sendable () -> Void = { [weak self, weak session] in
+            guard let self, let session, session.currentLink === link, !session.pairingState.asksPerson else { return }
+            self.setPairing(.held(mac: name), for: session)
+        }
+        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onHeld: onHeld, onWaiting: onWaiting) }
         return Task { @MainActor [weak self, weak session] in
             let outcome = await outcome.value
             guard let self, let session, session.currentLink === link else { return false }

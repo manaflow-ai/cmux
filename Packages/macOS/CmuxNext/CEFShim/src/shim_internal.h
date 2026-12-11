@@ -349,6 +349,8 @@ void NoteUnmatchedTab(int browser);
 int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
+// Chromium's own page zoom commands (IDC_ZOOM_PLUS, _NORMAL, _MINUS).
+bool IsPageZoomCommand(int command_id);
 // Binds the host's window request handler to the fork (API 8).
 void InstallWindowRequestHandler();
 // Binds the install prompt and omnibox suggestion handlers (API 12) and

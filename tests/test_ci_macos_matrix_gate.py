@@ -5,7 +5,7 @@ NIGHTLY 4690968277401 stopped in dyld before main on every macOS 15 Mac; the fre
 nightly Mac's macOS 27 and passed it. nightly.yml's macos-matrix-nightly job runs
 scripts/ci/nightly-steps/macos-matrix-gate.sh on the VM host: it takes the DMG the signing job hands over, and for one
 macOS at a time fetches the pinned image, runs scripts/fuzz/macos-matrix/vm.sh --suite basics, and deletes the image
-(Lawrence, 2026-12-03: "the gate runs on cmux-lawrence-2 as its own fleet job, and nightly publish waits on that job's
+(Lawrence, 2026-12-03: "the gate runs on lead-mac-2 as its own fleet job, and nightly publish waits on that job's
 verdict"). These cases run its decisions (scripts/ci/macos_matrix_gate.py), the script itself with a stand-in Tart,
 and the workflow: both publish paths wait for a pass, and anything else (a fail, no job, a cancelled or skipped job,
 no verdict in time) publishes nothing.
@@ -53,7 +53,7 @@ VERIFY_JOBS = ("nightly-next-one", "verify-final-dmg-nightly", "verify-recovered
 
 
 def tool(*args: str) -> str:
-    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True)
+    run = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
     return run.stdout.strip()
 
 
@@ -142,7 +142,7 @@ class FakeClock:
 
 
 def job(name: str, status: str = "completed", conclusion: str | None = "success", marker: str | None = "success",
-        runner: str = "cmux-lawrence-2") -> dict:
+        runner: str = "lead-mac-2") -> dict:
     steps = [{"name": "Check every supported macOS, one at a time", "conclusion": conclusion}]
     if marker is not None:
         steps.append({"name": MARKER, "conclusion": marker})
@@ -358,7 +358,7 @@ class PoolDecisionsTest(unittest.TestCase):
             self.assertIn("| 27 |", summary.read_text())
             (Path(d) / "macos-matrix-leg-1-27-primary/leg.json").write_text(json.dumps(self.leg("27", "fail")))
             run = subprocess.run([sys.executable, "-I", str(TOOL), "aggregate", "--images", str(IMAGES), "--legs", d,
-                                  "--github-output", str(out)], capture_output=True, text=True)
+                                  "--github-output", str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, 1, "a fail holds the build")
             self.assertIn("::error", run.stdout)
             self.assertIn("verdict=fail", out.read_text().splitlines()[2:])
@@ -503,7 +503,7 @@ exit 0
                         "the host's reclaimer was asked for room before the fetch was refused")
 
     def test_a_host_short_of_the_floor_makes_room_then_fetches(self) -> None:
-        """Run 47187656696 (2026-12-03): cmux-lawrence-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
+        """Run 47187656696 (2026-12-03): lead-mac-2 had 135 GB free, 8 GB short of macOS 27's 43 GB image plus
         the 100 GB floor; the gate refused it without asking the host's reclaimer, and the nightly was not published."""
         self.free_kb.write_text(str(135 * 10**9 // 1024))
         self.reclaim_to_kb.write_text(str(300 * 1024 * 1024))
@@ -597,7 +597,9 @@ exit 0
         self.assertEqual((slots / "vm1/pid").read_text(), str(live.pid), "a live holder's slot is never taken")
         live.kill()
         live.wait()
-        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="1")
+        # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
+        # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)
 
@@ -638,7 +640,7 @@ exit 0
         self.assertFalse(any("home=14" in c and ("delete" in c or "stop" in c) for c in self.calls()))
 
     def test_the_gate_is_a_shell_script_that_parses(self) -> None:
-        subprocess.run(["bash", "-n", str(GATE)], check=True)
+        subprocess.run(["bash", "-n", str(GATE)], check=True, stdin=subprocess.DEVNULL)
 
     def run_against_api(self, waiter_status: str = "in_progress", *args: str) -> tuple[subprocess.CompletedProcess, str, list]:
         """The gate on its --artifact path against a stand-in GitHub API; the waiting signing job in `waiter_status`."""
@@ -813,6 +815,22 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertNotIn(STEP, names, name)
             self.assertFalse(any("macos-matrix-gate.sh" in str(s.get("run", "")) for s in steps), name)
 
+    def test_only_blocking_one_job_legs_stop_when_signing_finishes(self) -> None:
+        steps, _ = self.steps(LEG_JOB)
+        check = next(s for s in steps if "macos-matrix-gate.sh" in str(s.get("run", "")))
+        waiter = check["env"]["NIGHTLY_MATRIX_WAITER_JOB"]
+        for one_job, blocks, expected in (
+            ("true", "", ""),
+            ("true", "1", "nightly-next-one"),
+            ("false", "", ""),
+            ("false", "1", ""),
+        ):
+            with self.subTest(one_job=one_job, blocks=blocks):
+                self.assertEqual(evaluate(waiter, {
+                    "needs.decide.outputs.one_job": one_job,
+                    "vars.MACOS_MATRIX_BLOCKS": blocks,
+                }), expected)
+
     def test_each_verify_path_hands_over_the_dmg_it_publishes(self) -> None:
         for name, dmg, artifact in (("nightly-next-one", "final-dmg/", ARTIFACT),
                                     ("verify-final-dmg-nightly", "final-dmg/", ARTIFACT),
@@ -884,7 +902,7 @@ class MatrixJobWiringTest(unittest.TestCase):
         self.assertLess(names.index(check["name"]), first_publish)
         for checked, source, ok in (("own", "own", 0), ("own", "recovered", 1), ("", "own", 1), ("recovered", "recovered", 0)):
             run = subprocess.run(["bash", "-c", check["run"]], env={"CHECKED": checked, "SOURCE": source, "PATH": "/usr/bin:/bin"},
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run.returncode, ok, (checked, source))
 
     def test_the_wait_covers_the_whole_check(self) -> None:
