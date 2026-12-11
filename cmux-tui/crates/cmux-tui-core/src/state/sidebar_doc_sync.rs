@@ -371,7 +371,11 @@ fn placed_loose_before(
 }
 
 /// The item of the nearest earlier member of `group` (before `position`)
-/// that is in the group's item `parent`, passing over closed members.
+/// that is in the group's item `parent` on the same side of its pins
+/// (`pinned`), passing over closed members. A group lists its pinned
+/// members first, so a member on the other side is no anchor: an unpinned
+/// member placed after a pin would land before the unpinned members that
+/// come earlier in the old order.
 fn placed_member_before(
     connection: &Connection,
     doc: &Doc,
@@ -379,9 +383,12 @@ fn placed_member_before(
     (section, parent): (&str, &str),
     group: &str,
     mut position: i64,
+    pinned: bool,
 ) -> anyhow::Result<Option<ItemId>> {
     while let Some(row) = member_before(connection, group, position)? {
-        if let Some(id) = row_sibling(connection, doc, local, &row, section, Some(parent))? {
+        if let Some(id) = row_sibling(connection, doc, local, &row, section, Some(parent))?
+            && doc.item(&id).is_some_and(|item| item.pinned_in_group() == pinned)
+        {
             return Ok(Some(id));
         }
         position = row.position;
@@ -453,7 +460,23 @@ fn sync_row(
     }
     let anchor = match (&row.group, parent.as_deref()) {
         (Some(group), Some(parent)) => {
-            placed_member_before(connection, doc, local, (&section, parent), group, row.position)?
+            // A member pinned in a group, or a workspace coming from the
+            // Pinned band, stays on the group's pinned side.
+            let pinned = placed.as_ref().is_some_and(|item| {
+                item.pinned_in_group()
+                    || (item.section == PINNED_SECTION_ID
+                        && item.parent.is_none()
+                        && item.body.workspace().is_some())
+            });
+            placed_member_before(
+                connection,
+                doc,
+                local,
+                (&section, parent),
+                group,
+                row.position,
+                pinned,
+            )?
         }
         _ => placed_loose_before(connection, doc, local, &section, row.position, true)?,
     };
