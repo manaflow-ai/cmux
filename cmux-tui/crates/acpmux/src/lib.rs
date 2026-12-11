@@ -85,6 +85,7 @@ pub mod consent_grant;
 pub mod daemon_service;
 #[path = "cli/errors.rs"]
 pub mod errors;
+pub mod gh_shim_path;
 #[path = "cli/harness_login.rs"]
 pub mod harness_login;
 #[path = "cli/harness_registry.rs"]
