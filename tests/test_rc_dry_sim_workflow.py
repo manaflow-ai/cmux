@@ -3,8 +3,9 @@
 
 rc-dry-sim simulates rc-intel-dry-run.yml against feat-cmux-next's workflow tree and ci-infra/stable's
 scripts/ci overlay:
-- .rc-dry-tree must include scripts/upload-sentry-dsyms.sh so cmux-tui-artifacts.yml's sentry-dsyms job
-  does not exit 127 during simulation.
+- .rc-dry-tree must check out the full /scripts/ directory so simulated nightly.yml and
+  cmux-tui-artifacts.yml steps (e.g. scripts/select-ci-xcode.sh, scripts/upload-sentry-dsyms.sh)
+  do not exit 127 on missing top-level scripts.
 - .rc-dry-overlay must check out ci-infra/stable's scripts/ci (or vars.CI_INFRA_PIN) and pass
   --overlay-root .rc-dry-overlay when rc_dry.py supports it, matching live nightly.yml's ci-infra overlay.
 - Optional array expansions under set -euo pipefail must use bash 3.2-safe ${arr[@]+"${arr[@]}"} guards.
@@ -43,7 +44,7 @@ def _simulate_step() -> dict:
 
 
 class RcDrySimWorkflowTest(unittest.TestCase):
-    def test_feat_cmux_next_sparse_checkout_includes_sentry_dsyms_script(self) -> None:
+    def test_feat_cmux_next_sparse_checkout_includes_all_scripts(self) -> None:
         step = _checkout_by_path(".rc-dry-tree")
         self.assertIsNotNone(step, "expected actions/checkout step for .rc-dry-tree")
         sparse_lines = [
@@ -51,25 +52,10 @@ class RcDrySimWorkflowTest(unittest.TestCase):
             for line in str((step["with"] or {}).get("sparse-checkout") or "").splitlines()
             if line.strip()
         ]
-        self.assertIn("scripts/upload-sentry-dsyms.sh", sparse_lines)
-
-    def test_feat_cmux_next_sparse_checkout_includes_every_top_level_script(self) -> None:
-        # Run 48780882314 (2026-12-11): nightly.yml's build-nightly-app 'Select Xcode' runs
-        # ./scripts/select-ci-xcode.sh, which the list left out, so the simulator saw exit 127.
-        # nightly.yml and cmux-tui-artifacts.yml start many top-level scripts/*.sh and *.py
-        # (install-zig-ci.sh, sign-cmux-bundle.sh, prune_nightly_release_assets.py, ...);
-        # one file per line falls behind each new one, so the list takes them all.
-        step = _checkout_by_path(".rc-dry-tree")
-        self.assertIsNotNone(step, "expected actions/checkout step for .rc-dry-tree")
-        with_cfg = step.get("with") or {}
-        self.assertEqual(str(with_cfg.get("sparse-checkout-cone-mode")).lower(), "false")
-        sparse_lines = [
-            line.strip()
-            for line in str(with_cfg.get("sparse-checkout") or "").splitlines()
-            if line.strip()
-        ]
-        self.assertIn("scripts/*.sh", sparse_lines)
-        self.assertIn("scripts/*.py", sparse_lines)
+        self.assertTrue(
+            any(line in {"/scripts/", "scripts/", "scripts"} for line in sparse_lines),
+            f".rc-dry-tree sparse-checkout must include all of /scripts/ (got {sparse_lines!r})",
+        )
 
     def test_checks_out_ci_infra_stable_overlay_and_passes_overlay_root(self) -> None:
         step = _checkout_by_path(".rc-dry-overlay")
