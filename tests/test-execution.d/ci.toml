@@ -1462,6 +1462,10 @@ path = "tests/test_ci_source_lint_guard_structure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_source_mtime_index_flags.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
 
