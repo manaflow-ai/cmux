@@ -1403,6 +1403,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
               // or is being brought up to date after it (the running answer shows in full then).
               wantedPlace == nil, !placePursues, !placeSeeks,
               !surface.pageOffScreen, !showingAfterOffScreen, !restsOffScreen, !offScreenPending,
+              // The answer ended with `chat.streamEnd` at ahead and the reader is away from it: the reload
+              // leaves its far rows to be measured later (`endedTurn`), which the whole path does.
+              !(Self.streamEndsAhead && !surface.following && lastRunningTurn != nil && (pace?.trailingTurn ?? source.runningTurn()) == nil),
               steadyWaitingTurns == 0, steadyWaitingBelow == 0, !steadyForcesWaiting,
               lookup.layouts.environment?.wrapCode == wrap, layout.columnWidth == base.columnWidth,
               turns.count == base.turnCount, let storeLast = turns.last, storeLast.id == base.lastTurn,
