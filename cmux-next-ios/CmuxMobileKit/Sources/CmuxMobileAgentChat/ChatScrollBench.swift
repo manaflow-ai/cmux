@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileModel
 import CmuxMobileSupport
 import Darwin
 import Foundation
@@ -2297,6 +2298,12 @@ final class ChatScrollBench: NSObject {
             "landing": list.keepsReaderThroughPage ? (list.benchLandsWhole ? "whole" : "steps once") : (list.benchLandsWhole ? "whole twice" : "steps"),
             "rowText": ChatRowText.mode.rawValue,
             "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
+            // The run's proof of its arm: the trial's gauge (one bit a fix that is on) and every
+            // developer switch the app's defaults hold at this launch, whichever file it came from.
+            "zeroFixes": ZeroTrial.fixesOn(),
+            "switches": UserDefaults.standard.dictionaryRepresentation()
+                .filter { $0.key.hasPrefix("devswitch.") }
+                .map { "\($0.key.dropFirst(10))=\($0.value)" }.sorted(),
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
