@@ -1226,8 +1226,16 @@ jobs:
           # took that branch, and its queue (6-13 min on Blacksmith on
           # 2026-10-28) sat between preflight and the build.
           owns_key=false
+          # An RC ref (rc/**) whose commit has no universal manifest builds (run_macos) even when its tree is
+          # published: a feat-cmux-next run publishes the tree arm64-only, and the RC run found it "published; nothing
+          # to build" and never built x86_64 (rc/v2.0.0 run 48711044583, tree a4a5cbf7, 2026-12-11; feat-cmux-next
+          # fixed it in #80049).
+          rc_build=false
+          if [[ "$run_macos" == true && "$REF" == refs/heads/rc/* ]]; then
+            rc_build=true
+          fi
           if [[ "${STALE:-}" != true && -z "$owner_run_id" ]] &&
-              ! [[ "$tree_ready" == true && "$daemon_tested" == false ]]; then
+              { [[ "$rc_build" == true ]] || ! [[ "$tree_ready" == true && "$daemon_tested" == false ]]; }; then
             owns_key=true
             echo "This run owns tree $key; tree-owner-wait is skipped."
           fi
