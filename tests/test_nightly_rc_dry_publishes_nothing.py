@@ -437,5 +437,33 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
 
+class UniversalPublisherWaitTests(unittest.TestCase):
+    def test_only_terminal_build_failure_stops_an_active_publisher(self) -> None:
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^universal_artifacts_wait_state\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match, "universal resolver needs a job-level terminal verdict")
+        for outer, progress, expected in (
+            ("active", "failed build x86_64: https://example.invalid/job/1",
+             "ended failed build x86_64: https://example.invalid/job/1"),
+            ("active", "building", "active"),
+            ("active", "rebuilding", "active"),
+            ("active", "stalled runner", "active"),
+            ("active", "unknown", "active"),
+            ("unknown", "failed stale read", "unknown"),
+            ("ended failure: https://example.invalid/run/1", "unknown",
+             "ended failure: https://example.invalid/run/1"),
+        ):
+            with self.subTest(outer=outer, progress=progress):
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c",
+                     'artifacts_runs_state() { printf "%s\\n" "$OUTER"; }\n'
+                     + 'artifacts_run_progress() { printf "%s\\n" "$PROGRESS"; }\n'
+                     + match.group(0) + "\nuniversal_artifacts_wait_state fixture"],
+                    env={**os.environ, "OUTER": outer, "PROGRESS": progress},
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
