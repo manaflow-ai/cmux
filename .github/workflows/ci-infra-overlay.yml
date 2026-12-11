@@ -40,9 +40,9 @@ jobs:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     # vars.CI_INFRA_PUBLIC_FETCH == '1' (2026-12-11): every event fetches the public mirror (ci-infra/stable carries the
     # same cmux-infra sha as ci-stable) on the Linux pool, so no push, dispatch or schedule run waits on cmux-need-secret
-    # for a one-minute fetch. 04:11Z: 205 jobs queued there, 190 of them this fetch, holding NIGHTLY and RC runs.
+    # for a one-minute fetch. The pr-router pull-request path is hosted below and avoids the shared cmux-linux queue.
     if: ${{ inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
