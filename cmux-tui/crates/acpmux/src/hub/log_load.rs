@@ -278,6 +278,9 @@ impl Hub {
             loaded.2 = true;
             return;
         }
+        // Seed prompt/inbox dedupe once while the log is already cold-loading. Resends then join
+        // these records in memory instead of reopening cold segments for every request.
+        self.load_prompt_dedupe_index(session);
         // A plain load's folds begin past the last quiet load's seq, from what it carried, or at
         // the log's start (`restore_point.rs`); `read_to` is the seq they read through. A load
         // for a journal restore reads the whole log: its recovery runs later, on the records the
