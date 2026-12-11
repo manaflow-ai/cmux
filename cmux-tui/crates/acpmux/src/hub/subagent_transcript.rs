@@ -12,8 +12,8 @@
 //! Neither a workflow index nor a sibling session folder grants access.
 //!
 //! A transcript the host's disk hygiene compressed in place (`agent-<agentId>.jsonl.zst`, zstd up
-//! to `--long=31`, cmux-infra `transcript_hygiene.py`) is read the same way, decompressed: on
-//! cosmic-gray 12,174 of 19,623 subagent transcripts were `.zst` (2026-12-10), and every one of
+//! to `--long=31`, host tooling) is read the same way, decompressed: on
+//! most subagent transcripts on a long-running host were `.zst` (2026-12-10), and every one of
 //! them answered `transcript.missing`, so the pane showed nothing for most past agents.
 //!
 //! The caller names plain ids, never a path, and nothing the harness says becomes one: the

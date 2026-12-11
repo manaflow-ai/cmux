@@ -558,7 +558,7 @@ fn compress(dir: &Path, agent: &str) {
     std::fs::remove_file(plain).unwrap();
 }
 
-/// cosmic-gray, 2026-12-10: 12,174 of 19,623 subagent transcripts were compressed in place by disk
+/// On a long-running host, most subagent transcripts were compressed in place by disk
 /// hygiene (`agent-<id>.jsonl.zst`) and each answered `transcript.missing`.
 #[test]
 fn a_transcript_compressed_in_place_reads_like_the_plain_one() {
