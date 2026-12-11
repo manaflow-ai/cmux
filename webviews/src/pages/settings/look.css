@@ -779,7 +779,15 @@
 }
 
 :root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .settings {
-  --look-card-fill: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
+  /* Over a picture in a light theme the card lays the theme background under its rows
+     (--cmux-picture-card-lift, WindowBackdrop.cardLift: 0.6, else 0), so the picture's colours stay
+     behind the cards (Leo, 2026-12-11: "the lighter mode tint causes the colouring to dominate the
+     background to much"). At 0 it is the faint ink film it always was. */
+  --look-card-fill: color-mix(
+    in srgb,
+    var(--cmux-surface-solid, Canvas) calc(var(--cmux-picture-card-lift, 0) * 100%),
+    color-mix(in srgb, var(--polish-ink) 4.5%, transparent)
+  );
   --look-control-fill: color-mix(in srgb, var(--polish-ink) 9.5%, transparent);
   --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
 }
