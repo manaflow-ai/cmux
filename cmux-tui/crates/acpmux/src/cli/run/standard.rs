@@ -2131,7 +2131,7 @@ pub(crate) fn moved_note(row: &Value) -> Option<String> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod moved_note_tests {
     use super::*;
     use serde_json::json;
