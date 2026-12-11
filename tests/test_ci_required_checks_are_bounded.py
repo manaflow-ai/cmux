@@ -44,11 +44,6 @@ ALWAYS_BOUNDED = ("ci-status", "web-validation")
 # pull_request workflows that end a superseded run themselves instead of with a
 # concurrency group, and why a group would be wrong there.
 OWN_SUPERSESSION = {
-    # Its pull_request and push runs only debounce: each waits for quiet (at
-    # most a few minutes) and exits 0 once it sees a newer event's run
-    # (next_batch.py `superseded`), within its 15-minute timeout. Cancelling one
-    # instead would read as a red run on the pull request.
-    "cmux-next-batch.yml": "debounce runs supersede themselves and exit 0",
     # Its seconds-long `changed` gate has no group on purpose: it diffs against the previous head, and a push that
     # measures nothing must not cancel the head still being measured. The measuring `report` job cancels per pull
     # request through its own job-level concurrency.

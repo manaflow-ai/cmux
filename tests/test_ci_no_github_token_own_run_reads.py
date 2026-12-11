@@ -73,7 +73,6 @@ BASELINE: set[str] = {
     # artifact can carry it yet; it fails open (an unread verdict runs the simulator leg).
     "scripts/ci/ios_macos_leg.py",
     "scripts/ci/manual_dispatch_guard.py",
-    "scripts/ci/next_batch.py",
     "scripts/ci/nightly_next_hedge_verdict.py",
     # nightly-next-one asks whether the prebuild job (a sibling, still running) has started or uploaded yet, so
     # neither needs nor an artifact download can carry it; every wait fails over to compiling here (cmux#66768).

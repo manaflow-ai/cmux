@@ -8,8 +8,7 @@
 #   fleet-scheme-app.sh JOB_ID DERIVED_DATA
 #
 # Needs vars.CMUX_FLEET_CONTROLLER (CONTROLLER) and an owned runner the controller
-# admits (the client is fetched from the controller and checked by sha256, as
-# cmux-next-batch.yml does). Exit 0: the app is in place. Anything else: no app;
+# admits (the client is fetched from the controller and checked by sha256). Exit 0: the app is in place. Anything else: no app;
 # the caller compiles on this Mac instead (the logged fallback).
 set -euo pipefail
 job="${1:?usage: fleet-scheme-app.sh JOB_ID DERIVED_DATA}"

@@ -87,10 +87,6 @@ PR_EVENTS = ("pull_request", "pull_request_target")
 
 # Workflows whose superseded pull request runs are deliberately not cancelled.
 ALLOWED = {
-    # Debounce runs supersede themselves and exit 0 (next_batch.py
-    # `superseded`); a cancel would read as a red run. The batch job is never
-    # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
-    "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
