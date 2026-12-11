@@ -966,6 +966,12 @@ def front_window():
     return (rpc("debug.windows").get("recency") or [None])[0]
 
 
+def window_of_workspace(ws):
+    """The window that lists `ws`: its id, the Space it shows and the workspace it selects (C8's evidence)."""
+    return next(({"window": w.get("id"), "space": w.get("space"), "selected": w.get("selected")}
+                 for w in rpc("debug.windows").get("windows") or [] if ws in (w.get("workspaces") or [])), None)
+
+
 def bring_to_front(window):
     for _ in range(len(window_ids()) + 1):
         if front_window() == window:
@@ -995,6 +1001,12 @@ def second_window_chat():
     new_ws = act("space.newWorkspace", {"space": "default"})  # the front window's (it takes a room target, not a window)
     made = [c for c in new_ws.get("created") or [] if str(c).startswith("ws_")] or wait(
         lambda: sorted(set(workspaces()) - spaces_before), "a workspace of This Mac in the second window", 30) or []
+    # space.newWorkspace acts in `windows.active` (the key window first, not the one in front): in runs 11 and 13 no
+    # window's panes held the new workspace, so nothing presented the decoy and its chat had no page ("about:blank").
+    # Put it in the second window by name; `placed` and `shown_at_setup` record where it is.
+    for ws in made[:1]:
+        act("moveWorkspaceToWindow", {"window": second}, target={"kind": "workspace", "id": ws})
+    placed = window_of_workspace(made[0]) if made else None
     # New Chat in that workspace's terminal pane (untargeted, run 3 put it in a column beside Home's dock, which no
     # pane of the window showed): the chat of this Mac is the focused tab of a pane of the second window.
     term_pane = next((t.get("pane") for m in made for t in tabs(workspaces().get(m))), None)
@@ -1012,7 +1024,8 @@ def second_window_chat():
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": main})
     act("tab.focus", target={"kind": "tab", "id": S["browser"]})
     S["c8"] = {"windows": window_ids(), "main": main, "second": second, "decoy": decoy.get("id"), "opened": opened,
-               "main_in_front": back, "decoy_state": decoy_state}
+               "main_in_front": back, "decoy_state": decoy_state, "workspace": (made or [None])[0], "placed": placed,
+               "shown_at_setup": window_of_workspace((made or [None])[0]) if made else None}
     note("C8: a second window shows a chat of this Mac", **{k: v for k, v in S["c8"].items() if k != "decoy_state"},
          decoy_origin=((S["c8"]["decoy_state"] or {}).get("composerInputs") or {}).get("origin"))
     if not back:
@@ -1042,16 +1055,17 @@ def second_window_judge():
     decoy_state = decoy.get("result") if isinstance(decoy.get("result"), dict) else decoy
     prompts = [r for r in (decoy_state or {}).get("transcript") or [] if r.get("kind") in ("user", "assistant")]
     origin = (space_chat.get("composerInputs") or {}).get("origin")
-    # The decoy as the daemon and the app's resolver see it (no agent page needed: runs 3-5 found no page for a chat
-    # of a window behind the run's): a tab of This Mac's daemon with no session (nothing was sent to it).
+    # The decoy by its page (the second window shows its workspace), and as the daemon and the app's resolver see it:
+    # a tab of This Mac's daemon with no session (nothing was sent to it).
     decoy_tab = next((t for t in all_tabs() if t["id"] == c8["decoy"]), {})
     where = rpc("debug.remote.origin", {"pane": decoy_tab.get("pane")}) if decoy_tab.get("pane") else {}
     decoy_row = next((t for t in (where.get("pane") or {}).get("tabs") or [] if t.get("id") == c8["decoy"]), {})
     page_origin = ((decoy_state or {}).get("composerInputs") or {}).get("origin")
     on_this_mac = (where.get("pane") or {}).get("daemon_local") is True and decoy_row.get("origin") == "home"
     check("chat", "C8", origin == "remote" and S.get("c1_passed") is True and not prompts and not decoy_tab.get("agent_session")
-          and on_this_mac and page_origin in (None, "local"),
+          and on_this_mac and not decoy.get("error") and page_origin in (None, "local"),
           space_chat_origin=origin, c1_passed=S.get("c1_passed"), decoy_rows=prompts[:3], decoy_error=decoy.get("error"),
+          decoy_window=window_of_workspace(decoy_tab.get("workspace")), setup_window=c8.get("placed"),
           decoy_tab=decoy_tab, decoy_resolver=decoy_row, decoy_daemon_local=(where.get("pane") or {}).get("daemon_local"),
           decoy_page_origin=page_origin, windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
 
