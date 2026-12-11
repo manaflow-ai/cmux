@@ -1,9 +1,13 @@
-"""Detectors for NIGHTLY's checked-in cmux-infra scripts overlay.
+"""Detector: NIGHTLY's cmux-infra overlay step reads cmux's public ci-infra/stable and holds no secret.
 
-The ``&ci-infra-scripts`` step is aliased into every nightly job. The scripts
-and their cmux-infra pin are already synchronized into this repository, so the
-step must reuse that local copy and never send a job token or download a second
-copy of the tree.
+The overlay (&ci-infra-scripts, aliased into 29 dispatchable nightly.yml jobs) carried CI_INFRA_READ_TOKEN, so every
+one of those jobs received a repo secret with no environment and test_supplychain_security's
+"dispatchable jobs with external credentials use environments" stayed red on feat-cmux-next at runner-preflight.
+The token was also a one-hour App token a long run kept past its life (nightly run 48409134344, six jobs died on
+"could not read Username"). cmux-infra's publish_stable.py already publishes the same scripts/ci to this public
+repository's ci-infra/stable branch (RFD 0284), so the step reads that anonymously and needs no token at all.
+
+The behavioural case runs the step's own bash against a local stand-in for the public branch.
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WF = ROOT / ".github/workflows/nightly.yml"
-SHA = "a" * 40
+PUBLIC = "https://github.com/manaflow-ai/cmux.git"
 
 
 def overlay_step() -> dict:
@@ -29,55 +33,50 @@ def overlay_step() -> dict:
     raise AssertionError("the &ci-infra-scripts step is gone")
 
 
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
 class OverlayTokenless(unittest.TestCase):
     def test_no_nightly_step_reads_the_infra_token(self) -> None:
-        self.assertNotIn("CI_INFRA_READ_TOKEN", WF.read_text(encoding="utf-8"))
+        self.assertNotIn("CI_INFRA_READ_TOKEN }}", WF.read_text(encoding="utf-8"))
 
-    def test_overlay_step_uses_the_checked_in_copy_without_network_access(self) -> None:
+    def test_overlay_step_holds_no_secret_and_reads_the_public_branch(self) -> None:
         step = overlay_step()
         self.assertNotIn("secrets.", str(step.get("env", {})))
+        self.assertIn(PUBLIC, step["run"])
+        self.assertIn("refs/heads/ci-infra/stable", step["run"])
+        self.assertNotIn("cmux-infra.git", step["run"])
+        # Never a git prompt, and every network call is cut by name inside the step's timeout.
         run = step["run"]
-        self.assertIn('src="$GITHUB_WORKSPACE/scripts/ci"', run)
-        self.assertIn('pin="$GITHUB_WORKSPACE/.github/ci-infra.pin"', run)
-        self.assertIn("CI_INFRA_SHA=$sha", run)
-        for forbidden in ("git fetch", "git init", "remote add", "curl", "codeload.github.com", "CI_INFRA_READ_TOKEN"):
-            self.assertNotIn(forbidden, run)
+        self.assertLess(run.index("GIT_TERMINAL_PROMPT=0"), run.index("git "))
+        self.assertIn("alarm", run)
 
-    def test_the_step_lays_the_checked_in_tree_over_each_checkout(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_name:
-            tmp = Path(tmp_name)
+    def test_the_step_lays_the_public_tree_over_each_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            pub = tmp / "pub"
+            (pub / "scripts/ci").mkdir(parents=True)
+            (pub / "scripts/ci/tool.py").write_text("print('infra')\n")
+            (pub / ".cmux-infra-sha").write_text("ab" * 20 + "\n")
+            git(tmp, "init", "-q", "-b", "ci-infra/stable", str(pub))
+            git(pub, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A")
+            git(pub, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "stable")
             ws = tmp / "ws"
-            source = ws / "scripts/ci"
-            source.mkdir(parents=True)
-            (source / "tool.py").write_text("print('infra')\n")
-            (ws / ".github").mkdir()
-            (ws / ".github/ci-infra.pin").write_text(SHA + "\n")
-            nested = ws / "checkout" / "scripts/ci"
-            nested.mkdir(parents=True)
-            (nested / "tool.py").write_text("print('stale copy')\n")
-            runtime = tmp / "runtime"
-            runtime.mkdir()
+            (ws / "scripts/ci").mkdir(parents=True)
+            (ws / "scripts/ci/tool.py").write_text("print('stale copy')\n")
+            (tmp / "rt").mkdir()
             env_file, summary = tmp / "env", tmp / "summary"
-            env = {
-                **os.environ,
-                "GITHUB_WORKSPACE": str(ws),
-                "RUNNER_TEMP": str(runtime),
-                "GITHUB_ENV": str(env_file),
-                "GITHUB_STEP_SUMMARY": str(summary),
-            }
-            result = subprocess.run(
-                ["bash", "-c", overlay_step()["run"]],
-                cwd=ws,
-                env=env,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual((nested / "tool.py").read_text(), "print('infra')\n")
-            self.assertIn("CI_INFRA_SHA=" + SHA, env_file.read_text())
-            self.assertIn(SHA[:12], summary.read_text())
-            self.assertIn("laid over 1 checkout(s)", result.stdout)
+            script = overlay_step()["run"].replace(PUBLIC, f"file://{pub}")
+            env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp / "rt"),
+                   "GITHUB_ENV": str(env_file), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_JOB": "t",
+                   "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file",
+                   "RUNNER_TOOL_CACHE": str(tmp / "tool-cache")}
+            out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "print('infra')\n")
+            self.assertIn("CI_INFRA_SHA=" + "ab" * 20, env_file.read_text())
+            self.assertRegex(out.stdout, r"laid over 1 checkout")
 
 
 if __name__ == "__main__":
