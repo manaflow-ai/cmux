@@ -229,7 +229,7 @@ final class SidebarFooterBand {
     /// room it steps out of the line (zero frame). Returns its maxX in the sidebar's coordinates, nil while it does
     /// not show (`sidebar.showLiveToggle` off, `sidebar.noFade`, or no room).
     @discardableResult
-    func placeLiveToggle(before searchMinX: CGFloat?, on line: CGRect? = nil) -> CGFloat? {
+    func placeLiveToggle(before searchMinX: CGFloat?) -> CGFloat? {
         guard let host else { return nil }
         let button = host.liveButton
         guard host.design.sidebarSections.showLiveToggle, !host.design.sidebarSections.noFade else {
@@ -239,9 +239,7 @@ final class SidebarFooterBand {
         button.isHidden = false
         let side = searchSide
         let x: CGFloat, midY: CGFloat
-        if let line {
-            (x, midY) = (line.minX + Metrics.space4, line.midY)
-        } else if let row = bandFirstRow {
+        if let row = bandFirstRow {
             (x, midY) = (row.itemsMaxX + Metrics.space2, row.frame.midY)
         } else {
             let footer = host.footer.frame
@@ -268,15 +266,11 @@ final class SidebarFooterBand {
     /// of the line (zero frame), and the window's top row shows it while the sidebar is hidden.
     /// Returns its maxX in the sidebar's coordinates, nil while it does not show.
     @discardableResult
-    /// `line`: the line to stand on instead of the band's first row (the account row look moves the
-    /// spaces strip up a line and takes the first row for the account's name).
-    func placeLiveBadge(before searchMinX: CGFloat?, after liveMaxX: CGFloat? = nil, on line: CGRect? = nil) -> CGFloat? {
+    func placeLiveBadge(before searchMinX: CGFloat?, after liveMaxX: CGFloat? = nil) -> CGFloat? {
         guard let host, let badge = host.liveModeBadge, !badge.isHidden else { return nil }
         let size = badge.fittingSize
         var x: CGFloat, midY: CGFloat
-        if let line {
-            (x, midY) = (line.minX + Metrics.space4, line.midY)
-        } else if let row = bandFirstRow {
+        if let row = bandFirstRow {
             (x, midY) = (row.itemsMaxX + Metrics.space2, row.frame.midY)
         } else {
             let footer = host.footer.frame
