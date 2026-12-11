@@ -105,8 +105,10 @@ SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 # waiting for, never under the fixed floor. A 712 MB app (run 48486480319) needs 6 MB/s to land in 120 s.
 # The floor is the slowest link still faster than compiling: run 48629897618's REST read of a 722 MB hand-off ran at
 # 1.2 MB/s, had all 722 MB at the 600 s bound the old 2 MiB/s floor gave it, and nightly-next-one compiled for
-# 20+ min instead. At 1 MiB/s that archive gets about 12.5 min, still well under a compile.
-DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(1024 * 1024)))
+# 20+ min instead. Run 48725806355 (2026-12-11): the signer read 703 of 723 MB at 0.8 MB/s and hit the 900 s floor 20 MB short,
+# so nightly-next-one failed with a good app in the artifacts and the NIGHTLY fell 77 min behind main. At 0.5 MiB/s a
+# 723 MB archive gets about 24 min, still under a 30 min compile.
+DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(512 * 1024)))
 DOWNLOAD_SLACK_SECONDS = 60
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
