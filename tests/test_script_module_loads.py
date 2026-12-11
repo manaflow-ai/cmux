@@ -486,7 +486,9 @@ class ScriptModuleLoadTests(unittest.TestCase):
             with self.subTest(first=order[0]):
                 self.assertEqual(run.returncode, 0, stderr[-4000:])
                 result = json.loads(stdout.strip().splitlines()[-1])
-                self.assertEqual(result["two"], {})
+                # A private copy is loaded by path in each file on purpose (PRIVATE_COPIES): its copies are never shared.
+                two = {rel: names for rel, names in result["two"].items() if Path(rel).stem not in PRIVATE_COPIES}
+                self.assertEqual(two, {})
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
