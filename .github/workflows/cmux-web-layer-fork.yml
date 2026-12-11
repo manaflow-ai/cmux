@@ -40,7 +40,7 @@ jobs:
     with:
       name: cmux-web-layer-fork
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   layer:
     if: github.repository != 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/')
