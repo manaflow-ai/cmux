@@ -113,10 +113,11 @@ extension CEFRuntime {
             // Counts are nil while Chromium holds a store busy: the drop check then waits for the next flush, but the
             // call still runs, because the first check after open is what ends a migration (Chromium loaded its stores,
             // so its own schema migration is past).
-            let found = await Task.detached(priority: .utility) {
+            let found = await Task.detached(priority: .utility) { () -> BrowserProfileCookieDrop? in
                 owner.checkAfterOpen(counts: CEFProfileLifecycle.persistentCookieCounts(root: root) ?? [:])
+                    .flatMap(BrowserProfileCookieDrop.init(detector:))
             }.value
-            guard let self, let found, let drop = BrowserProfileCookieDrop(detector: found) else { return }
+            guard let self, let drop = found else { return }
             report(drop)
         }
     }
@@ -145,7 +146,7 @@ extension CEFRuntime {
         session.owner = nil
         session.stopFlushes()
         let root = storage.root, mode = session.launch?.mode, checked = session.reportedDrop
-        let found = await Task.detached(priority: .userInitiated) { () -> [String: Any]? in
+        let found = await Task.detached(priority: .userInitiated) { () -> BrowserProfileCookieDrop? in
             if mode == .heldElsewhere {
                 // This process never held the root: nothing to close; the throwaway root goes.
                 try? FileManager.checked.removeItem(at: root.deletingLastPathComponent())
@@ -155,12 +156,12 @@ extension CEFRuntime {
             // stamp as it was: Rust writes counts only for `normal`).
             let counts = mode == .normal ? CEFProfileLifecycle.persistentCookieCounts(root: root) : nil
             // The stores are closed or flushed now: the detector's last chance this launch, before the stamp moves on.
-            let found = mode == .normal && !checked ? counts.flatMap { owner.checkAfterOpen(counts: $0) } : nil
+            let found = mode == .normal && !checked ? counts.flatMap { owner.checkAfterOpen(counts: $0) }.flatMap(BrowserProfileCookieDrop.init(detector:)) : nil
             let closed = owner.close(counts: counts)
             if let error = closed.error { CEFProfileLifecycle.logger.error("profile close: \(error, privacy: .public)") }
             return found
         }.value
-        if let drop = found.flatMap(BrowserProfileCookieDrop.init(detector:)) { report(drop) }
+        if let drop = found { report(drop) }
     }
 }
 

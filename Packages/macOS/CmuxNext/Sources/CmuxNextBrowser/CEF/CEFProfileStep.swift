@@ -10,7 +10,7 @@ nonisolated struct CEFProfileStep: Sendable {
     var launch: CEFProfileLaunch
 }
 
-extension CEFProfileLifecycle {
+nonisolated extension CEFProfileLifecycle {
     /// The keychain and profile step, before `CefInitialize` and off the main thread: cmux's own Safe Storage item
     /// (``CEFKeyTagMigration/prepareKeychain(item:root:switches:keychain:productDirName:applicationSupport:around:)``),
     /// then the root's owner (``CEFProfileLifecycle/prepare(identity:engine:ephemeralRoot:migrate:)``), which runs the
@@ -72,7 +72,7 @@ extension CEFProfileLifecycle {
     /// version (`159.0.0.0`).
     static func engineVersions(frameworkDirectory: URL?) -> BrowserEngineVersions {
         guard let frameworkDirectory,
-              let data = try? Data(blockingContentsOf: frameworkDirectory.appending(path: "Resources/Info.plist")),
+              let data = try? Data(blockingContentsOf: frameworkDirectory.appending(path: "Resources/Info.plist", directoryHint: .notDirectory)),
               let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let version = info["CFBundleShortVersionString"] as? String else { return BrowserEngineVersions() }
         return BrowserEngineVersions(cef: version, chromium: version)

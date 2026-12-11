@@ -25,8 +25,11 @@ nonisolated final class CEFProfileOwner: Sendable {
     static let stateNames = ["created", "closed", "locked", "migrating", "open", "closing", "corrupt_recovering",
                              "held_elsewhere", "downgrade_copy", "refused"]
 
-    // crash-allow: the pointer is only dereferenced by Rust under the handle Mutex, one call at a time, as the FFI requires.
-    private struct Handle: @unchecked Sendable { let pointer: OpaquePointer }
+    /// The handle's address: Rust dereferences it only under the lock, one call at a time, as the FFI requires.
+    private struct Handle: Sendable {
+        let address: UInt
+        var pointer: OpaquePointer { OpaquePointer(bitPattern: address)! }  // never 0: made from a non-null pointer
+    }
     private let handle: Mutex<Handle?>
 
     typealias Reply = CEFProfileLifecycle.Reply
@@ -40,7 +43,7 @@ nonisolated final class CEFProfileOwner: Sendable {
               cmux_browser_profile_abi_version() == Self.abiVersion,
               let pointer = data.withUnsafeBytes({ cmux_browser_profile_new($0.bindMemory(to: UInt8.self).baseAddress, $0.count) })
         else { return nil }
-        handle = Mutex(Handle(pointer: pointer))
+        handle = Mutex(Handle(address: UInt(bitPattern: pointer)))
     }
 
     deinit {
@@ -137,7 +140,7 @@ nonisolated final class CEFProfileOwner: Sendable {
     #else
     init?(identity: CEFProfileLifecycle.Identity) { return nil }
 
-    private static let unavailable = Reply(object: ["error": "unavailable"], state: "closed")
+    private static var unavailable: Reply { Reply(object: ["error": "unavailable"], state: "closed") }
     func acquire() -> Reply { Self.unavailable }
     func waitForRelease(milliseconds: Int) -> Reply { Self.unavailable }
     func plan(_ engine: CEFProfileLifecycle.Engine) -> Reply { Self.unavailable }
