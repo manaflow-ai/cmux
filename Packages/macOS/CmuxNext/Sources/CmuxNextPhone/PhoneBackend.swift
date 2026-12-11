@@ -18,6 +18,8 @@ public protocol PhoneBackend: Sendable {
     func send(_ input: PhoneInput, to id: PhoneDeviceID) async throws
     /// The screen's accessibility tree, frames in device points.
     func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement
+    /// The element at `point` (device points), without its children; nil when nothing is there.
+    func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement?
     /// The screen size in the points taps use (iOS points, Android dp), current orientation.
     func screenPoints(_ id: PhoneDeviceID) async throws -> PhonePoint
     /// The argv that streams the device log to a terminal (`cmux phone logs` opens it in a terminal tab).
@@ -37,6 +39,11 @@ extension PhoneBackend {
 
     public func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement {
         throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
+    }
+
+    /// The smallest element of the tree whose frame holds `point`.
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        try await accessibilityTree(id).element(at: point)
     }
 
     public func appearance(_ id: PhoneDeviceID) async throws -> PhoneAppearance {

@@ -14,7 +14,9 @@ import CmuxNextCompat
 /// cost far more than they protected.
 @MainActor
 public final class SimulatorKitHID: SimulatorHIDSending {
-    private let runtime: SimulatorKitRuntime
+    let runtime: SimulatorKitRuntime
+    /// The app's one simulator accessibility bridge (``SimulatorKitHID+Accessibility``).
+    nonisolated let accessibilityBridge = SimulatorAccessibilityBridge()
     /// The Xcode this loads SimulatorKit from; `xcrun` uses the same one (``XcodePhoneBackend/init(simulatorKit:)``).
     public nonisolated let developerDirectory: String
     private let clock: any Clock<Duration>
