@@ -137,13 +137,22 @@ fi
 # Reuse the managed fleet CAS; unavailable nodes keep the local cache.
 fleet_cache_settings=()
 local_cache_settings=()
-while IFS= read -r setting; do
-  fleet_cache_settings+=("$setting")
-  case "$setting" in
-    COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
-    *) local_cache_settings+=("$setting") ;;
-  esac
-done < <(CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" bash scripts/ci/fleet-compilation-cache.sh)
+# read_compilation_cache_settings [SOURCE_ROOT DERIVED_DATA]: the cache settings, with the prefix maps naming the tree
+# the build compiles and its DerivedData (fleet-compilation-cache.sh maps this checkout when none is given).
+read_compilation_cache_settings() {
+  fleet_cache_settings=()
+  local_cache_settings=()
+  local setting
+  while IFS= read -r setting; do
+    fleet_cache_settings+=("$setting")
+    case "$setting" in
+      COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
+      *) local_cache_settings+=("$setting") ;;
+    esac
+  done < <(env CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" \
+    ${1:+"CMUX_FLEET_CAS_REPO_ROOT=$1"} ${2:+"CMUX_FLEET_CAS_DERIVED_DATA=$2"} bash scripts/ci/fleet-compilation-cache.sh)
+}
+read_compilation_cache_settings
 # Which cache the first build uses, for the job summary (release-build-summary.sh).
 if [[ "${DECIDE_COLD_CACHE_DISABLE:-}" == 1 ]]; then
   build_cache=cold
@@ -176,6 +185,12 @@ echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} 
 # One build root per nightly Mac when this slot keeps build state (app-host-build-root.sh).
 # shellcheck source=scripts/ci/nightly-steps/app-host-build-root.sh
 source scripts/ci/nightly-steps/app-host-build-root.sh
+# The host build root compiles HOST_ROOT/src into HOST_ROOT/DerivedData, not this checkout: map those, so every compile
+# key holds /^repo and /^dd paths instead of this Mac's own (run 48480828323 mapped the workspace while the compiler read
+# host/src, so no key of it could replay on another Mac or for another user).
+if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
+  read_compilation_cache_settings "$build_root" "$derived_data"
+fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
 # (spm_artifact_preflight.py). The project's local packages are read from cmux.xcodeproj, since the seeded tree
@@ -196,10 +211,9 @@ github_egress_probe >&2
 seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
-  echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
-  CMUX_SWIFTPM_PIN_CHECKOUTS="$build_root/.spm-cache/checkouts" \
-    python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
-      --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"
   # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
   # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
   python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
