@@ -147,7 +147,7 @@ class RemoveOnlyOwnFolders(Home):
 class LaunchEnd(Home):
     """`launch --saved` takes its installed session away also when the quit of the app fails."""
 
-    def launch(self, stop, steps="", install=None, made_in_this_run=None):
+    def launch(self, stop, steps="", install=None, made_in_this_run=None, sample_launch=0, fails=True):
         calls = []
 
         class Process:
@@ -161,9 +161,11 @@ class LaunchEnd(Home):
                 self.process, self.socket, self.ready_seconds, self.launched_at = None, "/tmp/none.sock", 1.0, None
                 calls.append(("app environment", env))
 
-            def launch(self, timeout):
+            def launch(self, timeout, on_start=None):
                 import time
                 self.process, self.launched_at = Process(), time.time()
+                if on_start:
+                    on_start(self.process)
 
             def stop(self, quit_timeout):
                 calls.append("stop")
@@ -196,16 +198,22 @@ class LaunchEnd(Home):
         self.patch("uninstall", lambda a: calls.append("uninstall"))
         out = os.path.join(self.home, "out")
         args = argparse.Namespace(app=APP, out=out, socket_only=True, saved=self.saved, timeout=5, quit_timeout=1,
-                                  restore_timeout=0, steps=steps, keep_installed=False)
+                                  restore_timeout=0, steps=steps, keep_installed=False, sample_launch=sample_launch)
         before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+        error = None
         try:
-            with self.assertRaises(SystemExit) as raised:
-                m.launch(args)
+            if fails:
+                with self.assertRaises(SystemExit) as raised:
+                    m.launch(args)
+                error = raised.exception
+            else:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    m.launch(args)
         finally:
             for number, handler in before.items():
                 signal.signal(number, handler)
         with open(os.path.join(out, "launch.json"), encoding="utf-8") as handle:
-            return calls, raised.exception, json.load(handle)
+            return calls, error, json.load(handle)
 
     def test_an_exception_from_the_quit_does_not_skip_the_uninstall(self):
         def stop():
@@ -259,6 +267,118 @@ class LaunchEnd(Home):
         for step in ("counts", "counts", "map:--runs 2", "counts"):
             steps[m.step_key(steps, step)] = True
         self.assertEqual(list(steps), ["counts", "counts#2", "map:--runs 2", "counts#3"])
+
+
+# A `sample` report as /usr/bin/sample writes it, cut to what the reader takes: the main thread first, its frames each
+# two columns under their caller, then another thread whose frames must not be read as the main thread's.
+SAMPLE = """Analysis of sampling cmux DEV t (pid 4242) every 1 millisecond
+Process:         cmux DEV t [4242]
+----
+
+Call graph:
+    9000 Thread_100   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 9000 start  (in dyld) + 6076  [0x18d0f3e80]
+    +   9000 main  (in cmux DEV t) + 120  [0x100001000]
+    +     2500 closure #1 in AppDelegate.showFirstWindow()  (in cmux DEV t) + 88  [0x100002000]
+    +     ! 2500 FirstFrameGate.open()  (in cmux DEV t) + 300  [0x100003000]
+    +     !   1800 closure #7 in AppDelegate.startServices(settings:)  (in cmux DEV t) + 40  [0x100004000]
+    +     !   : 1800 WorkspaceAutoNameWiring.start(settings:)  (in cmux DEV t) + 512  [0x100005000]
+    +     !   :   1790 WorkspaceAutoNameWatch.init(workspace:)  (in cmux DEV t) + 64  [0x100006000]
+    +     !   :   | 1790 swift_retain  (in libswiftCore.dylib) + 20  [0x19d000000]
+    +     !   :   10 Array.append(_:)  (in libswiftCore.dylib) + 8  [0x19d000100]
+    +     !   600 closure #2 in AppDelegate.startServices(settings:)  (in cmux DEV t) + 12  [0x100007000]
+    +     !   : 600 AppActions.bindDeferred(_:laps:)  (in cmux DEV t) + 900  [0x100008000]
+    +     !   100 closure #1 in FirstFrameGate.opened()  (in cmux DEV t) + 4  [0x100009000]
+    +     6500 mach_msg  (in libsystem_kernel.dylib) + 24  [0x18d480000]
+    9000 Thread_101: com.apple.NSEventThread
+    + 9000 thread_start  (in libsystem_pthread.dylib) + 8  [0x18d4c4cec]
+    +   9000 FirstFrameGate.open()  (in cmux DEV t) + 300  [0x100003000]
+    +     9000 closure #9 in Other.thread()  (in cmux DEV t) + 4  [0x10000a000]
+
+Total number in stack (recursive counted multiple, when >=5):
+        5       FirstFrameGate.open()  (in cmux DEV t) + 0  [0x100003000]
+"""
+
+
+class LaunchSample(LaunchEnd):
+    """`launch --sample-launch N` samples the app from its spawn, and its result says what the main thread did under the
+    first-frame gate: the waiter that grows with the session is named by the calls below it."""
+
+    def test_the_main_thread_of_a_report_is_read_and_no_other_thread(self):
+        interval, frames = m.sample_main_thread(SAMPLE)
+        self.assertEqual(interval, 1.0)
+        self.assertEqual(frames[0][1:], (9000, "start"))
+        self.assertEqual(len(frames), 13)
+        self.assertNotIn("closure #9 in Other.thread()", [frame[2] for frame in frames])
+        self.assertEqual(m.sample_main_thread("no call graph here"), (None, []))
+
+    def test_the_callees_of_a_frame_come_heaviest_first_each_with_the_calls_below_it(self):
+        _, frames = m.sample_main_thread(SAMPLE)
+        under = m.sample_under(frames, "FirstFrameGate.open()")
+        self.assertEqual((under["symbol"], under["samples"], under["frames_named"]), ("FirstFrameGate.open()", 2500, 1))
+        self.assertEqual(m.sample_under(frames, "FirstFrameGate.open")["frames_named"], 2)  # also `opened()`: the heaviest is taken
+        self.assertEqual([(c["symbol"], c["samples"]) for c in under["callees"]],
+                         [("closure #7 in AppDelegate.startServices(settings:)", 1800),
+                          ("closure #2 in AppDelegate.startServices(settings:)", 600),
+                          ("closure #1 in FirstFrameGate.opened()", 100)])
+        # A closure is named by what it calls: the heaviest chain below it, each with its samples.
+        self.assertEqual(under["callees"][0]["below"], ["1800 WorkspaceAutoNameWiring.start(settings:)",
+                                                        "1790 WorkspaceAutoNameWatch.init(workspace:)", "1790 swift_retain"])
+        self.assertEqual(under["callees"][2]["below"], [])
+        self.assertIsNone(m.sample_under(frames, "NoSuchFrame"))
+
+    def sampled(self, seconds):
+        started = []
+
+        class Sampler:
+            def wait(self, timeout):
+                started.append(("waited", timeout))
+
+            def poll(self):
+                return 0
+
+        def start_sample(pid, seconds, path):
+            started.append((pid, seconds, os.path.basename(path)))
+            write(path, SAMPLE)
+            return Sampler()
+
+        self.patch("start_sample", start_sample)
+        _, _, result = self.launch(lambda: None, sample_launch=seconds, fails=False)
+        return started, result
+
+    def test_a_sampled_launch_samples_the_app_from_its_spawn_and_its_result_names_the_gates_waiters(self):
+        started, result = self.sampled(15)
+        self.assertEqual(started, [(4242, 15, "launch.sample.txt"), ("waited", 135)])  # the PID the launch spawned
+        sample = result["launch_sample"]
+        self.assertEqual((sample["seconds"], sample["interval_ms"], sample["main_thread_samples"]), (15, 1.0, 9000))
+        self.assertEqual(sample["under"]["FirstFrameGate.open()"]["callees"][0]["below"][0], "1800 WorkspaceAutoNameWiring.start(settings:)")
+        self.assertIsNone(sample["under"]["applicationDidFinishLaunching"])  # a name no frame has: said, not left out
+        self.assertIn("not for a table", sample["note"])
+        self.assertEqual(result["failures"], [])
+
+    def test_a_launch_that_asks_for_no_sample_starts_none(self):
+        started, result = self.sampled(0)
+        self.assertEqual(started, [])
+        self.assertNotIn("launch_sample", result)
+
+    def test_a_sample_that_does_not_end_is_ended_by_its_pid_and_is_a_failure(self):
+        ended = []
+
+        class Stuck:
+            def wait(self, timeout):
+                raise m.subprocess.TimeoutExpired("sample", timeout)
+
+            def kill(self):
+                ended.append("killed")
+
+            def poll(self):
+                return 0 if ended else None
+
+        self.patch("start_sample", lambda pid, seconds, path: Stuck())
+        _, error, result = self.launch(lambda: None, sample_launch=5)
+        self.assertEqual(ended, ["killed"])
+        self.assertIn("the launch sample did not end", str(error))
+        self.assertIn("error", result["launch_sample"])  # no report was written: the result says so
 
 
 class ExitCodes(unittest.TestCase):

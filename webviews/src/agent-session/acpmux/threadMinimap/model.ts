@@ -641,7 +641,7 @@ export type MinimapTurns = {
   ticks: readonly MinimapTick[];
   /// Indexed prompts older than the held rows. Not in `turns` or `ticks`: the rail reads each from here only when drawing or looking one up (railRows.ts), so a long chat's index costs no object per prompt.
   earlier?: PromptHeads;
-  /// The held turns and ticks: `turns` and `ticks` themselves (ScrollMap reads these).
+  /// The held turns and ticks: `turns` and `ticks` themselves.
   loadedTurns?: readonly MinimapTurn[];
   loadedTicks?: readonly MinimapTick[];
   /// Rail row of the first held turn, past the indexed prompts (count-only ones come before both).

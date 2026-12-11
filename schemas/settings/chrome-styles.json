@@ -76,28 +76,6 @@
       }
     },
     {
-      "id": "flat-no-border",
-      "actionName": "flatNoBorder",
-      "title": "Flat (No Border)",
-      "symbol": "rectangle.dashed",
-      "keywords": [
-        "flat",
-        "no border",
-        "borderless",
-        "no lines",
-        "seamless",
-        "minimal"
-      ],
-      "summary": "No card, one color, edge to edge with no pane dividers and a hairline on the sidebar's edge.",
-      "implies": {
-        "chrome.mainPane.curved": false,
-        "layout.paneSeparation": "none",
-        "sidebar.border": true,
-        "appearance.sidebarSurface": "same",
-        "chrome.mainPane.borderlessStep": 0
-      }
-    },
-    {
       "id": "shell",
       "actionName": "shell",
       "title": "Shell",

@@ -316,3 +316,13 @@ runs:
     - name: Give this runner instance its own CARGO_HOME
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"
+    # The ten highest-minute CI rows that compile or test cmux-tui all reach Cargo
+    # through this action. Populate this runner's CARGO_HOME from lock checksums
+    # first, so a warm source-CAS object avoids a crates.io transfer. The helper
+    # keeps its verified upstream fallback and prints one key-addressed line per
+    # source-cache read, plus the aggregate counters used by nightly readback.
+    - name: Read Cargo sources from the hash cache
+      if: ${{ runner.os != 'Windows' }}
+      continue-on-error: true
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/source-cache-cargo.sh"

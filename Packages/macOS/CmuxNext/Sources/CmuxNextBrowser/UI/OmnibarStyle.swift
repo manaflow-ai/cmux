@@ -37,7 +37,7 @@ enum OmnibarStyle {
         if Metrics.paneBorder == .subtle {
             return (Metrics.paneBorderWidth ?? 1 / max(scale, 1)) + chromeGap(scale: scale)
         }
-        if CornerFlush.isShellActive, OmnibarPlacement.current == .separate {
+        if CornerFlush.isShellActive { // top padding whenever the omnibar sits in its own row below the tabs
             return chromeGap(scale: scale)
         }
         return 0
@@ -287,8 +287,8 @@ enum OmnibarStyle {
         let design = DesignSettings.shared
         guard design.tabBarPosition == .top, !design.verticalTabs, design.tabBarOrder == .aboveToolbar, meetsTabStrip(bar) else { return 0 }
         if BrowserTabRowField.isInTabRow(bar) { return token("omnibarPopupTopOutset") ?? 3 } // a field beside the tabs: Helium's 3 pt above it
-        // Keep the bordered suggestion card cleanly inside the omnibar row rather than reaching into the tab strip.
-        if CornerFlush.current.isOn { return 0 }
+        // Inside the rounded card, keep the suggestion card cleanly within the card rim rather than reaching into the tab strip.
+        if CornerFlush.isShellActive { return 0 }
         let scale = bar.window?.backingScaleFactor ?? 2
         let chrome = PaneChromeMetrics.current
         let toolbarPadding = barTop(scale: scale)
@@ -348,6 +348,9 @@ enum OmnibarStyle {
     /// corners on the search across all densities"): the card's corner less the inset.
     static var rowCornerRadius: CGFloat { max(0, cardCornerRadius - rowSideInset) }
     static var rowDetailFont: NSFont { font }
+    /// The words of a row in the match style (Chrome's bolded match text): the row's font at the emphasis weight. Only
+    /// the weight changes, never the size, so a row's text keeps its line.
+    static var rowMatchFont: NSFont { Typography.system(size: metrics.fontSize, weight: TypeScale.emphasis) }
 
     // MARK: Colors
 
@@ -360,8 +363,8 @@ enum OmnibarStyle {
     static func barFill(_ state: AddressBarSurface.State, coverage: Double) -> NSColor { // theme-scoped
         Palette.addressBar.fill(state, coverage: coverage).nsColor
     }
-    /// Whether the omnibar draws the unified 1 pt hairline border around the focused/open omnibar card.
-    static var drawsUnifiedCardBorder: Bool { CornerFlush.current.isOn && OmnibarPlacement.current == .separate }
+    /// Whether the rounded shell draws the unified 1 pt hairline border around the focused/open omnibar card.
+    static var drawsUnifiedCardBorder: Bool { CornerFlush.isShellActive && OmnibarPlacement.current == .separate }
 
     /// Open-ended 3-sided rounded-rectangle stroke path for the top or bottom half of the unified omnibar card
     /// (unflipped layer coordinates, y grows upward). `openBottom: true` strokes left, top corners, and right down
