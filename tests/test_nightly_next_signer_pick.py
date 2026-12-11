@@ -279,13 +279,13 @@ class EvaluateTests(unittest.TestCase):
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
     def test_live_sibling_job_overrides_an_idle_census(self):
-        runners = [runner("cmux32-glaeda"), runner("cmux32-glaeda-1"), runner("cmux15-glaeda")]
+        runners = [runner("maca-glaeda"), runner("maca-glaeda-1"), runner("macb-glaeda")]
         retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
-        variant = {"name": "sign-live-code-variant", "runner_name": "cmux32-glaeda-1"}
-        with mock.patch.object(pick_mod, "HOSTS", ("cmux32", "cmux15")):
-            for status, primary, hedge_host in (("in_progress", "cmux15", ""),
-                                                ("completed", "cmux32", "cmux15"),
-                                                ("queued", "cmux32", "cmux15")):
+        variant = {"name": "sign-live-code-variant", "runner_name": "maca-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("maca", "macb")):
+            for status, primary, hedge_host in (("in_progress", "macb", ""),
+                                                ("completed", "maca", "macb"),
+                                                ("queued", "maca", "macb")):
                 with self.subTest(status=status):
                     api = Api([retry], {1: [dict(variant, status=status)]})
                     chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
@@ -295,8 +295,9 @@ class EvaluateTests(unittest.TestCase):
 
     def test_active_unlisted_sibling_is_not_a_free_hedge(self):
         job = {"name": "sign-live-code-variant", "status": "in_progress",
-               "runner_name": "ultra1-glaeda-new"}
-        host, pin, why = pick_mod.hedge(fleet(), [job], "cmux15")
+               "runner_name": "maca-glaeda-new"}
+        signers = [runner(n) for n in ("maca-glaeda", "maca-glaeda-1", "macb-glaeda", "macb-glaeda-1")]
+        host, pin, why = pick_mod.hedge(signers, [job], "macb")
         self.assertEqual((host, pin), ("", ""), why)
 
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
