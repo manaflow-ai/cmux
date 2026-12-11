@@ -203,3 +203,176 @@ test("selectPostOnboardingRows filters hidden harnesses and gemini, prioritizes 
   ]);
   expect(picked.map((r) => r.harness)).toEqual(["codex", "claude", "opencode", "antigravity"]);
 });
+
+test("renders immediately from preloaded initialHealthRows with zero mount harness.health calls and refreshes on focus", async () => {
+  const calls: Array<{ method: string; params?: Record<string, unknown> }> = [];
+  const callNative = async (method: string, params?: Record<string, unknown>) => {
+    calls.push({ method, params });
+    if (method === "harness.health") {
+      const id = String(params?.id ?? "");
+      if (id === "claude") return { health: { id, auth: "signedIn", verdict: "ready" } };
+      if (id === "codex") return { health: { id, auth: "signedIn", verdict: "ready" } };
+    }
+    return {};
+  };
+
+  const installed = new Set(["claude", "codex"]);
+  const preloaded = [
+    { id: "claude", auth: "signedIn", verdict: "ready" },
+    { id: "codex", auth: "signedOut", verdict: "installed-signed-out", login: "codex login" },
+  ];
+
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={makeCatalog(installed)}
+        acpmux={makeAcpmux(installed)}
+        callNative={callNative}
+        initialHealthRows={preloaded}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+
+  // Immediately rendered in final sorted order with zero mount RPC calls.
+  expect(calls.filter((c) => c.method === "harness.health")).toEqual([]);
+  expect(document.querySelector(".nt-post-agents-title")?.textContent).toBe("Your agents are ready");
+  const rowIds = [...document.querySelectorAll<HTMLLIElement>(".nt-post-agents-row")].map((el) => el.dataset.harness);
+  expect(rowIds[0]).toBe("claude");
+  expect(rowIds[1]).toBe("codex");
+  expect(document.querySelector('[data-harness="claude"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+  expect(document.querySelector('[data-harness="codex"] .nt-post-agents-btn')?.textContent).toBe("Sign In");
+  expect(document.querySelector('[data-status="checking"]')).toBeNull();
+
+  // Returning focus still refreshes all installed harnesses with refresh: true.
+  await act(async () => {
+    window.dispatchEvent(new window.Event("focus"));
+  });
+  await settleReact();
+  expect(calls.filter((c) => c.method === "harness.health")).toEqual([
+    { method: "harness.health", params: { id: "claude", refresh: true } },
+    { method: "harness.health", params: { id: "codex", refresh: true } },
+  ]);
+  expect(document.querySelector('[data-harness="codex"] .nt-post-agents-ready')?.textContent).toContain("Ready");
+});
+
+test("dedupes opencode-v2 and ignores provider aliases so OpenCode never duplicates and Antigravity appears", () => {
+  const picked = selectPostOnboardingRows([
+    { harness: "claude", name: "Claude Code", mark: "claude", status: "ready" },
+    { harness: "opencode", name: "OpenCode", mark: "opencode", status: "ready" },
+    { harness: "opencode-v2", name: "OpenCode", mark: "opencode", status: "ready" },
+    { harness: "github-copilot", name: "GitHub Copilot", mark: "opencode", status: "ready" },
+    { harness: "openrouter", name: "OpenRouter", mark: "opencode", status: "ready" },
+    { harness: "codex-app-server", name: "Codex", mark: "openai", status: "signIn", login: "codex login" },
+    { harness: "antigravity", name: "Antigravity", mark: "gemini", status: "ready" },
+  ]);
+  expect(picked.map((r) => [r.harness, r.name, r.status])).toEqual([
+    ["claude", "Claude Code", "ready"],
+    ["opencode", "OpenCode", "ready"],
+    ["antigravity", "Antigravity", "ready"],
+    ["codex-app-server", "Codex", "signIn"],
+  ]);
+});
+
+test("keeps Antigravity ready when model probe failed or when health arrives ahead of catalog", async () => {
+  const callNative = async () => ({});
+  const catalogWithProbeFailure: PickerCatalog = {
+    provisional: false,
+    harnesses: [
+      {
+        id: "claude",
+        name: "Claude Code",
+        brand: "claude",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "claude",
+        models: [],
+      },
+      {
+        id: "opencode",
+        name: "OpenCode",
+        brand: "opencode",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "opencode",
+        models: [],
+      },
+      {
+        id: "opencode-v2",
+        name: "OpenCode",
+        brand: "opencode",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "opencode-v2",
+        models: [],
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        brand: "openai",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "codex",
+        models: [],
+      },
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        brand: "gemini",
+        installed: true,
+        pickable: true,
+        acpmuxHarness: "antigravity",
+        unavailable: "model probe timed out",
+        probeFailed: true,
+        models: [],
+      },
+    ],
+  };
+  const preloaded = [
+    { id: "claude", auth: "unknown", verdict: "ready" },
+    { id: "opencode", auth: "unknown", verdict: "ready" },
+    { id: "opencode-v2", auth: "unknown", verdict: "ready" },
+    { id: "codex", auth: "signedOut", verdict: "installed-signed-out", login: "codex login" },
+    { id: "antigravity", auth: "signedIn", verdict: "ready" },
+  ];
+
+  await act(async () => {
+    root!.render(
+      <PostOnboardingAgents
+        catalog={catalogWithProbeFailure}
+        acpmux={makeAcpmux(new Set(["claude", "codex"]))}
+        callNative={callNative}
+        initialHealthRows={preloaded}
+        onDismiss={() => {}}
+      />,
+    );
+  });
+
+  const rows = [...document.querySelectorAll<HTMLLIElement>(".nt-post-agents-row")].map((el) => [
+    el.dataset.harness,
+    el.dataset.status,
+  ]);
+  expect(rows).toEqual([
+    ["claude", "ready"],
+    ["opencode", "ready"],
+    ["antigravity", "ready"],
+    ["codex", "signIn"],
+  ]);
+
+  // Also works when antigravity is not yet in catalog.harnesses (bundled catalog fallback).
+  const fallbackPicked = selectPostOnboardingRows(
+    [
+      { harness: "claude", name: "Claude Code", mark: "claude", status: "ready" },
+      { harness: "opencode", name: "OpenCode", mark: "opencode", status: "ready" },
+      { harness: "codex", name: "Codex", mark: "openai", status: "signIn" },
+    ],
+    false,
+    { antigravity: { id: "antigravity", auth: "signedIn", verdict: "ready" } },
+  );
+  expect(fallbackPicked.map((r) => [r.harness, r.status])).toEqual([
+    ["claude", "ready"],
+    ["opencode", "ready"],
+    ["antigravity", "ready"],
+    ["codex", "signIn"],
+  ]);
+});
