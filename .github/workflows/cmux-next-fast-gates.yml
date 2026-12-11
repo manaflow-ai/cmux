@@ -412,6 +412,7 @@ jobs:
         run: *pool-checkout
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
         timeout-minutes: 2
         if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
@@ -430,7 +431,7 @@ jobs:
           w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
           trap 'rm -rf "$w"' EXIT
           for i in 1 2 3; do
-            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
               "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
               && [ -d "$w/t/$s" ] && break
             if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
@@ -764,6 +765,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -1009,6 +1011,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -1088,6 +1091,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -1218,6 +1222,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -1324,6 +1329,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -1538,6 +1544,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -2046,6 +2053,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -2162,6 +2170,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -2228,6 +2237,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'workflow_dispatch'"
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:
@@ -2338,6 +2348,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # A stalled artifact download fails the job here, naming the step (test_every_step_before_the_gates_is_bounded).
+        continue-on-error: true
         timeout-minutes: 2
         shell: bash
         env:

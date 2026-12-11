@@ -107,6 +107,8 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -122,7 +124,7 @@ jobs:
           w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
           trap 'rm -rf "$w"' EXIT
           for i in 1 2 3; do
-            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
               "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
               && [ -d "$w/t/$s" ] && break
             if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
@@ -139,6 +141,8 @@ jobs:
           if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
           echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -260,6 +264,8 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -267,6 +273,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -388,6 +396,8 @@ jobs:
         run: python3 scripts/static-analysis/ratchet.py gitleaks --base HEAD^1 --head HEAD
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         shell: bash
         env:
@@ -396,6 +406,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
         shell: bash
         env:
@@ -579,6 +591,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -586,6 +600,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -691,6 +707,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -698,6 +716,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -824,6 +844,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -831,6 +853,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1032,6 +1056,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
         shell: bash
         env:
@@ -1040,6 +1066,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
         shell: bash
         env:
@@ -1351,6 +1379,8 @@ jobs:
         run: command -v strace || sudo -n apt-get install -y -qq strace || echo "::notice::no strace on this runner; the audit reports nothing"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "needs.static-checks.outputs.would_skip == 'true'"
         shell: bash
         env:
@@ -1359,6 +1389,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "needs.static-checks.outputs.would_skip == 'true'"
         shell: bash
         env:
@@ -1532,6 +1564,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1539,6 +1573,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1754,6 +1790,8 @@ jobs:
         run: python3 -I tests/test_ci_spec_checks.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1761,6 +1799,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1888,6 +1928,8 @@ jobs:
             Cargo.lock
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1895,6 +1937,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -2109,6 +2153,8 @@ jobs:
           exit "$rc"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
         shell: bash
         env:
@@ -2117,6 +2163,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "!cancelled()"
         shell: bash
         env:
@@ -2261,6 +2309,8 @@ jobs:
           path: .base-red-src
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
         shell: bash
         env:
@@ -2269,6 +2319,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
         shell: bash
         env:
@@ -2382,6 +2434,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -2389,6 +2443,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -3027,6 +3083,8 @@ jobs:
           path: .base-red-src
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -3034,6 +3092,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable copied tests (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}

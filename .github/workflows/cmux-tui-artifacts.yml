@@ -204,6 +204,8 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -219,7 +221,7 @@ jobs:
           w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
           trap 'rm -rf "$w"' EXIT
           for i in 1 2 3; do
-            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
               "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
               && [ -d "$w/t/$s" ] && break
             if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
@@ -483,6 +485,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.repository == 'manaflow-ai/cmux' && github.event_name == 'push'"
         shell: bash
         env:
@@ -1229,6 +1233,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1855,6 +1861,8 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -1914,6 +1922,8 @@ jobs:
           sparse-checkout-cone-mode: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -2008,6 +2018,8 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -2319,6 +2331,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.repository == 'manaflow-ai/cmux'"
         shell: bash
         env:
@@ -2762,6 +2776,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.event_name == 'push'"
         shell: bash
         env:
@@ -3288,6 +3304,8 @@ jobs:
           merge-multiple: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -3295,6 +3313,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -4671,6 +4691,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -4928,6 +4950,8 @@ jobs:
           permission-actions: write
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.repository == 'manaflow-ai/cmux'"
         shell: bash
         env:
@@ -5024,6 +5048,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -5129,6 +5155,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -5315,6 +5343,8 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -5453,6 +5483,8 @@ jobs:
           path: assets/tree
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -5460,6 +5492,8 @@ jobs:
           CI_INFRA_LAY_FROM: scripts/ci
         run: *ci-infra-lay
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6104,6 +6138,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6196,6 +6232,8 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6314,6 +6352,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6381,6 +6421,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6472,6 +6514,8 @@ jobs:
         run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6588,6 +6632,8 @@ jobs:
           permission-pull-requests: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6663,6 +6709,8 @@ jobs:
           permission-pull-requests: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.repository == 'manaflow-ai/cmux'"
         shell: bash
         env:
@@ -6789,6 +6837,8 @@ jobs:
           path: ${{ runner.temp }}/linux-release-artifacts
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -6883,6 +6933,8 @@ jobs:
           path: ${{ runner.temp }}/linux-release-artifacts
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -7105,6 +7157,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -7297,6 +7351,8 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -7379,6 +7435,8 @@ jobs:
           permission-actions: write
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
@@ -7460,6 +7518,8 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "github.repository == 'manaflow-ai/cmux'"
         shell: bash
         env:
@@ -7624,6 +7684,8 @@ jobs:
           permission-actions: write
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         if: "steps.cmux-bot-token.outputs.token != ''"
         shell: bash
         env:

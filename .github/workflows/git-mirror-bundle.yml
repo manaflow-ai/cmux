@@ -164,12 +164,14 @@ jobs:
           key: ${{ steps.fetch.outputs.key }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        continue-on-error: true
+        timeout-minutes: 3
         shell: bash
         env:
           CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
           CI_INFRA_LAY: scripts/ci
           CI_INFRA_LAY_FROM: scripts/ci
-        run: &ci-infra-lay |
+        run: |
           # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
           # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
           # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
@@ -179,7 +181,7 @@ jobs:
           w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
           trap 'rm -rf "$w"' EXIT
           for i in 1 2 3; do
-            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 45 -o "$w/a.tgz" \
               "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
               && [ -d "$w/t/$s" ] && break
             if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
@@ -294,7 +296,7 @@ jobs:
           url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/v1/$CI_CACHE_R2_NAMESPACE/git-bundle/$(basename "$f")"
           status="$(printf 'user = "%s:%s"\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" \
             | curl --config - --silent --show-error --retry 3 --retry-delay 2 \
-                --connect-timeout 15 --max-time 900 --aws-sigv4 "aws:amz:auto:s3" \
+                --connect-timeout 15 --max-time 450 --aws-sigv4 "aws:amz:auto:s3" \
                 -H "x-amz-content-sha256: UNSIGNED-PAYLOAD" -H "content-type: application/octet-stream" -H "cache-control: no-cache" \
                 -o /dev/null -w '%{http_code}' -T "$f" "$url")"
           [[ "$status" == 200 ]] || { echo "::error::upload of $(basename "$f") failed (HTTP $status)"; exit 1; }
