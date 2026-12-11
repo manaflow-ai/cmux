@@ -796,9 +796,6 @@ pub mod method {
     /// The permission mode a plain new chat on a harness would start in
     /// (`hub/start_mode.rs`), for the pane's pending chat. Read only.
     pub const MUX_START_MODE: &str = "_acpmux/start_mode";
-    /// The model picker's next pick for one change (`pick_rule.rs`, `hub/pick_view.rs`): `{current,
-    /// change, offers}` -> `{pick, code?, reason?}`.
-    pub const MUX_PICK_NEXT: &str = "_acpmux/pick/next";
     pub const MUX_HISTORY: &str = "_acpmux/history";
     /// A session's last replies, built where its log is (`server/requests/last.rs`): one
     /// answer for `acpmux last`, never a page of its turn per round trip.
