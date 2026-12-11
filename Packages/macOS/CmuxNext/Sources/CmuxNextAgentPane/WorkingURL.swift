@@ -3,7 +3,7 @@ package import Foundation
 
 /// A tab's working folder (#16620). New Browser Tab never takes an address from
 /// the selected tab: it opens blank (#37384).
-package struct WorkingURL {
+package nonisolated struct WorkingURL {
     package init() {}
 
     /// An agent's cwd comes from its page: use it only as an absolute path
