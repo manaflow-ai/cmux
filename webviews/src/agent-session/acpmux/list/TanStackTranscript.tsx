@@ -235,8 +235,7 @@ class RowSizeChangeTracker {
           break;
         }
         const current = heights[index]! + (index + 1 < gaps.length ? gaps[index + 1]! : 0);
-        const previous =
-          previousHeights[index]! + (index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0);
+        const previous = previousHeights[index]! + (index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0);
         if (current !== previous) {
           (changes ??= new Map()).set(index, current);
         }
