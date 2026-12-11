@@ -1737,6 +1737,27 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "true")
 
+    # cmux-tui-spec.yml's clippy job (Tier B of the pull request replay) is skipped on feat-cmux-next pull requests
+    # unless they carry full-ci, so no pull request ratchet ran: 12-02 and 12-11 base reds (#73173, #73176, #80378,
+    # #80385) were landings that each added indexing_slicing hits no check saw. The landing dispatch judges every
+    # crate the pull request changes, with no lowered row needed.
+    def test_dispatch_runs_the_ratchet_on_a_changed_crate_with_no_lowered_row(self):
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("acpmux", result.stderr)
+
+    def test_dispatch_runs_the_ratchet_on_a_new_crate(self):
+        # A crate the baseline does not list starts at zero (rust_panic_ratchet.py); its first hits are new.
+        result = self.ratchet_dispatch({"cmux-tui/crates/cmux-brand-new/src/lib.rs": "fn f() {}\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+
+    def test_dispatch_runs_the_ratchet_on_a_workspace_wide_input_with_no_lowered_row(self):
+        result = self.ratchet_dispatch({"cmux-tui/Cargo.lock": "# lock\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
         self.assertEqual(self.outputs()["ratchet"], "false", "nothing lowered yet")
