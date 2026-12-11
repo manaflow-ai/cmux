@@ -83,7 +83,9 @@ fn parse_set(words: &[String]) -> Result<Value, String> {
                     "off" | "default" => Value::Null,
                     "info" | "debug" | "trace" => json!(level),
                     _ => {
-                        return Err(format!("--log takes info, debug, trace or off, not {level:?}"));
+                        return Err(format!(
+                            "--log takes info, debug, trace or off, not {level:?}"
+                        ));
                     }
                 };
             }
