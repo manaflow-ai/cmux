@@ -531,7 +531,8 @@ def test_next_decide_refuses_an_update_that_drops_saved_data() -> None:
     assert guard["env"]["HEAD_SHA"] == "${{ steps.decide.outputs.head_sha }}"
     assert guard["env"]["FEEDS"] == "${{ steps.decide.outputs.feeds }}"
     assert job["outputs"]["should_build"] == (
-        "${{ steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}")
+        "${{ steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' "
+        "&& steps.decide.outputs.should_build || 'false' }}")
 
 
 def test_a_failing_classifier_builds() -> None:
