@@ -7087,7 +7087,7 @@ jobs:
       - *x4
       - &pb3
         name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         continue-on-error: true
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
