@@ -141,6 +141,64 @@ print({word!r})
             self.assertIn("fleet job: skipped, verdict: none, CI_SCHEME_COMPILE_FLEET: 0", r.stdout)
 
 
+class SchemeDerivedDataPlacement(unittest.TestCase):
+    def test_scheme_routes_capped_volumes_without_changing_other_hosts(self):
+        step = ROOT / "scripts/ci/cmux-next-steps/cmux-scheme-compile-compile-the-cmux-scheme.sh"
+        for runner, mount, df_status, use_cache in (
+            ("mac-std", "/Volumes/glaeda-work-7", 0, True),
+            ("mac-std", "/System/Volumes/Data", 0, False),
+            ("mac-std", "/Volumes/glaeda-work-7", 1, False),
+            ("glaeda-7", "/System/Volumes/Data", 1, True),
+        ):
+            with self.subTest(runner=runner, mount=mount, df_status=df_status):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    bin_dir = root / "bin"
+                    bin_dir.mkdir()
+                    scripts = root / "scripts/cmux-next"
+                    scripts.mkdir(parents=True)
+                    df = bin_dir / "df"
+                    df.write_text(
+                        '#!/bin/sh\n'
+                        'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\\n"\n'
+                        'printf "disk 100 1 99 1%% %s\\n" "$FAKE_MOUNT"\n'
+                        'exit "$FAKE_DF_STATUS"\n'
+                    )
+                    compile_stub = scripts / "check-cmux-scheme-compile.sh"
+                    compile_stub.write_text(
+                        '#!/bin/sh\n'
+                        'printf "%s\\n" "$1" > "$RECORDED_DERIVED_DATA"\n'
+                        'mkdir -p "$1/Build/Products/Debug/cmux DEV.app"\n'
+                    )
+                    personality_stub = scripts / "check-app-personalities.sh"
+                    personality_stub.write_text('#!/bin/sh\ntest -d "$1"\n')
+                    for executable in (df, compile_stub, personality_stub):
+                        executable.chmod(0o755)
+                    runner_temp = root / "runner-temp"
+                    runner_temp.mkdir()
+                    github_env = root / "github-env"
+                    recorded = root / "recorded"
+                    env = {
+                        **os.environ,
+                        "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                        "HOME": tmp,
+                        "RUNNER_NAME": "fixture",
+                        "RUNNER_TEMP": str(runner_temp),
+                        "CMUX_NEXT_RUNNER": runner,
+                        "GITHUB_ENV": str(github_env),
+                        "RECORDED_DERIVED_DATA": str(recorded),
+                        "FAKE_MOUNT": mount,
+                        "FAKE_DF_STATUS": str(df_status),
+                    }
+                    result = subprocess.run(["bash", str(step)], cwd=root, env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = (root / "Library/Caches/cmux-next-ci/cmux-scheme/fixture"
+                                if use_cache else runner_temp / "cmux-scheme-compile")
+                    self.assertEqual(recorded.read_text().strip(), str(expected))
+                    self.assertEqual(github_env.read_text(), f"CMUX_NEXT_DERIVED_DATA={expected}\n")
+
+
 class Reader(unittest.TestCase):
     def test_scheme_debug_reads_its_own_record_and_its_job(self):
         urls = []

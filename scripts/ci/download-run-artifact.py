@@ -28,6 +28,7 @@ import concurrent.futures
 import email.utils
 import fnmatch
 import hashlib
+import http.client
 import json
 import os
 import sys
@@ -278,20 +279,45 @@ def blob_url(artifact: dict, token: str) -> str:
     return with_retries(call, "artifact redirect")
 
 
-def fetch_range(url: str, fd: int, lo: int, hi: int) -> None:
+class RangeInterrupted(OSError):
+    """A range failed after writing an exact prefix; retry from next_offset."""
+
+    def __init__(self, next_offset: int, error: BaseException):
+        super().__init__(str(error))
+        self.next_offset = next_offset
+
+
+def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
     req = urllib.request.Request(url, headers={"Range": f"bytes={lo}-{hi}"})
-    with deadline_http.stream(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
-        if resp.status != 206:
-            raise OSError(f"range {lo}-{hi}: HTTP {resp.status}, expected 206")
-        offset = lo
-        while True:
-            chunk = resp.read(1 << 20)
-            if not chunk:
-                break
-            os.pwrite(fd, chunk, offset)
-            offset += len(chunk)
-    if offset != hi + 1:
-        raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
+    offset = lo
+    try:
+        with deadline_http.stream(req, RANGE_DEADLINE_SECONDS, stall=RANGE_STALL_SECONDS, raise_errors=True) as resp:
+            if resp.status != 206:
+                raise OSError(f"range {lo}-{hi}: HTTP {resp.status}, expected 206")
+            # A renewed signed URL must describe the same recorded archive and
+            # exact interval. Never write a shifted response over another range.
+            expected = f"bytes {lo}-{hi}/{size}"
+            if resp.headers.get("content-range") != expected:
+                raise OSError(f"range {lo}-{hi}: missing or incorrect Content-Range")
+            while offset <= hi:
+                chunk = resp.read(min(1 << 20, hi + 1 - offset))
+                if not chunk:
+                    raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
+                if len(chunk) > hi + 1 - offset:
+                    raise OSError(f"range {lo}-{hi}: response exceeds requested interval")
+                view = memoryview(chunk)
+                while view:
+                    written = os.pwrite(fd, view, offset)
+                    if written <= 0 or written > len(view):
+                        raise OSError(f"range {lo}-{hi}: incomplete positional write")
+                    offset += written
+                    view = view[written:]
+    except (OSError, urllib.error.URLError, http.client.HTTPException) as error:
+        # Only bytes successfully written under a matching Content-Range count.
+        # The archive's recorded SHA-256 is still checked before extraction.
+        if offset <= hi:
+            raise RangeInterrupted(offset, error) from error
+        raise
 
 
 def download(artifact: dict, token: str, dest: str, connections: int) -> None:
@@ -306,19 +332,22 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
         for attempt in range(1, 4):
             failed = []
             with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
-                futures = {pool.submit(fetch_range, url, fd, lo, hi): (lo, hi) for lo, hi in pending}
+                futures = {pool.submit(fetch_range, url, fd, lo, hi, size): (lo, hi) for lo, hi in pending}
                 for future in concurrent.futures.as_completed(futures):
                     try:
                         future.result()
                     except (OSError, urllib.error.URLError) as error:
-                        print(f"attempt {attempt}: {error}", file=sys.stderr)
-                        failed.append(futures[future])
+                        lo, hi = futures[future]
+                        resume = error.next_offset if isinstance(error, RangeInterrupted) else lo
+                        print(f"attempt {attempt}: {error}; range {resume}-{hi} remains", file=sys.stderr)
+                        failed.append((resume, hi))
             if not failed:
                 return
             pending = failed
-            time.sleep(2 * attempt)
-            # The signed blob URL is short-lived; resolve a fresh one for retries.
-            url = blob_url(artifact, token)
+            if attempt < 3:
+                sleep(2 * attempt)
+                # The signed blob URL is short-lived; resolve a fresh one for retries.
+                url = blob_url(artifact, token)
         raise SystemExit(f"{len(pending)} range(s) failed after retries")
     finally:
         os.close(fd)
