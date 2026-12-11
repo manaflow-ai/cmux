@@ -825,7 +825,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::subscription_store::migrate_legacy(&subscription_home);
     }));
     // Serve before reading session metadata or logs. Exact-id chat reads load on demand.
-    let hub = Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone());
+    let hub = {
+        let _phase = gauges.phase("hub construct");
+        Hub::new_loading_with_wireguard(config, store, mailbox, wireguard.clone())
+    };
     #[cfg(unix)]
     hung_holder::step("hub");
     #[cfg(unix)]
