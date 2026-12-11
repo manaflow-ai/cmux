@@ -16,6 +16,10 @@ pub(super) const DOCTOR_SCHEMA: &str = "cmux.perf-doctor.v1";
 pub(super) const FRAME_BUDGET_MS: f64 = 1000.0 / 120.0;
 /// Input to the next frame at 60 Hz.
 pub(super) const RESPONSE_BUDGET_MS: f64 = super::probe::RESPONSE_BUDGET_MS;
+/// A main-thread stall the probe counts: six 120 Hz frames.
+pub(super) const STALL_MS: f64 = 50.0;
+/// Web layout shift (CLS) the page may have and still be stable.
+pub(super) const LAYOUT_SHIFT_BUDGET: f64 = 0.1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
