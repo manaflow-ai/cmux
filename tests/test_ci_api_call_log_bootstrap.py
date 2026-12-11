@@ -156,7 +156,8 @@ class Bootstrap(unittest.TestCase):
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
             self.assertEqual(len(self.fetches()), 4, self.fetches())
-            self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
+            # cmux-infra's ci-stable (RFD 0284 step 3: no cmux commit carries scripts/ci).
+            self.assertTrue(all("/manaflow-ai/cmux/refs/heads/ci-infra/stable/" in url
                                 for url in self.fetches()), self.fetches())
         self.each_value(check)
 
