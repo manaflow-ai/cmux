@@ -16,6 +16,7 @@ finish() {
       [[ ! -f "$work/$file" ]] || cp "$work/$file" "$FAST_CHECKS_OUT/$file"
     done
   fi
+  rm -rf -- "$work"
 }
 git_fixture_trap_exit finish
 # Broker snapshots contain the requested tree, not its complete history.
