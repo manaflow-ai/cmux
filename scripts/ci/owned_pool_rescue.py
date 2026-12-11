@@ -602,6 +602,11 @@ SIDE_WORKFLOW_PATHS = frozenset({
     # feat-cmux-next only (#68025): its viewer job takes the owned gui pool on attempt 1 while
     # CI_PR_POOL_OWNED is 1, as cloud-chat-proof.yml's proof jobs do, and the macos_26 pool after.
     ".github/workflows/screen-share-remote-commands-timing.yml",
+    # feat-cmux-next only (main keeps its tick): the nightly cmux NEXT Stable run. sign and smoke-27 take the owned gui
+    # pool on attempt 1 while CI_PR_POOL_OWNED is 1 and leave it on a re-run. main's tick cancelling a run queued past 90
+    # minutes starts a fresh attempt 1 on that same pool, so the rescue's re-run is the move off it
+    # (feat-cmux-next tests/test_ci_runs_on_fallback.py, the owned gui label way-off rule).
+    ".github/workflows/stable-next.yml",
 })
 # Side workflows whose Mac jobs take an owned label on every attempt (feat-cmux-next only), so no
 # re-run moves them off the minis (bot_rerun_leaves_owned()). This includes workflows whose
@@ -660,10 +665,6 @@ UNRESCUED_WORKFLOW_PATHS = {
         "never takes an owned pool: pick-runner runs e2e_runner_pool.py with --owned 0 and keeps only a Blacksmith "
         "macOS 26 label, because the journey job holds a Stack account pair; a re-run takes the declared macos_26 "
         "pool, and the scheduled dispatcher on main starts the next run",
-    ".github/workflows/stable-next.yml":
-        "feat-cmux-next only (main keeps its tick); the nightly cmux NEXT Stable run. Its owned jobs take the gui pool or "
-        "the gateway on attempt 1 and Blacksmith on a re-run; main's tick cancels a run still queued after 90 minutes and "
-        "starts a fresh one, so a stuck job is moved without the rescue",
     ".github/workflows/release.yml":
         "the release signing job takes a drained owned Mac only on attempt 1 while vars.CI_SIGN_OWNED is 1 "
         "(pick-sign-runner, scripts/ci/signing_runner.py); glaeda refuses it within 300 s if the mini does not "
