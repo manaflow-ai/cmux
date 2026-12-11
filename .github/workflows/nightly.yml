@@ -2067,10 +2067,29 @@ jobs:
         if: &shared-if-2 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/chief-build.sh
 
-      - &x25
-        name: Build the cmux-next iPhone host (cmux-mobile-host)
+      - name: Resolve the iPhone host build identity
+        id: mobile-host-key
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        env:
+          SOURCE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.mobile_host_source_key }}
+        run: bash scripts/ci/nightly-steps/app-mobile-host-key.sh
+
+      - name: Restore the published iPhone host
+        id: mobile-host-cache
+        if: steps.mobile-host-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .nightly-mobile-host
+          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
+
+      - name: Build the cmux-next iPhone host (cmux-mobile-host)
         id: mobile-host-build
         if: *shared-if-7
+        env:
+          REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
+          TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
         run: bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-5.md
@@ -2284,6 +2303,14 @@ jobs:
         with:
           path: ${{ steps.chief-cache-key.outputs.cache_root }}
           key: ${{ steps.chief-cache-key.outputs.save_key }}
+
+      - name: Publish the iPhone host for unchanged inputs
+        if: steps.mobile-host-key.outputs.key != '' && steps.mobile-host-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .nightly-mobile-host
+          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
 
       # Why: docs/ci/nightly-workflow-notes.md#note-10
       - &x37
@@ -2716,6 +2743,7 @@ jobs:
       source_artifact: ${{ steps.source-upload.outcome == 'success' && steps.source-name.outputs.name || '' }}
       build_short_sha: ${{ steps.build.outputs.build_short_sha }}
       tip_sha: ${{ needs.decide.outputs.head_sha }}
+      mobile_host_source_key: ${{ steps.mobile-host-source.outputs.key }}
       behind: ${{ steps.build.outputs.behind }}
       behind_hours: ${{ steps.build.outputs.behind_hours }}
       chief_key: ${{ steps.chief-key.outputs.key }}
@@ -2924,6 +2952,14 @@ jobs:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
           ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/chief-input-key.sh
+      - name: Source key of the iPhone host
+        id: mobile-host-source
+        if: needs.decide.outputs.track == 'nightly-next' && inputs.nightly_next_unsigned_run == ''
+        continue-on-error: true
+        env:
+          BUILD_SHA: ${{ steps.build.outputs.build_sha }}
+          ARCHS: ${{ needs.decide.outputs.compile_archs }}
+        run: bash scripts/ci/nightly-steps/mobile-host-source-key.sh
       # Why: docs/ci/nightly-workflow-notes.md#note-16
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
@@ -3140,6 +3176,7 @@ jobs:
       - name: Note the red webview checks as a stale part
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' && vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
+
 
   prepare-nightly-variant-primary:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-1.md
@@ -7355,7 +7392,11 @@ jobs:
       - *x22
       - *x23
       - *x24
-      - *x25
+      - &x25
+        name: Build the cmux-next iPhone host (cmux-mobile-host)
+        id: mobile-host-build
+        if: *shared-if-7
+        run: bash scripts/ci/nightly-steps/app-build-mobile-host.sh
       - *restore-bun-web-bundles
       - *x26
       - *x26node
