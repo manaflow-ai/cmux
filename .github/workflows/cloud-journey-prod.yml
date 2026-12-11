@@ -555,7 +555,7 @@ jobs:
               url="$(sed -n 's/.*](\(https:[^)]*\)).*/\1/p' <<< "$line")"
               [ -n "$url" ] && ! grep -qF "$url" <<< "$seen" && fresh+="$line"$'\n'
             done <<< "$rollouts"
-            gh issue edit "$open" --body "$body"
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$open" -f body="$body" --silent  # REST: gh issue edit fails on Projects (classic)
             if [ -n "$fresh" ]; then
               gh issue comment "$open" --body "$(printf '**Warning:** still red ([run](%s)) after a new production rollout:\n\n%s' "$RUN_URL" "$fresh")"
             fi

@@ -2766,6 +2766,10 @@ path = "tests/test_ci_risk_tier_never_red.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_no_gh_pr_edit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cloud_internals_stay_private.py"
 lane = "linux-guard"
 

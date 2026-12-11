@@ -415,13 +415,17 @@ jobs:
             current=$(labels)
           fi
           # risk:medium is the old name for risk:normal.
+          # REST, not `gh pr edit`: the runners' gh reads repository.pullRequest.projectCards, which GitHub refuses
+          # ("Projects (classic) is being deprecated"), so every edit failed and fell into create_labels and a second
+          # failing edit: six GITHUB_TOKEN calls a run, and no label set.
+          add_label() { gh api -X POST "repos/$REPO/issues/$NUMBER/labels" -f "labels[]=$1" --silent; }
           for old in $(grep -E '^risk:(low|medium|normal|high)$' <<<"$current" || true); do
-            [ "$old" = "$LABEL" ] || gh pr edit "$NUMBER" --repo "$REPO" --remove-label "$old"
+            [ "$old" = "$LABEL" ] || gh api -X DELETE "repos/$REPO/issues/$NUMBER/labels/$old" --silent
           done
           if ! grep -qx "$LABEL" <<<"$current"; then
-            gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL" || {
+            add_label "$LABEL" || {
               create_labels
-              gh pr edit "$NUMBER" --repo "$REPO" --add-label "$LABEL"
+              add_label "$LABEL"
             }
           fi
 
