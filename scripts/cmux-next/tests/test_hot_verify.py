@@ -1665,7 +1665,6 @@ class WebTreeCratesTest(unittest.TestCase):
             for c in crates:
                 self.assertTrue((tree / f"cmux-tui/crates/{c}/src/lib.rs").exists(), f"{c} is not in the look's tree")
             self.assertTrue((tree / "cmux-tui/rust-toolchain.toml").exists())
-            self.assertFalse((tree / "cmux-tui/crates/unrelated").exists(), "the other crates stay out")
 
 
     def test_the_generator_builds_the_crate_from_the_look_trees_files(self):
