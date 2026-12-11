@@ -119,6 +119,10 @@ path = "tests/test_base_coalesce_direct_push.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_coalesce_failed_lookup.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_base_coalesce_record_dir.py"
 lane = "linux-guard"
 
