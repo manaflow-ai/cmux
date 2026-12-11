@@ -45,7 +45,7 @@ fn live_session_count_does_not_read_closed_session_metadata() {
         .unwrap(),
     );
     assert_eq!(hub.live_session_count(), 0);
-    hub.set_status(&idle, crate::store::SessionStatus::Ready);
+    hub.set_status(&idle, crate::hub::NotWaiting::Ready);
     assert_eq!(hub.live_session_count(), 1);
 }
 
