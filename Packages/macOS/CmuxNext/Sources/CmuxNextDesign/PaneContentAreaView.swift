@@ -19,6 +19,52 @@ import QuartzCore
 /// One exception, which a kind states (``PaneKeyResizeHeld``; today the Home): its view keeps the size it had when the
 /// hold began, on the hold's edges, and takes the area's size once, when the hold ends.
 public final class PaneContentAreaView: NSView {
+    /// The Chromium hosts inside this area that read its clip.
+    public let chromeClipReaders = FrameNoticeReaders()
+    private weak var chromeClipRoot: NSView?
+    private var chromeClipCard: CGRect?
+    private var chromeClipRadius: CGFloat = 0
+    private var chromeClipSquareTopLeading = false
+
+    /// Clips content below the tab row to its island card (or window card), so its own fills cannot paint past rounded corners.
+    public func setChromeClip(card: CGRect?, radius: CGFloat, squareTopLeading: Bool = false, in root: NSView) {
+        chromeClipRoot = root
+        chromeClipCard = card
+        chromeClipRadius = radius
+        chromeClipSquareTopLeading = squareTopLeading
+        updateChromeClip()
+    }
+
+    private func updateChromeClip() {
+        guard let layer, chromeClipCard != nil || layer.mask?.name == CALayer.cmuxCardClipName else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let rect = chromeClipCard.flatMap { card in chromeClipRoot.map { convert(card, from: $0) } }
+        // A chat sharing the row extends above the card; its tools must stay visible there.
+        guard let rect, rect.maxY >= bounds.maxY - 0.5 else {
+            if layer.mask?.name == CALayer.cmuxCardClipName {
+                layer.mask = nil
+                chromeClipReaders.notifyGeometryChange()
+            }
+            return
+        }
+        let radius = min(chromeClipRadius, rect.width / 2, rect.height / 2)
+        let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        let topLeading: CACornerMask = isFlipped ? .layerMinXMinYCorner : .layerMinXMaxYCorner
+        let corners = chromeClipSquareTopLeading ? allCorners.subtracting(topLeading) : allCorners
+        let mask = layer.mask ?? CALayer()
+        guard layer.mask == nil || mask.frame != rect || mask.cornerRadius != radius || mask.maskedCorners != corners else { return }
+        mask.name = CALayer.cmuxCardClipName
+        mask.frame = rect
+        mask.cornerRadius = radius
+        mask.cornerCurve = .circular
+        mask.maskedCorners = corners
+        mask.backgroundColor = CGColor(gray: 0, alpha: 1) // colour-allow: alpha-only clip coverage; this colour is never displayed
+        layer.mask = mask
+        chromeClipReaders.notifyGeometryChange()
+    }
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -43,14 +89,29 @@ public final class PaneContentAreaView: NSView {
     /// The ground the area shows under its content: its pane's (the window's color where panes paint it), else none.
     public var restingGround: CGColor? { didSet { paintGround() } }
 
+    /// A page sharing the tab row paints its own ground below it; the area's fill would cover the chrome behind the tabs.
+    public var paintsRestingGround = true {
+        didSet { if paintsRestingGround != oldValue { paintGround() } }
+    }
+
     /// The ground of content that comes next but is not made yet (SPLIT NEW PANE GROUND, m81: a split's stand-in terminal
     /// waits for its surface until after its key's frame): it shows instead of ``restingGround`` until then, so the new
     /// pane has its terminal's ground from the key's frame, never the window's color.
     public var waitingGround: CGColor? { didSet { paintGround() } }
 
+    /// The ground the area paints where no view above paints its pane's ground (``PaneGroundOwning``).
+    private var ownGround: CGColor? { waitingGround ?? (paintsRestingGround ? restingGround : nil) }
+
     private func paintGround() {
-        let ground = waitingGround ?? restingGround
+        let ground = paneGroundIsOwnedAbove ? nil : ownGround
         if layer?.backgroundColor != ground { layer?.backgroundColor = ground }
+    }
+
+    /// In a window the area knows the pane it is in: a pane whose ground a view above paints gets none here, and an
+    /// area that came out from under an owner paints its own again (the paint writes the layer only on a change).
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { paintGround() }
     }
 
     /// The area's size when the hold began: what a producer that hears the hold measures its pane's size change from;
@@ -93,7 +154,13 @@ public final class PaneContentAreaView: NSView {
 
     public override func setFrameSize(_ newSize: NSSize) { // perf-hot: 4ms motion-frame
         super.setFrameSize(newSize)
+        updateChromeClip()
         follow(handing: false)
+    }
+
+    public override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        updateChromeClip()
     }
 
     /// In a hold every shown view resizes as at rest and lays out in this frame's pass. Not the containers handed the
@@ -196,18 +263,6 @@ public final class PaneContentAreaView: NSView {
         for case let follower as any PaneMotionHoldFollowing in subviews { follower.aheadOfFollowShown() }
     }
 
-    /// Whether a key press's snap must keep waiting for a follower's size drawn ahead
-    /// (``PaneMotionHoldFollowing/aheadOfFollowAwaitsContent(refreshesWaited:)``, RESIZE P0 20).
-    public func aheadOfHoldAwaitsContent(refreshesWaited: Int) -> Bool {
-        subviews.contains { ($0 as? any PaneMotionHoldFollowing)?.aheadOfFollowAwaitsContent(refreshesWaited: refreshesWaited) == true }
-    }
-
-    /// A key press's held snap shows in this turn: no follower waits longer
-    /// (``PaneMotionHoldFollowing/aheadOfFollowWillShow()``, RESIZE P0 21).
-    public func aheadOfHoldWillShow() {
-        for case let follower as any PaneMotionHoldFollowing in subviews { follower.aheadOfFollowWillShow() }
-    }
-
     /// A container in it was shown again during a hold (a parked tab): it joins in this frame's layout pass.
     public func followerDidShow() {
         if hold != nil { needsLayout = true }
@@ -215,6 +270,7 @@ public final class PaneContentAreaView: NSView {
 
     public override func layout() { // perf-hot: 4ms motion-frame
         super.layout()
+        updateChromeClip()
         follow(handing: false)
     }
 
@@ -267,8 +323,13 @@ public final class PaneContentAreaView: NSView {
             if let ground = (view as? any PaneGroundReporting)?.paneGround, ground.alpha > 0 { return ground }
             if let color = view.layer?.backgroundColor, color.alpha > 0 { return color }
         }
-        return layer?.backgroundColor.flatMap { $0.alpha > 0 ? $0 : nil }
+        // Where a view above paints the ground (a see-through floating pane), the area's own ground is what it gives.
+        return (paneGroundIsOwnedAbove ? ownGround : layer?.backgroundColor).flatMap { $0.alpha > 0 ? $0 : nil }
     }
+}
+
+extension PaneContentAreaView: PaneGroundFollowing {
+    public func paneGroundOwnerChanged() { paintGround() }
 }
 
 /// A view in a pane's content area whose ground is not its layer's background (CLOSE MOTION 2 case 3, cmux-ad m48): a

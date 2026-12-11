@@ -1,54 +1,9 @@
 import CmuxConversationCore
+import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
+import CmuxMobileArtifacts
 import Foundation
 import Observation
-
-/// Markdown to one plain line, as a list preview: the rows, Chief's pin
-/// bubble and its VoiceOver label (F4).
-///
-/// Runs once per row of every Home read, so a text with nothing to strip costs one pass
-/// over its bytes and no regular expression (`home_list_first_screen`,
-/// cmux-next-ios/design/instant-perf.md).
-func plainPreview(_ markdown: String) -> String {
-    var text = markdown
-    if text.utf8.contains(UInt8(ascii: "`")) {
-        text = text.replacingOccurrences(of: "```[a-z]*", with: "", options: .regularExpression)
-    }
-    if text.utf8.contains(where: { PreviewMarkers.bytes.contains($0) }) {
-        var kept = String.UnicodeScalarView()
-        kept.append(contentsOf: text.unicodeScalars.lazy.filter { !PreviewMarkers.scalars.contains($0) })
-        text = String(kept)
-    }
-    if PreviewMarkers.needsSpaceFolding(text) {
-        text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-    }
-    return text.trimmingCharacters(in: .whitespaces)
-}
-
-/// The Markdown markers a preview drops (`[*_`#>]`), and whether a text has any run of
-/// whitespace that is not already one space.
-private enum PreviewMarkers {
-    static let scalars: Set<Unicode.Scalar> = ["*", "_", "`", "#", ">"]
-    static let bytes: Set<UInt8> = Set(scalars.map { UInt8($0.value) })
-
-    /// False only for ASCII text whose whitespace is single spaces: then `\\s+` to one space
-    /// changes nothing. Any other text (a tab, a newline, two spaces, or a non-ASCII scalar,
-    /// which may be Unicode whitespace) takes the regular expression.
-    static func needsSpaceFolding(_ text: String) -> Bool {
-        var lastWasSpace = false
-        for byte in text.utf8 {
-            if byte >= 0x80 { return true }
-            if byte == 0x20 {
-                if lastWasSpace { return true }
-                lastWasSpace = true
-            } else {
-                if byte == 0x09 || byte == 0x0A || byte == 0x0B || byte == 0x0C || byte == 0x0D { return true }
-                lastWasSpace = false
-            }
-        }
-        return false
-    }
-}
 
 /// A conversation of the Mac's Home list other than the Mac Chief's: pushed
 /// as that conversation over the Mac's `chief` channel.
@@ -57,6 +12,16 @@ public struct MacConversationRoute: Hashable, Sendable {
     /// The Chief's agent id (a `chief` row), else nil.
     public let chief: String?
     public let title: String
+}
+
+/// A Cloud conversation New Message opened on this phone (a DM or group with
+/// teammates, another Cloud Chief's conversation): read and written with this
+/// account's token, as the Cloud Chief's is.
+public struct CloudConversationRoute: Hashable, Sendable {
+    public let conversationID: String
+    public let title: String
+    /// The Chief's agent id when the conversation is a Chief's.
+    public let chief: String?
 }
 
 /// One or two letters for a name's monogram ("Build Bot" → "BB").
@@ -102,7 +67,21 @@ public struct MacHomeRow: Identifiable, Hashable, Sendable, Codable {
 
     /// The rows of a `home-inbox` reply's `data`, in the owner's order.
     public static func rows(fromHomeInbox data: [String: Any]) -> [MacHomeRow] {
-        (data["rows"] as? [[String: Any]] ?? []).compactMap(MacHomeRow.init(wire:))
+        (data["rows"] as? [[String: Any]] ?? []).compactMap(MacHomeRow.pooled(wire:))
+    }
+
+    /// A reply's row read in an autorelease pool of its own. Reading a row bridges its strings
+    /// and runs Foundation's formatter and regular expressions, which leave autoreleased objects;
+    /// without a pool per row they pile up until the whole read's task ends: a 5,000-row list
+    /// held about 10 MB of them per read, and freeing them all at once when the task ended
+    /// stalled the next first screen for a second (`home_list_first_screen_under_load`,
+    /// cmux-next-ios/design/instant-perf.md).
+    static func pooled(wire object: [String: Any]) -> MacHomeRow? {
+        #if canImport(ObjectiveC)
+        autoreleasepool { MacHomeRow(wire: object) }
+        #else
+        MacHomeRow(wire: object)
+        #endif
     }
 
     init?(wire object: [String: Any]) {
@@ -204,14 +183,11 @@ public struct MacHomeList: Equatable, Sendable {
     /// replaced rows in place (``MacHomeRows/Change``) patches the list instead of building
     /// it, so one row's change costs one row (`home_list_one_row_update`).
     public final class Memo {
-        /// What the rows are: the feed's ``MacHomeFeed/rowsRevision`` and the hidden
-        /// conversations' ``HomeHiddenConversations/revision``.
+        /// What the rows are: the feed's ``MacHomeFeed/rowsRevision``.
         public struct Version: Hashable, Sendable {
             public var rows: Int
-            public var hidden: Int
-            public init(rows: Int, hidden: Int = 0) {
+            public init(rows: Int) {
                 self.rows = rows
-                self.hidden = hidden
             }
         }
 
@@ -230,7 +206,7 @@ public struct MacHomeList: Equatable, Sendable {
                 if let version, held.version == version { return held.list }
                 if version == nil, held.version == nil, held.rows == rows { return held.list }
                 let unfiltered = !unreadOnly && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if unfiltered, let version, let change, let before = held.version, before.hidden == version.hidden,
+                if unfiltered, let version, let change, let before = held.version,
                    change.revision == version.rows, before.rows == change.revision - 1 {
                     // Let go of the held list first, so the patch changes its rows in place.
                     last = nil
@@ -250,80 +226,6 @@ public struct MacHomeList: Equatable, Sendable {
             last = (version == nil ? rows : nil, version, query, unreadOnly, list)
             return list
         }
-    }
-}
-
-/// What Home says under its rows while the Mac's own list is not in (the user, 2026-11-09:
-/// "never show an empty UI for data that exists but is still loading").
-public enum HomeListNote: Equatable, Sendable {
-    /// Nothing to say: the Mac's list shows, or a search or a failure note speaks instead.
-    case none
-    /// The rows kept from an earlier read show; the Mac's list is on its way.
-    case updating
-    /// A Mac is chosen and nothing is kept for it: its list is on its way.
-    case connecting
-    /// No Mac is chosen yet, while the account lists Macs (or they are still loading).
-    case loading
-
-    /// The note for Home's state. `macsMayExist`: the account lists a Mac, or its Macs are
-    /// not known yet. `failing`: the retry note shows (the list failed or the Mac is offline).
-    public static func make(rows: [MacHomeRow]?, showingKept: Bool, homeMacID: String?, macsMayExist: Bool,
-                            searching: Bool, failing: Bool) -> HomeListNote {
-        guard !searching, !failing else { return .none }
-        if rows != nil { return showingKept ? .updating : .none }
-        if homeMacID != nil { return .connecting }
-        return macsMayExist ? .loading : .none
-    }
-}
-
-/// The bar at the top of Home while the Home Mac is not connected or its list could not be
-/// read (CMUX-489). The list under it stays usable, but it is what this phone last read, not
-/// the Mac's live list. The bar says so where the person looks first: at the top, not in
-/// small gray text under the last row.
-public struct HomeConnectionBar: Equatable, Sendable {
-    public enum Kind: Equatable, Sendable {
-        /// The Mac's link is down.
-        case offline
-        /// The link is up, but the Mac's list did not load.
-        case failed
-        /// A Try Again from the bar is running.
-        case retrying
-    }
-
-    public let kind: Kind
-    public let title: String
-    /// What the list under the bar is and what happens next.
-    public let detail: String
-
-    /// The bar for Home's state, or nil while the list is live. `offline`: the Home Mac's link
-    /// is neither connected nor connecting. `problem`: why the last read failed. `retrying`: a
-    /// Try Again runs. `hasRows`: rows show under the bar (the last ones read).
-    /// `reconnecting`: the running Try Again dials the Mac first (it was offline), else it only reads again.
-    public static func make(offline: Bool, problem: String?, retrying: Bool, reconnecting: Bool = true, hasRows: Bool,
-                            macName: String?) -> HomeConnectionBar? {
-        let mac = macName ?? String(localized: "your Mac")
-        let kind: Kind
-        if retrying {
-            kind = .retrying
-        } else if offline {
-            kind = .offline
-        } else if problem != nil {
-            kind = .failed
-        } else {
-            return nil
-        }
-        let title: String = switch kind {
-        case .offline: String(localized: "Not connected to \(mac)")
-        case .failed: String(localized: "Couldn't load Home from \(mac)")
-        case .retrying: reconnecting ? String(localized: "Reconnecting to \(mac)…") : String(localized: "Loading Home from \(mac)…")
-        }
-        var detail: String = if hasRows {
-            String(localized: "Showing the last list from this iPhone. It updates when the Mac answers.")
-        } else {
-            String(localized: "Its conversations show when the Mac answers.")
-        }
-        if kind == .failed, let problem, !problem.isEmpty { detail = "\(problem) \(detail)" }
-        return HomeConnectionBar(kind: kind, title: title, detail: detail)
     }
 }
 
@@ -420,29 +322,39 @@ public final class MacHomeFeed {
     }
 
     #if DEBUG
-    /// The list scroll rig (verify/listperf/): `count` rows shaped like a busy Mac's Home
-    /// (four pinned, some Chiefs working, long Markdown previews), with no link.
-    public func seedStressRows(count: Int, macID: String) {
+    /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
+    /// a few other conversations, with no link.
+    /// `macChief` is the Mac Chief's row: the session's conversation when it has one, else the one the
+    /// demo's mock Chief opens. A stand-in id read as the main Chief only until the mock opened, then as
+    /// another Chief, so New Message sent to it over the root instead of on it.
+    /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
+    public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
+        let chiefRow = macChief ?? ChiefMockBackend.conversationID
         let stamp = ISO8601DateFormatter()
-        let kinds = ["chief", "direct", "channel", "group"]
-        setRows((0..<count).compactMap { (index: Int) -> MacHomeRow? in
-            let isChief = index % 6 == 0
-            var wire: [String: Any] = [:]
-            wire["id"] = "stress-\(index)"
-            wire["kind"] = kinds[index % kinds.count]
-            wire["name"] = "Conversation \(index)"
-            wire["unread"] = index % 3 == 0 ? index % 5 + 1 : 0
-            wire["activity_at"] = stamp.string(from: Date().addingTimeInterval(-Double(index) * 900))
-            wire["preview"] = "**Done (#\(index)).** The dialer now retries with `backoff`, capped at 30 s. [Details](https://cmux.com) and 24 tests pass."
-            if isChief {
-                wire["chief"] = "chief-\(index)"
-                wire["chief_state"] = index % 12 == 0 ? "working" : "idle"
+        let more = (0..<moreChiefs).map { index in
+            (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
+             minutes: Double(120 + index * 37), preview: "Standing by.")
+        }
+        let rows: [(id: String, kind: String, name: String, chief: String?, minutes: Double, preview: String)] = more + [
+            (chiefRow, "chief", "Chief", "agent_mux", 4, "The nightly is green. Two flaky tests were retried."),
+            ("conv-builder", "chief", "Builder", "agent_builder", 52, "I opened the release branch and bumped the version."),
+            ("conv-reviewer", "chief", "Reviewer", "agent_reviewer", 60 * 26, "Three PRs are waiting for your review."),
+            // A second Chief named like the first: New Message tells them apart by their last activity.
+            ("conv-builder-2", "chief", "Builder", "agent_builder_2", 60 * 50, "Nightly packaging is done."),
+            ("conv-infra", "group", "Infra", nil, 90, "Lawrence: the mini fleet is back up."),
+            ("conv-design", "channel", "Design", nil, 60 * 5, "New tab bar mocks are in the folder."),
+        ]
+        setRows(rows.compactMap { row -> MacHomeRow? in
+            var wire: [String: Any] = ["id": row.id, "kind": row.kind, "name": row.name, "unread": 0, "preview": row.preview,
+                                       "activity_at": stamp.string(from: Date().addingTimeInterval(-row.minutes * 60))]
+            if let chief = row.chief {
+                wire["chief"] = chief
+                wire["chief_state"] = "idle"
             }
-            wire["pinned"] = index < 4
-            wire["pin_position"] = index
             return MacHomeRow(wire: wire)
         }, complete: true)
         self.macID = macID
+        macChiefID = chiefRow
     }
     #endif
 
@@ -517,7 +429,7 @@ public final class MacHomeFeed {
     /// A conversation of the list other than the Mac Chief's, over its own
     /// `chief` channel to this Mac (the channel's filter allows only
     /// conversations between the owner and agents, which is every row). It
-    /// stays open (with its outbox) until the link or the Mac changes; a screen
+    /// stays open until the link or the Mac changes; a screen
     /// showing it then asks again (``sessionEpoch``).
     public func session(for route: MacConversationRoute) async throws -> ChiefSession {
         if let session = sessions[route.conversationID] { return session }
@@ -538,7 +450,10 @@ public final class MacHomeFeed {
                 .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
-            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID)
+            // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+            let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
+                                             movies: .over(files))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
@@ -547,7 +462,7 @@ public final class MacHomeFeed {
                 kept.status = nil
                 session = kept
             } else {
-                session = ChiefSession(backend: backend, identity: identity, outbox: ChiefOutbox(file: nil),
+                session = ChiefSession(backend: backend, identity: identity,
                                        transcripts: transcripts, transcriptKey: transcriptKey(route.conversationID))
             }
             session.macID = macID
@@ -569,14 +484,19 @@ public final class MacHomeFeed {
     /// The conversation as this phone last saw it, shown while its channel opens
     /// (``session(for:)`` waits on the Mac's list): a session on no backend whose store shows
     /// the kept messages (in this turn when read this run, else once read off the main thread).
-    /// The open session when there is one; nil when nothing can be kept (no account or Mac).
+    /// The open session when there is one; nil when nothing can be kept (no account or Mac),
+    /// unless `orEmpty`: then an empty one (its title and composer) for a conversation whose
+    /// first open failed, so its screen never falls back to a full-screen error.
     /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``).
-    public func keptSession(for route: MacConversationRoute) -> ChiefSession? {
+    public func keptSession(for route: MacConversationRoute, orEmpty: Bool = false) -> ChiefSession? {
         if let session = sessions[route.conversationID] ?? keptSessions[route.conversationID] { return session }
-        guard let transcripts, let key = transcriptKey(route.conversationID) else { return nil }
+        let key = transcripts == nil ? nil : transcriptKey(route.conversationID)
+        guard key != nil || orEmpty else { return nil }
         let identity = ChiefIdentity(chiefID: route.chief ?? "agent_unknown", title: route.title, avatar: homeInitials(route.title))
-        let session = ChiefSession(backend: ChiefOfflineBackend(reason: Self.keptReason), identity: identity,
-                                   outbox: ChiefOutbox(file: nil), transcripts: transcripts, transcriptKey: key)
+        let info = ConversationInfo(id: route.conversationID, title: route.title, kind: .direct,
+                                    participants: [identity.me, identity.chief])
+        let session = ChiefSession(backend: ChiefOfflineBackend(reason: Self.keptReason, info: info), identity: identity,
+                                   transcripts: key == nil ? nil : transcripts, transcriptKey: key)
         session.unavailableTitle = Self.keptTitle
         session.status = Self.keptReason
         session.macID = macID
@@ -640,11 +560,18 @@ public final class MacHomeFeed {
             isShowingKeptRows = true
             return
         }
+        // The first screen of kept rows in this turn (one small head file), so the first frame
+        // draws them, not "Connecting to <Mac>…"; the rest of the kept list follows off the main thread.
+        let head = rowsCache.firstScreen(key)
+        if let head {
+            setRows(head, complete: false)
+            isShowingKeptRows = true
+        }
         let macID = macID
         // task-owner: one disk read of the kept rows; ends with it, and its rows land only if nothing newer did
         Task { [weak self] in
             guard let kept = await rowsCache.load(key), let self,
-                  self.macID == macID, self.rows == nil, self.rowsKey() == key else { return }
+                  self.macID == macID, self.rows == head, self.rowsKey() == key, kept != head else { return }
             self.setRows(kept, complete: false)
             self.isShowingKeptRows = true
         }
@@ -716,13 +643,18 @@ public final class MacHomeFeed {
     /// on cancellation, and after `cap` (a channel that goes quiet without closing
     /// never answers; Retry must come back to be tapped again).
     public func reload(cap: Duration = .seconds(15)) async {
+        await reload(cap: cap, on: ContinuousClock())
+    }
+
+    /// ``reload(cap:)`` with the cap timed on `clock` (tests pass one that moves only when told to).
+    public func reload<C: Clock<Duration>>(cap: Duration, on clock: C) async {
         refresh(relist: false, read: .all)
         guard client != nil || opening else { return }
         readWaiterCount += 1
         let id = readWaiterCount
         // task-owner: the cap of one reload; ends at the cap or with the reload's own end
         let capTask = Task { [weak self] in
-            try? await ContinuousClock().sleep(for: cap)
+            try? await clock.sleep(for: cap)
             self?.endReadWait(id)
         }
         defer { capTask.cancel() }
@@ -834,7 +766,8 @@ public final class MacHomeFeed {
         if wantsAll || windows != true || wantedIDs.count > MacHomeRows.idsLimit {
             wantsAll = false
             wantedIDs = []
-            let reply = try await MacHomeReply.read(client, ["owners": ["local"]])
+            // Below the first window's priority: it never slows the first screen down.
+            let reply = try await MacHomeReply.read(client, ["owners": ["local"]], priority: MacHomeReply.wholeListPriority)
             guard mine == generation else { return }
             applyRows(reply, asked: [])
             return
@@ -899,7 +832,7 @@ public final class MacHomeFeed {
     private func listed(_ client: DaemonClient) async throws {
         // The owner's whole list of conversations, parsed off the main actor.
         let line = try await client.request("conversation-list", params: [:])
-        let (seqs, chief) = try await Task.detached(priority: .userInitiated) { () throws -> ([String: Int], String?) in
+        let (seqs, chief) = try await Task.detached(priority: MacHomeReply.wholeListPriority) { () throws -> ([String: Int], String?) in
             let list = try Self.data(line, "conversation-list")
             let summaries = list["conversations"] as? [[String: Any]] ?? []
             var seqs: [String: Int] = [:]
@@ -991,8 +924,8 @@ public final class MacHomeFeed {
     }
 
     nonisolated static func reason(_ error: any Error) -> String {
-        if let error = error as? LinkError, !error.message.isEmpty { return String(error.message.prefix(80)) }
-        return error.localizedDescription
+        // LinkError's own copy (LocalizedError): never its code or a type name.
+        String(UserFacingError.message(error).prefix(120))
     }
 
     /// One command's `data`, or the owner's refusal.

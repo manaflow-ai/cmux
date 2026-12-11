@@ -242,7 +242,7 @@ fn bulk(
     if kept.url.as_deref().is_some_and(|url| url != planned.params.url) {
         return Err(no_previous("the folder's GitHub remote changed since the seed"));
     }
-    if let Err(error) = run_seed(machine.socket, to_root, &planned, &bundle, None) {
+    if let Err(error) = run_seed(machine.socket, None, to_root, &planned, &bundle, None) {
         // The folder was not there: what the seed left is not anyone's.
         let _ = sync_cli::delete_remote(to, to_root);
         return Err(error.into());
@@ -264,6 +264,8 @@ fn moved(machine: Option<String>, url: String, hop: HopState) -> Record {
         stash_known: true,
         filling: None,
         hop: Some(hop),
+        snapshot: None,
+        promoted: None,
     }
 }
 
@@ -299,7 +301,7 @@ fn upstream(
     let (url, repo) = github(&base.url)?;
     let planned = planned(&url, repo, &base.work, None, &exported);
     as_seed(&bundle.file)?;
-    if let Err(error) = run_seed(machine.socket, to_root, &planned, &bundle, None) {
+    if let Err(error) = run_seed(machine.socket, None, to_root, &planned, &bundle, None) {
         // The folder was not there: what the seed left is not anyone's.
         let _ = sync_cli::delete_remote(machine.socket, to_root);
         return Err(error.into());
@@ -339,12 +341,14 @@ fn back(
     let planned = planned(&url, repo, &base.work, Some(&base.work), &exported);
     as_seed(&bundle.file)?;
     // Never deleted on a failure: the folder was there before the move.
-    run_seed(to, to_root, &planned, &bundle, None).map_err(|error| match error.code.as_str() {
-        "seed.since_mismatch" | "seed.machine_changed" => theirs(format!(
-            "it changed since the chat left it, or the chat's folder did not come from it: {}",
-            error.message
-        )),
-        _ => error.into(),
+    run_seed(to, None, to_root, &planned, &bundle, None).map_err(|error| {
+        match error.code.as_str() {
+            "seed.since_mismatch" | "seed.machine_changed" => theirs(format!(
+                "it changed since the chat left it, or the chat's folder did not come from it: {}",
+                error.message
+            )),
+            _ => error.into(),
+        }
     })?;
     Ok((url, hop_state(&exported, true)))
 }
@@ -376,6 +380,8 @@ fn planned(
         bases: Vec::new(),
         bundle_bytes: exported.bundle_bytes,
         unchanged: false,
+        lfs_attributes: Vec::new(),
+        lfs_files: Vec::new(),
     }
 }
 
@@ -412,7 +418,9 @@ fn frozen(
         }
         as_seed(&bundle.file)?;
         let planned = planned(url, slug(url), &hop.work, Some(&hop.work), &exported);
-        return run_seed(to, to_root, &planned, &bundle, None).map(|_| ()).map_err(Into::into);
+        return run_seed(to, None, to_root, &planned, &bundle, None)
+            .map(|_| ())
+            .map_err(Into::into);
     }
     let (Some(head), Some(index), Some(work)) = (&waiting.head, &waiting.index, &waiting.work)
     else {
@@ -431,7 +439,7 @@ fn frozen(
     as_seed(&bundle.file)?;
     // The waiting record stays R: the base Bring Back Local from the second machine merges against.
     let planned = planned(url, slug(url), work, Some(work), &exported);
-    run_seed(to, to_root, &planned, &bundle, None).map(|_| ()).map_err(Into::into)
+    run_seed(to, None, to_root, &planned, &bundle, None).map(|_| ()).map_err(Into::into)
 }
 
 /// `OWNER/NAME` of `https://github.com/OWNER/NAME.git`.
@@ -458,11 +466,17 @@ fn as_seed(bundle: &Path) -> anyhow::Result<()> {
         while let Some(found) =
             header.get(at..).and_then(|rest| rest.windows(from.len()).position(|w| w == from))
         {
-            let start = at + found;
-            if let Some(slot) = header.get_mut(start..start + TO.len()) {
+            // Offsets into the header: an overflow is an error, never a wrapped or clamped index.
+            let Some(start) = at.checked_add(found) else {
+                anyhow::bail!("the first machine's bundle header is too long to rename its refs");
+            };
+            let Some(end) = start.checked_add(TO.len()) else {
+                anyhow::bail!("the first machine's bundle header is too long to rename its refs");
+            };
+            if let Some(slot) = header.get_mut(start..end) {
                 slot.copy_from_slice(TO);
             }
-            at = start + TO.len();
+            at = end;
         }
     }
     file.rewind()?;
@@ -495,3 +509,7 @@ pub(in crate::link) fn land(
     record::forget(&key, &side)?;
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "hop_tests.rs"]
+mod tests;

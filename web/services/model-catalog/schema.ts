@@ -18,12 +18,13 @@ export const DOCS_URL_HOSTS = [
   "docs.anthropic.com",
   "docs.claude.com",
   "github.com",
+  "kiro.dev",
   "opencode.ai",
   "vercel.com",
 ] as const;
 
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-const STATUSES = ["preview", "deprecated"];
+const STATUSES = ["preview", "deprecated", "disabled"];
 const MODALITIES = ["text", "image", "pdf", "audio", "video"];
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]+-]{0,199}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -104,10 +105,33 @@ function checkHarnessModel(input: unknown, path: string): HarnessModel {
   optional(model, "fast", path, bool);
   optional(model, "aliases", path, list((v, p) => matching(v, ID, p)));
   optional(model, "status", path, oneOf(STATUSES));
+  optional(model, "statusReason", path, text);
   if (model.defaultEffort !== undefined && !(model.efforts as string[] | undefined)?.includes(model.defaultEffort as string)) {
     fail(`${path}.defaultEffort`, "must be one of its efforts");
   }
   return model as unknown as HarnessModel;
+}
+
+/** A harness's feed rules (types.ts `HarnessFeed`): data a client matches feed ids against. */
+function checkFeed(input: unknown, path: string): void {
+  const feed = record(input, path);
+  if (!Array.isArray(feed.sources) || feed.sources.length === 0 || feed.sources.length > 16) {
+    fail(`${path}.sources`, "must be an array of 1 to 16 sources");
+  }
+  feed.sources.forEach((raw, index) => {
+    const source = record(raw, `${path}.sources[${index}]`);
+    matching(source.provider, SLUG, `${path}.sources[${index}].provider`);
+    for (const key of ["include", "exclude"]) optional(source, key, `${path}.sources[${index}]`, list(text));
+    optional(source, "minReleaseDate", `${path}.sources[${index}]`, text);
+  });
+  optional(feed, "shortNamePrefix", path, text);
+  optional(feed, "familyNames", path, (v, p) => {
+    for (const [key, name] of Object.entries(record(v, p))) text(name, `${p}.${key}`);
+  });
+  optional(feed, "dropEfforts", path, list(oneOf(EFFORTS)));
+  optional(feed, "defaultEffort", path, oneOf(EFFORTS));
+  optional(feed, "groupByProvider", path, bool);
+  optional(feed, "hidden", path, list(text));
 }
 
 function checkHarness(input: unknown, path: string): CatalogHarness {
@@ -126,6 +150,8 @@ function checkHarness(input: unknown, path: string): CatalogHarness {
   optional(harness, "defaultModel", path, (v, p) => {
     if (!models.some((model) => model.id === v)) fail(p, "must name one of its models");
   });
+  optional(harness, "runsAnyModel", path, bool);
+  optional(harness, "feed", path, checkFeed);
   return harness as unknown as CatalogHarness;
 }
 
@@ -162,6 +188,25 @@ function checkHarnesses(input: unknown): void {
   if (new Set(harnesses.map((harness) => harness.id)).size !== harnesses.length) fail("catalog.harnesses", "has duplicate ids");
 }
 
+/** One spelling a person types: lowercase letters and digits, then also `.`, `+` or `-`, 32 at most
+ *  (acpmux schema.rs `spelling_ok`). */
+const SPELLING = /^[\p{Ll}\p{Lo}\p{N}][\p{Ll}\p{Lo}\p{N}.+-]{0,31}$/u;
+
+function checkSearchWords(input: unknown, path: string): void {
+  const words = record(input, path);
+  for (const [name, raw] of Object.entries(words)) {
+    if (!["efforts", "modes", "models"].includes(name)) fail(`${path}.${name}`, "is not a known field");
+    const table = record(raw, `${path}.${name}`);
+    if (Object.keys(table).length > MAX_MODELS) fail(`${path}.${name}`, "has too many entries");
+    for (const [id, list] of Object.entries(table)) {
+      matching(id, name === "models" ? ID : SLUG, `${path}.${name} key`);
+      if (!Array.isArray(list) || list.length > 32) fail(`${path}.${name}.${id}`, "must be an array of at most 32 words");
+      for (const word of list)
+        if (typeof word !== "string" || !SPELLING.test(word)) fail(`${path}.${name}.${id}`, "has a malformed word");
+    }
+  }
+}
+
 /** Validates a complete catalog and its serialized size. Throws CatalogSchemaError. */
 export function validateCatalog(input: unknown): ModelCatalog {
   const catalog = record(input, "catalog");
@@ -181,6 +226,7 @@ export function validateCatalog(input: unknown): ModelCatalog {
     matching(id, SLUG, "catalog.providers key");
     text(record(provider, `catalog.providers.${id}`).name, `catalog.providers.${id}.name`);
   }
+  optional(catalog, "searchWords", "catalog", checkSearchWords);
   const bytes = Buffer.byteLength(JSON.stringify(catalog));
   if (bytes > MAX_CATALOG_BYTES) fail("catalog", `is ${bytes} bytes, above the ${MAX_CATALOG_BYTES} byte limit`);
   return catalog as unknown as ModelCatalog;

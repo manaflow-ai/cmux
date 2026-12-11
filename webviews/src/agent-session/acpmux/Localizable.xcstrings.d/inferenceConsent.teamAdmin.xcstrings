@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "inferenceConsent.teamAdmin" : {
+      "comment" : "Agent pane",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "チームのデータ共有モードもオンになります。各メンバーはそれぞれ同意が必要です。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "This also turns shared-data mode on for your team. Each member still agrees for themselves."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

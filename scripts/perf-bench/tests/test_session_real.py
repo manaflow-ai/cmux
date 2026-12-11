@@ -3,7 +3,7 @@
 a non-zero exit when its result has failures. Each test fails on the file before its fix (7aba9c3c61b4).
 Run: python3 -I scripts/perf-bench/tests/test_session_real.py
 The same tests on another copy of the tool: SESSION_REAL_FILE=<path> python3 -I scripts/perf-bench/tests/test_session_real.py"""
-import argparse, importlib.util, json, os, shutil, signal, sys, tempfile, types, unittest, warnings
+import argparse, contextlib, importlib.util, io, json, os, shutil, signal, sys, tempfile, types, unittest, warnings
 
 warnings.simplefilter("ignore", ResourceWarning)
 
@@ -147,7 +147,7 @@ class RemoveOnlyOwnFolders(Home):
 class LaunchEnd(Home):
     """`launch --saved` takes its installed session away also when the quit of the app fails."""
 
-    def launch(self, stop, steps="", install=None, made_in_this_run=None):
+    def launch(self, stop, steps="", install=None, made_in_this_run=None, sample_launch=0, fails=True):
         calls = []
 
         class Process:
@@ -161,9 +161,11 @@ class LaunchEnd(Home):
                 self.process, self.socket, self.ready_seconds, self.launched_at = None, "/tmp/none.sock", 1.0, None
                 calls.append(("app environment", env))
 
-            def launch(self, timeout):
+            def launch(self, timeout, on_start=None):
                 import time
                 self.process, self.launched_at = Process(), time.time()
+                if on_start:
+                    on_start(self.process)
 
             def stop(self, quit_timeout):
                 calls.append("stop")
@@ -181,8 +183,11 @@ class LaunchEnd(Home):
 
         fake = types.ModuleType("bench_launch")
         fake.BenchApp = BenchApp
+        # The module that was there comes back after the test: another test file of the same run may have the real
+        # one (parity_appclock.py imports it), and a plain pop would take that away too.
+        real = sys.modules.get("bench_launch")
         sys.modules["bench_launch"] = fake
-        self.addCleanup(sys.modules.pop, "bench_launch", None)
+        self.addCleanup(lambda: sys.modules.pop("bench_launch", None) if real is None else sys.modules.__setitem__("bench_launch", real))
         self.patch("teardown_module", lambda: types.SimpleNamespace(TagTeardown=Teardown))
         self.patch("state_root", lambda home=None: os.path.join(self.home, "Library/Application Support/cmux-next/tags"))
         self.patch("app_counts", lambda sock: {"loaded": True, "workspaces": 3})
@@ -193,16 +198,22 @@ class LaunchEnd(Home):
         self.patch("uninstall", lambda a: calls.append("uninstall"))
         out = os.path.join(self.home, "out")
         args = argparse.Namespace(app=APP, out=out, socket_only=True, saved=self.saved, timeout=5, quit_timeout=1,
-                                  restore_timeout=0, steps=steps, keep_installed=False)
+                                  restore_timeout=0, steps=steps, keep_installed=False, sample_launch=sample_launch)
         before = {number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGHUP)}
+        error = None
         try:
-            with self.assertRaises(SystemExit) as raised:
-                m.launch(args)
+            if fails:
+                with self.assertRaises(SystemExit) as raised:
+                    m.launch(args)
+                error = raised.exception
+            else:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    m.launch(args)
         finally:
             for number, handler in before.items():
                 signal.signal(number, handler)
         with open(os.path.join(out, "launch.json"), encoding="utf-8") as handle:
-            return calls, raised.exception, json.load(handle)
+            return calls, error, json.load(handle)
 
     def test_an_exception_from_the_quit_does_not_skip_the_uninstall(self):
         def stop():
@@ -212,6 +223,27 @@ class LaunchEnd(Home):
                                  "install", "stop", "second teardown", "uninstall"])
         self.assertIn("the teardown failed", str(error))
         self.assertTrue(any("the quit of the app" in line for line in result["failures"]))
+
+    def test_the_launch_modules_stand_in_goes_and_a_module_that_was_there_comes_back(self):
+        """Another test file of the same run may hold the real `bench_launch` (parity_appclock.py imports it): the
+        stand-in of this class must not take it out of `sys.modules`."""
+        there = sys.modules.get("bench_launch")
+        self.addCleanup(lambda: sys.modules.pop("bench_launch", None) if there is None else sys.modules.__setitem__("bench_launch", there))
+        def quit_by_signal():
+            raise SystemExit(128 + signal.SIGTERM)
+
+        for before in (types.ModuleType("bench_launch"), None):
+            sys.modules.pop("bench_launch", None)
+            if before is not None:
+                sys.modules["bench_launch"] = before
+            case = LaunchEnd("test_a_signal_exit_in_the_quit_does_not_skip_the_uninstall")
+            case.setUp()
+            try:
+                case.launch(quit_by_signal)
+                self.assertIsNot(sys.modules.get("bench_launch"), before, "the stand-in is in place for the launch")
+            finally:
+                case.doCleanups()
+            self.assertIs(sys.modules.get("bench_launch"), before)
 
     def test_a_signal_exit_in_the_quit_does_not_skip_the_uninstall(self):
         def stop():
@@ -235,6 +267,118 @@ class LaunchEnd(Home):
         for step in ("counts", "counts", "map:--runs 2", "counts"):
             steps[m.step_key(steps, step)] = True
         self.assertEqual(list(steps), ["counts", "counts#2", "map:--runs 2", "counts#3"])
+
+
+# A `sample` report as /usr/bin/sample writes it, cut to what the reader takes: the main thread first, its frames each
+# two columns under their caller, then another thread whose frames must not be read as the main thread's.
+SAMPLE = """Analysis of sampling cmux DEV t (pid 4242) every 1 millisecond
+Process:         cmux DEV t [4242]
+----
+
+Call graph:
+    9000 Thread_100   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 9000 start  (in dyld) + 6076  [0x18d0f3e80]
+    +   9000 main  (in cmux DEV t) + 120  [0x100001000]
+    +     2500 closure #1 in AppDelegate.showFirstWindow()  (in cmux DEV t) + 88  [0x100002000]
+    +     ! 2500 FirstFrameGate.open()  (in cmux DEV t) + 300  [0x100003000]
+    +     !   1800 closure #7 in AppDelegate.startServices(settings:)  (in cmux DEV t) + 40  [0x100004000]
+    +     !   : 1800 WorkspaceAutoNameWiring.start(settings:)  (in cmux DEV t) + 512  [0x100005000]
+    +     !   :   1790 WorkspaceAutoNameWatch.init(workspace:)  (in cmux DEV t) + 64  [0x100006000]
+    +     !   :   | 1790 swift_retain  (in libswiftCore.dylib) + 20  [0x19d000000]
+    +     !   :   10 Array.append(_:)  (in libswiftCore.dylib) + 8  [0x19d000100]
+    +     !   600 closure #2 in AppDelegate.startServices(settings:)  (in cmux DEV t) + 12  [0x100007000]
+    +     !   : 600 AppActions.bindDeferred(_:laps:)  (in cmux DEV t) + 900  [0x100008000]
+    +     !   100 closure #1 in FirstFrameGate.opened()  (in cmux DEV t) + 4  [0x100009000]
+    +     6500 mach_msg  (in libsystem_kernel.dylib) + 24  [0x18d480000]
+    9000 Thread_101: com.apple.NSEventThread
+    + 9000 thread_start  (in libsystem_pthread.dylib) + 8  [0x18d4c4cec]
+    +   9000 FirstFrameGate.open()  (in cmux DEV t) + 300  [0x100003000]
+    +     9000 closure #9 in Other.thread()  (in cmux DEV t) + 4  [0x10000a000]
+
+Total number in stack (recursive counted multiple, when >=5):
+        5       FirstFrameGate.open()  (in cmux DEV t) + 0  [0x100003000]
+"""
+
+
+class LaunchSample(LaunchEnd):
+    """`launch --sample-launch N` samples the app from its spawn, and its result says what the main thread did under the
+    first-frame gate: the waiter that grows with the session is named by the calls below it."""
+
+    def test_the_main_thread_of_a_report_is_read_and_no_other_thread(self):
+        interval, frames = m.sample_main_thread(SAMPLE)
+        self.assertEqual(interval, 1.0)
+        self.assertEqual(frames[0][1:], (9000, "start"))
+        self.assertEqual(len(frames), 13)
+        self.assertNotIn("closure #9 in Other.thread()", [frame[2] for frame in frames])
+        self.assertEqual(m.sample_main_thread("no call graph here"), (None, []))
+
+    def test_the_callees_of_a_frame_come_heaviest_first_each_with_the_calls_below_it(self):
+        _, frames = m.sample_main_thread(SAMPLE)
+        under = m.sample_under(frames, "FirstFrameGate.open()")
+        self.assertEqual((under["symbol"], under["samples"], under["frames_named"]), ("FirstFrameGate.open()", 2500, 1))
+        self.assertEqual(m.sample_under(frames, "FirstFrameGate.open")["frames_named"], 2)  # also `opened()`: the heaviest is taken
+        self.assertEqual([(c["symbol"], c["samples"]) for c in under["callees"]],
+                         [("closure #7 in AppDelegate.startServices(settings:)", 1800),
+                          ("closure #2 in AppDelegate.startServices(settings:)", 600),
+                          ("closure #1 in FirstFrameGate.opened()", 100)])
+        # A closure is named by what it calls: the heaviest chain below it, each with its samples.
+        self.assertEqual(under["callees"][0]["below"], ["1800 WorkspaceAutoNameWiring.start(settings:)",
+                                                        "1790 WorkspaceAutoNameWatch.init(workspace:)", "1790 swift_retain"])
+        self.assertEqual(under["callees"][2]["below"], [])
+        self.assertIsNone(m.sample_under(frames, "NoSuchFrame"))
+
+    def sampled(self, seconds):
+        started = []
+
+        class Sampler:
+            def wait(self, timeout):
+                started.append(("waited", timeout))
+
+            def poll(self):
+                return 0
+
+        def start_sample(pid, seconds, path):
+            started.append((pid, seconds, os.path.basename(path)))
+            write(path, SAMPLE)
+            return Sampler()
+
+        self.patch("start_sample", start_sample)
+        _, _, result = self.launch(lambda: None, sample_launch=seconds, fails=False)
+        return started, result
+
+    def test_a_sampled_launch_samples_the_app_from_its_spawn_and_its_result_names_the_gates_waiters(self):
+        started, result = self.sampled(15)
+        self.assertEqual(started, [(4242, 15, "launch.sample.txt"), ("waited", 135)])  # the PID the launch spawned
+        sample = result["launch_sample"]
+        self.assertEqual((sample["seconds"], sample["interval_ms"], sample["main_thread_samples"]), (15, 1.0, 9000))
+        self.assertEqual(sample["under"]["FirstFrameGate.open()"]["callees"][0]["below"][0], "1800 WorkspaceAutoNameWiring.start(settings:)")
+        self.assertIsNone(sample["under"]["applicationDidFinishLaunching"])  # a name no frame has: said, not left out
+        self.assertIn("not for a table", sample["note"])
+        self.assertEqual(result["failures"], [])
+
+    def test_a_launch_that_asks_for_no_sample_starts_none(self):
+        started, result = self.sampled(0)
+        self.assertEqual(started, [])
+        self.assertNotIn("launch_sample", result)
+
+    def test_a_sample_that_does_not_end_is_ended_by_its_pid_and_is_a_failure(self):
+        ended = []
+
+        class Stuck:
+            def wait(self, timeout):
+                raise m.subprocess.TimeoutExpired("sample", timeout)
+
+            def kill(self):
+                ended.append("killed")
+
+            def poll(self):
+                return 0 if ended else None
+
+        self.patch("start_sample", lambda pid, seconds, path: Stuck())
+        _, error, result = self.launch(lambda: None, sample_launch=5)
+        self.assertEqual(ended, ["killed"])
+        self.assertIn("the launch sample did not end", str(error))
+        self.assertIn("error", result["launch_sample"])  # no report was written: the result says so
 
 
 class ExitCodes(unittest.TestCase):
@@ -352,9 +496,19 @@ class Counts(unittest.TestCase):
             (30, 1, "/Users/me/x/cmux DEV chrome-parity-v22.app/Contents/MacOS/cmux DEV"),      # another tag with this one as a prefix
             (31, 1, f"/elsewhere/cmux-tui --headless --session cmux-app-{TAG}-b --socket /tmp/b.sock"),
             (32, 1, f"/bin/zsh -c echo cmux-app-{TAG} "),                                        # the words in another command
-            (33, 1, f"/x/cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@999"))
-        self.assertEqual(sorted(m.tag_processes(TAG, rows)), [20, 21, 22])
-        self.assertEqual(sorted(m.tag_processes(TAG, rows, exclude={20})), [21, 22])
+            (33, 1, f"/x/cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@999"),
+            # A holder after its daemon: its mark names the app and tag, no daemon pid (holder_owner_args).
+            (40, 1, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"),
+            (41, 1, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock --owner com.cmuxterm.app.debug.other:other"))
+        self.assertEqual(sorted(m.tag_processes(TAG, rows)), [20, 21, 22, 40])
+        self.assertEqual(sorted(m.tag_processes(TAG, rows, exclude={20})), [21, 22, 40])
+
+    def test_a_holders_mark_without_a_pid_is_no_host_of_a_daemon(self):
+        rows = table(
+            (21, 50, f"cmux-tui __terminal-host --owner {ID}:{TAG}@50"),
+            (22, 1, f"cmux-tui __terminal-host --owner {ID}:{TAG}@51"),
+            (40, 50, f"cmux-holder --socket /tmp/cmux-hd-501/ab.sock --owner {ID}:{TAG}"))
+        self.assertEqual(m.hosts_of(50, rows), [21])
 
     def test_a_dev_bundle_id_is_one_with_a_tag_not_one_with_the_letters_debug(self):
         self.assertTrue(m.tagged_dev_bundle("com.cmuxterm.app.debug.chrome-parity-v2"))
@@ -732,6 +886,62 @@ class BuildFailure(unittest.TestCase):
         daemon, asked, killed, did = self.run_end(False, after)
         self.assertEqual(daemon.signals, ["TERM"])
         self.assertEqual(killed, [(400, signal.SIGTERM)])
+
+
+class TimerKeyChanges(unittest.TestCase):
+    """A workspace switch row carries the app's count of key window changes of that switch (`debug.workspace_switch
+    {action: start, key_changes: true}`: 2 between two page workspaces, where Chromium makes none on a tab switch).
+    An app that has no such count gives none."""
+
+    def setUp(self):
+        sleep = m.time.sleep
+        m.time.sleep = lambda seconds: None
+        self.addCleanup(setattr, m.time, "sleep", sleep)
+
+    def timed(self, switches):
+        sent = []
+        driver = object.__new__(m.AppDriver)
+        driver.unusable = []
+
+        def rpc(method, params=None, timeout=60):
+            sent.append((method, params))
+            if method == "debug.workspace_switch" and (params or {}).get("action") == "stop":
+                return {"recording": False, "switches": switches, "confirms_ms": [4.0]}
+            return {}
+
+        driver.rpc = rpc
+        return driver.timed("goToWorkspace", timer="debug.workspace_switch", workspace="ws_1"), sent
+
+    def test_the_timer_is_asked_for_the_count_and_the_row_carries_it(self):
+        row, sent = self.timed([{"commit_ms": 17.5, "late_vsyncs": 0, "at_ms": 101.0, "key_changes": 2, "key_become": 1, "key_resign": 1, "key_marks_full": 0}])
+        self.assertIn(("debug.workspace_switch", {"action": "start", "key_changes": True}), sent)
+        self.assertEqual((row["timer_key_changes"], row["timer_commit_ms"], row["error"]), (2, 17.5, None))
+
+    def test_a_switch_with_no_key_change_counts_zero_not_none(self):
+        row, _ = self.timed([{"commit_ms": 9.0, "late_vsyncs": 0, "at_ms": 101.0, "key_changes": 0, "key_become": 0, "key_resign": 0}])
+        self.assertEqual(row["timer_key_changes"], 0)
+
+    def test_an_app_with_no_count_gives_none_and_keeps_its_times(self):
+        row, _ = self.timed([{"commit_ms": 17.5, "late_vsyncs": 1}])
+        self.assertEqual((row["timer_key_changes"], row["timer_commit_ms"], row["timer_late_vsyncs"]), (None, 17.5, 1))
+
+    def test_a_recording_whose_marks_filled_the_ring_gives_no_count(self):
+        row, _ = self.timed([{"commit_ms": 17.5, "at_ms": 101.0, "key_changes": 1, "key_become": 1, "key_resign": 0, "key_marks_full": 1}])
+        self.assertEqual((row["timer_key_changes"], row["timer_commit_ms"]), (None, 17.5))
+
+    def test_the_rows_of_the_timer_are_found_with_other_lists_in_the_answer(self):
+        row, _ = self.timed([{"commit_ms": 12.0, "key_changes": 1}])
+        self.assertEqual(row["timer_commit_ms"], 12.0)  # `confirms_ms` (a list of numbers) is not the rows
+
+    def test_the_row_summary_has_the_spread_of_the_count(self):
+        rows = [self.timed([{"commit_ms": 10.0 + i, "key_changes": count}])[0] for i, count in enumerate((2, 2, 0, 2))]
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            out = m.summarize("workspace_switch_warm", rows)
+        self.assertEqual(out["timer_key_changes"], {"n": 4, "p50": 2, "p95": 2, "max": 2})
+        self.assertEqual(json.loads(printed.getvalue().split("SESSION-REAL-ROW ", 1)[1])["timer_key_changes"]["p50"], 2)
+        old = [self.timed([{"commit_ms": 10.0}])[0]]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(m.summarize("workspace_switch_warm", old)["timer_key_changes"], {"n": 0})
 
 
 if __name__ == "__main__":

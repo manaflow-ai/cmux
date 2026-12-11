@@ -11,6 +11,11 @@ import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import type { HeaderPullRequest } from "./headerState";
 import { PullRequestMerge, type MergeResult } from "./PullRequestMerge";
 import { pullRequestStatus, usePullRequestOps, type PullRequestOps } from "./pullRequestOps";
+import { FinishBurst } from "../finish/FinishBurst";
+import { usePullRequestFinish } from "../finish/finishMoments";
+import { PullRequestActions } from "./PullRequestActions";
+import { nativeRowPopupAnchor, useNativeRowPopupClose } from "./NativeRowPopups";
+import type { NativeRowPopupRequest } from "./nativeRowPopup";
 
 const BADGES: Record<string, StringKey> = {
   open: "header.prBadge.open",
@@ -25,55 +30,69 @@ const REVIEWS: Record<string, StringKey> = {
 };
 
 export function PullRequestChip({
-  pullRequest,
+  pullRequest: initialPullRequest,
   onMerge,
   ops,
+  anchored,
 }: {
   pullRequest: HeaderPullRequest;
+  /// Opened by the native row's pull request button (nativeRowPopup.ts): the same popover at its frame, no chip.
+  anchored?: NativeRowPopupRequest;
   /// Merge (PullRequestMerge.tsx); absent where the chat can't merge from here.
   onMerge?: (pullRequest: { number: number; url: string }) => Promise<MergeResult>;
   ops?: PullRequestOps;
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const fallbackOps = usePullRequestOps(ops ? undefined : pullRequest, onMerge);
+  const fallbackOps = usePullRequestOps(ops ? undefined : initialPullRequest, onMerge);
   const mergedOps = ops ?? fallbackOps;
+  const pullRequest = mergedOps.displayed ?? initialPullRequest;
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const trigger = usePopoverTrigger(open, setOpen);
   const { number, checks } = pullRequest;
   const { label } = pullRequestStatus(pullRequest, t);
   const review = REVIEWS[pullRequest.review];
+  // Green checks or a merge that just happened (finish/finishMoments.ts).
+  const finish = usePullRequestFinish(pullRequest.url);
+  const closeAnchored = useNativeRowPopupClose(anchored);
+  const popoverOpen = anchored ? true : open;
   return (
     <>
-      <button
-        ref={(element) => {
-          buttonRef.current = element;
-          setButton(element);
-        }}
-        type="button"
-        className="acpmux-header-tool acpmux-header-pr"
-        data-state={pullRequest.state}
-        data-checks={checks.state}
-        aria-label={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        {...trigger}
-      >
-        <Icon name="git.pullrequest" size={14} />#{number}
-      </button>
+      {!anchored && (
+        <button
+          ref={(element) => {
+            buttonRef.current = element;
+            setButton(element);
+          }}
+          type="button"
+          className="acpmux-header-tool acpmux-header-pr"
+          data-state={pullRequest.state}
+          data-checks={checks.state}
+          data-finish={finish}
+          aria-label={label}
+          {...trigger}
+        >
+          <Icon name="git.pullrequest" size={14} />#{number}
+          {finish === "merged" && <FinishBurst />}
+        </button>
+      )}
       <Popover
+        key={anchored?.seq}
+        id={trigger["aria-controls"]}
         fade
-        open={open}
+        open={popoverOpen}
         // The chip owns opening; Base UI only reports dismissals (Escape and outside press).
         onOpenChange={(next) => {
-          if (!next) setOpen(false);
+          if (next) return;
+          setOpen(false);
+          if (anchored) closeAnchored();
         }}
-        anchor={button}
+        anchor={anchored ? nativeRowPopupAnchor(anchored.rect) : button}
         label={label}
         className="acpmux-pr-status"
         side="bottom"
-        finalFocus={buttonRef}
+        finalFocus={anchored ? false : buttonRef}
       >
         <a className="acpmux-pr-title" href={pullRequest.url}>
           {pullRequest.title || `#${number}`}
@@ -111,6 +130,7 @@ export function PullRequestChip({
           </ul>
         )}
         <PullRequestMerge ops={mergedOps} />
+        <PullRequestActions ops={mergedOps} />
       </Popover>
     </>
   );

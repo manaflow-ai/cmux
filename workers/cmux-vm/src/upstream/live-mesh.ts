@@ -16,6 +16,7 @@ import type { UpstreamConfig } from "./live.ts";
 import { upstreamName } from "./naming.ts";
 import { attachedOnlyTo } from "./tunnel-attachment.ts";
 import { makeDurableMeshCreate } from "./live-mesh-create.ts";
+import { attachAt } from "./address-release.ts";
 import { type CreatedNetwork, type CreatedRule, type CreatedTunnel, type TunnelInfo, UpstreamMesh, type UpstreamMeshService } from "./mesh.ts";
 
 const NetworkBody = Schema.Struct({ id: UpstreamId, cidr: Schema.optional(Schema.NullOr(Schema.String)) });
@@ -240,6 +241,24 @@ export function makeUpstreamMesh(config: UpstreamConfig): UpstreamMeshService {
           return Effect.succeed({ ipv4: member?.vpc === upstreamIdOf(ownsMesh) ? member.ipv4 ?? null : null });
         }),
       ),
+    reattachVm: (_mesh, _vm, { ownsMesh, ownsVm }, ipv4) =>
+      Effect.gen(function* () {
+        const network = upstreamIdOf(ownsMesh), id = upstreamIdOf(ownsVm);
+        const body = yield* http.json("reattachVm.read", "GET", `/v5/vms/${proofSegment(ownsVm)}`).pipe(Effect.flatMap(decodeAs(VmMemberView, "reattachVm.read")));
+        const entries = body.vpcs ?? body.networks;
+        if (body.id !== id || entries === undefined || entries.length > 1
+          || (body.vpcs !== undefined && body.networks !== undefined && JSON.stringify(body.vpcs) !== JSON.stringify(body.networks))
+          || entries.some((entry) => entry.vpcId != null && entry.vpcId !== entry.vpc)) {
+          return yield* Effect.fail(new UpstreamError({ operation: "reattachVm.read", status: null }));
+        }
+        const current = entries[0];
+        if (current !== undefined) {
+          if (current.vpc !== network) return yield* Effect.fail(new UpstreamError({ operation: "reattachVm.otherNetwork", status: null }));
+          return { ipv4: current.ipv4 ?? null, sent: false };
+        }
+        const attached = yield* attachAt(http, "reattachVm", id, network, ipv4);
+        return { ipv4: attached.ipv4, sent: true };
+      }),
     detachVm: (_vm, { ownsVm }) => http.json("detachVm", "PUT", `/v5/vms/${proofSegment(ownsVm)}/networks`, { networks: [] }).pipe(Effect.asVoid),
 
     createRule: (mesh, _source, _destination, proofs, matcher) =>

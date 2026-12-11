@@ -39,8 +39,10 @@ elif name == "unzip":
     target.write_text("#!/usr/bin/env bash\nfixture_tool xcodegen \"$@\"\n")
     target.chmod(0o755)
 elif name == "git":
-    assert args == ["rev-parse", "HEAD"], args
-    print("a" * 40)
+    if args[:1] == ["diff"]:
+        sys.exit(1)  # pair-e2e keeps the Mac app's DerivedData only for a clean tree: the fixture keeps none
+    assert args in (["rev-parse", "HEAD"], ["rev-parse", "--short=8", "HEAD"]), args
+    print("a" * (8 if "--short=8" in args else 40))  # --short=8: pair-e2e's Mac app tag
 elif name == "hostname":
     print("fixture")
 elif name == "sysctl":
@@ -57,6 +59,8 @@ elif name == "ffi":
 elif name == "xcodebuild":
     if args == ["-version"]:
         print("Xcode fixture")
+    elif "-resolvePackageDependencies" in args:
+        print("Resolved source packages")  # swiftpm-binary-module-guard.sh resolves before the build
     else:
         failure = int(os.environ.get("FIXTURE_BUILD_FAILURE", "0"))
         if failure:
@@ -85,6 +89,12 @@ elif name == "xcrun":
     # simctl invocation is a test failure, especially in compile-only mode.
     if args == ["simctl", "list", "-j", "runtimes", "devicetypes"]:
         print("{}")
+    elif args[:2] == ["simctl", "--set"] and args[3:5] == ["create", "cmux-next-ios-sim"]:
+        # The step's iPhone is made in its own set before the build (sim_create), so a creation that cannot
+        # succeed fails in seconds; the cleanup trap then empties that set.
+        print("F1C70000-0000-4000-8000-000000000001")
+    elif args[:2] == ["simctl", "--set"] and args[3:] in (["shutdown", "all"], ["delete", "all"]):
+        pass
     else:
         raise SystemExit("unexpected simulator operation: " + repr(args))
 else:
@@ -112,9 +122,41 @@ elif name == "probe":
     pathlib.Path(args[1]).write_text("{}\n")
 elif name == "store":
     pass
+elif name == "build":
+    # build ROOT RC CMD...: runs the FFI build (on a miss) and writes its exit code to RC.
+    import subprocess
+    rc = subprocess.call(args[2:], cwd=args[0])
+    pathlib.Path(args[1]).write_text(str(rc) + "\n")
 else:
     raise SystemExit("unexpected cache operation: " + name)
 '''
+
+
+# What the entrypoint loads from the repo: `source "$(dirname "${BASH_SOURCE[0]}")/X"` and other script-relative
+# paths, and repo-relative `scripts/...` .sh/.py files it sources or runs. Followed through every sourced .sh file,
+# so a helper a sourced file loads (swiftpm-binary-module-guard.sh -> github-egress-direct.sh) counts too.
+SCRIPT_RELATIVE = re.compile(r'\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)/([\w./-]+\.(?:sh|py))')
+REPO_RELATIVE = re.compile(r'(?<![\w./-])(scripts/[\w./-]+\.(?:sh|py))')
+
+
+def repo_references(start="scripts/ci/cmux-next-ios-sim.sh", source=None):
+    """Repo-relative paths of every file `start` (and what it sources) loads, that exist in this checkout."""
+    found, todo = set(), [(start, source)]
+    while todo:
+        rel, path = todo.pop()
+        text = (path or ROOT / rel).read_text()
+        here = Path(rel).parent
+        for line in text.splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            names = [os.path.normpath(here / m) for m in SCRIPT_RELATIVE.findall(line)]
+            names += REPO_RELATIVE.findall(line)
+            for name in names:
+                if name not in found and (ROOT / name).is_file():
+                    found.add(name)
+                    if name.endswith(".sh"):
+                        todo.append((name, None))
+    return sorted(found)
 
 
 class ReleaseBuildTests(unittest.TestCase):
@@ -134,9 +176,24 @@ class ReleaseBuildTests(unittest.TestCase):
         cache = self.root / "scripts/ci/ios_ffi_cache.py"
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(CACHE_TOOL)
+        (self.script.parent / "lib").mkdir()
+        for lib in ("ios-sim-reduce-motion.sh", "ios-sim-appearance.sh", "ios-sim-keyboard.sh"):
+            shutil.copyfile(SCRIPT.parent / "lib" / lib, self.script.parent / "lib" / lib)
+        # The pinned XcodeGen fetch (fetch-xcodegen.sh, #58050) as a double: the fixture's xcodegen, no download.
+        (self.script.parent / "fetch-xcodegen.sh").write_text(
+            'mkdir -p "$3/xcodegen/bin"\n'
+            "printf '#!/usr/bin/env bash\\nfixture_tool xcodegen \"$@\"\\n' >\"$3/xcodegen/bin/xcodegen\"\n"
+            'chmod +x "$3/xcodegen/bin/xcodegen"\n'
+            'echo "$3/xcodegen/bin/xcodegen"\n'
+        )
         (self.script.parent / "ios_sim_runtime.py").write_text(
             "import json, sys\njson.load(sys.stdin)\nprint('fixture-runtime fixture-device')\n"
         )
+        # Every other file the entrypoint loads, as it is in the repo (the doubles above stay doubles).
+        for rel in repo_references(source=SCRIPT):
+            if not (self.root / rel).exists():
+                (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / rel, self.root / rel)
         self.developer = self.root / "developer"
         self.developer.mkdir()
         self.tool = self.root / "tool.py"
@@ -181,7 +238,9 @@ class ReleaseBuildTests(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def build_call(self):
-        builds = [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]]
+        # -version and the SwiftPM guard's -resolvePackageDependencies (swiftpm-binary-module-guard.sh) are not builds.
+        builds = [c for c in self.calls() if c[0] == "xcodebuild" and c[1:] != ["-version"]
+                  and "-resolvePackageDependencies" not in c]
         self.assertEqual(len(builds), 1, self.calls())
         return builds[0]
 
@@ -193,6 +252,16 @@ class ReleaseBuildTests(unittest.TestCase):
             for log in logs:
                 self.assertIn(log, archive.namelist())
                 self.assertTrue(archive.read(log))
+
+    def test_the_fixture_holds_every_file_the_script_loads(self):
+        # A helper the entrypoint sources or runs but the fixture lacks fails every route at that line (#3414's
+        # swiftpm-binary-module-guard.sh and ios_sim_enospc.py went missing this way): copy or double them all.
+        refs = repo_references(source=SCRIPT)
+        self.assertIn("scripts/ci/swiftpm-binary-module-guard.sh", refs)
+        self.assertIn("scripts/ci/github-egress-direct.sh", refs)
+        self.assertIn("scripts/ci/ios_sim_enospc.py", refs)
+        missing = [r for r in refs if not (self.root / r).is_file()]
+        self.assertEqual(missing, [])
 
     def test_release_build_is_unsigned_compile_only_with_evidence(self):
         result = self.run_script("release-build")
@@ -229,7 +298,55 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
         self.assertTrue(any(c[0] == "ffi" for c in self.calls()))
         cache_ops = [c[1] for c in self.calls() if c[0] == "cache"]
-        self.assertEqual(cache_ops[:4], ["key", "restore", "probe", "store"])
+        # The probe runs alongside the FFI build, so either worker may finish first.
+        self.assertEqual(cache_ops[:2], ["key", "restore"])
+        self.assertEqual(len(cache_ops), 5)
+        self.assertCountEqual(cache_ops[2:4], ["probe", "build"])
+        self.assertEqual(cache_ops[4], "store")
+
+    def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
+        # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or
+        # pairing identity. sign=adhoc signs it with CODE_SIGN_IDENTITY=-, so project.yml's simulator
+        # entitlements are linked in; everything else is the release build's.
+        result = self.run_script("release-build", "sign=adhoc")
+        self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
+        command = self.build_call()
+        self.assertEqual(command[command.index("-configuration") + 1], "Release")
+        self.assertIn("CODE_SIGN_IDENTITY=-", command)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
+        self.assertNotIn("CODE_SIGNING_REQUIRED=NO", command)
+        self.assertFalse(any("DEBUG" in arg or "DEMO" in arg for arg in command))
+        self.assertIn("signing: adhoc", (self.out / "SUMMARY.md").read_text())
+        with zipfile.ZipFile(self.out / "evidence.zip") as archive:
+            self.assertIn("CmuxMobileApp-Release-simulator.app.zip", archive.namelist())
+
+    def test_release_refuses_another_signing(self):
+        result = self.run_script("release-build", "sign=apple")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("takes no further arguments but sign=adhoc", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_release_build_sign_adhoc_keeps_the_simulator_entitlements(self):
+        # An unsigned simulator app has no keychain entitlement (-34018): a rig's phone keeps no sign-in or
+        # pairing identity. sign=adhoc signs it with CODE_SIGN_IDENTITY=-, so project.yml's simulator
+        # entitlements are linked in; everything else is the release build's.
+        result = self.run_script("release-build", "sign=adhoc")
+        self.assert_evidence(result, 0, ["ffi.log", "xcodegen.log", "build.log"])
+        command = self.build_call()
+        self.assertEqual(command[command.index("-configuration") + 1], "Release")
+        self.assertIn("CODE_SIGN_IDENTITY=-", command)
+        self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
+        self.assertNotIn("CODE_SIGNING_REQUIRED=NO", command)
+        self.assertFalse(any("DEBUG" in arg or "DEMO" in arg for arg in command))
+        self.assertIn("signing: adhoc", (self.out / "SUMMARY.md").read_text())
+        with zipfile.ZipFile(self.out / "evidence.zip") as archive:
+            self.assertIn("CmuxMobileApp-Release-simulator.app.zip", archive.namelist())
+
+    def test_release_refuses_another_signing(self):
+        result = self.run_script("release-build", "sign=apple")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("takes no further arguments but sign=adhoc", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_release_rejects_extra_arguments_before_any_work(self):
         result = self.run_script("release-build", "ui=SomeSuite")
@@ -270,6 +387,222 @@ class ReleaseBuildTests(unittest.TestCase):
                 self.assertIn("SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO", command)
                 self.assertNotIn("CODE_SIGNING_ALLOWED=NO", command)
                 self.assertIn(["xcrun", "simctl", "list", "-j", "runtimes", "devicetypes"], self.calls())
+
+    def fake_runtime_helper(self):
+        """The runtime helper records its arguments and refuses device=nope as the real one would."""
+        (self.script.parent / "ios_sim_runtime.py").write_text(
+            "import json, os, sys\n"
+            "json.load(sys.stdin)\n"
+            "open(os.path.join(os.environ['FIXTURE_ROOT'], 'helper-argv.json'), 'w').write(json.dumps(sys.argv[1:]))\n"
+            "if os.environ.get('FIXTURE_HELPER_STOP'):\n"
+            "    raise SystemExit('fixture: stop at the simulator choice')\n"
+            "if 'nope' in sys.argv:\n"
+            "    raise SystemExit('cmux-next-ios-sim.sh: device=nope: this runtime has no such device type; "
+            "available iPhone types: iPhone 16e, iPhone 17')\n"
+            "print('fixture-runtime fixture-device', 'Fixture Phone (2nd generation)')\n"
+        )
+        # listperf and energy check that the head has the list rig before anything else.
+        for rel in ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ListStressRig.swift",
+                    "cmux-next-ios/verify/feedperf/summarize.py"):
+            (self.root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / rel).write_text("# fixture\n")
+        return self.root / "helper-argv.json"
+
+    def test_device_and_reducemotion_are_taken_out_for_every_simulator_mode(self):
+        argv = self.fake_runtime_helper()
+        for args in [("build", "device=iPhone,16e"), ("test", "only=A/B", "reducemotion=1", "device=iPhone 16e"),
+                     ("shots", "device=iPhone-SE-(3rd-generation)", "settings=-cmux-mobile-tab,settings"),
+                     ("listperf", "reps=1", "device=iPhone,17,Pro,Max"), ("energy", "device=iPhone,16e", "seconds=10")]:
+            with self.subTest(args=args):
+                # Each mode's own parsing accepted what was left (it refuses with exit 2 before the
+                # helper runs), so the step reached the simulator choice with the device named.
+                result = self.run_script(*args, FIXTURE_HELPER_STOP="1")
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn("fixture: stop at the simulator choice", result.stderr)
+                device = next(a for a in args if a.startswith("device="))[len("device="):]
+                self.assertEqual(json.loads(argv.read_text()), ["--with-name", "--device", device])
+
+    def test_the_log_names_the_chosen_device(self):
+        self.fake_runtime_helper()
+        result = self.run_script("build", "device=iPhone,16e", FIXTURE_BUILD_FAILURE="65")
+        self.assertIn("simulator device type: Fixture Phone (2nd generation) (fixture-device), from device=iPhone,16e",
+                      result.stdout)
+
+    def test_no_device_keeps_the_default_choice(self):
+        argv = self.fake_runtime_helper()
+        self.run_script("build", FIXTURE_HELPER_STOP="1")
+        self.assertEqual(json.loads(argv.read_text()), ["--with-name"])
+
+    def test_unknown_device_exits_3_with_the_list_before_the_build(self):
+        self.fake_runtime_helper()
+        result = self.run_script("shots", "device=nope", "settings=-cmux-mobile-tab,settings")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("available iPhone types: iPhone 16e, iPhone 17", result.stderr)
+        self.assertFalse(any(c[0] == "xcodebuild" and c[1:] != ["-version"] for c in self.calls()))
+
+    def test_bad_simulator_options_are_refused_before_any_work(self):
+        for args, message in [(("release-build", "device=iPhone,16e"), "boots no simulator"),
+                              (("shots", "reducemotion=0", "a=b"), "only reducemotion=1"),
+                              (("build", "device=iPhone,16e", "device=iPhone,17"), "device= given twice"),
+                              (("build", "device=iPhone;rm"), "device= wants")]:
+            with self.subTest(args=args):
+                result = self.run_script(*args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+
+
+FAKE_XCRUN = r"""#!/usr/bin/env bash
+# simctl [--set SET] spawn UDID defaults write|read ... / notifyutil: records the call, answers the read.
+# FIXTURE_READ_BACK holds one answer per line: the Nth read gets line N, every read past the last gets the last.
+# FIXTURE_WRITE_FAILS=N: the first N writes exit 7.
+printf '%s\n' "$*" >>"$FIXTURE_CALLS"
+case "$*" in
+  *"defaults write com.apple.Accessibility ReduceMotionEnabled -bool true")
+    [ "$(grep -c 'defaults write com.apple.Accessibility' "$FIXTURE_CALLS")" -gt "${FIXTURE_WRITE_FAILS:-0}" ] || exit 7 ;;
+  *"defaults read com.apple.Accessibility ReduceMotionEnabled")
+    n="$(grep -c 'defaults read com.apple.Accessibility ReduceMotionEnabled' "$FIXTURE_CALLS")"
+    lines="$(printf '%s\n' "$FIXTURE_READ_BACK" | wc -l | tr -d ' ')"
+    [ "$n" -le "$lines" ] || n="$lines"
+    printf '%s\n' "$FIXTURE_READ_BACK" | sed -n "${n}p" ;;
+esac
+"""
+
+# The pause between attempts: recorded, never waited out.
+FAKE_SLEEP = r"""#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >>"$FIXTURE_CALLS"
+"""
+
+
+class ReduceMotionTests(unittest.TestCase):
+    """reducemotion=1: the simulator write and read-back, and the app's own launch line, each fail with exit 3."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="ios-sim-reduce-motion-test-")
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        for name, text in (("xcrun", FAKE_XCRUN), ("sleep", FAKE_SLEEP)):
+            (self.dir / name).write_text(text)
+            (self.dir / name).chmod(0o755)
+        self.calls = self.dir / "calls"
+        self.lib = SCRIPT.parent / "lib/ios-sim-reduce-motion.sh"
+
+    def bash(self, body, read_back="1", write_fails=0):
+        env = {**os.environ, "PATH": f"{self.dir}:{os.environ['PATH']}", "FIXTURE_CALLS": str(self.calls),
+               "FIXTURE_READ_BACK": read_back, "FIXTURE_WRITE_FAILS": str(write_fails)}
+        return subprocess.run(["bash", "-c", f"set -euo pipefail; source {shlex.quote(str(self.lib))}; {body}"],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    WRITE = "spawn UDID1 defaults write com.apple.Accessibility ReduceMotionEnabled -bool true"
+    READ = "spawn UDID1 defaults read com.apple.Accessibility ReduceMotionEnabled"
+
+    def calls_of(self, suffix):
+        return [c for c in self.calls.read_text().splitlines() if c.endswith(suffix)]
+
+    def test_write_then_read_back_inside_the_simulator(self):
+        # A first read of 1 that still reads 1 after the settle: one write, two reads, nothing on stderr.
+        p = self.bash('v="$(sim_reduce_motion UDID1 /sims)"; echo "value=$v"')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual(p.stderr, "")
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(calls, [
+            "simctl --set /sims " + self.WRITE,
+            "simctl --set /sims spawn UDID1 notifyutil -p com.apple.accessibility.reduce.motion.status",
+            "simctl --set /sims " + self.READ,
+            "sleep 5",
+            "simctl --set /sims " + self.READ,
+        ])
+
+    def test_a_1_the_simulator_resets_after_boot_is_written_again(self):
+        # iOS 27.2 read back 1 at once, then reset the domain a few seconds after boot: the app launched
+        # with isReduceMotionEnabled=false. A 1 that is gone after the settle is a miss; the next write sticks.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      "1\n0\n1\n1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (2, 4))
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5", "sleep 5"])
+        self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '1, then 0 after 5 s'", p.stderr)
+        self.assertIn("read back 1 on attempt 2 of 15", p.stderr)
+        # A 1 that never stays fails, and says so.
+        self.calls.unlink()
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', "1\n0\n" * 15)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertIn("last value: '1, then 0 after 5 s'", p.stderr)
+
+    def test_a_late_1_passes_after_writing_again(self):
+        # A just-made iPhone once read back 0 right after the write. Each attempt writes again,
+        # after a pause, and the read that gives 1 ends it.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      "0\n0\n1")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("value=1", p.stdout)
+        self.assertEqual(len(self.calls_of(self.WRITE)), 3)
+        self.assertEqual(len(self.calls_of(self.READ)), 4)
+        self.assertEqual(self.calls_of("sleep 2"), ["sleep 2", "sleep 2"])
+        self.assertEqual(self.calls_of("sleep 5"), ["sleep 5"])
+        self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
+        # Each attempt that misses says what it read.
+        self.assertIn("attempt 1 of 15: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertIn("attempt 2 of 15: ReduceMotionEnabled read back '0'", p.stderr)
+        self.assertNotIn("attempt 3 of 15: ReduceMotionEnabled read back", p.stderr)
+        # Each pause between attempts is followed by a fresh write, never by a bare re-read.
+        calls = self.calls.read_text().splitlines()
+        for i, call in enumerate(calls):
+            if call == "sleep 2":
+                self.assertTrue(calls[i + 1].endswith(self.WRITE), calls)
+
+    def test_a_failed_write_is_tried_again_and_named_when_it_never_works(self):
+        # Two failed writes, then one that sticks: the read after the third write gives 1. A write that always
+        # fails is never read back; the failure names its exit status.
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }; echo "value=$v"',
+                      write_fails=2)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (3, 2))
+        self.assertIn("read back 1 on attempt 3 of 15", p.stderr)
+        self.calls.unlink()
+        p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', write_fails=99)
+        self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+        self.assertEqual((len(self.calls_of(self.WRITE)), len(self.calls_of(self.READ))), (15, 0))
+        self.assertIn("last value: 'defaults write exited 7'", p.stderr)
+
+    def test_a_read_back_other_than_1_fails_after_15_attempts(self):
+        for read_back in ("0", "", "The domain/default pair does not exist"):
+            with self.subTest(read_back=read_back):
+                self.calls.unlink(missing_ok=True)
+                p = self.bash('v="$(sim_reduce_motion UDID1)" || { echo "failed with $v"; exit 3; }', read_back)
+                self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+                self.assertIn(f"failed with {read_back}\n", p.stdout)
+                self.assertEqual(len(self.calls_of(self.WRITE)), 15)
+                self.assertEqual(len(self.calls_of(self.READ)), 15)
+                self.assertEqual(len(self.calls_of("sleep 2")), 14)
+                self.assertIn(f"never read back 1 in UDID1: 15 attempts (write, then read back), 2 s apart; "
+                              f"last value: '{read_back}'", p.stderr)
+                self.assertIn("com.apple.Accessibility in UDID1 now:", p.stderr)
+                self.assertEqual(self.calls_of("spawn UDID1 defaults read com.apple.Accessibility"),
+                                 ["simctl spawn UDID1 defaults read com.apple.Accessibility"])
+
+    def test_the_app_must_report_true(self):
+        for log, verdict, status in (
+            ("... [dev.cmux.mobile:accessibility] launch: isReduceMotionEnabled=true", "true", 0),
+            ("... [dev.cmux.mobile:accessibility] launch: isReduceMotionEnabled=false", "false", 3),
+            ("", "not logged", 3),
+        ):
+            with self.subTest(verdict=verdict):
+                p = self.bash(f'v="$(reduce_motion_app_verdict {shlex.quote(log)})" || {{ echo "v=$v"; exit 3; }}; echo "v=$v"')
+                self.assertEqual(p.returncode, status, p.stdout + p.stderr)
+                self.assertIn("v=" + verdict, p.stdout)
+
+    def test_step_turns_it_on_before_install_and_fails_with_3(self):
+        text = SCRIPT.read_text()
+        launch = text.index('simctl install "$udid" "$app"')
+        write = text.index('rm_value="$(sim_reduce_motion "$udid" "$sims")" || {')
+        check = text.index('a11y_seen="$(reduce_motion_app_verdict "$a11y_log")" || a11y_ok=0')
+        self.assertLess(write, launch)
+        self.assertGreater(check, launch)
+        self.assertIn("exit 3", text[write:launch])
+        self.assertIn('if [[ $reduce_motion -eq 1 && $a11y_ok -eq 0 ]]; then', text[check:check + 400])
+        self.assertIn("exit 3", text[check:check + 400])
 
 
 if __name__ == "__main__":

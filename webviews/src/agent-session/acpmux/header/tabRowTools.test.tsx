@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { useTabRowTools, type TabRow } from "./tabRow";
+import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -45,6 +46,7 @@ function installDom(): HTMLElement {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -75,4 +77,29 @@ test("a row offered anew reports the tools' width again with no 0 between; the r
   // The row ends: the tabs take it back.
   await act(async () => root!.render(<Tools row={undefined} />));
   expect(reports).toEqual([124, 124, 124, 0]);
+});
+
+// Lucas, 2026-12-01 ("too much empty space on the top right ... more like chromium"): a New Tab page parks its chat
+// view under the page, unseen, and its four header tools still kept 106 px of the tab row beside crowded tabs.
+function ParkedTools({ row, parked }: { row: TabRow | undefined; parked: boolean }) {
+  return <div ref={useTabRowTools(row, report, parked)} />;
+}
+
+test("a parked view reports 0 once, even before any width; showing it reports the width", async () => {
+  reports.length = 0;
+  const container = installDom();
+  dom!.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 102 }) as DOMRect;
+  root = createRoot(container);
+  const row = { height: 36, trailingInset: 8 };
+  await act(async () => root!.render(<ParkedTools row={row} parked />));
+  expect(reports).toEqual([0]);
+  // Still parked, the row offered anew (a tab opened): no second 0.
+  await act(async () => root!.render(<ParkedTools row={{ height: 36, trailingInset: 40 }} parked />));
+  expect(reports).toEqual([0]);
+  // A chat starts from the page: the view shows and its tools take their room.
+  await act(async () => root!.render(<ParkedTools row={row} parked={false} />));
+  expect(reports).toEqual([0, 106]);
+  // Cmd-T parks it again: the room goes back to the tabs.
+  await act(async () => root!.render(<ParkedTools row={row} parked />));
+  expect(reports).toEqual([0, 106, 0]);
 });

@@ -1,0 +1,84 @@
+{
+  "title": "Every screen by name (cmux ui goto)",
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "cmux ui goto chief/home",
+      "goto": "chief/home",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto chief/channels",
+      "goto": "chief/channels",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto settings/general",
+      "goto": "settings/general",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto new-tab/empty",
+      "goto": "new-tab/empty",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto new-tab/slash-menu",
+      "goto": "new-tab/slash-menu",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto agent-chat/worked-turn",
+      "goto": "agent-chat/worked-turn",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto agent-chat/long",
+      "goto": "agent-chat/long",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto agentpane-native",
+      "goto": "agentpane-native",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto browser-chrome/page",
+      "goto": "browser-chrome/page",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto palette",
+      "goto": "palette",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto sidebar/sessions-12",
+      "goto": "sidebar/sessions-12",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto sidebar/groups",
+      "goto": "sidebar/groups",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto split/right",
+      "goto": "split/right",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto split/grid",
+      "goto": "split/grid",
+      "wait": 1
+    },
+    {
+      "title": "cmux ui goto terminal",
+      "goto": "terminal",
+      "wait": 1
+    }
+  ]
+}

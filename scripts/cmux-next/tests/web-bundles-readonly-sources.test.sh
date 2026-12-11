@@ -19,7 +19,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d)
 src="$TMP/src"
 cleanup() { git -C "$ROOT" worktree remove --force "$src" >/dev/null 2>&1 || true; rm -rf "$TMP"; }
-trap cleanup EXIT
+git_fixture_trap_exit cleanup
 fail() { printf '%s\n' "$@" >&2; exit 1; }
 git_q() { git -c user.name=t -c user.email=t@example.com -c core.hooksPath=/dev/null "$@" >/dev/null 2>&1; }
 
@@ -72,5 +72,11 @@ grep -q "$INSPECTOR" "$TMP/bundles-inspector.log" || fail "bundles-inspector: th
 # The strings tables were written before the inspector check, fresh and ignored.
 (cd "$src/webviews" && node scripts/pages/gen-strings.mjs --check) || fail "the build did not write fresh strings tables"
 git -C "$src" check-ignore -q "$STRINGS" || fail "$STRINGS is not ignored"
+
+# An --out-root build (the PR-time compile preflight) skips the in-tree check; it must
+# still fail on a stale committed page (the esbuild bump in #78374 merged one stale).
+stale_commit
+run_case bundles-out-root-inspector ./scripts/cmux-next/build-web-bundles.sh --out-root "$TMP/out-root"
+grep -q "$INSPECTOR" "$TMP/bundles-out-root-inspector.log" || fail "bundles-out-root-inspector: the message does not name $INSPECTOR"
 
 echo "web-bundles-readonly-sources: ok"

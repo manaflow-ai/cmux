@@ -544,7 +544,7 @@ fn build(mux: &Arc<Mux>, layout: &[Vec<usize>]) {
 struct Handles {
     tabs: Vec<SurfaceId>,
     panes: Vec<PaneId>,
-    workspaces: Vec<crate::WorkspaceId>,
+    workspaces: Vec<WorkspaceId>,
 }
 
 fn handles(mux: &Mux) -> Handles {
@@ -675,9 +675,12 @@ fn run(
                 GroupDestination::Strip { pane, index } => {
                     TabGroupDestination::Strip { pane: pane_at(pane).unwrap(), index }
                 }
-                GroupDestination::Split { pane, edge } => {
-                    TabGroupDestination::Split { pane: pane_at(pane).unwrap(), edge, ratio: None }
-                }
+                GroupDestination::Split { pane, edge } => TabGroupDestination::Split {
+                    pane: pane_at(pane).unwrap(),
+                    edge,
+                    ratio: None,
+                    sizing: None,
+                },
                 GroupDestination::Column { pane } => TabGroupDestination::Column {
                     pane: pane_at(pane).unwrap(),
                     after_column: None,
@@ -968,6 +971,56 @@ fn a_close_after_a_replayed_move_restates_the_pane_whose_active_tab_changed() {
     }
 }
 
+/// The case `layout_ops_conserve_tabs` shrank to in the full --lib rounds on feat 28dc8709eaa
+/// (lane c-conc, 2026-11-11). The replayed tab move takes the first tab of a pane whose active
+/// tab is its second to another pane: the live pane keeps its active tab (now first), but the
+/// move's durable plan read the old active index in the new order and stored the tab after it.
+/// The last close, scoped to another workspace, trusts that stored row, and the debug
+/// cross-check failed: "only the full projection writes UpsertPane(... active_tab ...)". A
+/// release daemon kept the wrong stored active tab until a full projection rewrote it.
+#[test]
+fn a_tab_moved_out_from_before_the_active_tab_keeps_its_panes_stored_active_tab() {
+    let mux = test_mux("layout-invariants-shrunk-workspace-move");
+    build(&mux, &[vec![3, 3], vec![1, 1, 1], vec![1, 1]]);
+    let mut groups = 0;
+    for op in [
+        Op::MoveTab { tab: 0, pane: 1, index: 1, undoable: false },
+        Op::Close { tab: 14 },
+        Op::ReplayedMove { tab: 52, pane: 9, index: 0 },
+        Op::MoveWorkspace { workspace: 3, index: 2 },
+        Op::Close { tab: 8 },
+    ] {
+        let mut before = mux.with_state(Clone::clone);
+        let mut rejections = rejections_on_this_thread();
+        let outcome = run(&mux, &op, &mut groups, &mut before, &mut rejections);
+        check_step(&mux, &before, &outcome, rejections);
+    }
+}
+
+/// A case `layout_ops_conserve_tabs` (640 cases) shrank to after the fix above (lane c-conc,
+/// 2026-11-12, 1 of 10 rounds): a tab moved out of a pane whose screen was no workspace's active
+/// screen. The move's plan restated only the active screens (focus deltas), so the journal kept
+/// that screen's old tab list, and a later close scoped to another workspace failed the debug
+/// cross-check ("the scoped projection omits a changed screen").
+#[test]
+fn a_tab_moved_out_of_an_inactive_screen_restates_that_screen() {
+    let mux = test_mux("layout-invariants-shrunk-changed-screen-2");
+    build(&mux, &[vec![1, 1, 3], vec![1, 1, 1, 1]]);
+    let mut groups = 0;
+    for op in [
+        Op::MoveTab { tab: 9, pane: 17, index: 0, undoable: false },
+        Op::MoveTab { tab: 0, pane: 14, index: 0, undoable: false },
+        Op::ReplayedMove { tab: 27, pane: 1, index: 0 },
+        Op::Close { tab: 29 },
+        Op::Close { tab: 10 },
+    ] {
+        let mut before = mux.with_state(Clone::clone);
+        let mut rejections = rejections_on_this_thread();
+        let outcome = run(&mux, &op, &mut groups, &mut before, &mut rejections);
+        check_step(&mux, &before, &outcome, rejections);
+    }
+}
+
 /// A second case `layout_ops_conserve_tabs` shrank to on feat (c6be943058a, BASE RED SUITE
 /// 2026-11-04): after moves into new workspaces and back, two tab closes left a pane whose
 /// focus changed out of the scoped projection ("the scoped projection omits a changed pane":
@@ -992,4 +1045,49 @@ fn closes_after_moves_across_workspaces_restate_the_pane_whose_focus_changed() {
         let outcome = run(&mux, &op, &mut groups, &mut before, &mut rejections);
         check_step(&mux, &before, &outcome, rejections);
     }
+}
+
+/// The validation of a tab move projects the workspaces the move touches,
+/// never the whole session: a reorder within a pane and a move to a pane of
+/// another workspace put as many panes in their models with twelve
+/// untouched three-pane workspaces as without them
+/// (https://github.com/manaflow-ai/cmux/issues/45007).
+#[test]
+fn tab_move_validation_work_does_not_grow_with_untouched_workspaces() {
+    let work = |others: usize| {
+        let mux = test_mux("layout-invariants-scoped-work");
+        let mut layout = vec![vec![2], vec![1]];
+        layout.extend(std::iter::repeat_n(vec![1, 1, 1], others));
+        build(&mux, &layout);
+        // The only single-pane workspaces: the source pane has two tabs.
+        let (source, target) = mux.with_state(|state| {
+            let single = state
+                .workspaces
+                .iter()
+                .map(|workspace| workspace.screens[0].root.pane_ids_vec())
+                .filter(|panes| panes.len() == 1)
+                .map(|panes| panes[0])
+                .collect::<Vec<_>>();
+            assert_eq!(single.len(), 2, "{single:?}");
+            let source = single.iter().copied().find(|pane| state.panes[pane].tabs.len() == 2);
+            let source = source.unwrap();
+            (source, single.into_iter().find(|pane| *pane != source).unwrap())
+        });
+        let tabs = mux.with_state(|state| state.panes[&source].tabs.clone());
+        let before = projected_panes_on_this_thread();
+        assert!(mux.move_tab(tabs[0], source, 2), "reorder");
+        let reorder = projected_panes_on_this_thread() - before;
+        let before = projected_panes_on_this_thread();
+        assert!(mux.move_tab(tabs[0], target, 0), "move to another workspace");
+        let across = projected_panes_on_this_thread() - before;
+        assert_eq!(rejections_on_this_thread(), 0);
+        (reorder, across)
+    };
+    let (small, large) = (work(0), work(12));
+    assert!(small.0 > 0 && small.1 > 0, "the moves were validated: {small:?}");
+    assert_eq!(
+        small, large,
+        "panes projected for (a reorder, a move across workspaces) with no other workspaces, \
+         and with twelve more"
+    );
 }

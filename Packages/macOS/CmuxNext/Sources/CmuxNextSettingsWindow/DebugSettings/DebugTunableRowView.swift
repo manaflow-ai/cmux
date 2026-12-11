@@ -1,14 +1,16 @@
 import CmuxNextDesign
 import CmuxNextIcons
 import SwiftUI
+import CmuxNextCompat
 
 /// One tunable: label (with a dot when changed), key, help, its control,
-/// the default, and Reset.
+/// the default, "Needs a relaunch" when the app reads it only at launch, and Reset.
 struct DebugTunableRowView: View {
     let model: DebugSettingsModel
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let changed = model.isChanged(descriptor)
         HStack(alignment: .top, spacing: Metrics.space5) {
             VStack(alignment: .leading, spacing: Metrics.space1) {
@@ -30,11 +32,16 @@ struct DebugTunableRowView: View {
                 DebugTunableControl(model: model, descriptor: descriptor)
                 Text(DebugSettingsStrings.defaultIs(DebugSettingsStrings.display(descriptor.defaultValue, kind: descriptor.kind)))
                     .font(SettingsStyle.caption).foregroundStyle(SettingsStyle.tertiary)
+                if descriptor.readCadence == .launch {
+                    Text(DebugSettingsStrings.needsRelaunch)
+                        .font(SettingsStyle.caption).foregroundStyle(SettingsStyle.secondary)
+                        .accessibilityIdentifier("cmux.debugSettings.needsRelaunch.\(descriptor.key)")
+                }
             }
             Button { model.reset(descriptor) } label: {
                 Icon(.actionUndo, size: 12)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .foregroundStyle(SettingsStyle.secondary)
             .themedHelp(SettingsWindowStrings.reset)
             .accessibilityLabel(SettingsWindowStrings.reset)
@@ -56,6 +63,7 @@ struct DebugTunableControl: View {
     let descriptor: TunableDescriptor
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let value = model.value(descriptor)
         switch descriptor.kind {
         case let .number(range, step, unit):

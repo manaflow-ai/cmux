@@ -65,7 +65,16 @@ impl Surface {
             env,
         };
         let service = HolderService::for_root(&spawn.host_root)?;
-        let terminal = service.spawn(&request, &spawn.seed)?;
+        let terminal = service.spawn(&request, &spawn.seed).map_err(|error| {
+            if cmux_holder::spawn_found_no_free_pty(&error) {
+                anyhow::Error::new(crate::terminal_host_protocol::HostLaunchFailure::bounded(
+                    crate::terminal_host_protocol::HostLaunchFailureKind::PtyCapacityExhausted,
+                    error.to_string(),
+                ))
+            } else {
+                error.into()
+            }
+        })?;
         crate::debug_spans::mark("surface.holder_spawned");
         let launched = Self::run_on_holder(
             &terminal,
@@ -201,23 +210,32 @@ impl Surface {
 /// (`HolderSink::confirm_parsed`), so what it reads there matches the
 /// replay byte for byte.
 fn holder_prologue(pty: &PtySurface, max_bytes: usize, at_point: &mut dyn FnMut()) -> Vec<u8> {
-    let (replay, progress) = {
+    let (replay, progress, shell_state) = {
         let mut term = pty.term.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         at_point();
-        // The reader updates the progress under the terminal lock too.
-        let progress = pty
-            .terminal_metadata
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .osc_progress()
-            .to_owned();
-        (term.vt_replay_bounded(max_bytes), progress)
+        // The reader updates the progress and the shell state under the terminal lock too.
+        let metadata =
+            pty.terminal_metadata.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let progress = metadata.osc_progress().to_owned();
+        let progress = if progress.is_empty() {
+            Vec::new()
+        } else {
+            format!("\x1b]9;{progress}\x1b\\").into_bytes()
+        };
+        // First, where only this prologue can put it: the prompt or command the shell is at.
+        // The replay carries no OSC 133 marks, and a daemon that adopts the shell after an
+        // update must see it at its prompt to park it when PTYs run low
+        // ([`crate::terminal_activity::ShellActivitySnapshot::osc`]).
+        let shell_state = metadata.activity.snapshot().osc().unwrap_or_default();
+        drop(metadata);
+        // The replay leaves room for them, so they never push the prologue past `max_bytes`.
+        let budget = max_bytes.saturating_sub(shell_state.len() + progress.len());
+        (term.vt_replay_bounded(budget), progress, shell_state)
     };
     let Ok(replay) = replay else { return Vec::new() };
-    let mut bytes = replay.bytes;
-    if !progress.is_empty() {
-        bytes.extend_from_slice(format!("\x1b]9;{progress}\x1b\\").as_bytes());
-    }
+    let mut bytes = shell_state;
+    bytes.extend_from_slice(&replay.bytes);
+    bytes.extend_from_slice(&progress);
     // Last, right before the live stream that completes it: an escape
     // sequence or UTF-8 character the holder's crash cut in two.
     bytes.extend_from_slice(&replay.pending_sequence);
@@ -283,11 +301,12 @@ fn holder_command(opts: &SurfaceOptions) -> HolderCommand {
     HolderCommand { spawn_argv, argv: launch.command, env, cwd }
 }
 
-/// The holder child's environment: the daemon's own, then the terminal
-/// identity, then the launch's injected values, less
-/// [`cmux_pty::UNSET_IN_TERMINAL_CHILDREN`]. The holder gets
-/// the whole environment spelled out, so the removal happens here rather than
-/// through `PtyCommand::env_remove` as on the other two child paths.
+/// The holder child's environment: the daemon's own, then `TERM` and
+/// `COLORTERM`, then the launch's injected values, then
+/// [`cmux_pty::TERMINAL_IDENTITY`], less the keys
+/// [`crate::shell_integration::keys_to_unset_in_child`] names. The holder gets
+/// the whole environment spelled out, so this happens here rather than
+/// through `PtyCommand` as on the other child paths.
 fn holder_environment(
     launch: &crate::shell_integration::ShellLaunch,
     opts: &SurfaceOptions,
@@ -301,6 +320,9 @@ fn holder_environment(
             env.insert(key.into(), value.into());
         }
     }
+    for (key, value) in cmux_pty::TERMINAL_IDENTITY {
+        env.insert(key.into(), value.into());
+    }
     for key in crate::shell_integration::keys_to_unset_in_child(&launch.env) {
         env.remove(OsStr::new(key));
     }
@@ -308,53 +330,5 @@ fn holder_environment(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A frontend's shell on the holder starts through login(1), as on the
-    /// hosted path: a login shell whose `$0` starts with `-`, with
-    /// `.zprofile`, a utmpx record and "Last login" as its first paint. The
-    /// surface still records the shell's own argv, and the marker never
-    /// reaches the shell.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_marked_frontend_shell_starts_through_login_as_on_the_hosted_path() {
-        let shell = vec!["/bin/zsh".to_string()];
-        let opts = SurfaceOptions {
-            command: Some(shell.clone()),
-            extra_env: vec![(crate::login_shell::MARKER.to_string(), "1".to_string())],
-            ..SurfaceOptions::default()
-        };
-        let Some(expected) = crate::login_shell::wrap(&shell, &opts.extra_env) else {
-            // An isolated HOME or no /usr/bin/login: the hosted path does
-            // not wrap either.
-            eprintln!("login(1) start not available here; nothing to compare");
-            return;
-        };
-        let command = holder_command(&opts);
-        assert_eq!(command.spawn_argv, expected);
-        assert_eq!(command.spawn_argv[0], "/usr/bin/login");
-        assert_eq!(command.spawn_argv.last(), Some(&"/bin/zsh".to_string()));
-        assert_eq!(command.argv, shell, "the recorded command stays the shell's");
-        let marker = format!("{}=", crate::login_shell::MARKER);
-        assert!(
-            !command.env.iter().any(|entry| entry.starts_with(marker.as_bytes())),
-            "the marker reaches the shell"
-        );
-    }
-
-    #[test]
-    fn inherited_terminal_version_is_not_kept_for_holder_children() {
-        let launch = crate::shell_integration::ShellLaunch {
-            command: vec!["/bin/zsh".to_string()],
-            env: vec![("TERM_PROGRAM_VERSION".to_string(), "1.3.2".to_string())],
-        };
-        let inherited =
-            BTreeMap::from([(OsString::from("TERM_PROGRAM_VERSION"), OsString::from("1.3.2"))]);
-
-        let environment = holder_environment(&launch, &SurfaceOptions::default(), inherited);
-
-        assert!(!environment.contains_key(OsStr::new("TERM_PROGRAM_VERSION")));
-        assert_eq!(environment.get(OsStr::new("COLORTERM")), Some(&OsString::from("truecolor")));
-    }
-}
+#[path = "holder_spawn_tests.rs"]
+mod tests;

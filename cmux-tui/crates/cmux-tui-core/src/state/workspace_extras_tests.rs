@@ -37,7 +37,7 @@ fn fields_by_single_statements(
     let mut fields = Map::new();
     let presentation = connection
         .query_row(
-            "SELECT p.title, p.color, p.icon, p.description, p.task_status
+            "SELECT p.title, p.color, p.icon, p.description, p.task_status, p.pinned
              FROM resource_workspaces AS rw
              JOIN workspace_presentation AS p ON p.workspace_key = rw.workspace_key
              WHERE rw.public_id = ?1",
@@ -49,11 +49,12 @@ fn fields_by_single_statements(
                     row.get::<_, Option<String>>(2)?,
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, i64>(5)?,
                 ))
             },
         )
         .optional()?;
-    if let Some((title, color, icon, description, task_status)) = presentation {
+    if let Some((title, color, icon, description, task_status, pinned)) = presentation {
         let fields_of = [
             ("title", title),
             ("color", color),
@@ -65,6 +66,9 @@ fn fields_by_single_statements(
             if let Some(value) = value {
                 fields.insert(name.into(), json!(value));
             }
+        }
+        if pinned != 0 {
+            fields.insert("pinned".into(), json!(true));
         }
     }
     let ephemeral = connection
@@ -179,21 +183,21 @@ fn created(mux: &Arc<Mux>, name: &str, extra: Value) -> String {
 }
 
 /// The workspaces of the session, by the kind of field that each one has.
-struct Fields {
-    shown: String,
-    ephemeral: String,
-    home: String,
-    app: String,
-    with_folder: String,
-    creator: String,
-    made_by_a_live_one: String,
-    closed_creator: String,
-    made_by_a_closed_one: String,
-    folder_root: std::path::PathBuf,
-    folder: String,
+pub(crate) struct Fields {
+    pub(crate) shown: String,
+    pub(crate) ephemeral: String,
+    pub(crate) home: String,
+    pub(crate) app: String,
+    pub(crate) with_folder: String,
+    pub(crate) creator: String,
+    pub(crate) made_by_a_live_one: String,
+    pub(crate) closed_creator: String,
+    pub(crate) made_by_a_closed_one: String,
+    pub(crate) folder_root: std::path::PathBuf,
+    pub(crate) folder: String,
 }
 
-fn session_with_each_field(mux: &Arc<Mux>) -> Fields {
+pub(crate) fn session_with_each_field(mux: &Arc<Mux>) -> Fields {
     let home = send(mux, "workspace.ensure_home", json!({}), Some("home")).unwrap();
     let home = home["value"]["workspace_id"].as_str().unwrap().to_string();
     let _plain = empty_workspace(mux, "plain");

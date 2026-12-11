@@ -133,6 +133,41 @@ fn too_many_workspaces_a_deep_layout_oversized_scrollback_or_a_huge_key_are_refu
 }
 
 #[test]
+fn browser_interaction_state_past_metadata_limit_still_decodes() {
+    let interaction_state = "A".repeat(128 * 1024);
+    let snapshot = decode_one(json!({
+        "stableId": "w-browser",
+        "currentDirectory": "/proj",
+        "panels": [
+            {
+                "id": "b1",
+                "type": "browser",
+                "browser": {
+                    "urlString": "https://cmux.com/",
+                    "interactionState": interaction_state,
+                },
+            },
+        ],
+    }));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].url.as_deref(), Some("https://cmux.com/"));
+
+    let huge = session(json!([{
+        "stableId": "w-huge",
+        "panels": [{
+            "id": "b2",
+            "type": "browser",
+            "browser": {
+                "urlString": "https://cmux.com/",
+                "interactionState": "A".repeat(16 * 1024 * 1024 + 1),
+            },
+        }],
+    }]));
+    assert_eq!(decode::decode(&huge, None, "/h"), Err(Error::TooComplex));
+}
+
+#[test]
 fn a_thousand_workspaces_still_decode() {
     let workspaces: Vec<Value> =
         (0..1_000).map(|index| json!({"stableId": format!("w-{index}"), "currentDirectory": format!("/tmp/{index}"), "panels": []})).collect();
@@ -234,4 +269,156 @@ fn the_newest_snapshot_is_any_classic_channels_never_another_apps() {
         decode::newest_snapshot(empty.path()),
         empty.path().join("cmux/session-com.cmuxterm.app.json")
     );
+}
+
+/// A panel the layout names again (256 times in each of 16 panes) is placed
+/// once, where it is first named: its scrollback is copied once, not once
+/// per reference past every input budget.
+#[test]
+fn a_panel_named_again_in_the_layout_is_placed_once() {
+    let scrollback = "x".repeat(2 * 1024 * 1024);
+    let pane = json!({"type": "pane", "pane": {"panelIds": vec![PANEL_A; 256]}});
+    let mut layout = pane.clone();
+    for _ in 0..15 {
+        layout = json!({"type": "split", "split": {"first": layout, "second": pane}});
+    }
+    let snapshot = decode_one(json!({
+        "stableId": "w", "currentDirectory": "/tmp",
+        "panels": [terminal(PANEL_A, json!({"scrollback": scrollback})), terminal(PANEL_B, json!({}))],
+        "layout": {"type": "split", "split": {"first": layout,
+            "second": {"type": "pane", "pane": {"panelIds": [PANEL_A, PANEL_B], "selectedPanelId": PANEL_B}}}},
+    }));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].scrollback.as_deref().map(str::len), Some(2 * 1024 * 1024));
+    assert_eq!(tabs[1].scrollback, None);
+    let Layout::Split { second, .. } = &snapshot.windows[0].workspaces[0].layout else { panic!() };
+    let Layout::Pane(last) = second.as_ref() else { panic!("{second:?}") };
+    assert_eq!(last.tabs.len(), 1);
+    assert_eq!(last.selected_tab, 0);
+}
+
+/// Ids longer than a ledger step takes (256 bytes) never name a workspace or
+/// a group: the workspace takes its derived key and comes over ungrouped.
+#[test]
+fn ids_too_long_for_the_ledger_are_not_keys() {
+    let long = "k".repeat(257);
+    let session = serde_json::to_vec(&json!({"version": 1, "windows": [{"tabManager": {
+        "workspaces": [
+            {"stableId": long, "workspaceId": "short", "currentDirectory": "/tmp", "panels": []},
+            {"stableId": long, "currentDirectory": "/tmp", "groupId": long, "panels": []},
+            {"stableId": "k".repeat(256), "currentDirectory": "/tmp", "panels": []},
+        ],
+        "workspaceGroups": [{"id": long, "name": "g"}, {"id": "g", "name": "g"}],
+    }}]}))
+    .unwrap();
+    let snapshot = decode::decode(&session, None, "/h").unwrap();
+    let window = &snapshot.windows[0];
+    let keys: Vec<&str> =
+        window.workspaces.iter().map(|workspace| workspace.key.as_str()).collect();
+    assert_eq!(keys[0], "short");
+    assert!(keys[1].starts_with("derived:"), "{}", keys[1]);
+    assert_eq!(keys[2].len(), 256);
+    assert_eq!(window.workspaces[1].group_id, None);
+    let groups: Vec<&str> = window.groups.iter().map(|group| group.id.as_str()).collect();
+    assert_eq!(groups, ["g"]);
+}
+
+/// A read save's scrollback is already the read-only text the new shell
+/// prints: a saved title or clipboard write never comes back, and a
+/// terminal with nothing printable has none.
+#[test]
+fn a_read_saves_scrollback_is_its_replay_text() {
+    let root = tempfile::tempdir().unwrap();
+    let support = root.path().join("support");
+    let panels = json!([
+        terminal(
+            PANEL_A,
+            json!({"scrollback": "\u{1b}]0;title\u{07}$ ls\r\n\u{1b}[32mok\u{1b}[0m\r\n"})
+        ),
+        terminal(PANEL_B, json!({"scrollback": "\u{1b}]52;c;eA==\u{07}\r\n"})),
+    ]);
+    write(
+        &support.join("cmux/session-com.cmuxterm.app.json"),
+        &String::from_utf8(session(
+            json!([{"stableId": "w", "currentDirectory": "/tmp", "panels": panels}]),
+        ))
+        .unwrap(),
+    );
+    let finder = Finder::new(&support, Some("com.cmuxterm.app"));
+    let save = read::read(&finder, None, root.path()).unwrap().unwrap();
+    let tabs = save.snapshot.windows[0].workspaces[0].layout.tabs();
+    assert_eq!(
+        tabs[0].scrollback.as_deref(),
+        Some("\u{1b}[0m$ ls\n\u{1b}[32mok\u{1b}[0m\u{1b}[0m\n")
+    );
+    assert_eq!(tabs[1].scrollback, None);
+}
+
+/// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`) decodes with its
+/// splits, terminal directories, scrollback and browser tabs; an empty dock is skipped (cmux#74660).
+#[test]
+fn classic_window_dock_decodes_splits_tabs_and_skips_empty_docks() {
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "windows": [
+            {
+                "windowId": "win-1",
+                "tabManager": {
+                    "selectedWorkspaceIndex": 0,
+                    "workspaces": [{"stableId": "ws-1", "currentDirectory": "/tmp", "panels": [terminal(PANEL_A, json!({}))]}]
+                },
+                "dock": {
+                    "focusedPanelId": PANEL_A,
+                    "layout": {
+                        "type": "split",
+                        "split": {
+                            "orientation": "vertical",
+                            "dividerPosition": 0.4,
+                            "first": {"type": "pane", "pane": {"panelIds": [PANEL_A]}},
+                            "second": {"type": "pane", "pane": {"panelIds": [PANEL_B]}}
+                        }
+                    },
+                    "panels": [
+                        terminal(PANEL_A, json!({"workingDirectory": "/work/app", "scrollback": "$ lazygit\r\n"})),
+                        {
+                            "id": PANEL_B,
+                            "type": "browser",
+                            "customTitle": "Docs",
+                            "browser": {"urlString": "https://cmux.com/docs"}
+                        }
+                    ]
+                }
+            },
+            {
+                "windowId": "win-empty-dock",
+                "tabManager": {"workspaces": []},
+                "dock": {"layout": {"type": "pane", "pane": {"panelIds": []}}, "panels": []}
+            }
+        ]
+    }))
+    .unwrap();
+    let snapshot = decode::decode(&bytes, None, "/home/me").unwrap();
+    let dock = snapshot.windows[0].dock.as_ref().expect("window 0 dock decoded");
+    assert_eq!(dock.key, "dock:win-1");
+    assert_eq!(dock.name, "Dock");
+    assert_eq!(dock.working_directory, "/work/app");
+    let Layout::Split { orientation, ratio, .. } = &dock.layout else {
+        panic!("expected vertical split in dock, got {:?}", dock.layout);
+    };
+    assert_eq!(*orientation, Orientation::Vertical);
+    assert!((*ratio - 0.4).abs() < 1e-6);
+    let tabs = dock.layout.tabs();
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].working_directory.as_deref(), Some("/work/app"));
+    assert_eq!(tabs[0].scrollback.as_deref(), Some("$ lazygit\r\n"));
+    assert_eq!(tabs[1].url.as_deref(), Some("https://cmux.com/docs"));
+    assert_eq!(tabs[1].title.as_deref(), Some("Docs"));
+    assert_eq!(snapshot.windows[1].dock, None);
+
+    // Missing local folders in the dock fall back to home, and scrollback replays cleanly.
+    let repaired = snapshot.opening_missing_folders("/home/me", &|_| false).replaying_scrollback();
+    let repaired_dock = repaired.windows[0].dock.as_ref().unwrap();
+    assert_eq!(repaired_dock.working_directory, "/home/me");
+    assert_eq!(repaired_dock.layout.tabs()[0].working_directory.as_deref(), Some("/home/me"));
 }

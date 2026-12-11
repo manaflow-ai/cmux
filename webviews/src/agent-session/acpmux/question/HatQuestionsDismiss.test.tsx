@@ -2,6 +2,7 @@
 // shown question away through `actions.dismiss`, the × holds its room in the head at rest (so a
 // hover moves nothing), and a started chat's name keeps the head's line, its question under it.
 import { afterEach, expect, test } from "bun:test";
+import { settleReact } from "../../../../test/support/domTeardown";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -29,6 +30,7 @@ const GLOBALS = [
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -122,7 +124,8 @@ test("a started chat's name has the head's line, its question the line under it"
     band.querySelector(".acpmux-hat-questions__question[data-asker] > .acpmux-hat-questions__words")?.textContent,
   ).toContain("cosmic-gray");
   // The head's order: the mark, the name, the pager, then the ×, which is always laid out.
-  const order = [...head.children].map((child) => child.className.split(" ")[0]);
+  // The mark is the needs-you icon, an <svg>: its class is read as the attribute, not `className`.
+  const order = [...head.children].map((child) => (child.getAttribute("class") ?? "").split(" ")[0]);
   expect(order.at(-1)).toBe("ui-button");
   expect(order.at(-2)).toBe("acpmux-hat-questions__pager");
 });

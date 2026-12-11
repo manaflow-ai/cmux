@@ -1,9 +1,10 @@
+import { envForObject, spaceOfEnv, spacedName } from "./build-space.ts"
 import { type Domain, type EventFrame, type OwnerEngine, type OwnerFrame, type Principal } from "@cmux/ownership"
 import { address, conversation, invites } from "@cmux/home-core"
 
 /** An invite still waiting for its recipient (pending, or waiting for approval). */
 const isOpen = (i: conversation.Invite) => i.status === "pending" || i.status === "pending_approval"
-import type { Env } from "./env.ts"
+import type { Env, RawEnv } from "./env.ts"
 import { OwnerDO, type Attachment, type ReadResult, type SubmitResult } from "./owner-do.ts"
 import { publicActor } from "./public-actor.ts"
 import { withAdmit } from "./home-admit.ts"
@@ -76,7 +77,8 @@ export type InvitePreviewResult =
  */
 export class ConversationDO extends OwnerDO<Head> {
   protected override readonly welcomeCapabilities: ReadonlyArray<string> = [LIVE_CAPABILITY] // Chief live frames (conversation-live.ts)
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, raw: RawEnv) {
+    const env = envForObject(ctx, raw)
     const sql = { exec: <T>(q: string, ...b: Array<unknown>) => ctx.storage.sql.exec(q, ...b).toArray() as Array<T> }
     const domain = withSlack(conversation.makeConversationDomain({
       participantPolicy: ownerRecordPolicy,
@@ -135,11 +137,19 @@ export class ConversationDO extends OwnerDO<Head> {
    * from the socket: a frame would carry client-chosen values and skip the accept lock. They go
    * through POST /v1/ops; other ops may use the socket.
    */
-  protected routeFrame(ws: WebSocket, a: { principal: Principal }, frame: { readonly t?: string; readonly type?: unknown; readonly op?: unknown; readonly idempotency_key?: unknown }): boolean {
+  protected routeFrame(ws: WebSocket, a: Attachment, frame: { readonly t?: string; readonly type?: unknown; readonly op?: unknown; readonly idempotency_key?: unknown }): boolean {
     const state = this.boundEngine?.currentState // Live Chief frames: run.live on subscribe and run.live.get (conversation-live.ts).
-    if (liveSocketFrame(this.ctx, ws, frame, state?.id, !!state && this.member(state, a.principal) !== undefined)) return true
+    const mayRead = !!state && this.maySubscribe(state, a.principal) && (frame.t === "subscribe" || a.subscribed)
+    if (liveSocketFrame(this.ctx, ws, frame, state?.id, mayRead, () => {
+      const latest = ws.deserializeAttachment() as Attachment | null
+      const current = this.boundEngine?.currentState
+      return !!latest?.subscribed && !!current && this.socketLive(ws, latest) && this.maySubscribe(current, latest.principal)
+    })) return true
     // Who views the conversation now, after the subscribe's own snapshot (ephemeral, never stored).
-    if (frame.t === "subscribe" && state && this.member(state, a.principal)) queueMicrotask(() => this.sendPresence(state, ws))
+    if (frame.t === "subscribe" && state && this.member(state, a.principal)) queueMicrotask(() => {
+      const current = this.boundEngine?.currentState
+      if (current) this.sendPresence(current, ws)
+    })
     if (frame.t !== "op" || typeof frame.op !== "string" || !WORKER_DERIVED_OPS.has(frame.op)) return false
     try { ws.send(JSON.stringify({ t: "reject", tx: "", idempotency_key: frame.idempotency_key ?? "", code: "validation.invalid", message: `${frame.op} goes through POST /v1/ops`, retryable: false, replayed: false })) } catch {}
     return true
@@ -403,17 +413,20 @@ export class ConversationDO extends OwnerDO<Head> {
       if (ws === closing) continue
       const a = ws.deserializeAttachment() as ConvAttachment | null
       const actor = a?.viewing ? conversation.actorOf(a.principal) : null
-      if (actor && this.member(state, a!.principal)) viewers.add(actor)
+      if (actor && a && this.member(state, a.principal) && this.socketLive(ws, a)) viewers.add(actor)
     }
     const participants = [...viewers].map((participant) => ({ participant, viewing: true }))
     const text = JSON.stringify({ t: "conversation-presence", conversation: state.id, participants })
-    if (only) { try { only.send(text) } catch {} } else this.toMembers(state, closing, text)
+    if (only) {
+      const a = only.deserializeAttachment() as ConvAttachment | null
+      if (a?.subscribed && this.member(state, a.principal) && this.socketLive(only, a)) { try { only.send(text) } catch {} }
+    } else this.toMembers(state, closing, text)
   }
 
   private toMembers(state: NonNullable<Head>, from: WebSocket | null, text: string) {
     for (const ws of this.ctx.getWebSockets()) {
       const other = ws === from ? null : (ws.deserializeAttachment() as ConvAttachment | null)
-      if (!other?.subscribed || !this.member(state, other.principal)) continue
+      if (!other?.subscribed || !this.member(state, other.principal) || !this.socketLive(ws, other)) continue
       try { ws.send(text) } catch {}
     }
   }
@@ -625,7 +638,7 @@ export class ConversationDO extends OwnerDO<Head> {
     const a = this.acting(entity, actor)
     if (!a || !a.open || !/^[0-9a-f]{32}$/.test(id)) return null
     const objectId = store.randomId()
-    const slot: store.UploadSlot = { id, ...meta, actor, quota_user: quotaUser, object_id: objectId, object_key: conversation.attachmentObjectKey(entity, objectId), mode, expires_at: Date.now() + conversation.ATTACHMENT_LIMITS.uploadTtlMs }
+    const slot: store.UploadSlot = { id, ...meta, actor, quota_user: quotaUser, object_id: objectId, object_key: conversation.attachmentObjectKey(this.attachmentSpace(entity), objectId), mode, expires_at: Date.now() + conversation.ATTACHMENT_LIMITS.uploadTtlMs }
     store.createSlot(this.sqlStore, slot)
     // The slot's expiry is an alarm time: its object (if any) goes then unless a commit kept it.
     this.scheduleAlarm()
@@ -654,6 +667,11 @@ export class ConversationDO extends OwnerDO<Head> {
   async settleDerived(entity: string, id: string, etag: string | null): Promise<void> {
     if (this.existingState(entity)) store.settleDerived(this.sqlStore, id, etag)
   }
+
+  /** The bucket name of this conversation: a dev build's is under its space, so it never shares a prefix with nightly's same id. */
+  private attachmentSpace = (entity: string) => spacedName(spaceOfEnv(this.env), entity)
+  /** The bucket prefix every object of this conversation is under (the purge deletes it). */
+  attachmentKeyPrefix(entity: string): string { return conversation.attachmentPrefix(this.attachmentSpace(entity)) }
 
   async setMultipartUpload(entity: string, id: string, uploadId: string, objectKey?: string): Promise<boolean> {
     if (!this.existingState(entity)) return false

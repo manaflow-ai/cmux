@@ -3,7 +3,8 @@
 //!
 //! - No machine: this machine's own join (`acpmux host doctor --here`, run
 //!   in-process): binary, service, daemon, credential, revoked, hub,
-//!   heartbeat and consent.
+//!   heartbeat and consent; on a Mac, then the phone path (phone_doctor.rs):
+//!   the app's sign-in, iPhone connections, the phone host and each paired iPhone.
 //! - A joined machine's id or name: the minting end, from the platform's
 //!   lists: signed in, platform on, listed and not revoked, heartbeat, mesh.
 //! - Anything else is the app's ssh Check Machine (`machine.doctor`), as
@@ -35,9 +36,22 @@ pub(super) struct Command {
     pub auth: machine_join::Auth,
 }
 
-/// `Some(exit code)` when `args` is `machine doctor …` for a joined machine or this one.
+/// `cmux phone doctor`, and the phone rows of `cmux device doctor` on this Mac.
+#[path = "phone_doctor.rs"]
+mod phone_doctor;
+
+/// `Some(exit code)` when `args` is `machine doctor …` for a joined machine or this one, or
+/// `phone doctor`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
+    if let Some(code) = phone_doctor::run_if_requested(args) {
+        return Some(code);
+    }
     let (global, command_args) = super::parse_globals(args).ok()?;
+    // `cmux machine doctor --help`: this verb's usage, exit 0 (before, the machine overview).
+    if asks_help(&command_args) {
+        println!("{USAGE}");
+        return Some(0);
+    }
     let parsed = parse(&command_args)?;
     let command = match parsed {
         Ok(command) => command,
@@ -57,7 +71,14 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     };
     let stdout = &mut std::io::stdout();
     let Some(key) = &command.machine else {
-        return Some(doctor::run_here(command.fix, print, stdout));
+        // This machine's join, then on a Mac the phone path's rows (phone_doctor.rs): a signed-out
+        // app or a stopped phone host is not "healthy".
+        let (name, mut checked) = doctor::here_steps(command.fix);
+        checked.extend(phone_doctor::steps_here().unwrap_or_default());
+        let (text, ok) = doctor::render(&name, "this machine", &checked, print);
+        let _ = stdout.write_all(text.as_bytes());
+        let _ = stdout.flush();
+        return Some(i32::from(!ok));
     };
     let env = |key: &str| std::env::var(key).ok();
     let credential =
@@ -87,7 +108,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     // machine on any platform, signed in or not). A pasted secret is never handed on.
     if found.is_none()
         && plain_name(key)
-        && let Some(code) = super::run_app_action_fallback(args)
+        && let Some(code) = super::app_commands::run_app_action_fallback(args)
     {
         // Not a joined machine: the app's ssh Check Machine, as before. When the joined list
         // could not be read, say so: the checks above did not run.
@@ -116,6 +137,12 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 
 /// `machine doctor …` as this module's command; `None` for another verb, or
 /// for a flag only the app's Check Machine takes.
+/// `machine doctor ... -h|--help`.
+pub(super) fn asks_help(args: &[String]) -> bool {
+    matches!(args, [scope, verb, rest @ ..] if scope == "machine" && verb == "doctor"
+        && rest.iter().take_while(|w| *w != "--").any(|w| matches!(w.as_str(), "-h" | "--help")))
+}
+
 pub(super) fn parse(args: &[String]) -> Option<Result<Command, String>> {
     let [scope, verb, rest @ ..] = args else { return None };
     if scope != "machine" || verb != "doctor" {

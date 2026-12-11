@@ -1,0 +1,111 @@
+//! Why a turn ended stopped, named on its `turn_result` as `stopCause`, so a chat says "You
+//! stopped after 9m 58s" only when the person pressed Stop or Escape (Leo, 2026-12-08: "it
+//! shouldnt really say "you stopped""). Before, every cancelled turn read so, whatever ended it:
+//! a turn acpmux interrupted to hand its agent another agent's message (`steer_unread_stepped`,
+//! carried into the next turn) read "You stopped after 9m 58s" in Leo's NIGHTLY that night.
+//!
+//! - `person`: the person's own Stop (`server/requests/person_stop.rs`, a connection that proved
+//!   the person key or a peer daemon forwarding its person's Stop).
+//! - `requested`: a Stop from anyone else: another agent, a CLI, a client without the person key.
+//! - `message`: the turn's agent was interrupted to read a message, and the work goes on in the
+//!   next turn (`carried_turn.rs`).
+//! - `moved`: a move of the chat cut it (`transfer_out.rs`).
+//! - `quit`: Quit Everything ended it (`shutdown.rs` `write_cancelled`).
+//! - `restart`: the daemon restarted under it (an update or a crash; `log_load.rs`
+//!   `settle_open_turn`, or a harness that ended the turn while the daemon was stopping).
+//! - `agent`: none of those: its harness ended the turn as cancelled on its own.
+//!
+//! The person's word stands: a later Stop by someone else of the same turn keeps `person`.
+
+use super::{Hub, Session};
+
+/// What stopped a turn (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StopCause {
+    Person,
+    Requested,
+    Message,
+    Moved,
+    Quit,
+    Restart,
+    Agent,
+}
+
+impl StopCause {
+    /// The `stopCause` a `turn_result` carries.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            StopCause::Person => "person",
+            StopCause::Requested => "requested",
+            StopCause::Message => "message",
+            StopCause::Moved => "moved",
+            StopCause::Quit => "quit",
+            StopCause::Restart => "restart",
+            StopCause::Agent => "agent",
+        }
+    }
+}
+
+/// What a turn's noted cause becomes when `cause` is noted for turn `turn_id`: the person's
+/// Stop of the same turn is never replaced; any other note takes the place of what was there.
+pub(super) fn noted(
+    current: Option<(String, StopCause)>,
+    turn_id: &str,
+    cause: StopCause,
+) -> (String, StopCause) {
+    match current {
+        Some((turn, StopCause::Person)) if turn == turn_id => (turn, StopCause::Person),
+        _ => (turn_id.to_owned(), cause),
+    }
+}
+
+/// The cause turn `turn_id`'s cancelled end names: what was noted for it, else a carried turn's
+/// message, else a stopping daemon's restart, else its agent's own end.
+pub(super) fn resolved(
+    noted: Option<(String, StopCause)>,
+    turn_id: &str,
+    carried: bool,
+    shutting_down: bool,
+) -> StopCause {
+    match noted {
+        Some((turn, cause)) if turn == turn_id => cause,
+        _ if carried => StopCause::Message,
+        _ if shutting_down => StopCause::Restart,
+        _ => StopCause::Agent,
+    }
+}
+
+impl Hub {
+    /// Notes who asked to stop `session`'s running turn; nothing with no turn running.
+    pub(crate) fn note_stop_cause(&self, session: &Session, cause: StopCause) {
+        let Some(turn) = session.turn().map(|t| t.turn_id) else { return };
+        let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = Some(noted(slot.take(), &turn, cause));
+    }
+
+    /// The cause turn `turn_id`'s cancelled `turn_result` names, taken so that no later turn
+    /// reads it. `carried`: its agent runs on in the next turn (`carried_turn.rs`).
+    pub(super) fn take_stop_cause(
+        &self,
+        session: &Session,
+        turn_id: &str,
+        carried: bool,
+    ) -> StopCause {
+        let taken = {
+            let mut slot = session.stop_cause.lock().unwrap_or_else(|e| e.into_inner());
+            match slot.take() {
+                Some((turn, cause)) if turn != turn_id => {
+                    // Another turn's note (a Stop that raced the turn's start) stays for it.
+                    *slot = Some((turn, cause));
+                    None
+                }
+                other => other,
+            }
+        };
+        resolved(taken, turn_id, carried, self.shutting_down())
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stop_cause_tests.rs"]
+mod tests;

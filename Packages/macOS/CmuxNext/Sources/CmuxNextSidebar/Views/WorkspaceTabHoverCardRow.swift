@@ -6,14 +6,15 @@ import CmuxNextIcons
 /// One tab in the workspace hover card's tab list, laid out by frame on the card's grid
 /// (Lawrence msg 19245: "alignment here looks bad"): its icon on the card's icon column, its title and
 /// detail line on the card's text column, its status mark right after the title on the title's line, its
-/// trailing text at the end, and on hover a ✕ there that closes the tab (Leo 2026-11-02: "YOU SHOULD BE ABLE
-/// TO CLOSE THESE TABS FROM THE HOVER PREVIEW" / "PLUS THE PLACEMENT LOOKS LIKE SHIT"). The row reaches
+/// trailing text at the end, and on hover a ✕ there that closes the tab (Leo 2026-11-02: "You should be able
+/// to close these tabs from the hover preview" / "Plus the placement looks bad"). The row reaches
 /// `fillOutset` past both edges of the list, so its hover fill has room around the icon while the icon
 /// stays on the column.
 @MainActor
 final class WorkspaceTabHoverCardRow: NSView {
-    /// How far the row (and its hover fill) reaches past the list's leading and trailing edges.
-    static var fillOutset: CGFloat { Metrics.space2 }
+    /// How far the row (and its hover fill) reaches past the list's leading and trailing edges, in whole points: a
+    /// half point put the list's scroll view off the pixel grid and its rows a point and a half off the icon column.
+    static var fillOutset: CGFloat { HoverCardRowView.iconGap }
 
     private let style: WorkspaceTabHoverCardStyle
     private let icon = NSImageView()
@@ -57,8 +58,8 @@ final class WorkspaceTabHoverCardRow: NSView {
         self.style = style
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Metrics.itemCornerRadius
-        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = SidebarDensityTokens.rowCornerRadius
+        layer?.cornerCurve = Metrics.tabCornerCurve // one curve with the rows and tabs (`TabCornerCurve`)
         icon.imageScaling = .scaleProportionallyDown
         title.lineBreakMode = .byTruncatingTail
         // The line fits itself (`WorkspaceTabHoverCardLine.detail(fitting:font:)`): the place shortens first, and
@@ -98,9 +99,12 @@ final class WorkspaceTabHoverCardRow: NSView {
         let side = WorkspaceHoverCardView.iconSize
         favicon = tab.favicon
         icon.image = tab.favicon.map(faviconImage)
+            // A cmux page's own icon (a Cloud desktop's cloud), as its workspace row draws it (`WorkspaceIcon.page`).
+            ?? tab.pageIcon.map { NSImage.icon($0, size: side) }
             // A site with no favicon (yet): the workspace rows' placeholder globe (`WorkspaceIcon.pagePlaceholder`).
             ?? (tab.host != nil ? NSImage.icon(symbol: WorkspaceIcon.pagePlaceholderSymbol, size: side) : nil)
-            ?? tab.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: side) }
+            // A terminal's agent on its rounded square, a chat's bare (`TabIcon.terminalAgentMark`).
+            ?? tab.brand.flatMap { AgentBrandCatalog.templateImage(brand: $0, size: side, terminal: tab.kind.isTerminal && DesignSettings.shared.terminalAgentMarks) }
             ?? NSImage.icon(tab.kind.icon, size: side)
         let line = WorkspaceTabHoverCardLine(tab, style: style, now: now, machine: machine)
         self.line = line
@@ -156,6 +160,9 @@ final class WorkspaceTabHoverCardRow: NSView {
 
     override func layout() {
         super.layout()
+        // The sidebar workspace row's corners (Lawrence 2026-11-09: "roundness needs to match roundness of the
+        // workspace row itself"), read here so a density change follows.
+        layer?.cornerRadius = SidebarDensityTokens.rowCornerRadius
         let outset = Self.fillOutset
         let side = WorkspaceHoverCardView.iconSize
         let mark = Metrics.smallIconSize

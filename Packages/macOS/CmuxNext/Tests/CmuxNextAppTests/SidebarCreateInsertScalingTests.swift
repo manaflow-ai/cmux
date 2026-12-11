@@ -20,11 +20,12 @@ import Testing
     static let created = WorkspaceID("ci-new")
 
     /// `count` loose workspaces in one machine section (`extra` nodes after them), the selection on the second row.
-    static func make(_ count: Int, extra: [SidebarNode] = [], groupsByComputer: Bool = false) -> Harness {
+    /// `foldsDone` turns the Done fold on (`SidebarModel.foldsDone`, off in the app).
+    static func make(_ count: Int, extra: [SidebarNode] = [], groupsByComputer: Bool = false, foldsDone: Bool = false) -> Harness {
         _ = NSApplication.shared
         let rows = (0..<count).map { SidebarNode.workspace(SidebarWorkspace(id: WorkspaceID("ci-\($0)"), title: "workspace \($0)")) } + extra
         let model = SidebarModel(sections: sections(rows), activeWorkspaceID: WorkspaceID("ci-1"))
-        model.groupsByComputer = groupsByComputer
+        (model.groupsByComputer, model.foldsDone) = (groupsByComputer, foldsDone)
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.list.pointerIsOverList = { _ in false } // a mini's pointer over the window holds a model change (calm reload)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 260, height: 900), styleMask: [.borderless],
@@ -92,7 +93,7 @@ import Testing
         // 10 loose rows, the group (node 10), a loose row (11), a done row (12): an insert at 13 lands above "Done (1)".
         let extra: [SidebarNode] = [.group(group), .workspace(SidebarWorkspace(id: WorkspaceID("ci-after"), title: "after")), .workspace(done)]
         for (selects, byComputer) in [(true, false), (false, false), (true, true)] {
-            let h = Self.make(10, extra: extra, groupsByComputer: byComputer)
+            let h = Self.make(10, extra: extra, groupsByComputer: byComputer, foldsDone: true)
             defer { h.window.close() }
             Self.insert(h, at: index, selects: selects)
             let list = h.sidebar.list
@@ -108,8 +109,8 @@ import Testing
         }
     }
 
-    /// An archived group leaves its list for "Archive (N)" at the bottom (`splittingArchive`): opened, its header row
-    /// there is no place for a row inserted right before its node (review of #37139).
+    /// An archived group is drawn by no list (`withoutArchived`, cmux#51635): a row inserted right before its node
+    /// lands in its list as the full layout puts it (review of #37139).
     @Test func anInsertBeforeAnArchivedGroupStaysInItsList() {
         var group = SidebarGroup(id: GroupID("ci-ag"), name: "archived", workspaces: [
             SidebarWorkspace(id: WorkspaceID("ci-a0"), title: "member 0"), SidebarWorkspace(id: WorkspaceID("ci-a1"), title: "member 1"),
@@ -117,16 +118,14 @@ import Testing
         group.isArchived = true
         let h = Self.make(10, extra: [.group(group), .workspace(SidebarWorkspace(id: WorkspaceID("ci-after"), title: "after"))])
         defer { h.window.close() }
-        h.sidebar.list.openDoneFolds.insert(.archive)
-        h.sidebar.list.reload(animated: false)
         Self.insert(h, at: 10)
         let list = h.sidebar.list
         #expect(list.displayed.row(for: .workspace(Self.created)) != nil)
-        #expect(list.displayed == Self.fullLayout(h), "the row went under Archive")
+        #expect(list.displayed == Self.fullLayout(h), "the row went where the full layout puts it")
     }
 
-    /// An archived group keeps its place in its list while it holds the selection (`splittingArchive`): a create that
-    /// moves the selection out of it sends the group to the Archive (review of #37139).
+    /// An archived group keeps its place in its list while it holds the selection (`withoutArchived`): a create that
+    /// moves the selection out of it takes the group out of the sidebar (review of #37139).
     @Test func anInsertThatTakesTheSelectionFromAnArchivedGroupArchivesIt() {
         var group = SidebarGroup(id: GroupID("ci-sg"), name: "archived", workspaces: [
             SidebarWorkspace(id: WorkspaceID("ci-s0"), title: "member 0"), SidebarWorkspace(id: WorkspaceID("ci-s1"), title: "member 1"),

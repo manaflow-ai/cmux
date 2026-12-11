@@ -11,7 +11,7 @@
 //! message body names what the brain reads.
 
 use cmux_chief::rules::{PAGE, message_text};
-use cmux_conversation::{Change, Message, Part, Summary};
+use cmux_conversation::{Change, Message, Summary};
 
 use super::{Brain, Source, now_ms};
 use crate::daemon::{MuxWake, OpError};
@@ -202,9 +202,8 @@ impl Brain {
         self.side_handled
             .insert(conversation.to_owned(), message.seq);
         let text = message_text(&message);
-        let has_images = message.parts.iter().any(|part| {
-            matches!(part, Part::Attachment { mime_type, .. } if mime_type.starts_with("image/"))
-        });
+        // Images, and videos by their poster frame.
+        let has_images = message.parts.iter().any(super::images::is_image_part);
         let has_files = message.parts.iter().any(super::files::is_file_part);
         if self.try_command(summary, &message, &text, Some(conversation)) {
             let waiting = self.queued_messages_of(Some(conversation));
@@ -223,16 +222,6 @@ impl Brain {
             )
             && self.under_chief_budget(conversation, summary, read, &message)
         {
-            let labelled = if self.settings.membership.local_side {
-                labelled_from(
-                    summary,
-                    &message.author,
-                    &text,
-                    &self.settings.membership.owner,
-                )
-            } else {
-                labelled(summary, &text)
-            };
             // The rights table first (rights_gate.rs), as in the Chief's
             // own conversation; another Chief is a `chief:` person.
             let owner_msg = self.settings.membership.is_owner_message(summary, &message);
@@ -255,6 +244,27 @@ impl Brain {
                     }
                     super::rights_gate::Admit::Queue { lifts_floor } => lifts_floor,
                 };
+            let reply_parent = if message.reply_to.is_some() {
+                self.reply_parent_message(conversation, &message, Some(read))
+            } else {
+                super::replies::ReplyParentLookup::Unavailable
+            };
+            let parent_msg = match &reply_parent {
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
+                _ => None,
+            };
+            let reply_text =
+                self.reply_framed(Some(summary), conversation, &message, parent_msg, &text);
+            let labelled = if self.settings.membership.local_side {
+                labelled_from(
+                    summary,
+                    &message.author,
+                    &reply_text,
+                    &self.settings.membership.owner,
+                )
+            } else {
+                labelled(summary, &reply_text)
+            };
             let remote = message
                 .origin
                 .as_ref()
@@ -279,9 +289,11 @@ impl Brain {
                 .filter(|p| p.kind == cmux_conversation::ParticipantKind::Human)
                 .and_then(|p| p.person.as_deref())
                 .filter(|id| *id != cmux_chief::rules::USER_LOCAL);
+            let from = super::inbox::message_from(summary, &message);
             self.trace.emit(
                 "usage.message",
-                serde_json::json!({"id": message.id, "person": person}),
+                serde_json::json!({"id": message.id, "person": person, "from": from,
+                    "images": has_images, "files": has_files, "remote": false, "side": true}),
             );
             let sender = self.settings.membership.agent_sender(summary, &message);
             let relay = sender

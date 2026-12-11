@@ -11,10 +11,11 @@
 // the clicked line: foldRoomFor prevents a browser clamp, and trimmedFoldRoom releases that room as
 // the reader scrolls up, the rows fill it, or a send/Jump to latest returns to following.
 import { foldMs } from "./fold";
+import { scrollListBy } from "./motionOwner";
 
 /// The disclosures a click holds in place: every control that opens or closes something in its row
 /// (a button or a `role="button"` line with `aria-expanded`: a tool or sent message's line, Show
-/// more, Show all lines, Raw, a file list's "+N more"), a `<summary>`, and a header that is its
+/// more, Show all output, Raw, a file list's "+N more"), a `<summary>`, and a header that is its
 /// toggle edge to edge (`data-header-toggle`, headerToggle.ts: an agent message's line, the edits
 /// card's header, a disclosure row's line). A menu's trigger
 /// (`aria-haspopup`) opens no body in the row and is left out. An `aria-pressed` button is held only
@@ -105,7 +106,7 @@ export type FoldAnchor = {
 
 /// The longest a hold waits for the click's change to be drawn and placed (Leo, 2026-11-10, on a
 /// recording at load ~260: "when things get slow this tool call expansion situatoin gets insanely
-/// f***ed"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
+/// broken"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
 /// opened, and the transcript measured the row's new height, later than that: no placement pass ran in
 /// between, and the first one after found the hold over. It neither put the line back nor stopped
 /// following the latest row, and the view jumped to the bottom with the clicked line gone from it. The
@@ -205,7 +206,7 @@ const HEADER_TOGGLE =
   'button.is-toggle[aria-expanded], button.cv-subagents[aria-expanded], [role="button"][aria-expanded], summary, [data-header-toggle]';
 
 /// What a click on `toggle` holds in place. A line that opens a body under itself holds itself. Any
-/// other control (Show more, Show all lines, "+N more", Raw) may sit under or beside the body it
+/// other control (Show more, Show all output, "+N more", Raw) may sit under or beside the body it
 /// opens or closes, so its row holds by its top: the body grows and shrinks downward and nothing
 /// above it moves, the control with it. A row whose top is above `scroller`'s view (Show less under
 /// a long output, scrolled down to) holds the control instead: held by its top, the row would close
@@ -280,7 +281,7 @@ export function keepFold(anchor: FoldAnchor, scroller: HTMLElement, now = perfor
   const line = heldLine(anchor);
   if (!line || now > deadline(anchor)) return false;
   const moved = line.getBoundingClientRect().top - anchor.top;
-  if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+  if (Math.abs(moved) >= 0.5) scrollListBy(scroller, moved);
   return true;
 }
 

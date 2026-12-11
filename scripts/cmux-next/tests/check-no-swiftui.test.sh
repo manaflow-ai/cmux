@@ -7,7 +7,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's ba
 ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 CHECK="$ROOT_DIR/scripts/cmux-next/check-no-swiftui.py"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/cmux-check-no-swiftui.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT
+git_fixture_trap_exit 'rm -rf "$tmp"'
 LIST=scripts/cmux-next/no-swiftui-allowlist.txt
 SRC=Packages/macOS/CmuxNext/Sources
 
@@ -111,7 +111,7 @@ printf '%s\n' "$SRC/B/One.swift" "$SRC/C/Two.swift" > "$repo/$LIST"
 git -C "$repo" add -A
 out=$(GITHUB_ACTIONS=true python3 -I "$CHECK" --base "$base3" "$repo" 2>"$tmp/err") \
   && grep -q "base red, already on .*D/Red.swift: imports SwiftUI" "$tmp/err" \
-  && grep -q "::warning title=No new SwiftUI (base red)::$SRC/D/Red.swift" <<<"$out" \
+  && grep -q "::warning title=No new SwiftUI (base red)::$SRC/D/Red.swift" < <(printf '%s\n' "$out") \
   || { echo "FAIL: must pass with a warning: an unlisted importer already on the base" >&2; cat "$tmp/err" >&2; exit 1; }
 code=0; python3 -I "$CHECK" "$repo" >/dev/null 2>"$tmp/err" || code=$?
 [[ $code -eq 1 ]] || { echo "FAIL: without --base the base red still fails (got $code)" >&2; cat "$tmp/err" >&2; exit 1; }

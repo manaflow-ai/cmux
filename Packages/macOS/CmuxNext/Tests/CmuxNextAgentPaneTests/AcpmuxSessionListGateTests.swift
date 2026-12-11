@@ -64,6 +64,24 @@ struct AcpmuxSessionListGateTests {
         #expect(rows.count == 1)
     }
 
+    /// More chats with an ask than one reply holds (past 1 MiB) come in pages: each `nextCursor`
+    /// is read with `pendingOnly` again, and every page's chats are kept.
+    @Test func pendingOnlyPagesAreFollowedToTheLast() async throws {
+        var sent: [[String: Any]] = []
+        let rows = try #require(await AcpmuxSessionListGate(
+            capabilities: [AcpmuxSessionListGate.pendingCapability]).pendingSessions { _, params in
+                sent.append(params)
+                switch params["cursor"] as? String {
+                case nil: return ["sessions": [["sessionId": "a", "pendingPermissions": 1]], "nextCursor": "c1"]
+                case "c1": return ["sessions": [["sessionId": "b", "pendingPermissions": 1]], "nextCursor": "c2"]
+                default: return ["sessions": [["sessionId": "c", "pendingPermissions": 1]]]
+                }
+            })
+        #expect(sent.count == 3)
+        #expect(sent.allSatisfy { $0["pendingOnly"] as? Bool == true && $0["limit"] == nil })
+        #expect(rows.compactMap { $0["sessionId"] as? String } == ["a", "b", "c"])
+    }
+
     @Test func aFailedPageIsNoList() async {
         let rows = await AcpmuxSessionListGate(capabilities: []).pendingSessions { _, _ in nil }
         #expect(rows == nil)
@@ -82,9 +100,34 @@ struct AcpmuxSessionListGateTests {
         #expect(census["localOnly"] as? Bool == true)
         #expect(census["excludeStatus"] as? [String] == ["closed"])
         #expect(census["orderBy"] as? String == "sessionId")
+        #expect(census["activeOnly"] as? Bool == true)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: census.keys) == AcpmuxSessionListGate.filtersCapability)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: ["pendingOnly"]) == AcpmuxSessionListGate.pendingCapability)
         #expect(AcpmuxSessionListGate.requiredCapability(fields: ["limit", "cursor", "usage"]) == nil)
+    }
+
+    /// `activeOnly` leaves out only rows the census counts for nothing: the census of the rows it
+    /// keeps (acpmux `session_order::active_summary`) is the census of every live row.
+    @Test func theActiveRowsCountAsEveryLiveRowDoes() {
+        func row(_ id: String, _ status: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+            ["sessionId": id, "status": status].merging(extra) { $1 }
+        }
+        let quiet = (0..<50).map { row("quiet-\($0)", "idle") } + [row("chief-idle", "idle", ["name": "optchat-home"])]
+        let counted = [
+            row("draft", "idle", ["hasDraft": true]), row("below", "idle", ["workingBelow": true]),
+            row("ready", "ready"), row("turn", "running", ["turn": ["startedAt": 2]]),
+            row("ask", "waiting", ["turn": ["startedAt": 1]]), row("gone", "disconnected", ["hasDraft": true]),
+            row("chief", "running", ["name": "optchat-home"]),
+        ]
+        func active(_ summary: [String: Any]) -> Bool {
+            let quiet = ["idle", "closed"].contains(summary["status"] as? String ?? "")
+            return !quiet || summary["hasDraft"] as? Bool == true || summary["workingBelow"] as? Bool == true
+        }
+        let all = quiet + counted
+        #expect(all.filter(active).map { $0["sessionId"] as? String } == counted.map { $0["sessionId"] as? String })
+        let whole = AcpmuxSessionCensus.parse(["sessions": all])
+        #expect(AcpmuxSessionCensus.parse(["sessions": all.filter(active)]) == whole)
+        #expect(whole.live == 3 && whole.inTurn == 2 && whole.drafts == 2 && whole.workingBelow == 1 && whole.chiefInTurn)
     }
 
     /// The detector: a gated field's name as a request key (`"localOnly":`, `["localOnly"] =`)

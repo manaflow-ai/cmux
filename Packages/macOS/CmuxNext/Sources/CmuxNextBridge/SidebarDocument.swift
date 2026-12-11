@@ -11,20 +11,29 @@ public final class SidebarDocument {
     public var store: SidebarDocStore?
     /// The document's machine nodes as the daemon-level sections the sidebar maps (one group model per document group).
     public private(set) lazy var docSections = SidebarDocSections(document: { [weak self] in self?.store })
+    /// The app's one table of the favicon addresses that open tabs show: the document's link items store them, and the
+    /// app's icon questions (a bookmark, a recent page, an omnibar row) read the same table. The app starts it.
+    public let openTabFavicons = OpenTabFavicons()
     private let stores: @MainActor () -> [DaemonStore]
     private let machine: @MainActor (String) -> DaemonStore?
+    /// The home (local) machine's store, read without building every machine's list (hang 611011b230: `spaces` and
+    /// `room` run once per daemon section on every sidebar pass; `stores().first` rebuilt and retained every daemon).
+    private let home: @MainActor () -> DaemonStore?
 
-    /// `stores`: every machine's store, the local one first; `machine`: the store of a machine id.
-    public init(stores: @escaping @MainActor () -> [DaemonStore], machine: @escaping @MainActor (String) -> DaemonStore?) {
+    /// `stores`: every machine's store, the local one first; `machine`: the store of a machine id; `home`: the local
+    /// store (defaults to the first of `stores`; the app passes its local daemon's store so no read builds the list).
+    public init(stores: @escaping @MainActor () -> [DaemonStore], machine: @escaping @MainActor (String) -> DaemonStore?,
+                home: (@MainActor () -> DaemonStore?)? = nil) {
         self.stores = stores
         self.machine = machine
+        self.home = home ?? { stores().first }
     }
 
     /// This document over the machines' daemon stores.
     public var docMachines: SidebarDocMachines { SidebarDocMachines(document: { [weak self] in self?.store }, stores: stores, machine: machine) }
     /// The space a window on `profile` filters its pins and groups by: nil on a home daemon without spaces
     /// (`profiles-v1`), whose windows draw everything.
-    public func room(_ profile: String?) -> String? { stores().first?.supportsProfiles == true ? profile : nil }
+    public func room(_ profile: String?) -> String? { home()?.supportsProfiles == true ? profile : nil }
     /// The drag half for a window on space `room`: what it lists follows the window's space and the spaces that exist.
     public func drag(room: String?) -> SidebarDocDrag? {
         var drag = docMachines.drag()
@@ -39,7 +48,7 @@ public final class SidebarDocument {
     /// The home session's spaces (`SidebarDocItem.owningRoom`): an item of a space that is gone lists in the default
     /// space. Nil until the home store mirrors its spaces (every stored space counts meanwhile, so none hides at launch).
     public var spaces: Set<String>? {
-        guard let profiles = stores().first?.profiles, !profiles.isEmpty else { return nil }
+        guard let profiles = home()?.profiles, !profiles.isEmpty else { return nil }
         return Set(profiles.map(\.id.rawValue))
     }
     /// The document item that places sidebar workspace `id`.

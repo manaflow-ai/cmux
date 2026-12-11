@@ -10,6 +10,14 @@
 //! else exactly its turn stopped (`Hub::stop_cancelled_prompt`). Its turn then ends as every
 //! turn does (`finish_turn`, the prompt's outcome to its waiters, its saved files settled), and
 //! its answer, which nobody reads any more, is dropped.
+//!
+//! Its caller reads the reply no more either (review F2 of #41361): the reader it held
+//! (`PromptOptions::reply_reader`, the lane report's `LaneReplyReader`) reads as gone from the
+//! cancel on ([`ReaderGone`]), as for a caller whose connection ended, so the lane report of
+//! its turn still goes to the lead and a question's reply goes back to its asker.
+//!
+//! A cancel from the daemon's own stop (`shutdown_drain.rs`) stops nothing: the prompt, queued
+//! or running, is the next daemon's ([`PromptStop`]'s `stop_if_due`).
 
 use crate::hub::{Hub, Session};
 use serde_json::Value;
@@ -17,6 +25,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+use tokio::sync::watch;
 
 type OnAccepted = Option<Box<dyn FnOnce(Value) + Send>>;
 
@@ -26,6 +35,48 @@ pub(super) struct PromptStop {
     hub: Arc<Hub>,
     session: Arc<Session>,
     state: Mutex<State>,
+    /// Its caller's reader of the reply, revoked by the cancel.
+    reader: Option<ReaderGone>,
+    /// What ends it for the phone the owner's peer daemon serves as its app, when that daemon
+    /// says the phone's Full access ended (`Pairing::app_claims`): held while it lives.
+    _claim: Option<crate::pairing::AppClaimStop>,
+}
+
+/// Whether a prompt's caller still reads its reply, read as a connection's `ended` is (true:
+/// it reads no more): true once its connection ended or it cancelled the request.
+pub(super) struct ReaderGone {
+    tx: watch::Sender<bool>,
+    rx: watch::Receiver<bool>,
+}
+
+impl ReaderGone {
+    /// Gone with `ended`, the caller's connection's end, or with a cancel ([`PromptStop`]).
+    pub(super) fn new(hub: &Arc<Hub>, mut ended: watch::Receiver<bool>) -> Self {
+        let (tx, rx) = watch::channel(*ended.borrow());
+        let gone = tx.clone();
+        // Ends with the connection, or once nobody reads it any more.
+        hub.scope.spawn_named("prompt-reader-gone", async move {
+            loop {
+                if *ended.borrow_and_update() {
+                    break;
+                }
+                tokio::select! {
+                    changed = ended.changed() => if changed.is_err() { break },
+                    () = gone.closed() => return,
+                }
+            }
+            gone.send_replace(true);
+        });
+        Self { tx, rx }
+    }
+
+    pub(super) fn subscribe(&self) -> watch::Receiver<bool> {
+        self.rx.clone()
+    }
+
+    fn revoke(&self) {
+        self.tx.send_replace(true);
+    }
 }
 
 #[derive(Default)]
@@ -38,15 +89,48 @@ struct State {
 }
 
 impl PromptStop {
-    pub(super) fn new(hub: &Arc<Hub>, session: &Arc<Session>) -> Arc<Self> {
-        Arc::new(Self { hub: hub.clone(), session: session.clone(), state: Default::default() })
+    /// The stop of `conn`'s `session/prompt` (`params`) into `session`. One the owner's peer
+    /// daemon sent for the phone it serves as its app carries that phone's claim
+    /// (`owner_phone_app::claimed`): it is also stopped, as by a cancel, once that daemon says the
+    /// phone's Full access went off or the phone was removed, also when nothing there waits on it.
+    pub(super) fn new(
+        hub: &Arc<Hub>,
+        conn: &super::Conn,
+        params: &Value,
+        session: &Arc<Session>,
+        reader: Option<ReaderGone>,
+    ) -> Arc<Self> {
+        let claimed = super::remote_guard::owner_phone_app::claimed(conn, params);
+        let this = Arc::new_cyclic(|this: &std::sync::Weak<Self>| {
+            let this = this.clone();
+            let end = move || {
+                if let Some(stop) = this.upgrade() {
+                    stop.cancel();
+                }
+            };
+            let claim = claimed.is_some().then(|| Arc::new(end) as crate::pairing::AppClaimStop);
+            Self {
+                hub: hub.clone(),
+                session: session.clone(),
+                state: Default::default(),
+                reader,
+                _claim: claim,
+            }
+        });
+        if let (Some((key, at)), Some(stop)) = (claimed, &this._claim) {
+            hub.pairing.app_claims.claim(&key, at, stop);
+        }
+        this
     }
 
     /// `on_accepted`, which first notes the prompt id the chat took it under.
     pub(super) fn watch(self: &Arc<Self>, on_accepted: OnAccepted) -> OnAccepted {
         let this = self.clone();
         Some(Box::new(move |v: Value| {
-            if let Some(id) = v.get("promptId").and_then(Value::as_str) {
+            // A duplicate (a retry of a prompt id the chat already took) names the first run's
+            // prompt: that run belongs to its own request, so cancelling this one never stops it.
+            let duplicate = v.get("duplicate").and_then(Value::as_bool) == Some(true);
+            if let Some(id) = v.get("promptId").and_then(Value::as_str).filter(|_| !duplicate) {
                 this.state.lock().unwrap_or_else(|e| e.into_inner()).prompt = Some(id.to_owned());
                 this.stop_if_due();
             }
@@ -56,13 +140,26 @@ impl PromptStop {
         }))
     }
 
-    /// The request was cancelled: its prompt stops, now or once the chat takes it.
+    /// The request was cancelled: its caller reads the reply no more, and its prompt stops, now
+    /// or once the chat takes it.
     fn cancel(&self) {
+        if let Some(reader) = &self.reader {
+            reader.revoke();
+        }
         self.state.lock().unwrap_or_else(|e| e.into_inner()).cancelled = true;
         self.stop_if_due();
     }
 
     fn stop_if_due(&self) {
+        // The daemon's stop cancels every request in flight (`shutdown_drain.rs`), answering it
+        // `daemon.restarting`, and that is no Stop from its client: the prompt is the next
+        // daemon's, which restores it queued or goes on with its turn (adopted, or continued by
+        // `restart_resume.rs`), and the client's resend of its prompt id meets it there. Stopped
+        // here, an update withdrew queued messages and stopped running turns (a lane host,
+        // 2026-11-23 11:58:41Z: a held agent message `queue_removed` and never delivered).
+        if self.hub.shutting_down() {
+            return;
+        }
         let prompt = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if !state.cancelled || state.stopping {

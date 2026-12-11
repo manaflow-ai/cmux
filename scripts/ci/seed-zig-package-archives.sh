@@ -40,6 +40,14 @@
 # stops after CMUX_ZIG_SEED_TIMEOUT seconds (default 300), leaving the rest to Zig.
 set -euo pipefail
 
+# The sha256 of a file, read through stdin: given a file name with a backslash (the
+# Zig cache on a Windows runner, C:\Users\...), sha256sum and shasum put a "\" before
+# the hash, and every mirror copy failed its check (cmux-tui job 130915587979).
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d' ' -f1
+  else shasum -a 256 < "$1" | cut -d' ' -f1; fi
+}
+
 if [[ "${1:-}" == --one ]]; then
   # One package: --one CACHE HASH URL. Written under a name with no archive
   # suffix, checked, then renamed into place, so a cut-short download never
@@ -47,18 +55,23 @@ if [[ "${1:-}" == --one ]]; then
   # URLS is one URL or several joined by |, tried in order (a mirror after its origin).
   # SHA256, when given (a copy from our mirror), must match the downloaded bytes.
   cache="$2" hash="$3" urls="$4" want="${5:-}"
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   final="$cache/p/$hash.tar.gz"
   [[ -e "$final" ]] && exit 0
   part="$cache/p/.seed-$hash-$$"
   trap 'rm -f "$part" "$part.raw"' EXIT
   trap 'exit 143' TERM
-  IFS='|' read -r -a candidates <<<"$urls"
+  IFS='|' read -r -a candidates < <(printf '%s\n' "$urls")
   for url in "${candidates[@]}"; do
     rm -f "$part" "$part.raw"
     # --retry-max-time caps a server's Retry-After too (it can ask for an hour).
-    curl -fsSL --proto '=http,https' --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time 60 \
+    # Our mirror is a github.com release: the NIGHTLY Macs get 403 from GitHub on an anonymous
+    # download ("Seeded 0 of 40", run 45776501690), so with a token (GH_TOKEN) a release download
+    # goes through the API's asset URL with it (github-release-download.sh), else as before.
+    "$here/github-release-download.sh" "$url" "$part.raw" --proto '=http,https' \
+      --retry 3 --retry-delay 3 --retry-all-errors --retry-max-time 60 \
       --connect-timeout 20 --speed-limit 51200 --speed-time 20 --max-time 120 \
-      -o "$part.raw" "$url" 2>/dev/null || { echo "seed: could not download $url" >&2; continue; }
+      2>/dev/null || { echo "seed: could not download $url" >&2; continue; }
     case "$url" in
       *.tar.gz|*.tgz) mv "$part.raw" "$part" ;;
       *.tar.xz) xz -dc "$part.raw" | gzip -n > "$part" || continue ;;
@@ -68,11 +81,12 @@ if [[ "${1:-}" == --one ]]; then
     # A whole tar with entries, not only whole gzip: a host can answer 200 with a
     # gzipped error page (GNU tar lists a short non-tar as an empty archive, exit 0).
     # Counted, not kept: a listing can be long. pipefail keeps tar's own status.
-    entries="$(tar -tzf "$part" 2>/dev/null | wc -l)" && (( entries > 0 )) \
+    # Through stdin: GNU tar reads a C:\... path (the Zig cache on a Windows runner)
+    # as HOST:FILE and rejected every download there (cmux-tui job 130512447393).
+    entries="$(tar -tzf - < "$part" 2>/dev/null | wc -l)" && (( entries > 0 )) \
       || { echo "seed: $url is not a whole tar archive" >&2; continue; }
     if [[ -n "$want" ]]; then
-      if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$part" | cut -d' ' -f1)"
-      else got="$(shasum -a 256 "$part" | cut -d' ' -f1)"; fi
+      got="$(sha256_of "$part")"
       [[ "$got" == "$want" ]] || { echo "seed: $url has sha256 $got, the lock pins $want" >&2; continue; }
     fi
     mv -f "$part" "$final"
@@ -168,8 +182,9 @@ package_manifest() {
   if [[ -f "$source_dir/zig-pkg/$hash/build.zig.zon" ]]; then cat "$source_dir/zig-pkg/$hash/build.zig.zon"; return 0; fi
   if [[ -f "$cache/p/$hash/build.zig.zon" ]]; then cat "$cache/p/$hash/build.zig.zon"; return 0; fi
   [[ -f "$archive" ]] || return 0
-  name="$(tar -tzf "$archive" 2>/dev/null | grep -E '^(\./)?([^/]+/)?build\.zig\.zon$' | head -n 1 || true)"
-  [[ -n "$name" ]] && tar -xzOf "$archive" "$name" 2>/dev/null || true
+  # Through stdin, as in --one: a C:\... path is HOST:FILE to GNU tar.
+  name="$(tar -tzf - < "$archive" 2>/dev/null | grep -E '^(\./)?([^/]+/)?build\.zig\.zon$' | head -n 1 || true)"
+  [[ -n "$name" ]] && tar -xzOf - "$name" < "$archive" 2>/dev/null || true
 }
 
 pairs="$(find "$source_dir" -name build.zig.zon -not -path '*/zig-pkg/*' -not -path '*/.zig-cache/*' -print \
@@ -237,7 +252,10 @@ run_round() {
   set +m
   ( while kill -0 "$pool" 2>/dev/null; do
       if (( SECONDS >= deadline )); then
-        echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2
+        # The message runs in a subshell that ignores SIGPIPE, and `|| true`: an echo to a stderr nobody reads
+        # any more would otherwise end this watchdog (SIGPIPE, or set -e on the failed write) before its kills
+        # (cmux#41832 review F1; tests/test_guard_logs_survive_closed_pipe.py).
+        ( trap '' PIPE; echo "seed: stopped after ${seed_timeout}s; Zig fetches the rest" >&2 ) || true
         kill -TERM -- "-$pool" 2>/dev/null; sleep 2; kill -KILL -- "-$pool" 2>/dev/null; exit 0
       fi
       sleep 1
@@ -268,10 +286,24 @@ if [[ -f "$lock" ]]; then
     mirror_wanted=$((mirror_wanted + 1))
   done < "$lock"
 fi
+# One read of the mirror release's asset list before the parallel downloads, so they share it
+# (github_release_asset.py caches it per job) instead of each asking the API.
+if (( mirror_wanted > 0 )) && [[ "$mirror" == https://github.com/* ]] && command -v python3 >/dev/null 2>&1; then
+  python3 -I "$(cd "$(dirname "$0")" && pwd)/github_release_asset.py" "$(awk 'NR == 1 { print $2 }' < <(printf '%s\n' "$todo"))" >/dev/null 2>&1 || true
+fi
 (( mirror_wanted > 0 )) && run_round
+# A mirror round GitHub refused (403s or a spent rate limit: nightly run 45776501690, job 139764481921)
+# leaves packages missing; the CI cache bucket holds the same sha256-checked archives (zig-packages-r2.sh).
+mirror_missing=0
+while read -r hash _url _sha; do
+  [[ -n "$hash" && ! -e "$cache/p/$hash.tar.gz" ]] && mirror_missing=$((mirror_missing + 1))
+done < <(printf '%s\n' "$todo")
+if (( mirror_missing > 0 )); then
+  CMUX_ZIG_LOCK="$lock" bash "$(dirname "${BASH_SOURCE[0]}")/zig-packages-r2.sh" restore "$cache" || true
+fi
 while read -r hash _url _sha; do
   [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] && mirror_seeded=$((mirror_seeded + 1))
-done <<<"$todo"
+done < <(printf '%s\n' "$todo")
 echo "Seeded $mirror_seeded of $mirror_wanted Zig package archives from the mirror ($((mirror_total - mirror_wanted)) of $mirror_total tagged $lock_tag already here)."
 if (( mirror_seeded < mirror_wanted )); then
   echo "seed: $((mirror_wanted - mirror_seeded)) mirrored package(s) could not be downloaded from $mirror" >&2
@@ -283,7 +315,7 @@ fi
 
 todo="" total=0 present=0 wanted=0 seeded=0 deep_wanted=0 deep_seeded=0
 seen="$(printf '%s\n' "$pairs" | awk 'NF { print $1 }')"
-plan_round <<<"$pairs"
+plan_round < <(printf '%s\n' "$pairs")
 round=1 top_total=$total top_present=$present round_set="$seen"
 while :; do
   count="$(printf '%s' "$todo" | grep -c . || true)"
@@ -292,17 +324,17 @@ while :; do
   while read -r hash _urls; do
     [[ -n "$hash" && -e "$cache/p/$hash.tar.gz" ]] || continue
     (( round == 1 )) && seeded=$((seeded + 1)) || deep_seeded=$((deep_seeded + 1))
-  done <<<"$todo"
+  done < <(printf '%s\n' "$todo")
   (( round <= depth && SECONDS < deadline )) || break
   # What the packages of this round name (those here: seeded now or already), once each.
-  named="$(while read -r hash; do [[ -z "$hash" ]] || package_manifest "$hash" | zon_pairs; done <<<"$round_set" | sort -u)"
+  named="$(while read -r hash; do [[ -z "$hash" ]] || package_manifest "$hash" | zon_pairs; done < <(printf '%s\n' "$round_set") | sort -u)"
   new="$(printf '%s\n' "$named" | SEEN="$seen" awk 'BEGIN { n = split(ENVIRON["SEEN"], s, "\n"); for (i = 1; i <= n; i++) known[s[i]] = 1 }
     NF && !($1 in known) && !($1 in done) { done[$1] = 1; print }')"
   [[ -n "$new" ]] || break
   round_set="$(printf '%s\n' "$new" | awk 'NF { print $1 }')"
   seen="$seen"$'\n'"$round_set"
   total=0 present=0
-  plan_round <<<"$new"
+  plan_round < <(printf '%s\n' "$new")
   round=$((round + 1))
 done
 echo "Seeded $seeded of $wanted Zig package archives with curl ($top_present of $top_total already here)."

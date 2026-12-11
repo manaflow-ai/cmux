@@ -86,6 +86,28 @@ import Testing
         #expect(short.note(owner: nil) == "50×20 · set by another device")
     }
 
+    /// A shorter grid on the primary screen pins to the top: the bottom
+    /// inset puts its last row `hostRows` rows below the top, the rest is
+    /// the letterbox. A grid that fills the page keeps the usual inset.
+    @Test func aShorterGridPinsToTheTopOfThePage() throws {
+        let short = layout(host: (30, 12), rows: 40)
+        let inset = try #require(short.pinnedBottomInset(pageHeight: 844, top: 59))
+        #expect(abs((844 - inset - 59) - 12 * 16) < 0.001)
+        #expect(layout(host: (50, 40), rows: 40).pinnedBottomInset(pageHeight: 844, top: 59) == nil)
+        #expect(layout(host: (50, 60), rows: 40).pinnedBottomInset(pageHeight: 844, top: 59) == nil)
+        #expect(layout(host: nil).pinnedBottomInset(pageHeight: 844, top: 59) == nil)
+    }
+
+    /// A grid that fills the page gets the compact chip; the phone's own grid none.
+    @Test func theCompactNoteNamesTheGridAndHiddenColumns() {
+        #expect(layout(host: (120, 60), rows: 40).compactNote == "120×60")
+        #expect(layout(host: (50, 40), rows: 40).compactNote == nil)
+        #expect(layout(host: nil).compactNote == nil)
+        let capped = TerminalHostGridLayout(viewportWidth: 390, cell: CGSize(width: 7, height: 15), scale: 3,
+                                            hostColumns: 500, hostRows: 40, visibleRows: 40)
+        #expect(capped.compactNote == "500×40 · \(500 - capped.columns) cols hidden")
+    }
+
     @Test func aTallerTUIShiftsOnlyToKeepTheCursorOnScreen() {
         let tall = layout(host: (50, 60), rows: 40)
         #expect(tall.letterbox == nil)
@@ -113,5 +135,26 @@ import Testing
         let fits = TerminalHostGridLayout(viewportWidth: 390, cell: CGSize(width: 7, height: 15), scale: 3,
                                           hostColumns: 120, hostRows: 20, visibleRows: 40)
         #expect(!fits.isCapped)
+    }
+
+    /// iPhone Duo's vertical bar arrives as one side's safe-area inset (the closed display is
+    /// 466 pt wide with 84 pt on the trailing side; Split View puts it on the leading side). The
+    /// grid is measured between the insets, so the phone claims only columns a person can see,
+    /// and with no side insets the width is the page less its side padding, as before.
+    @Test func theGridIsMeasuredBetweenTheSideInsets() {
+        let duoCell = CGSize(width: 7.8, height: 16)
+        for (left, right) in [(CGFloat(0), CGFloat(84)), (84, 0)] {
+            let width = TerminalHostGridLayout.viewportWidth(pageWidth: 466, leftInset: left, rightInset: right, sidePadding: 6)
+            #expect(width == CGFloat(466 - 84 - 12))
+            let grid = TerminalHostGridLayout(viewportWidth: width, cell: duoCell, scale: 3, hostColumns: nil, hostRows: nil,
+                                              visibleRows: 30)
+            // 47 columns fit in 370 pt; the full width claimed 58, eleven of them under the bar.
+            #expect(grid.phoneColumns == 47)
+            #expect(left + 6 + CGFloat(grid.phoneColumns) * duoCell.width <= 466 - right)
+        }
+        // No side insets: the page less 6 pt on each side (iPhone 17 Pro: 402 pt, 390 pt of grid).
+        for page in [CGFloat(402), 375] {
+            #expect(TerminalHostGridLayout.viewportWidth(pageWidth: page, leftInset: 0, rightInset: 0, sidePadding: 6) == page - 12)
+        }
     }
 }

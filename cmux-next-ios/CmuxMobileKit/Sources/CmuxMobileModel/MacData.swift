@@ -1,3 +1,4 @@
+import CmuxTelemetryUplink
 import Foundation
 
 /// What the phone knows about one Mac's workspaces, and where it came from.
@@ -133,87 +134,12 @@ extension AppStore {
 
     public func handleMacData(_ event: MacDataMachine.Event, macID: String) {
         var machine = macData[macID] ?? MacDataMachine()
+        let before = machine.phase
         machine.handle(event)
         if macData[macID] != machine { macData[macID] = machine }
-    }
-}
-
-/// What the phone last saw from the live service for one account: the space
-/// it used, that space's Macs, the Mac it linked to, and each Mac's
-/// workspaces. Restored at launch so the screens show last-known data
-/// (marked cached) and the link can dial before the service is asked anything.
-public struct LiveSnapshot: Codable, Equatable, Sendable {
-    public var teamID: String
-    public var teamName: String
-    public var macs: [MacDevice]
-    /// The Mac the link last reached.
-    public var linkedMacID: String?
-    /// Mac id → its workspaces when it last answered, and when that was.
-    public var workspaces: [String: MacWorkspaces]
-
-    public struct MacWorkspaces: Codable, Equatable, Sendable {
-        public var workspaces: [Workspace]
-        public var savedAt: Date
-
-        public init(workspaces: [Workspace], savedAt: Date) {
-            self.workspaces = workspaces
-            self.savedAt = savedAt
+        if SessionTimeline.shared.isOn, machine.phase != before {
+            MacDataTimeline.changed(from: before, to: machine.phase, by: event, macID: macID)
         }
-    }
-
-    public init(teamID: String, teamName: String, macs: [MacDevice], linkedMacID: String?, workspaces: [String: MacWorkspaces]) {
-        self.teamID = teamID
-        self.teamName = teamName
-        self.macs = macs
-        self.linkedMacID = linkedMacID
-        self.workspaces = workspaces
-    }
-}
-
-/// Snapshots on disk, one file per account in Application Support, written
-/// off the main thread. Sign-out removes them all.
-public final class LiveSnapshotStore: @unchecked Sendable {
-    private let directory: URL
-    private let queue = DispatchQueue(label: "dev.cmux.mobile.snapshot", qos: .utility)
-
-    public init(directory: URL) {
-        self.directory = directory
-    }
-
-    public static let standard: LiveSnapshotStore = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return LiveSnapshotStore(directory: base.appending(path: "cmux-mobile-live", directoryHint: .isDirectory))
-    }()
-
-    private func file(_ accountID: String) -> URL {
-        let safe = accountID.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "-" ? String($0) : "_" }.joined()
-        return directory.appending(path: "snapshot-\(safe).json")
-    }
-
-    public func load(accountID: String) -> LiveSnapshot? {
-        guard let data = try? Data(contentsOf: file(accountID)) else { return nil }
-        return try? JSONDecoder().decode(LiveSnapshot.self, from: data)
-    }
-
-    public func save(_ snapshot: LiveSnapshot, accountID: String) {
-        let url = file(accountID)
-        let directory = directory
-        queue.async {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
-    }
-
-    /// Waits for pending writes (tests).
-    public func flush() {
-        queue.sync {}
-    }
-
-    public func removeAll() {
-        let directory = directory
-        queue.async { try? FileManager.default.removeItem(at: directory) }
     }
 }
 
@@ -241,11 +167,16 @@ public struct MacStatusLine: Equatable, Sendable {
     }
 
     /// `presence` is the offline wording ("Last seen 2h ago") for an offline Mac.
-    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String) -> MacStatusLine {
+    /// `refusal`: the Mac's host refused the workspace list on a connected link (``AppStore/workspacesRefusalNow(_:)``),
+    /// said in place of "Online" (the link is up, but nothing is served).
+    public static func make(mac: MacDevice, connection: MacConnection?, live: Bool, presence: String,
+                            refusal: MacWorkspacesRefusal? = nil) -> MacStatusLine {
         guard mac.isOnline else { return MacStatusLine(dot: .offline, text: presence) }
         guard live else { return MacStatusLine(dot: .connected, text: presence) }
         switch connection {
-        case .connected: return MacStatusLine(dot: .connected, text: "Online")
+        case .connected:
+            guard let refusal else { return MacStatusLine(dot: .connected, text: "Online") }
+            return MacStatusLine(dot: refusal == .needsPairing ? .failed : .connecting, text: refusal.onlineLine)
         case .connecting: return MacStatusLine(dot: .connecting, text: "Online · Connecting…")
         case .failed: return MacStatusLine(dot: .failed, text: "Online · Can't connect")
         case nil: return MacStatusLine(dot: .connecting, text: "Online · Not connected")
@@ -255,6 +186,7 @@ public struct MacStatusLine: Equatable, Sendable {
 
 extension AppStore {
     public func macStatusLine(_ mac: MacDevice, presence: String) -> MacStatusLine {
-        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence)
+        MacStatusLine.make(mac: mac, connection: macConnection[mac.id], live: tracksMacData, presence: presence,
+                           refusal: workspacesRefusalNow(mac.id))
     }
 }

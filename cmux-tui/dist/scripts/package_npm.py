@@ -94,7 +94,8 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         help=(
             "Directory containing cmux-tui-, cmux-tui-hook- and (macOS, Linux) "
-            "cmux-tui-agent-screen-detection-<rust-target> binaries."
+            "cmux-tui-agent-screen-detection-<rust-target> binaries, and "
+            "(Linux, Windows) cmux-tui-host-<rust-target>."
         ),
     )
     parser.add_argument(
@@ -212,9 +213,12 @@ def package_platforms(
         # The Windows package also ships cmux-tui-host.exe, the small
         # per-terminal host the daemon spawns instead of re-exec'ing the large
         # cmux-tui.exe, so Defender's per-terminal first-child image scan stays
-        # cheap (cx-1vlzr). It is a Windows-only concern.
+        # cheap (cx-1vlzr). The Linux packages ship bin/cmux-tui-host too: a
+        # Linux daemon runs every terminal host from that exact sibling of its
+        # own executable, else from its own large binary, which costs every
+        # idle terminal its relocated data (host_exe/linux.rs, CMUX-571).
         host_files: list[str] = []
-        if target["os"] == "win32":
+        if target["os"] in ("win32", "linux"):
             host_src = binaries_dir / f"cmux-tui-host-{target['rust_target']}{ext}"
             if not host_src.is_file():
                 raise SystemExit(f"missing host binary: {host_src}")
@@ -329,6 +333,23 @@ def package_launcher(version: str, out_dir: Path, include_windows: bool) -> None
         )
 
 
+def publish_modes(package_dir: Path) -> None:
+    """Give every packed path the mode npm publishes, whatever the umask.
+
+    npm pack keeps each file's mode. A builder running under umask 027 wrote
+    package.json 0640, and the package contract refused it (packed mode 640
+    != 644). Directories get 0755, executables 0755, every other file 0644.
+    """
+
+    for path in (package_dir, *package_dir.rglob("*")):
+        if path.is_symlink():
+            continue
+        if path.is_dir():
+            path.chmod(0o755)
+        elif path.is_file():
+            path.chmod(0o755 if path.stat().st_mode & stat.S_IXUSR else 0o644)
+
+
 def main() -> None:
     args = parse_args()
     if not VERSION_RE.fullmatch(args.version):
@@ -351,6 +372,10 @@ def main() -> None:
         args.notices_dir.resolve(),
     )
     package_launcher(args.version, out_dir, args.include_windows)
+    targets = TARGETS if args.include_windows else [t for t in TARGETS if t["os"] != "win32"]
+    relay_targets = RELAY_TARGETS if args.include_windows else [t for t in RELAY_TARGETS if t["os"] != "win32"]
+    for name in ("cmux", "cmux-relay", *(t["package"] for t in (*targets, *relay_targets))):
+        publish_modes(out_dir / name)
 
 
 if __name__ == "__main__":

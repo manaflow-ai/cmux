@@ -18,6 +18,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).with_name("git_fixture_env.py"))
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("zig_package_mirror", ROOT / "scripts/ci/zig_package_mirror.py")
 zpm = importlib.util.module_from_spec(spec)
@@ -79,7 +84,7 @@ class Detector(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        git_fixture_env.init_repo(self.root)
         (self.root / "src").mkdir()
         self.saved = (zpm.ROOT, zpm.LOCK, zpm.SOURCES)
         zpm.ROOT = self.root
@@ -231,7 +236,7 @@ class FetchScriptMirrorOnly(unittest.TestCase):
             env = {"PATH": f"{t / 'bin'}:/usr/bin:/bin", "HOME": tmp, "FAKE_ZIG_LOG": str(log),
                    "CMUX_ZIG_SEED": "0", "ZIG_GLOBAL_CACHE_DIR": str(t / "cache"), **env_extra}
             subprocess.run(["bash", str(ROOT / "scripts/ci/fetch-ghostty-zig-packages.sh"), str(t / "src")],
-                           env=env, check=True, capture_output=True)
+                           env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
             return log.read_text()
 
     def test_ci_runs_zig_with_no_route_out(self):

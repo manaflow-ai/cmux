@@ -9,6 +9,8 @@ public nonisolated enum TerminalDisconnectCause: Sendable, Equatable {
     /// An administrator turned off the feature that reaches this terminal's
     /// machine (`DisabledFeatures`); the view does not reconnect.
     case turnedOffByOrganization
+    /// The session says the terminal no longer exists (it was closed); the view does not reconnect.
+    case terminalClosed
 }
 
 /// A terminal view's link to its terminal. A disconnected view keeps its
@@ -41,6 +43,9 @@ public nonisolated enum TerminalHostLoss: Sendable, Equatable {
     case restartExhausted
     /// The owner's restart after a host loss failed.
     case restartFailed
+    /// The owner's restart after a host loss found no free PTY: closing
+    /// terminals frees one, then this terminal can restart.
+    case restartFailedNoFreeTerminal
 }
 
 extension TerminalConnectionStatus {

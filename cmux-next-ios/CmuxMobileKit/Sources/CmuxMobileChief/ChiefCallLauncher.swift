@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 import Observation
 
@@ -34,12 +35,19 @@ public final class ChiefCallLauncher {
     @ObservationIgnored private let now: () -> Date
     static let pendingWindow: TimeInterval = 20
 
-    public init(now: @escaping () -> Date = { Date() }) {
+    /// Whether calls show in this build now (UnfinishedFeature.chiefCalls, hidden for v1).
+    let isEnabled: () -> Bool
+
+    public init(now: @escaping () -> Date = { Date() },
+                isEnabled: @escaping () -> Bool = { UnfinishedFeature.chiefCalls.isEnabled() }) {
         self.now = now
+        self.isEnabled = isEnabled
     }
 
     /// Calls `chief`, or the default Chief when nil.
     public func call(_ chief: ChiefSession? = nil) {
+        // No calls for v1 (UnfinishedFeature.chiefCalls): nothing starts, so nothing asks for the microphone.
+        guard isEnabled() else { return }
         guard let handler else {
             pendingSince = now()
             pendingChief = chief

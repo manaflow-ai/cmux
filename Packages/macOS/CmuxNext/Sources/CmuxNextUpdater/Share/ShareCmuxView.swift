@@ -6,13 +6,13 @@ import CmuxNextIcons
 /// (theme grays, no accent color): a title, one short line, an editable
 /// message that carries the plain public download link, a Copy Link button
 /// that copies the message as shown and turns into "Copied", and an x.
-/// Escape closes it too. No referral or gift tracking: the link is the
-/// public download page. The App presents it (`app.shareCmux`).
+/// Escape closes it too. No referral or gift tracking: the link is
+/// cmux.com. The App presents it (`app.shareCmux`).
 @MainActor
 public final class ShareCmuxView: NSView {
-    /// The public download page (the same link the team invite email uses).
-    /// A constant URL (a test parses it); /dev/null stands in rather than a trap.
-    public static let downloadURL = URL(string: "https://cmux.com/download") ?? URL(fileURLWithPath: "/dev/null")
+    /// cmux's home page, which leads with the Download button (cmux.com/download serves the
+    /// classic cmux build). A constant URL (a test parses it); /dev/null stands in rather than a trap.
+    public static let downloadURL = URL(string: "https://cmux.com") ?? URL(fileURLWithPath: "/dev/null")
 
     /// The prefilled message: one localized sentence, a blank line, the link.
     public static var defaultMessage: String { "\(ShareCmuxStrings.message)\n\n\(downloadURL.absoluteString)" }
@@ -30,7 +30,7 @@ public final class ShareCmuxView: NSView {
     let messageView = ShareCmuxMessageTextView()
     private let titleLabel = ChromeLabel(wrappingLabelWithString: ShareCmuxStrings.title)
     private let bodyLabel = ChromeLabel(wrappingLabelWithString: ShareCmuxStrings.body)
-    private let messageScroll = NSScrollView()
+    private let messageScroll = OverlayScrollView()
     private let stack = NSStackView()
     /// The modal's material, below the lines (like the tip card, cx-367y): this Mac's glass with
     /// no card fill, like every overlay since #23801, solid only under Reduce Transparency (Leo 2026-10-21: "glass is never
@@ -42,7 +42,7 @@ public final class ShareCmuxView: NSView {
     /// (tests record it instead).
     public init(writeToPasteboard: @escaping @MainActor (String) -> Void = ShareCmuxView.writeToGeneralPasteboard) {
         self.writeToPasteboard = writeToPasteboard
-        surface = OverlaySurfaceView(interactive: true)
+        surface = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonContainer(padding: Metrics.space5).outerRadius, interactive: true, tone: .neutralGlass(.transient))
         copyButton = CmuxDialogButtonView(CmuxDialogButton(id: "copy-link", title: ShareCmuxStrings.copyLink, role: .default),
                                           hint: .return,
                                           target: nil, action: #selector(ShareCmuxView.copyMessage))
@@ -164,7 +164,7 @@ public final class ShareCmuxView: NSView {
         messageScroll.drawsBackground = false
         messageScroll.borderType = .noBorder
         messageScroll.wantsLayer = true
-        messageScroll.layer?.cornerRadius = Metrics.controlCornerRadius
+        messageScroll.layer?.cornerRadius = Metrics.cornerRadius(nestedIn: surface.cornerRadius, inset: padding) // radius-allow: a text box, a field, not a button
         messageScroll.layer?.cornerCurve = .continuous
         messageScroll.translatesAutoresizingMaskIntoConstraints = false
         messageScroll.widthAnchor.constraint(equalToConstant: contentWidth).isActive = true
