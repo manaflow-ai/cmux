@@ -97,7 +97,7 @@ final class ChatShiftRecorder {
 
     /// The Swift and UIKit calls above the caller, innermost first, as short names (`keepsNotes`).
     static func callers() -> String {
-        Thread.callStackSymbols.dropFirst(2).prefix(18).compactMap { line -> String? in
+        Thread.callStackSymbols.dropFirst(2).prefix(30).compactMap { line -> String? in
             let parts = line.split(separator: " ", omittingEmptySubsequences: true)
             guard parts.count > 3 else { return nil }
             let symbol = String(parts[3])
