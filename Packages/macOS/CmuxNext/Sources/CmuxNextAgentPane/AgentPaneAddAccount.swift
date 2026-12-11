@@ -51,10 +51,12 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
         if kind == Self.claudeTokenKind { return await addClaudeToken(socket: socket, keys: keys) }
         var fields = fields
         var storedKey: String?
+        let provider = kind == Self.apiKeyKind ? Self.keyProviders[family] : nil
         if kind == Self.apiKeyKind, let key = fields["secret"].map(ClaudeSetupToken.withoutWhitespace), !key.isEmpty,
            !Self.isReference(key) {
             do {
-                let reference = try await keys.storeKey(key, family: family, socket: socket)
+                // Named for the provider, so removing the account takes its Keychain item too.
+                let reference = try await keys.storeKey(key, family: provider ?? family, socket: socket)
                 fields["secret"] = reference
                 storedKey = reference
             } catch {
@@ -65,6 +67,12 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
             var params: [String: any Sendable] = ["families": [family]]
             for (key, value) in fields where key != "family" { params[key] = value }
             if shadow { params["shadow"] = true }
+            if kind == Self.apiKeyKind {
+                // The key's own provider (a Google or xAI key is not OpenAI's), and off Cloud until the
+                // person turns it on in Settings, as a key added there is.
+                if let provider { params["provider"] = provider }
+                params["servesCloud"] = false
+            }
             let value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
                                                           params: params, deadline: .seconds(20), detailed: true)
             return AgentPaneReply.success(value)
@@ -75,13 +83,20 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
             if let storedKey { await keys.delete(storedKey, socket: socket) }
             return AgentPaneReply.failure(code: "account.failed", message: message)
         } catch {
-            if let storedKey { await keys.delete(storedKey, socket: socket) }
+            // No answer (a timeout, a dropped socket): acpmux may still write the route, so the key
+            // stays. Only a refusal takes it back out.
             return AgentPaneModel.transportFailure(.noConnection)
         }
     }
 
     /// The kind of an API key's account (acpmux `RouteKind::DirectApiKey`).
     static let apiKeyKind = "direct-api-key"
+
+    /// The provider a family's API key pays (acpmux `routes::PROVIDERS`); a family not listed lets
+    /// acpmux infer it.
+    static let keyProviders: [String: String] = [
+        "claude": "anthropic", "codex": "openai", "antigravity": "google", "gemini": "google", "grok": "xai",
+    ]
 
     /// Whether `value` names where a secret is (acpmux's credential references), not the secret.
     static func isReference(_ value: String) -> Bool {

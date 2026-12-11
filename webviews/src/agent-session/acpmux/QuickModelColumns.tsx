@@ -1843,8 +1843,14 @@ function Columns({
   // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
   // rows collapse into one row backed by the healthiest working method).
   const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
-  const groupKey = (group: MergedPickerAccountGroup, member = group.primary) =>
-    group.email ? `email:${group.email}` : member.kind === "builtin" ? "login" : `account:${member.routeId}`;
+  // One key per group, whichever member a pick uses, so the active row and the same row before the
+  // pick keep one place in the frozen order.
+  const groupKey = (group: MergedPickerAccountGroup) =>
+    group.email
+      ? `email:${group.email}`
+      : group.primary.kind === "builtin"
+        ? "login"
+        : `account:${group.primary.routeId}`;
   const others: Other[] =
     showAccountsForOwner && accounts.list
       ? mergedGroups
@@ -1857,7 +1863,7 @@ function Columns({
                   group.primary)
                 : group.primary;
             const disabled = workspaceOrGlobal && pickMember.routeId === null;
-            const key = groupKey(group, pickMember);
+            const key = groupKey(group);
             return {
               key,
               face: info.face,

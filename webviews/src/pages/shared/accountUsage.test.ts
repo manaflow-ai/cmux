@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { backAt, barTone, headroom, rowWindows, switchTarget, timeLeft, usageCells, usageTone } from "./accountUsage";
+import {
+  backAt,
+  barTone,
+  headroom,
+  rowWindows,
+  switchTarget,
+  timeLeft,
+  usageCells,
+  usageOut,
+  usageTone,
+} from "./accountUsage";
 
 const now = 1_000_000;
 
@@ -94,5 +104,32 @@ test("usageCells always shows the 5-hour and weekly bars, 0% for a window not re
     used: 0,
     tone: "normal",
     out: false,
+  });
+});
+
+describe("usageOut", () => {
+  const nowMs = 1_800_000_000_000;
+  test("a full 5-hour or weekly window marks the account out", () => {
+    expect(
+      usageOut(
+        {
+          windows: [
+            { id: "session", usedPercent: 100 },
+            { id: "weekly", usedPercent: 40 },
+          ],
+        },
+        nowMs,
+      ),
+    ).toBe(true);
+    expect(usageOut({ windows: [{ id: "weekly", usedPercent: 100 }] }, nowMs)).toBe(true);
+  });
+  test("a full model limit or group quota leaves the account open", () => {
+    const windows = [
+      { id: "session", usedPercent: 20 },
+      { id: "weekly", usedPercent: 40 },
+      { id: "weekly_opus", usedPercent: 100 },
+      { id: "claude-gpt", usedPercent: 100, group: "Claude and GPT models" },
+    ];
+    expect(usageOut({ windows }, nowMs)).toBe(false);
   });
 });

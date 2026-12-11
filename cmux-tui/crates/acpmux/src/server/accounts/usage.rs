@@ -8,10 +8,14 @@
 //! Only on a caller's ask (Settings asks when its page refreshes), never on a timer of its own.
 //! It never asks the login keychain (cx-hh0vu): a login Codex may keep there, a model provider
 //! without the OpenAI sign-in, a signed-out login and agent launches turned off answer `skipped`
-//! and start nothing; Codex runs with `cli_auth_credentials_store="file"`. Claude Code reports
-//! its limits only during a turn, so a Claude account answers the newest windows its chats here
-//! saved (`hub/account_usage.rs`), null when none did; nothing starts for it. No credential is
-//! read or returned here: the app-server reads its own login file.
+//! and start nothing; Codex runs with `cli_auth_credentials_store="file"`. A Claude login reads
+//! Anthropic's usage with its own `.credentials.json`, or with the Keychain item's text the signed
+//! app passes (`claudeCredentials`); acpmux itself never asks the Keychain, and no credential is
+//! returned or kept. Antigravity's login asks `agy` (`antigravity_usage.rs`).
+//!
+//! Each answer is kept, in memory and on disk (`account-usage.json`, usage numbers and plan only),
+//! so a page that opens shows the last numbers at once (`keptOnly`), and a read that fails answers
+//! them marked `stale` instead of nothing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

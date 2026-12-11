@@ -201,6 +201,8 @@ struct AgentPaneAddAccountTests {
         let add = try #require(calls.first { $0["method"] as? String == "_acpmux/route/add" })
         let params = try #require(add["params"] as? [String: Any])
         #expect(params["secret"] as? String == "keychain:test/claude-token-1")
+        #expect(params["provider"] as? String == "openai")
+        #expect(params["servesCloud"] as? Bool == false)
         #expect(!relay.requests.joined().contains("sk-proj"))
     }
 

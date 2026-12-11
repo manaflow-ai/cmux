@@ -669,6 +669,16 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     if (pickFor.current === forScope) {
       if (ok) {
         setSwitchFailed(false);
+        // Again after the switch: a list read that was running when the person picked can land in
+        // between with the old account active.
+        setList((old) =>
+          old
+            ? {
+                ...old,
+                ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
+              }
+            : old,
+        );
       } else {
         setSwitchFailed(true);
         setReloadTick((tick) => tick + 1);

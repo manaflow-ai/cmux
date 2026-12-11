@@ -1,6 +1,7 @@
 /**
- * An account's plan usage as the Settings > Models account rows show it: how much room is left, whether the account is running low or out, the tone
- * of each window's bar, the time left until a window resets, and which other account to switch to.
+ * An account's plan usage as the Settings > Models account rows show it: how much room is left,
+ * whether the account is running low or out, the tone of each window's bar, the time left until a
+ * window resets, and which other account to switch to.
  *
  * Input is acpmux's `usageLimits` (`_acpmux/account/usage`): windows with `usedPercent` 0-100,
  * `resetsAt` in unix seconds and `windowMins`. Every function takes `nowSeconds`, so callers and
@@ -121,7 +122,11 @@ export function switchTarget<T>(
   return best?.item;
 }
 
-/** Whether every report of `usage` is used up: the row then reads "Out of usage" for its plan. */
+/**
+ * Whether the account's plan is used up: its 5-hour or weekly window is full. A model's own limit
+ * or another model family's quota (a group window) leaves the other models open, so it never marks
+ * the whole account out.
+ */
 export function usageOut(usage: AcpmuxUsageLimits | null | undefined, nowMs: number): boolean {
-  return usageTone(usage?.windows as UsageWindow[] | undefined, Math.floor(nowMs / 1000)) === "exhausted";
+  return usageTone(rowWindows(usage?.windows as UsageWindow[] | undefined), Math.floor(nowMs / 1000)) === "exhausted";
 }
