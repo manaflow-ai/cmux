@@ -49,7 +49,11 @@ jobs:
   # client, named so (chat-move-nightly-readback.yml).
   parity-fleet:
     if: github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
