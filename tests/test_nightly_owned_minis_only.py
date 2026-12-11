@@ -180,8 +180,7 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
-RC_DRY_CLAUSE = "(startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || "
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ " + RC_DRY_CLAUSE + "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -189,7 +188,7 @@ MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
 # The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
-NIGHTLY_CONTROL_RUNS_ON = ("${{ " + RC_DRY_CLAUSE + "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                            "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
@@ -484,7 +483,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
             self.assertEqual(manaflow_route(name),
-                             "${{ " + RC_DRY_CLAUSE + " github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
+                             "${{  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                              "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
         for name in EXCLUSIVE_PUBLISHERS:
             with self.subTest(job=name):
