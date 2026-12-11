@@ -106,8 +106,10 @@ function refreshItemSizesInInstance(
   changes: Iterable<{ index: number; size: number }>,
 ): void {
   const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
   const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
   instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  if (prevOnChange) instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
   try {
     for (const { index, size } of changes) {
       if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
@@ -119,6 +121,7 @@ function refreshItemSizesInInstance(
     }
   } finally {
     instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
   }
 }
 
@@ -163,6 +166,8 @@ class StableKeyHolder {
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const offsetReadRef = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
