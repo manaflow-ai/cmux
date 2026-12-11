@@ -11,7 +11,7 @@ use std::time::Instant;
 use anyhow::{Result, anyhow};
 use serde_json::json;
 
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use crate::subsession_worktree::ensure_worktree;
 
 /// The folder names shared by default.

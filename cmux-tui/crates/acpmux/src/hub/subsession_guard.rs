@@ -135,6 +135,12 @@ pub(super) fn is_family(provenance: Option<&Value>) -> bool {
     is_family_prompt(provenance) || is_family_retry(provenance) || continuation
 }
 
+/// The family sender a prompt of `provenance` speaks for ([`is_family`]), whose continuation
+/// speaks for it too (`auto_resume.rs` `CutTurn::from`).
+pub(super) fn family_from(provenance: Option<&Value>) -> Option<&str> {
+    provenance.filter(|p| is_family(Some(p))).and_then(|p| p["from"].as_str())
+}
+
 /// The refusal of a child that would ask less than its caller.
 pub(super) fn asks_less(why: &str) -> RpcError {
     refusal(
@@ -506,6 +512,10 @@ impl Hub {
                 )
             }
         };
+        let (_, home) = crate::routes::places(&*self.config.read().await);
+        if let Err(binding) = crate::routes::remove_chat_binding(&home, &probe.id) {
+            tracing::warn!(session = %probe.id, "could not remove refused fork route binding: {binding}");
+        }
         let message = format!("{}; {closed}", e.message);
         RpcError { message, ..e }
     }

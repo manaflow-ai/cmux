@@ -12,8 +12,16 @@ import Foundation
 ///   (Lawrence 2026-12-05). Tabs of one pane named alike add their folder (``DocumentTitleRule/disambiguated(_:path:among:)``).
 ///
 /// Headings are observed per path, so a tab renames when its file's H1 changes on disk or as typed.
+///
+/// A file whose last tab closed is read again when next asked (it may change unseen). Until that read is in, a tab
+/// that comes back on it (Reopen Closed Tab) is named for the title it closed with (``closedLimit``): it read its
+/// file name first, and its title a few refreshes later (film of a bench build, 2026-12-08).
 @MainActor
 public final class PageTabDocumentTitles {
+    /// The titles kept of files whose last tab closed.
+    public static let closedLimit = 8
+    /// Those titles, oldest first, each path once: what a tab that comes back is named until its file is read again.
+    private var closed: [(path: String, heading: String)] = []
     /// Each Markdown file's title by path (`""`: it has none). Fed by the file pages' disk changes and
     /// edits (``read(_:of:)``); a path no page read yet is read once (``name(of:heading:)``).
     private let headings = ObservedMap<String, String>(sparse: true)
@@ -35,7 +43,9 @@ public final class PageTabDocumentTitles {
 
     private func heading(of path: String) -> String? {
         if let known = headings[path] { return known.isEmpty ? nil : known }
-        guard reading[path] == nil, !unreadable.contains(path) else { return nil }
+        guard !unreadable.contains(path) else { return nil }
+        let closedWith = closed.last { $0.path == path }?.heading
+        guard reading[path] == nil else { return closedWith }
         generation += 1
         let queue = readQueue, started = generation
         reading[path] = started
@@ -47,14 +57,24 @@ public final class PageTabDocumentTitles {
             // A page's newer text (a disk change, an edit) recorded meanwhile, or a forget, wins over this read.
             guard let self, self.reading[path] == started else { return }
             self.reading[path] = nil
-            if let heading { if self.headings.value(of: path) == nil { self.record(heading, of: path) } } else { self.unreadable.insert(path) }
+            if let heading {
+                if self.headings.value(of: path) == nil { self.record(heading, of: path) }
+            } else {
+                self.unreadable.insert(path)
+                // Named for the title it closed with until now: it has none any more, and its readers hear that.
+                if self.closed.contains(where: { $0.path == path }) { self.record(nil, of: path) }
+            }
         }
-        return nil
+        return closedWith
     }
 
-    /// No page shows `path` any more: its heading is read again when next asked (it may change unseen).
+    /// No page shows `path` any more: its heading is read again when next asked (it may change unseen), and names a
+    /// tab that comes back on it until then.
     public func forget(_ path: String) {
-        _ = headings.removeValue(forKey: path)
+        let heading = headings.removeValue(forKey: path)
+        closed.removeAll { $0.path == path }
+        if let heading, !heading.isEmpty { closed.append((path, heading)) }
+        if closed.count > Self.closedLimit { closed.removeFirst(closed.count - Self.closedLimit) }
         reading[path] = nil
         unreadable.remove(path)
     }
@@ -66,6 +86,7 @@ public final class PageTabDocumentTitles {
     }
 
     private func record(_ heading: String?, of path: String) {
+        closed.removeAll { $0.path == path }
         if headings.value(of: path) != heading ?? "" { headings[path] = heading ?? "" }
     }
 }

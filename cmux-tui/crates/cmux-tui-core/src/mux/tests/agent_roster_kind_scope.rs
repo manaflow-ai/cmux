@@ -596,7 +596,7 @@ fn a_parallel_kind_read_matches_one_at_a_time_and_stops_before_a_bad_segment() {
     let from_kept_records = read(4, 512);
     rusqlite::Connection::open(&database)
         .unwrap()
-        .execute("DELETE FROM journal_segment_reducer_records", [])
+        .execute("DELETE FROM journal_segment_reducer_packs", [])
         .unwrap();
     let one_at_a_time = read(1, 512);
     assert!(one_at_a_time.iter().any(|record| AgentRoster::folds_kind(&record.kind)));
@@ -665,14 +665,18 @@ fn the_reducer_record_backfill_requests_a_flush_of_what_it_committed() {
     let kept = || -> i64 {
         rusqlite::Connection::open(&database)
             .unwrap()
-            .query_row("SELECT COUNT(*) FROM journal_segment_reducer_records", [], |row| row.get(0))
+            .query_row(
+                "SELECT COALESCE(SUM(record_count), 0) FROM journal_segment_reducer_packs",
+                [],
+                |row| row.get(0),
+            )
             .unwrap()
     };
     assert!(kept() > 0, "sealing kept the agent records");
     // As for segments an older build sealed.
     rusqlite::Connection::open(&database)
         .unwrap()
-        .execute("DELETE FROM journal_segment_reducer_records", [])
+        .execute("DELETE FROM journal_segment_reducer_packs", [])
         .unwrap();
     mux.request_registry_flush();
     assert_eq!(mux.registry_connection.unrequested_commits_for_test(), 0);
@@ -715,13 +719,14 @@ fn the_index_backfill_slices_map_and_keep_legacy_segments() {
                       SELECT 1 FROM journal_segment_kinds AS kinds
                       WHERE kinds.segment_id = segment.segment_id)";
     let kinds_before = count("SELECT COUNT(*) FROM journal_segment_kinds");
-    let kept_before = count("SELECT COUNT(*) FROM journal_segment_reducer_records");
+    let kept_before =
+        count("SELECT COALESCE(SUM(record_count), 0) FROM journal_segment_reducer_packs");
     assert!(kept_before > 0);
     // As for segments a build before kind maps sealed.
     rusqlite::Connection::open(&database)
         .unwrap()
         .execute_batch(
-            "DELETE FROM journal_segment_kinds; DELETE FROM journal_segment_reducer_records;",
+            "DELETE FROM journal_segment_kinds; DELETE FROM journal_segment_reducer_packs;",
         )
         .unwrap();
     assert!(count(unmapped) > 0);
@@ -733,7 +738,10 @@ fn the_index_backfill_slices_map_and_keep_legacy_segments() {
     }
     assert_eq!(count(unmapped), 0, "every legacy segment has its kind map");
     assert_eq!(count("SELECT COUNT(*) FROM journal_segment_kinds"), kinds_before);
-    assert_eq!(count("SELECT COUNT(*) FROM journal_segment_reducer_records"), kept_before);
+    assert_eq!(
+        count("SELECT COALESCE(SUM(record_count), 0) FROM journal_segment_reducer_packs"),
+        kept_before
+    );
     assert!(!mux.run_index_backfill_slice().unwrap(), "a done backfill stays done");
 
     rusqlite::Connection::open(&database)
