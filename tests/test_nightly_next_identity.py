@@ -255,13 +255,13 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
 
 
-def test_first_intel_rc_app_build_targets_the_xl_builder():
+def test_rc_app_build_avoids_bespoke_xl_builder_label():
+    # rc/* app builds must not pin a bespoke 2-host label (glaeda-nightly-only-xl-builder),
+    # which repeatedly stranded attempt 1 on ultra2-glaeda-nightly-only-xl-4 with steps: [].
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
-    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
-    assert rc in route
-    assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
+    assert "glaeda-nightly-only-xl-builder" not in route
     assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
-    for name in ("build-sign-notarize-nightly", "publish-nightly"):
+    for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly"):
         assert "glaeda-nightly-only-xl-builder" not in job_block(name)
 
 
