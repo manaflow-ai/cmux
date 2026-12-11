@@ -94,11 +94,12 @@ def gallery(package: Path = PACKAGE) -> dict | None:
 
 
 def ci_products(script: Path = SHOOT_SCRIPT) -> list[str]:
+    source = script.read_text(encoding="utf-8")
+    if "--list-products)" in source:
+        return subprocess.check_output(["bash", str(script), "--list-products"], text=True, timeout=30).split()
     # Older overlays list their products in a static array.
-    match = PRODUCTS_RE.search(script.read_text(encoding="utf-8"))
-    if match:
-        return match.group(1).split()
-    return subprocess.check_output(["bash", str(script), "--list-products"], text=True, timeout=30).split()
+    match = PRODUCTS_RE.search(source)
+    return match.group(1).split() if match else []
 
 
 def load_worker():

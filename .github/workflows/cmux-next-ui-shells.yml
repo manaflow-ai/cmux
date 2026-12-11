@@ -65,6 +65,7 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 10
+    needs: ci-infra-overlay
     steps:
       # A cmux-linux pool runner keeps one clone for every job of the repository. A sparse checkout over that clone
       # stopped at "Path '...' not uptodate; will not remove from working tree" for every file another job had left
@@ -91,7 +92,14 @@ jobs:
             tests/test_ui_gallery_scenes.py
           sparse-checkout-cone-mode: false
 
-      # Validate the capture script and host manifest from the same commit. A stable overlay can carry an older host list.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ui-shells-scenes/scripts/ci
+
       - name: Check every scene has a host and every host is built
         working-directory: .ui-shells-scenes
         run: |
