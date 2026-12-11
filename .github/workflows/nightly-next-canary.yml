@@ -291,9 +291,20 @@ jobs:
           # Run what a person runs: the app copied out of the DMG. Launched from the read-only,
           # compressed mount, a cold start pages the bundle through hdiutil: the control socket
           # took over 45 s to appear on hosted runners, and every good build failed (#22648).
-          installed="$RUNNER_TEMP/canary-app/$(basename "$app")"
-          mkdir -p "$RUNNER_TEMP/canary-app"
-          ditto "$app" "$installed"
+          # A previous signed copy can leave protected resources on a reused
+          # runner. Each attempt owns a new directory; never overwrite that copy.
+          if ! install_root="$(mktemp -d "$RUNNER_TEMP/canary-app.XXXXXX")"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not allocate an isolated install directory"
+            exit 1
+          fi
+          echo "install_root=$install_root" >> "$GITHUB_OUTPUT"
+          installed="$install_root/$(basename "$app")"
+          if ! ditto "$app" "$installed"; then
+            echo "copy_failed=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=nightly-next canary::could not copy the verified DMG app on this runner; no artifact verdict"
+            exit 1
+          fi
           codesign --verify --deep --strict "$installed"
           spctl -a -vv --type execute "$installed"
           echo "app=$installed" >> "$GITHUB_OUTPUT"
@@ -365,7 +376,7 @@ jobs:
 
       - name: Record a broken DMG
         id: broken
-        if: failure() && steps.app.outcome == 'failure'
+        if: failure() && steps.app.outcome == 'failure' && steps.app.outputs.copy_failed != 'true'
         run: |
           echo "verdict=fail" >> "$GITHUB_OUTPUT"
           echo "::error title=nightly-next canary::the feed's DMG for build $BUILD failed its Gatekeeper, ticket or build-number check"
@@ -377,14 +388,23 @@ jobs:
       # The job takes back its own records, by path, nested apps included, before the copies go.
       - name: Detach the DMG and unregister the app copies
         if: always() && steps.app.outcome != 'skipped'
+        env:
+          INSTALL_ROOT: ${{ steps.app.outputs.install_root }}
         run: |
           lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-          for root in "$RUNNER_TEMP/canary-app" "$RUNNER_TEMP/canary-mount"; do
+          # The only local copy we own is the directory created by this attempt.
+          case "$INSTALL_ROOT" in
+            "$RUNNER_TEMP"/canary-app.*) ;;
+            *) INSTALL_ROOT='' ;;
+          esac
+          for root in "$INSTALL_ROOT" "$RUNNER_TEMP/canary-mount"; do
             [ -d "$root" ] || continue
             find "$root" -type d -name '*.app' -print0 2>/dev/null \
               | while IFS= read -r -d '' bundle; do "$lsregister" -u "$bundle" >/dev/null 2>&1 || true; done
           done
-          rm -rf "$RUNNER_TEMP/canary-app"
+          if [ -n "$INSTALL_ROOT" ]; then
+            rm -rf "$INSTALL_ROOT"
+          fi
           if [ -d "$RUNNER_TEMP/canary-mount" ]; then
             hdiutil detach "$RUNNER_TEMP/canary-mount" -force >/dev/null 2>&1 || true
           fi
