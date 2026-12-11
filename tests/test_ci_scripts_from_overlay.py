@@ -297,6 +297,18 @@ def lay(trees: dict, at: str, c: str | None) -> None:
         tree["lays"].add(c)
 
 
+def implied(c: str | None, lays: set) -> bool:
+    """A lay under L covers a reader under C when C is L and more: every top-level && conjunct of L is one of C's, so
+    whenever the reader runs the lay ran. Only a condition with no || or ( ) is split; anything else must be equal."""
+    if c in lays:
+        return True
+    if c is None or re.search(r"\|\||[()]", c):
+        return False
+    have = {x.strip() for x in c.split("&&")}
+    return any(lay_c and not re.search(r"\|\||[()]", lay_c) and {x.strip() for x in lay_c.split("&&")} <= have
+               for lay_c in lays)
+
+
 def under(path: str, root: str) -> bool:
     return root == "." or path == root or path.startswith(root + "/")
 
@@ -387,7 +399,7 @@ def findings(name: str, text: str) -> list[str]:
                     if not any(under(at, t) for t in checkouts):
                         continue  # no cmux checkout holds it (yet)
                     tree = trees.get(at) or {"all": False, "base": True, "uncovered": set(), "lays": set()}
-                    if not tree["uncovered"] and (tree["all"] or not tree["base"] or c in tree["lays"]):
+                    if not tree["uncovered"] and (tree["all"] or not tree["base"] or implied(c, tree["lays"])):
                         continue
                     why = sorted(map(str, tree["uncovered"])) or sorted(map(str, tree["lays"])) or "none"
                     bad = (f"{name}:{job_name} step {label!r} runs {at}/scripts/ci with no overlay there that covers "
@@ -422,6 +434,14 @@ def overlay_laid() -> bool:
 
 
 class ScriptsFromOverlay(unittest.TestCase):
+    def test_a_lay_covers_readers_whose_condition_adds_conjuncts(self):
+        self.assertTrue(implied("a && b && c", {"a && b"}))
+        self.assertTrue(implied("a && b", {"a && b"}))
+        self.assertFalse(implied("a && c", {"a && b"}))
+        self.assertFalse(implied("a || b && c", {"a"}))
+        self.assertFalse(implied("(a && b)", {"a"}))
+        self.assertFalse(implied(None, {"a"}))
+
     def test_every_scripts_ci_read_has_an_overlay(self) -> None:
         bad = []
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
