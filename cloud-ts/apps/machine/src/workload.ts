@@ -312,9 +312,10 @@ async function probeDarwinWorkload(opts: ProbeOpts): Promise<WorkloadResult> {
   const allowed = opts.localHome ? descendantPids(procs, [opts.ownPid]) : null;
   const ports = new Set<number>();
   if (!allowed || allowed.size > 0) {
-    const lsofCmd = allowed
-      ? ["lsof", "-nP", "-a", "-p", [...allowed].join(","), "-iTCP", "-sTCP:LISTEN", "-F", "pcn"]
-      : ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"];
+    // Query the table once and filter by the process snapshot below. Passing a comma-separated
+    // `-p` list is racy on macOS because a terminal child can exit between `ps` and `lsof`,
+    // which makes lsof return no rows for the still-live listeners in that list.
+    const lsofCmd = ["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"];
     const lsofOut = await execText(lsofCmd);
     let pid = 0;
     let comm = "";
