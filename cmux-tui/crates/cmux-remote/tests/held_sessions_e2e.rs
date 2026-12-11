@@ -198,9 +198,8 @@ impl Host {
         loop {
             let mut held = 0;
             for connection in self.daemon.connections().await {
-                held += usize::from(
-                    connection.snapshot().await.state == ConnectionState::Reconnecting,
-                );
+                held +=
+                    usize::from(connection.snapshot().await.state == ConnectionState::Reconnecting);
             }
             if held == count {
                 return;

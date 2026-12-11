@@ -635,8 +635,11 @@ async fn a_run_that_waits_for_the_login_slot_gives_up_in_time() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let fake = FakeSsh::new(Mode::AwaitRelease);
-    std::fs::write(fake.log.with_extension("log.config"), format!("hostname 127.0.0.1\nport {port}\n"))
-        .unwrap();
+    std::fs::write(
+        fake.log.with_extension("log.config"),
+        format!("hostname 127.0.0.1\nport {port}\n"),
+    )
+    .unwrap();
     let first = SshConnectionShare::new().with_unattended_dials();
     let second = SshConnectionShare::new().with_unattended_dials();
     let target = fake.target();

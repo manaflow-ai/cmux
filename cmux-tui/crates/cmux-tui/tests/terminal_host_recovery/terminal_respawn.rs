@@ -321,10 +321,8 @@ fn a_tab_whose_respawn_is_on_its_way_shows_its_name_and_its_read_waits_for_it() 
     assert_eq!(tab["terminal_state"], "adopting", "the respawn was not held: {tab}");
     assert_eq!(tab["name"], "rj-first", "the tab shows no name before its respawn: {tab}");
     let slot = tab["surface"].as_u64().expect("the tab has no slot");
-    let read = request_response(
-        &harness.socket,
-        serde_json::json!({"cmd":"read-screen","surface":slot}),
-    );
+    let read =
+        request_response(&harness.socket, serde_json::json!({"cmd":"read-screen","surface":slot}));
     assert_eq!(read["ok"], true, "the read did not wait for the respawn: {read}");
     wait_for_respawn(&harness, &terminal_id, &incarnation);
     let text = wait_for_screen(&harness.socket, slot, MARKER);
