@@ -225,7 +225,9 @@ jobs:
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
-    timeout-minutes: 75
+    # The ext4 + qcow2 build of a 2.6 GB rootfs runs past an hour on a pool runner (run 48813537043: export 5 min,
+    # build cancelled at 75 min). 180 stays inside the 240-minute life of qcow2-grant's token and presigned URLs.
+    timeout-minutes: 180
     # The dev account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
     environment:
       name: cmux-next-vm-image-dev
