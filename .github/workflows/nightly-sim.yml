@@ -14,9 +14,21 @@ on:
       - ".github/workflows/nightly.yml"
       - ".github/workflows/nightly-*.yml"
       - ".github/workflows/nightly-sim.yml"
+      # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
+      - ".github/workflows/cmux-tui-artifacts.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/cmux-next.yml"
+      - ".github/workflows/private-names.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/pr-router.yml"
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
+      - "tests/test_nightly_sim_scenarios.py"
+      - "tests/test_nightly_timing.py"
+      - "tests/test_verify_final_dmg_staple_modes.py"
+      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
+      - ".github/workflows/ci-infra-overlay.yml"
       # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
       - "!scripts/nightly-sim/**/*.md"
       - "scripts/cmux-next/lib/origin-net.sh"
@@ -37,13 +49,15 @@ jobs:
   simulate:
     name: nightly-sim (simulate nightly.yml scenarios and lint it)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         timeout-minutes: 5
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+          # HEAD^1 of a pull request's merge commit is its base: the RC dry run chain's baseline, no fetch.
+          fetch-depth: 2
 
       - name: Set up Node (the decide harness)
         timeout-minutes: 3
@@ -67,9 +81,78 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
 
-      - name: Simulate every scenario
+      # This gate reuses the simulator for the expensive workflow graphs. Scope it to changed named workflows so
+      # an old finding in an untouched graph cannot hide a new regression in the pull request's graph.
+      - name: Gate changed expensive workflow graphs
         timeout-minutes: 5
+        run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
+
+      - name: Simulate every scenario
+        timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
+
+      - name: Step-graph invariant rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_stepgraph.py
+
+      # Leo, 2026-12-11: "we should keep investigating these/be able to rapidly simulate and test correctness for
+      # these. in fact, almost all of our ci should continue to pursue these". A change to step order or the
+      # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
+      # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
+      # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
+      # adds over its base fail.
+      - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
+        timeout-minutes: 3
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          python3 scripts/nightly-sim/stepgraph.py check ${base[@]+"${base[@]}"}
+
+      - name: RC dry run chain rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_rc_dry.py
+
+      # Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too". The RC Intel
+      # dry run (main's rc-intel-dry-run.yml) moves rc-dry/intel-check to a feat-cmux-next commit, runs cmux-tui
+      # artifacts and then nightly.yml on it: 15-40 min live to a first signal, and fifteen runs in a row failed on
+      # 12-10/11. rc_dry.py walks that chain from this tree in seconds, the move and dispatch steps run under bash
+      # against GitHub answers recorded from those runs. It fails only on breaks this pull request adds over its base.
+      - name: RC dry run chain (main's rc-intel-dry-run.yml -> cmux-tui artifacts -> nightly.yml on rc-dry/)
+        timeout-minutes: 5
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          wf="$RUNNER_TEMP/rc-intel-dry-run.yml"
+          curl -fsSL --retry 3 --max-time 60 -o "$wf" \
+            https://raw.githubusercontent.com/manaflow-ai/cmux/main/.github/workflows/rc-intel-dry-run.yml \
+            || { echo "::warning::main's rc-intel-dry-run.yml could not be read; the RC dry run chain is not checked"; exit 0; }
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
+
+      # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
+      # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
+      - name: Nightly timing model stays within the p90 budget
+        timeout-minutes: 2
+        run: |
+          python3 -I tests/test_nightly_timing.py
+          python3 -I scripts/ci/nightly_timing.py check --trials 4000
+
+      # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
+      # (one-job.sh `paths` reads decide's variants) keep every scenario.
+      - name: Driven step scripts keep every scenario
+        timeout-minutes: 5
+        run: python3 tests/test_nightly_sim_scenarios.py
+
+      # The staple each CMUX_STAPLE_APP_IN_DMG mode demands of the app in the final DMG (the one-Mac runner's fast
+      # notarize path ships an unstapled app and sets false; four NIGHTLY runs failed at [127] on 12-10).
+      - name: Verify final DMG artifact demands the staple each mode promises (fake DMG)
+        timeout-minutes: 3
+        run: python3 tests/test_verify_final_dmg_staple_modes.py
 
       # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
       # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.
@@ -90,7 +173,7 @@ jobs:
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
             d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
+            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
               || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
             echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
           fi

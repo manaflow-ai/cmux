@@ -11,7 +11,7 @@ async fn a_pinned_probe_never_starts_after_an_off_that_came_and_went_as_it_began
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let marker = dir.join("started");
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let argv = ["sh", "-c", "echo $$ > \"$0\"; exec python3 \"$1\"", "", fake, "--yolo"];
     let mut argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
     argv[3] = marker.to_string_lossy().into_owned();
@@ -74,7 +74,7 @@ async fn a_blank_session_id_names_no_session_at_every_entry() {
     assert!(!other.of(Some("fake-1")), "another session's report counted for a known one");
     // A probe whose harness answers with a blank id and reports full access for another session
     // keeps nothing under MDM's off.
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let argv = [
         "/usr/bin/env",
         "FAKE_NO_MODES=1",

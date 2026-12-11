@@ -1,15 +1,14 @@
 // Settings > Chief (u2586): edits the person's Chief directly inline on the page (name, role,
 // picture, personality, instructions, backend/model/effort, tools) with no extra list or "Edit
 // Chief" header. Reads and writes through the host's page relay (`cmux.chief.profile.*`) and
-// harness center (`cmux.chief.backend.*`), and filters Backend options to providers the person
-// has set up (with a trailing "Connect other models..." option that opens Settings > Models).
+// harness center (`cmux.chief.backend.*`). Its Backend menu lists every harness the model picker
+// does (with a trailing "Connect other models..." option that opens Settings > Models).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChiefPage } from "../../home-channels/ChiefPage";
 import { ChiefHost, HostChiefEditor } from "../../home-channels/chiefEditing";
 import type { HomeChief } from "../../home-channels/types";
 import { formatString, type Strings } from "../../shared/i18n";
-import { useStore, useSettingsRouter, useSettingsState } from "../context";
-import type { HarnessesState, ModelsState } from "../ops";
+import { useStore, useSettingsRouter } from "../context";
 import { sectionHref } from "../router";
 import { locale, t } from "../strings";
 import { CHIEF_ENGINE, CHIEFS_ROWS } from "../cardRows";
@@ -22,44 +21,9 @@ function settingsStrings(): Strings {
   return { language: locale(), t: (key) => t(key), format: (key, ...args) => formatString(t(key), args) };
 }
 
-const PROVIDER_TO_HARNESS: Record<string, string> = {
-  anthropic: "claude",
-  openai: "codex",
-  google: "gemini",
-  openrouter: "openrouter",
-  xai: "grok",
-};
-
-/** Harness ids the person actually has set up (signed-in CLI accounts, enabled model connections, or healthy installs). */
-function computeSetupHarnesses(models: ModelsState | null, harnesses: HarnessesState | null): Set<string> {
-  const ready = new Set<string>();
-  if (models?.claudeLogin?.signedIn) ready.add("claude");
-  for (const conn of models?.personal.connections ?? []) {
-    if (!conn.enabled || !conn.signedIn) continue;
-    for (const family of conn.families ?? []) ready.add(family.toLowerCase());
-    if (conn.launchHarness) ready.add(conn.launchHarness.toLowerCase());
-    if (conn.kind === "endpoint" && conn.provider) ready.add(conn.provider.toLowerCase());
-    const mapped = PROVIDER_TO_HARNESS[conn.provider?.toLowerCase() ?? ""];
-    if (mapped) ready.add(mapped);
-  }
-  for (const account of harnesses?.accounts ?? []) {
-    if (account.signedIn && account.family) ready.add(account.family.toLowerCase());
-  }
-  for (const row of harnesses?.harnesses ?? []) {
-    if (row.kind === "terminal" || row.problem) continue;
-    if (row.auth === "signedIn") {
-      ready.add(row.id.toLowerCase());
-    } else if (row.version && row.auth !== "signedOut" && row.auth !== "expired") {
-      ready.add(row.id.toLowerCase());
-    }
-  }
-  return ready;
-}
-
 export function ChiefsCard(_props: { focus?: string | null }) {
   const store = useStore();
   const router = useSettingsRouter();
-  const { models, harnesses } = useSettingsState();
   const host = useMemo(() => new ChiefHost(store.chiefCalls), [store]);
   const strings = useMemo(settingsStrings, []);
   const [chiefs, setChiefs] = useState<HomeChief[] | undefined>();
@@ -105,7 +69,6 @@ export function ChiefsCard(_props: { focus?: string | null }) {
       ),
     [host, load],
   );
-  const setupHarnesses = useMemo(() => computeSetupHarnesses(models, harnesses), [models, harnesses]);
   const primary = chiefs?.find((chief) => chief.isDefault) ?? chiefs?.[0];
   if (primary) {
     return (
@@ -119,7 +82,6 @@ export function ChiefsCard(_props: { focus?: string | null }) {
           picture={pictures.get(primary.id)}
           allowChiefsTool={canCreate}
           embedded
-          setupHarnesses={setupHarnesses}
           onConnectModels={() => router.history.push(sectionHref("models"))}
         />
         {error && (
