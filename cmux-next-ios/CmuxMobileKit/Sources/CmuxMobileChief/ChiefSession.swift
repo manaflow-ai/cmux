@@ -326,19 +326,22 @@ public final class ChiefSession {
     public private(set) var lastTurnFailure: ChiefTurnFailure?
     /// The id of that message.
     public private(set) var lastTurnFailureID: String?
-    /// The failed message whose Try Again was sent (its bar goes away).
+    /// The failed message whose Try Again was sent (its toast goes away).
     private var retriedFailureID: String?
 
-    /// What the bar over the conversation shows: why Chief is unavailable,
-    /// else Try Again for a failed newest turn not tried again yet, else the
-    /// Mac away. Open questions get no bar (see ``ChiefBarItem``).
+    /// Chief's newest turn failed and was not tried again yet, while Chief is connected: the
+    /// screen says so in the app's top toast with Try Again (``ChiefFailureToast``).
+    public var failedTurnToRetry: ChiefFailedTurn? {
+        guard isConnected, let id = lastTurnFailureID, let failure = lastTurnFailure, id != retriedFailureID else { return nil }
+        return ChiefFailedTurn(id: id, failure: failure)
+    }
+
+    /// What the bar over the conversation shows: why Chief is unavailable, else the Mac away.
+    /// Open questions get no bar (see ``ChiefBarItem``); a failed turn is a toast (``failedTurnToRetry``).
     public var barItem: ChiefBarItem? {
         // The Mac's Chief refused or is missing (D2): say why, instead of
         // the conversation's endless first-load spinner.
         if !isConnected, let status { return .unavailable(reason: status, retrying: isReconnecting) }
-        if let id = lastTurnFailureID, let failure = lastTurnFailure, id != retriedFailureID, isConnected {
-            return .failure(id: id, failure)
-        }
         // The Mac is away (its cloud copy): say so, with the Cloud Chief hand-off.
         if isConnected, backend is ChiefReplicaBackend, let status { return .macAway(reason: status) }
         return nil

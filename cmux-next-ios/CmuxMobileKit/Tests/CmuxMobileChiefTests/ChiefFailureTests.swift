@@ -29,7 +29,7 @@ let gatewayOutage = "(turn failed on claude: API Error: 503 no non-exhausted cla
         #expect(failure.reply.isEmpty)
         #expect(failure.detail.hasPrefix("API Error: 503"))
         #expect(failure.detail.contains("100.89.225.106:31415"))
-        for shown in [failure.displayText, failure.barTitle, failure.modelStatus ?? ""] {
+        for shown in [failure.displayText, failure.toastTitle, failure.modelStatus ?? ""] {
             #expect(!shown.contains("100.89"))
             #expect(!shown.contains("31415"))
             #expect(!shown.lowercased().contains("inference"))
@@ -268,7 +268,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
         session.retryFailedTurn()
         #expect(session.store.messages.allSatisfy { $0.senderID != session.store.meID })
         #expect(mac.daemon.ops.allSatisfy { $0["kind"] as? String != "message.send" })
-        if case .failure? = session.barItem {} else { Issue.record("Retry was consumed without sending") }
+        if session.failedTurnToRetry == nil { Issue.record("Retry was consumed without sending") }
     }
 
     @Test(arguments: ["text", "photo", "photo-only", "file", "file-only"])
@@ -290,11 +290,13 @@ final class ScriptedChiefMac: @unchecked Sendable {
         try await waitUntil("the failed turn to reach the session") { session.lastTurnFailure != nil }
         let shown = try #require(session.store.messages.last)
         #expect(!shown.text.contains("31415"))
-        guard case .failure(_, let failure)? = session.barItem else {
-            Issue.record("expected Try Again on the bar")
+        guard let failed = session.failedTurnToRetry else {
+            Issue.record("expected Try Again in the toast")
             return
         }
-        #expect(failure.kind == .modelBusy)
+        #expect(failed.failure.kind == .modelBusy)
+        // A failed turn is the app's toast, never a bar over the conversation.
+        #expect(session.barItem == nil)
 
         session.retryFailedTurn()
         session.retryFailedTurn() // A second tap must not send another copy.
@@ -312,7 +314,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
             if kind.hasPrefix("photo") { #expect(attachment["mime_type"] as? String == "image/png") }
             if kind.hasPrefix("file") { #expect(attachment["name"] as? String == "table.csv") }
         }
-        // Once tried again, the bar no longer offers it.
-        if case .failure? = session.barItem { Issue.record("Try Again offered twice") }
+        // Once tried again, the toast no longer offers it.
+        if session.failedTurnToRetry != nil { Issue.record("Try Again offered twice") }
     }
 }
