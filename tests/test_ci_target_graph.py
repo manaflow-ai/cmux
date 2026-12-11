@@ -249,7 +249,7 @@ class DroppedTargetCase(unittest.TestCase):
             '.executableTarget(name: "D") .binaryTarget(name: "E", path: "e") .systemLibrary(name: "F")\n'
             'let appleOnly: Set<String> = ["G"]\n'
         )
-        self.assertEqual(self.graph.dropped_declared({"targets": dict.fromkeys("ABCDEFG")}, {"targets": {}}, text),
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text),
                          ["A", "B", "C", "D", "E", "F"])
 
     def test_a_commented_out_target_is_not_declared(self):
@@ -258,8 +258,34 @@ class DroppedTargetCase(unittest.TestCase):
             '/* .target(\n    name: "Block") */\n'
             '.target(name: "Kept", url: "https://example.com/x") // .target(name: "Trailing")\n'
         )
-        previous = {"targets": dict.fromkeys(["Line", "Block", "Kept", "Trailing"])}
-        self.assertEqual(self.graph.dropped_declared(previous, {"targets": {}}, text), ["Kept"])
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text), ["Kept"])
+
+    def test_a_new_target_missing_from_dump_is_refused(self):
+        manifest = self.MANIFEST + '\nlet leaf = Target.target(name: "NewLeaf")\n'
+        (self.package / "Package.swift").write_text(manifest, encoding="utf-8")
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                          ("FeedbackTests", "test", ["Feedback"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--reach", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("NewLeaf", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+        self.path.unlink()
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+        self.assertFalse(self.path.exists())
+
+    def test_linux_only_ffi_is_not_required_in_apple_graph(self):
+        manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
+        self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])
+
+    def test_dump_package_ignores_ambient_linux_target_selection(self):
+        with mock.patch.dict(self.graph.os.environ, {"CMUX_SWIFTPM_TARGET_LINUX": "1"}):
+            with mock.patch.object(self.graph.subprocess, "run", return_value=mock.Mock(stdout='{"targets": []}')) as run:
+                self.assertEqual(self.graph.dump_package(None), {"targets": []})
+            self.assertNotIn("CMUX_SWIFTPM_TARGET_LINUX", run.call_args.kwargs["env"])
+            self.assertEqual(self.graph.os.environ["CMUX_SWIFTPM_TARGET_LINUX"], "1")
 
     def test_reach_uses_the_supplied_dump_without_writing_graph(self):
         current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
