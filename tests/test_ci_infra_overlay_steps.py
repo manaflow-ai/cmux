@@ -127,6 +127,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
+            if step.get("name") != LAY and staged_overlay(step):
+                laid = True
+                continue
             if step.get("name") == LAY:
                 laid = True
                 destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
@@ -163,6 +166,13 @@ NOT_EVENT_ONLY = re.compile(r"\b(always|cancelled|failure|success)\s*\(|\b(needs
 def _needs(job: dict) -> list[str]:
     needs = job.get("needs") or []
     return [needs] if isinstance(needs, str) else list(needs)
+
+
+def staged_overlay(step: dict) -> bool:
+    """A step that downloads the ci-infra-overlay-* artifact somewhere other than scripts/ci (a later step copies
+    it in, as compile preflight's live-base reset does, #80221): it lays the overlay, it does not read scripts/ci."""
+    return ("download-artifact" in str(step.get("uses", ""))
+            and str((step.get("with") or {}).get("pattern", "")).startswith("ci-infra-overlay-"))
 
 
 def stand_in(doc: dict) -> bool:

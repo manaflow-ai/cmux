@@ -19,6 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # grant, qcow2 and revoke lay ci-stable scripts/ci (RFD 0284): this run's own overlay, which the split from the
+  # roll (#79806) left behind, so their lay steps found no artifact and ran this commit's scripts/ci.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-vm-image-qcow2
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The roll's promote succeeded (so the roll ran, baked and kept a candidate): read its candidate from the bake's
   # uploaded record; the revision is the bake tag (ci-<run id>-<attempt>), the same one the roll used.
   gate:
@@ -66,7 +75,7 @@ jobs:
   # Grant and revoke take the deploy label like gate: a wait for the shared cmux-linux pool held this workflow's
   # serial group while the deploy pool was idle (48576301446: 24 min; 48584356841: 13+ min).
   qcow2-grant:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -119,7 +128,7 @@ jobs:
           echo "urls=$urls" >> "$GITHUB_OUTPUT"
 
   qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
+    needs: [qcow2-grant, qcow2, ci-infra-overlay]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
@@ -149,7 +158,7 @@ jobs:
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 
   qcow2:
-    needs: [gate, qcow2-grant]
+    needs: [gate, qcow2-grant, ci-infra-overlay]
     if: needs.gate.outputs.revision != '' && needs.qcow2-grant.outputs.urls != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
