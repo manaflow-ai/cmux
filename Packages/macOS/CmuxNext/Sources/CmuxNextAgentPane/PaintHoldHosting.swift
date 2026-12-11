@@ -50,9 +50,8 @@ extension NSView {
 }
 
 extension AgentPaneView {
-    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``), or none since it left its window
-    /// (``AgentPageRedraw/lostItsFrame``); a redraw at a new size is not this.
-    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) || redraw.lostItsFrame }
+    /// Its page drew no frame yet (``PaneFirstPaintGated/neverPainted``); a redraw at a new size is not this.
+    public var neverPainted: Bool { !model.hasPainted && !(model.newTab != nil && model.hasBootPainted) }
     /// A hold's short limit passed before it painted: its pane draws its picture under it (``drawsLastPage``), true when
     /// one shows. False for a chat with none (a brand-new one): the hold keeps what it showed for it.
     public func standInUntilPainted() -> Bool {

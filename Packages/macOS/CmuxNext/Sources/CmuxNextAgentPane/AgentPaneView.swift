@@ -749,7 +749,6 @@ public final class AgentPaneView: NSView {
             // The rect it last told a window belongs to that window: moved into another one (even
             // at the same frame), it tells the new window afresh.
             lastToastAvoidance = .zero
-            if pageDrawsOverCovers { redraw.leftWindow() } // its Chromium page drops its frame
         } else {
             // The composer's + > Attach files or images opens without making a panel (PageOpenPanel).
             openPanel?.warmWhenIdle()

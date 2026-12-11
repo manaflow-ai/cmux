@@ -90,30 +90,6 @@ struct AgentPageDrawnParkingTests {
         #expect(AgentPageDrawnParking.of(window)?.drawnCount == 0)
     }
 
-    /// Undo of a closed chat workspace showed it with its chat body blank: the chat's page left its window (the closed
-    /// workspace's teardown took it out before its tab was let go), which drops a Chromium page's frame, and Reopen
-    /// Closed put it in the new workspace's pane still counted as painted, so the window's hold showed that workspace at
-    /// once. Out of its window, a chat that drew counts as unpainted in its new host until it draws there.
-    @Test func aChatThatLeftItsWindowWaitsToDrawInItsNewHost() async throws {
-        let (view, _, window, host) = try await chat()
-        defer { view.page?.close(); window.close() }
-        view.needsLayout = true
-        host.layoutSubtreeIfNeeded()
-        #expect(UnpaintedPages(in: host).pages.isEmpty, "a chat drawn in its window counts as unpainted")
-        view.removeFromSuperview()
-        let reopened = NSView(frame: Self.size)
-        window.contentView = reopened
-        view.frame = reopened.bounds
-        reopened.addSubview(view)
-        #expect(view.neverPainted && UnpaintedPages(in: reopened).pages.count == 1,
-                "a chat back from outside its window counts as painted before it drew in its new host: the hold shows it blank")
-        var drawn = false
-        view.whenFirstPainted { drawn = true }
-        reopened.layoutSubtreeIfNeeded()
-        for _ in 0..<500 where !drawn { try await Task.sleep(for: .milliseconds(2)) }
-        #expect(drawn && !view.neverPainted && UnpaintedPages(in: reopened).pages.isEmpty, "the chat never counted as painted after it drew in its new host")
-    }
-
     /// Bounded per window: past ``AgentPageDrawnParking/limit`` the oldest goes hidden, its last frame pictured,
     /// and its return hands that picture to the pane.
     @Test func pastTheLimitTheOldestGoesHiddenWithItsPicture() async throws {
