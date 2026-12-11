@@ -12,9 +12,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-reds = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reds)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+reds = _script_module.load(ROOT / "scripts/ci/test_reds.py", "test_reds")
 
 FIXTURES = ROOT / "tests/fixtures/test_reds"
 # cmux#26346's head 1caa870b, run 40620080851 (attempt 3, job 122609320390), and the feat-cmux-next run its swift

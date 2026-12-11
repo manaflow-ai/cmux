@@ -21,9 +21,12 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-spec = importlib.util.spec_from_file_location("touches", ROOT / "scripts/ci/test_touches_diff.py")
-touches = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(touches)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+touches = _script_module.load(ROOT / "scripts/ci/test_touches_diff.py", "touches")
 
 # The shape of PR #21651's case: the test reaches repository.ts through
 # routeHelpers.ts, and never reaches workflows.ts.

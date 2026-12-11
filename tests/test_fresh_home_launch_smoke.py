@@ -46,9 +46,12 @@ SCRIPT = ROOT / "scripts" / "ci" / "fresh_home_launch_smoke.py"
 # 5490aa2042ea, 2026-11-11): the crash of nightly 4294166855401. Only the fields a reader needs; the host's and the
 # account's identifiers are left out. Its process is pid 79502, a child of the validator (pid 78738).
 REAL_REPORT = ROOT / "tests" / "fixtures" / "launch-smoke" / "cmux-dev-cookie-sync-crash.ips"
-spec = importlib.util.spec_from_file_location("fresh_home_launch_smoke", SCRIPT)
-smoke = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(smoke)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+smoke = _script_module.load(SCRIPT, "fresh_home_launch_smoke")
 
 BUNDLE = "com.example.fresh-smoke-stub"
 
