@@ -40,9 +40,11 @@ public enum ZeroTrial {
         // Read once a launch. `frame` only pays with `tabs.stillsOnOpen` at `settled` (above).
         ("tabs.pageInsets", "placed"),
         ("shell.tabBarApply", "frame"),
-        // Read at every reload, so it applies live. A streaming update reloads the chat's last turn only, and
-        // any other change still reloads the whole list. `chat.lateRows` = `near` turns it off again.
-        ("chat.reload", "tail"),
+        // `chat.reload` = `tail` left the list on 2026-12-11 (its own switch still picks it): an independent
+        // pass of its reload check found the tail reload's rows differing from a whole reload's in two mid-stream
+        // cases its first check had not covered (a disclosure opened above the stream, 1 of 411 checked; a scrub
+        // with the scroll indicator, 1 of 545), one run each on a loaded host. Wrong rows are worse than today, so
+        // it stays out until those two are explained. It was the last pair, so no other fix's bit moved.
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
