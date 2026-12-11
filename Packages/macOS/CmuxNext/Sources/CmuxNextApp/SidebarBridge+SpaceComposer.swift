@@ -210,11 +210,15 @@ final class SpaceComposerController {
             services.roomDefaults.setComputer(SpaceComputerRecord(cloudEnvironment: environment, label: name), of: space, on: services.machines.local)
         }
         if let destination = computer.sshDestination {
-            let window = bridge?.state, (space, openedOn) = (space, openedOn), made = window?.workspaceID.flatMap { id in id != openedOn ? id : nil } // Create pressed before the Space's first page was made: read again once bound
+            let window = bridge?.state, (space, openedOn, windows) = (space, openedOn, services.windows), made = window?.workspaceID.flatMap { id in id != openedOn ? id : nil } // Create pressed before the Space's first page was made: read again once bound, else its create's claim
+            let claims = window.map { w in w.profileID == space ? windows.claims.pending.filter { $0.value == w.id }.map(\.key) : [] } ?? [], claim = claims.count == 1 ? claims.first : nil // the page on its way here (still This Mac's: the Space is not bound yet), quiet so it never shows
             do {
+                if let claim { windows.claims.quiet.insert(claim) }
                 try services.remoteSpaces.coordinator.bind(space: space, destination: destination, windowID: window?.id, temporaryLocalWorkspace: { [weak window] in
-                    made ?? window.flatMap { $0.profileID == space ? $0.workspaceID : nil }.flatMap { $0 != openedOn ? $0 : nil } }, offerInstall: true)
+                    made ?? window.flatMap { w in (w.profileID == space ? w.workspaceID : nil).flatMap { $0 != openedOn ? $0 : nil } } ?? claim }, offerInstall: true)
+                if let window, window.profileID == space, window.workspaceID == openedOn { window.shownVia = "space-wait"; window.workspaceID = nil; windows.recordSaver.stateDidChange(window) } // the previous Space's workspace leaves now: the window waits for the host (D3)
             } catch {
+                if let claim { services.windows.claims.quiet.remove(claim) }
                 CloudPresenter.failure(error, in: bridge?.state.flatMap { services.windows.controller(for: $0.id)?.window })
                 return
             }

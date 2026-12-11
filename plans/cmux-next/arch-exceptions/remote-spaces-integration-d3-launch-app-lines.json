@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "author": "claude integration agent (feat-cmux-next-rs-integration, rs-int-13)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 1ca9506d2f16bc9fe6741e18c360c6a028e36639",
+  "expiry": "2027-01-09",
+  "row": "app_lines",
+  "allow": 14,
+  "why": "Remote Spaces integration branch only (feat-cmux-next-rs-integration; not landed in feat-cmux-next as is). Rule D3 fixes in window code that has no target outside CmuxNextApp yet: the launch landing skips a window in an SSH host's Space (FirstWorkspace.swift, WindowManager.swift), and Create a Space closes a page still on its way and clears the previous Space's selection (SidebarBridge+SpaceComposer.swift, RemoteSpaceWindows.swift).",
+  "owner": "The Remote Spaces lane moves the host-Space wait rule (isHost checks at launch, switch and Create) into one Remote Spaces type outside CmuxNextApp before its PR lands. This integration branch is not landed."
+}
