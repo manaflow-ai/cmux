@@ -140,10 +140,6 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_merge_warning.py"
 
 [[test]]
-path = "tests/test_base_red_excuse.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_bash32_linux_job.py"
 lane = "linux-guard"
 
