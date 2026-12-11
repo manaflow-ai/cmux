@@ -34,7 +34,7 @@ class CompileTsRunnerFits(unittest.TestCase):
 
     def test_the_m_class_holds_tsgolint_with_headroom(self) -> None:
         vocab = json.loads(VOCAB.read_text())
-        m = next(c for c in vocab["classes"] if c["key"] == "m")
+        m = next(c for c in vocab["sizes"] if c["key"] == "m")
         self.assertGreaterEqual(m["mem_gib"], TSGOLINT_PEAK_GIB * vocab["headroom"]["mem"])
 
 
