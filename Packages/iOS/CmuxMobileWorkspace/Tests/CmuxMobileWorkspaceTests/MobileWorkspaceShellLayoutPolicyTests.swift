@@ -172,10 +172,15 @@ import Testing
     /// upright, UIKit lays the 380 pt sidebar over the 669 pt window's detail,
     /// hiding its title and controls. Reopening from `.automatic`, the way a
     /// launch does, puts the columns side by side.
-    @Test func foldedPhoneSplitReopensLikeALaunch() {
+    @Test func foldedPhoneSplitReopensLikeALaunch() throws {
         typealias Policy = MobileWorkspaceShellLayoutPolicy
-        #expect(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: true) == .automatic)
-        #expect(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: false) == .all)
-        #expect(Policy.splitColumnVisibilityWhileCompactStack(.doubleColumn, isPhoneIdiom: false) == .doubleColumn)
+        // `==` treats `.automatic` as `.doubleColumn`; the encoded value keeps
+        // the automatic flag, so compare that instead.
+        func encoded(_ visibility: NavigationSplitViewVisibility) throws -> Data {
+            try JSONEncoder().encode(visibility)
+        }
+        #expect(try encoded(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: true)) == encoded(.automatic))
+        #expect(try encoded(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: false)) == encoded(.all))
+        #expect(try encoded(Policy.splitColumnVisibilityWhileCompactStack(.doubleColumn, isPhoneIdiom: false)) == encoded(.doubleColumn))
     }
 }
