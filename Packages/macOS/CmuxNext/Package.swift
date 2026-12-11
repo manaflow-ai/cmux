@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 9b646ebf57fbb2ace4c9e47d28b7d2cc9027e6b5fdfb8fd2068468cd66e681cc
+// app-ffi-pin-checksum: 2664bf8738cbebeccbe37e31216cbb007e3597b3ab84803076bf4da82997c9c0
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -1196,6 +1196,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextControl",
                 "CmuxNextDaemon",
                 "CmuxNextFiles",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextLayout",
                 "CmuxNextTerminalFind",
                 "CmuxNextWakeups",
@@ -1338,6 +1339,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextErrorJournal",
                 "CmuxNextFiles",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxEgress", package: "CmuxEgress"),
@@ -1361,6 +1363,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextFirstPartyPages",
                 "CmuxNextPages",
                 "CmuxNextPagesTestSupport",
                 "CmuxNextSettings",
@@ -2423,6 +2426,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             ],
             swiftSettings: uiSwiftSettings
+        ),
+        // The first-party page table (FirstPartyPages): its own leaf so a new page recompiles its two users, not
+        // every module that imports CmuxNextCompat.
+        .target(
+            name: "CmuxNextFirstPartyPages",
+            swiftSettings: daemonSwiftSettings
         ),
         // Back-ports of newer system APIs so that cmux-next runs on macOS 14
         // (plans/cmux-next/macos-floor.md): Mutex (os_unfair_lock) and Atomic

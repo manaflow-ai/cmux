@@ -80,7 +80,8 @@ class SigningOnCmux15Test(unittest.TestCase):
         # ten again since #63757 added nightly-next-hedge; seven since #78425 moved generate-nightly-deltas,
         # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
         # seven (eight less the hedge) since #78479, when the hedge left the signers (signing_runner.SIGNING_JOBS from the cmux-infra pin).
-        self.assertEqual(len(JOBS), 7)
+        # Eight: #79999 returned generate-nightly-deltas and nightly-next-deltas to the signer; #78479 moved nightly-next-hedge off it.
+        self.assertEqual(len(JOBS), 8)
         self.assertNotIn(REPUBLISH, JOBS)
         self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)
@@ -221,7 +222,7 @@ class SigningOnCmux15Test(unittest.TestCase):
         # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). The signer
         # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && "
+                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
                          "'mac-std' ||  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
