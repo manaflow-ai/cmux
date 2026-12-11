@@ -5755,8 +5755,14 @@ jobs:
           # of that version (CMUX-TUI-TREE-KEY-V2: v2, then v2-legacy until B2).
           publish_tree() {
           local KEY="$1" version="$2" base source_args source_commit
-          # A darwin-only variant tree (CMUX_TUI_DARWIN_ONLY set) is keyed by its own step definition (RFD 0275).
-          [[ "$(python3 scripts/ci/cmux_tui_tree_key.py --version "${CMUX_TUI_DARWIN_ONLY+v2}${CMUX_TUI_DARWIN_ONLY-$version}" ${CMUX_TUI_DARWIN_ONLY+--variant darwin-only} HEAD)" == "$KEY" ]] || {
+          # A darwin-only variant tree (CMUX_TUI_DARWIN_ONLY set) is keyed by its own step definition (RFD 0275);
+          # a full tree keeps pin-cmux-tui.sh's key (tests/test_cmux_tui_republish_same_commit.py stubs it).
+          if [[ -n "${CMUX_TUI_DARWIN_ONLY+x}" ]]; then
+            local_key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 --variant darwin-only HEAD)"
+          else
+            local_key="$(scripts/cmux-next/pin-cmux-tui.sh key --version "$version")"
+          fi
+          [[ "$local_key" == "$KEY" ]] || {
             echo "tree key $KEY does not match this checkout's $version key; see cmuxterm-hq REPAIR.md#cmux-tui-tree-publication" >&2
             exit 1; }
           rm -rf tree assets/tree
