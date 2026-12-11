@@ -20,37 +20,21 @@ public struct TabGroupWrites: Sendable {
     /// The pane the writes act in (surface commands only).
     public let paneHandle: PaneID
 
-    /// Default color order for a new tab group when none is specified: blue first so the group reads
-    /// clearly in the tab bar, then high-contrast non-grey colors so adjacent groups stay distinct.
-    public static let defaultNewGroupColorOrder: [String] = ["blue", "orange", "purple", "green", "pink", "cyan", "red", "yellow"]
-
-    /// Least-used wire color in ``defaultNewGroupColorOrder`` among `existing` (blue first on a tie).
-    public static func defaultNewGroupColor(existing: [String?]) -> String {
-        var counts: [String: Int] = [:]
-        for raw in existing {
-            if let raw, defaultNewGroupColorOrder.contains(raw) { counts[raw, default: 0] += 1 }
-        }
-        return defaultNewGroupColorOrder.min { counts[$0, default: 0] < counts[$1, default: 0] } ?? "blue"
-    }
-
-    /// Least-used default wire color for a new group in `pane`.
-    @MainActor public static func defaultNewGroupColor(in pane: PaneModel) -> String {
-        defaultNewGroupColor(existing: pane.tabGroups.map(\.color))
-    }
-
     /// Whether a `tabGroup.create` invocation should pop open the group editor bubble after creation.
     /// Interactive user runs without an explicit name open the editor; scripted/CLI/named runs stay quiet.
     public static func opensEditorOnCreate(invocation: ActionInvocation, name: String?) -> Bool {
         invocation.isPersonsOwnRun && (name?.isEmpty ?? true)
     }
 
-    /// Creates a tab group of `tabs` in `pane` through `daemon`, picking a non-grey default color when
-    /// `invocation` specifies none and calling `onOpenEditor` once created for interactive unnamed runs.
+    /// Creates a tab group of `tabs` in `pane` through `daemon`, with no color unless `invocation` asks for
+    /// one, and calling `onOpenEditor` once created for interactive unnamed runs.
     @MainActor public static func create(_ tabs: [TabModel], in pane: PaneModel, invocation: ActionInvocation, daemon: DaemonService,
                                          onFailure: @escaping @MainActor () -> Void,
                                          onOpenEditor: @escaping @MainActor (TabGroupID) -> Void) {
         let name = invocation["name"]?.stringValue
-        let color = invocation["color"]?.stringValue ?? defaultNewGroupColor(in: pane)
+        // No color unless one is asked for (Leo 2026-10-31: "WHY DOES THIS HAVE A LINE AND COLOR").
+        // "none" is `GroupTint.noneWire` (CmuxNextDesign, not a dependency of this module).
+        let color = invocation["color"]?.stringValue ?? "none"
         let opensEditor = opensEditorOnCreate(invocation: invocation, name: name)
         let surfaces = Set(tabs.map(\.surface))
         let writes = TabGroupWrites(pane: pane, daemon: daemon)

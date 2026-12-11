@@ -7,26 +7,10 @@ import CmuxNextTestSupport
 import QuartzCore
 import Testing
 
-/// Creating a tab group defaults to a clearly visible non-grey color (blue first),
-/// opens the group editor bubble automatically once the chip renders, and draws an
+/// Creating a tab group opens the group editor bubble automatically once the chip renders
+/// (the color stays none unless picked there), and draws an
 /// unnamed expanded group chip as a rounded square rather than a circle dot.
 @MainActor @Suite(.closesItsWindows, .serialized) struct TabGroupCreateUXTests {
-    @Test func defaultNewGroupColorStartsBlueAndSkipsGrey() {
-        #expect(TabGroupWrites.defaultNewGroupColor(existing: []) == "blue")
-        #expect(TabGroupWrites.defaultNewGroupColor(existing: [nil, "none", "grey"]) == "blue")
-
-        var existing: [String?] = []
-        var picked: [String] = []
-        for _ in 0 ..< TabGroupWrites.defaultNewGroupColorOrder.count {
-            let next = TabGroupWrites.defaultNewGroupColor(existing: existing)
-            #expect(next != "grey")
-            picked.append(next)
-            existing.append(next)
-        }
-        #expect(picked.first == "blue")
-        #expect(Set(picked).count == TabGroupWrites.defaultNewGroupColorOrder.count)
-    }
-
     @Test func opensEditorOnlyForInteractiveUnnamedCreates() {
         #expect(TabGroupWrites.opensEditorOnCreate(invocation: ActionInvocation(origin: .user), name: nil))
         #expect(TabGroupWrites.opensEditorOnCreate(invocation: ActionInvocation(origin: .user), name: ""))
