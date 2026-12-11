@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48710435226",
+  "recorded_at": "2026-12-11T05:31:55Z",
+  "reason": "cmux-tui 4100ee4669c9 changes the image's cmux-tui (pinned 147de253b35f)",
+  "dry_run": false,
+  "cmux_tui": "4100ee4669c9e014a53dcc29b5bc50046b639956",
+  "fixes": [
+    {
+      "sha": "4100ee4669c9e014a53dcc29b5bc50046b639956",
+      "mergedAt": "2026-12-11T03:10:06Z",
+      "subject": "cmux app try: a busy try store names its holder and gives up after 300 s (#79120)"
+    },
+    {
+      "sha": "2ae6badde20b98ae222fc3f14077adf231dc56fa",
+      "mergedAt": "2026-12-10T19:09:47-08:00",
+      "subject": "ci(next): retry-prompts check: mark CLI and RPC texts no person reads as a prompt; the empty-page row follows its file (#80070)"
+    },
+    {
+      "sha": "3149268b70952aa53eca455534c671beba7b7afa",
+      "mergedAt": "2026-12-11T03:02:16Z",
+      "subject": "acpmux: remove a session tmp tree that holds a folder its owner shut (#79813)"
+    },
+    {
+      "sha": "c7b85ec14e9b351cab35412d050bdc9a6867cca2",
+      "mergedAt": "2026-12-11T02:45:23Z",
+      "subject": "cmux-tui: install the distribution stamps at start, so a commit stamp no longer rebuilds cmux-tui-lib (#79369)"
+    },
+    {
+      "sha": "a14af15580891e13ff89c19a2f6c7b8e7700c534",
+      "mergedAt": "2026-12-10T18:09:12-08:00",
+      "subject": "cmux NEXT: link docs at cmux.com/next/docs (#80009)"
+    },
+    {
+      "sha": "c6ffc13aaea2d9084727f2822f4a25f572160e6a",
+      "mergedAt": "2026-12-11T02:09:04Z",
+      "subject": "cmux-host: keep-warm asks again after a lost answer, not machine.unreachable (#79827)"
+    },
+    {
+      "sha": "64d6b507e431ade52eac891767452bd6758b11a5",
+      "mergedAt": "2026-12-10T18:04:02-08:00",
+      "subject": "Chief card: Default on a fresh Codex selects the model Codex runs, not GPT-6.1 Sol Healthcare (#80032)"
+    },
+    {
+      "sha": "f4fd32b7dd805c19890fe225ecdd30815c2c113d",
+      "mergedAt": "2026-12-11T02:02:16Z",
+      "subject": "[ask-08bbc46980][ask-efdae16136] cmux-tui: preserve connections across daemon restart (#79074)"
+    },
+    {
+      "sha": "7c51fd203d81a7b2901b09177953b9854e585b0b",
+      "mergedAt": "2026-12-11T01:53:39Z",
+      "subject": "warm loop: build the daemons' cargo beside the app build, not before it (#79933)"
+    },
+    {
+      "sha": "ba8263a2bb00a9e2e9a7b792cb886935bc119cf8",
+      "mergedAt": "2026-12-11T01:41:17Z",
+      "subject": "acpmux: a notice the agent lost its conversation for waits again, not dropped (#77052)"
+    },
+    {
+      "sha": "77fa22ce395890565745649ba89ffb3c7bb28cd6",
+      "mergedAt": "2026-12-11T01:36:11Z",
+      "subject": "check-resource-api-boundary: the welcome banner's newSurface action id is a catalog key, not public vocabulary (spec checks base red) (#79847)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T05:31:55Z",
+    "snapshot_id": "sh-a9e74bf07c5d44a58dacf06dcaa0142d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48710435226): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4f169cbc45fdec7dc79e7e267da49539ce2f2cfb",
+    "image": "cloud-native-auto-4100ee46-48710435226-1",
+    "revision": "ci-48710435226-1",
+    "at": "2026-12-11T05:31:55Z"
+  },
+  "rolled_back": false
+}
