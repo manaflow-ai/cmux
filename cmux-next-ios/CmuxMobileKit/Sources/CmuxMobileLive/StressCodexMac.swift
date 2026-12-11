@@ -120,6 +120,16 @@ public actor StressCodexMac {
     /// it (a second `user_message` under another prompt id, the row a phone's first-show check
     /// measured 4 to 40 times too tall, 2026-12-07 to 12-10). 0: none, as the recorded turns have none.
     private static let steerEvery = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0)
+    /// `CMUX_MOBILE_STRESS_THOUGHT=1`: each live turn thinks before its first record, as a harness
+    /// with reasoning on does: a thought streamed in chunks (the transcript's live thought row,
+    /// which shows its newest three lines and changes with every chunk).
+    private static let thinks = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_THOUGHT"] == "1"
+    private static let thoughtChunks = [
+        "The user wants ", "the retry policy documented. ", "First I should check where the dialer ", "sets its backoff, ",
+        "and whether the timer resets after a successful connect.\n", "LinkDialer.swift owns the timer; ", "RetryPolicy.swift holds the constants. ",
+        "I will read both, ", "then write the section with the real numbers ", "rather than the ones in the old README.\n",
+        "The reconnect banner copy is separate ", "and should stay as it is.",
+    ]
     private static let steerTexts = [
         "Also keep the terminal's scroll position.",
         "Before you change the dialer, check whether the retry timer already backs off, and say which file owns it.",
@@ -429,6 +439,18 @@ public actor StressCodexMac {
         await setStatus(sessionID, "running", kind: "turn_started")
         var result = turn.result
         var cancelled = false
+        if Self.thinks {
+            for chunk in Self.thoughtChunks {
+                do { try await Task.sleep(for: .milliseconds(70)) } catch { cancelled = true; break }
+                guard generation == self.generation else { return }
+                let update: JSONValue = .object(["content": .object(["text": .string(chunk), "type": .string("text")]),
+                                                 "sessionUpdate": .string("agent_thought_chunk")])
+                append(sessionID, "in", "agent_thought_chunk", .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": update]),
+                ]))
+            }
+        }
         records: for record in turn.records {
             do { try await Task.sleep(for: pause(record)) } catch { cancelled = true; break }
             guard generation == self.generation else { return }

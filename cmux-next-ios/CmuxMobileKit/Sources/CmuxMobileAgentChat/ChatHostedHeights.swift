@@ -36,6 +36,8 @@ enum ChatHostedHeights {
             return call.isRunning ? runningTool(call, width: width, styles: styles, disclosures: disclosures) : nil
         case .toolGroup(let calls, _):
             return runningGroup(calls, width: width, styles: styles, disclosures: disclosures)
+        case .thought(let text, let isLive):
+            return thought(text, isLive: isLive, id: row.id, width: width, styles: styles, disclosures: disclosures)
         default:
             return nil
         }
@@ -45,29 +47,46 @@ enum ChatHostedHeights {
         ceil(NSAttributedString(string: string, attributes: [.font: font]).size().width)
     }
 
-    /// The lines `string` wraps to in `width`, where `margin` more or less width gives the same
-    /// count (SwiftUI's own measure of the row's other parts is known here to a few points only);
-    /// nil where it would not: that row is measured.
-    private static func lines(_ string: String, _ font: UIFont, width: CGFloat, margin: CGFloat) -> Int? {
-        guard !string.contains("\n"), width - margin > 40 else { return nil }
+    /// The lines `string` wraps to in `width` (at most `atMost` of them count), where `margin`
+    /// more or less width gives the same count (SwiftUI's own measure of the row's other parts is
+    /// known here to a few points only); nil where it would not, or where a line is taller than
+    /// the font's (an emoji, a script from a fallback font): that row is measured.
+    private static func lines(_ string: String, _ font: UIFont, width: CGFloat, margin: CGFloat, atMost: Int? = nil) -> Int? {
+        guard width - margin > 40 else { return nil }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
-        let text = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: paragraph])
-        func count(_ width: CGFloat) -> Int {
-            let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-            return max(1, Int((rect.height / (font.lineHeight + font.leading)).rounded()))
+        let storage = NSTextStorage(string: string, attributes: [.font: font, .paragraphStyle: paragraph])
+        let manager = NSLayoutManager()
+        storage.addLayoutManager(manager)
+        func count(_ width: CGFloat) -> Int? {
+            let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            while !manager.textContainers.isEmpty { manager.removeTextContainer(at: 0) }
+            manager.addTextContainer(container)
+            let glyphs = manager.numberOfGlyphs
+            var index = 0, lines = 0
+            while index < glyphs {
+                var range = NSRange()
+                let rect = manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
+                guard rect.height <= font.lineHeight + abs(font.leading) + 1, range.length > 0 else { return nil }
+                index = NSMaxRange(range)
+                lines += 1
+                if let atMost, lines >= atMost { return atMost }
+            }
+            return max(1, lines)
         }
-        let tight = count(width - margin)
-        return tight == count(width + margin) ? tight : nil
+        guard let wide = count(width + margin) else { return nil }
+        if let atMost, wide >= atMost { return atMost }
+        guard let tight = count(width - margin), tight == wide else { return nil }
+        return tight
     }
 
     /// A disclosure header's height (`ToolRowView`, `ToolGroupView`): its label's lines in a 44 pt
     /// target, 6 pt of it in the gap above and 6 pt in the gap below. nil: the label's lines are
     /// taller than the target, or near a break.
     private static func header(_ label: String, _ font: UIFont, width: CGFloat, margin: CGFloat) -> CGFloat? {
-        guard let lines = lines(label, font, width: width, margin: margin),
-              CGFloat(lines) * (font.lineHeight + font.leading) <= 42 else { return nil }
+        guard !label.contains("\n"), let lines = lines(label, font, width: width, margin: margin),
+              CGFloat(lines) * (font.lineHeight + abs(font.leading)) <= 42 else { return nil }
         return 32
     }
 
@@ -82,6 +101,25 @@ enum ChatHostedHeights {
             used += 6 + textWidth("· 59m 59s", digits)
         }
         return used + slack <= width ? 28 : nil
+    }
+
+    /// `ThoughtRow` where it is a SwiftUI row with a height its words decide: closed by the person,
+    /// or with nothing to open (its header alone, 32 pt), or live and untouched: the header, 6 pt,
+    /// and its newest words on at most three lines of subheadline, 26 pt in. A line of SwiftUI
+    /// text is the font's line height, drawn on whole pixels or not: where the two give rows a
+    /// point apart, the row is measured. Opened by the person it shows all its words: measured.
+    private static func thought(_ text: String, isLive: Bool, id: String, width: CGFloat, styles: NativeTextStyles,
+                                disclosures: ChatDisclosures) -> CGFloat? {
+        let key = "thought-\(id)"
+        let font = styles.font(.subheadline)
+        guard !disclosures.isSettling(key), font.lineHeight <= 42 else { return nil }
+        let chosen = disclosures.isOpen(key)
+        if chosen == false || !DisclosureContent.opens(thought: text) { return 32 }
+        guard chosen == nil, isLive,
+              let lines = lines(DisclosureChoice.liveTail(of: text), font, width: width - 26, margin: 8, atMost: 3) else { return nil }
+        let exact = ceil(32 + 6 + CGFloat(lines) * font.lineHeight)
+        let onPixels = ceil(32 + 6 + CGFloat(lines) * ceil(font.lineHeight * 3) / 3)
+        return exact == onPixels ? exact : nil
     }
 
     /// `ToolRowView` closed with its call running: the symbol column, the verb (it keeps its width
