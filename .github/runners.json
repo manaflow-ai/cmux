@@ -906,6 +906,10 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": {
+      "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "first-run-decisions-check.yml#app-fleet": {
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."

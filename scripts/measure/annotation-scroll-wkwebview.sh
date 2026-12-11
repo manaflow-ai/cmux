@@ -12,7 +12,9 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 out="$PWD/artifacts/annotation-scroll"
 rm -rf "$out" && mkdir -p "$out/raw" "$out/frames"
-driver="$(mktemp -d)/annotation-scroll-wk"
+driver_dir="$(mktemp -d)"
+trap 'rm -rf "$driver_dir"' EXIT
+driver="$driver_dir/annotation-scroll-wk"
 swiftc -O scripts/measure/annotation-scroll-wkwebview.swift -o "$driver"
 (cd webviews && bun install --frozen-lockfile >/dev/null)
 targets="${ANNOTATION_SCROLL_TARGETS:-marker toolbar}"
