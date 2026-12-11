@@ -250,7 +250,9 @@ fn listed(dir: Option<&Path>, state: &Path) -> Vec<Value> {
     out.push(json!({
         "id": CLAUDE_LOGIN_ID, "family": "claude", "name": "Claude Code login", "home": null,
         "shadowOf": null, "signedIn": claude.signed_in, "plan": claude.plan,
-        "email": claude.email, "enabled": true, "builtin": true,
+        "email": claude.email, "org": claude.org, "orgId": claude.org_id,
+        "keychainService": usage::claude_usage::keychain_service(None),
+        "enabled": true, "builtin": true,
     }));
     out
 }
@@ -277,6 +279,8 @@ fn view(
         "codex" => folder.map(codex_login).unwrap_or_default(),
         _ => claude_login(folder),
     };
+    // Where Claude Code keeps this login on macOS: the signed app reads it for a usage read.
+    let keychain = (family == "claude").then(|| usage::claude_usage::keychain_service(folder));
     json!({
         "id": route.id,
         "family": family,
@@ -286,6 +290,9 @@ fn view(
         "signedIn": login.signed_in,
         "plan": login.plan,
         "email": login.email,
+        "org": login.org,
+        "orgId": login.org_id,
+        "keychainService": keychain,
         "enabled": !route.file.disabled,
         "builtin": builtin,
     })
@@ -384,7 +391,9 @@ fn set_claude_login(state: &Path, enabled: Option<bool>) -> Result<Value, RpcErr
     Ok(json!({
         "id": CLAUDE_LOGIN_ID, "family": "claude", "name": "Claude Code login", "home": null,
         "shadowOf": null, "signedIn": claude.signed_in, "plan": claude.plan,
-        "email": claude.email, "enabled": claude_login_enabled(&b), "builtin": true,
+        "email": claude.email, "org": claude.org, "orgId": claude.org_id,
+        "keychainService": usage::claude_usage::keychain_service(None),
+        "enabled": claude_login_enabled(&b), "builtin": true,
         "default": is_default(&b, "claude", CLAUDE_LOGIN_ID, claude_login_enabled(&b)),
     }))
 }
@@ -488,6 +497,21 @@ pub(crate) struct Login {
     pub(crate) signed_in: bool,
     pub(crate) plan: Option<String>,
     pub(crate) email: Option<String>,
+    /// The organization or workspace the login signs in to, as its provider names it;
+    /// `Personal` for a person's own one. One email can sign in to more than one.
+    pub(crate) org: Option<String>,
+    /// That organization's own id (Claude's `organizationUuid`, ChatGPT's account id): two logins
+    /// with one email and one org id are the same account.
+    pub(crate) org_id: Option<String>,
+}
+
+/// An organization name as a row shows it: Claude names a person's own one
+/// "<name>'s Organization", which reads as `Personal`.
+fn org_name(name: Option<String>) -> Option<String> {
+    let name = name?;
+    let personal =
+        ["'s Organization", "\u{2019}s Organization"].iter().any(|end| name.ends_with(end));
+    Some(if personal { "Personal".to_owned() } else { name })
 }
 
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
@@ -515,6 +539,14 @@ pub(crate) fn codex_login(folder: &Path) -> Login {
         signed_in: crate::agent_login::signed_in_at(crate::agent_login::Agent::Codex, folder),
         plan: text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_plan_type"),
         email: text_at(&claims, "/email"),
+        org: claims
+            .pointer("/https:~1~1api.openai.com~1auth/organizations")
+            .and_then(Value::as_array)
+            .and_then(|orgs| {
+                orgs.iter().find(|o| o.get("is_default").and_then(Value::as_bool) == Some(true))
+            })
+            .and_then(|o| text_at(o, "/title")),
+        org_id: text_at(&claims, "/https:~1~1api.openai.com~1auth/chatgpt_account_id"),
     }
 }
 
@@ -569,6 +601,8 @@ pub(crate) fn claude_login(folder: Option<&Path>) -> Login {
         signed_in: credentials || account.is_some_and(|a| !a.is_null()),
         plan: plan_tier(account).or_else(|| plan_tier(Some(&v))),
         email: text_at("emailAddress"),
+        org: org_name(text_at("organizationName")),
+        org_id: text_at("organizationUuid"),
     }
 }
 
