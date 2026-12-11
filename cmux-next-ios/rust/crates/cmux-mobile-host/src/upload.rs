@@ -4,6 +4,11 @@
 //! single thing that blocks the phone from doing something on the mac"), except one macOS guards
 //! while the app has no Full Disk Access (no privacy prompt from a phone). A machine peer keeps
 //! the rule a phone had before T45: a folder of one of the Mac's tabs, or inside a shared root.
+//!
+//! `upload-resume` is the same upload that goes on after a link drop (PROTOCOL.md `upload-resume`):
+//! the phone names it (`id`) and says its bytes' SHA-256; the Mac keeps what arrived under that
+//! name, says how much it holds before the phone sends anything, and saves the file only when
+//! the whole of it hashes to what the phone said.
 
 use std::path::{Path, PathBuf};
 
@@ -22,7 +27,7 @@ use crate::services::{Peer, Refusal, confine, safe_file_name};
 /// except one macOS guards while the app has no Full Disk Access and no tab of the Mac is in it
 /// (no privacy prompt from a phone); a `machine` peer's is a folder of one of the Mac's tabs, or
 /// inside a shared root.
-async fn upload_folder(
+pub(crate) async fn upload_folder(
     config: &ServiceConfig,
     peer: &Peer,
     cwd: Option<&str>,
@@ -83,7 +88,7 @@ async fn phone_upload_folder(config: &ServiceConfig, cwd: &str) -> Result<PathBu
     }
 }
 
-fn create_private_dir(path: &Path) -> Result<(), Refusal> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<(), Refusal> {
     use std::os::unix::fs::DirBuilderExt;
     match std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path) {
         Ok(()) => Ok(()),
@@ -93,7 +98,7 @@ fn create_private_dir(path: &Path) -> Result<(), Refusal> {
 
 /// `<folder>/<name>`, or `<stem> 2.<ext>`, ... when that name is taken:
 /// links `part` there without replacing anything.
-fn publish_upload(folder: &Path, name: &str, part: &Path) -> Result<PathBuf, Refusal> {
+pub(crate) fn publish_upload(folder: &Path, name: &str, part: &Path) -> Result<PathBuf, Refusal> {
     let (stem, extension) = match name.rfind('.') {
         Some(dot) if dot > 0 => (&name[..dot], &name[dot..]),
         _ => (name, ""),
@@ -129,11 +134,17 @@ pub(crate) async fn serve(
     config: &ServiceConfig,
     peer: &Peer,
     machine: bool,
+    resumable: bool,
     args: &Value,
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
-    match receive_upload(config, peer, machine, args, receiver).await {
+    let received = if resumable {
+        crate::upload_resume::receive(config, peer, machine, args, sender, receiver).await
+    } else {
+        receive_upload(config, peer, machine, args, receiver).await
+    };
+    match received {
         Ok((path, size)) => {
             tracing::info!(size, phone = peer.device_id, "upload saved");
             let reply = serde_json::json!({"path": path.to_string_lossy(), "size": size}).to_string();
@@ -148,13 +159,8 @@ pub(crate) async fn serve(
     }
 }
 
-async fn receive_upload(
-    config: &ServiceConfig,
-    peer: &Peer,
-    machine: bool,
-    args: &Value,
-    mut receiver: ChannelReceiver,
-) -> Result<(PathBuf, u64), Refusal> {
+/// An upload's `name` (made safe), `size` and `cwd` from its channel args.
+pub(crate) fn named(args: &Value) -> Result<(String, u64, Option<&str>), Refusal> {
     let name = args
         .get("name")
         .and_then(Value::as_str)
@@ -165,8 +171,18 @@ async fn receive_upload(
         _ => None,
     }
     .ok_or_else(|| Refusal::new("bad_request", "missing size"))?;
-    let name = safe_file_name(name);
     let cwd = args.get("cwd").and_then(Value::as_str).filter(|cwd| !cwd.is_empty());
+    Ok((safe_file_name(name), size, cwd))
+}
+
+async fn receive_upload(
+    config: &ServiceConfig,
+    peer: &Peer,
+    machine: bool,
+    args: &Value,
+    mut receiver: ChannelReceiver,
+) -> Result<(PathBuf, u64), Refusal> {
+    let (name, size, cwd) = named(args)?;
     let folder = upload_folder(config, peer, cwd, machine).await?;
     let part = folder.join(format!(".{}.part", uuid::Uuid::new_v4()));
     let mut file = tokio::fs::OpenOptions::new()
