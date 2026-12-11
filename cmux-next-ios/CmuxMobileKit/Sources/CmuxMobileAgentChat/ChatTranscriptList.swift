@@ -364,22 +364,59 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// PLANT (lane S2, temporary): rows the scroll bench grew.
     var benchPlanted: Set<String> = []
     #endif
-    /// Rows go in or out on a disclosure's spring (`chat.discloseRows`): they fade where they are.
+    /// Rows go in or out on a disclosure's spring (`chat.discloseRows`): a row put in fades in where
+    /// it lands, a row taken out fades where it was, and every other row travels from its old place
+    /// to its new one, on screen or not.
     var rowsSpring = false
+    /// The rows as they were before that change, in order (`keepRowsForSpring`).
+    private var springOld: (ids: [String], tops: [CGFloat], heights: [CGFloat]) = ([], [], [])
+
+    /// Before a disclosure's rows go in or out: where every row is now.
+    func keepRowsForSpring() {
+        prepareIfNeeded()
+        springOld = (items.map(\.id), tops, heights)
+    }
+
+    func forgetRowsForSpring() {
+        springOld = ([], [], [])
+    }
 
     /// A fold spring moves rows off and on screen without changing them. A row pushed off screen
     /// goes to its new place (UIKit left it where it was drawn, fading out: a second copy of the rows
     /// under an opening body), and a row pulled on screen comes from its old one, not faded in.
     override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard holdsHeights, !rowsSpring, itemIndexPath.item < items.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
+        guard holdsHeights else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
         prepareIfNeeded()
+        if rowsSpring {
+            // The row's place before the change (`itemIndexPath` is from then).
+            let was = itemIndexPath.item
+            guard was < springOld.ids.count, was < springOld.tops.count, was < springOld.heights.count, !items.isEmpty else {
+                return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+            }
+            if let now = index[springOld.ids[was]], now < items.count, now < tops.count { return attributes(now) }
+            let end = attributes(0)
+            end.frame.origin.y = springOld.tops[was]
+            end.frame.size.height = springOld.heights[was]
+            end.alpha = 0
+            return end
+        }
+        guard itemIndexPath.item < items.count else { return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath) }
         return attributes(itemIndexPath.item)
     }
 
     override func initialLayoutAttributesForAppearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        guard holdsHeights, !rowsSpring, itemIndexPath.item < items.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
+        guard holdsHeights, itemIndexPath.item < items.count else { return super.initialLayoutAttributesForAppearingItem(at: itemIndexPath) }
         prepareIfNeeded()
         let start = attributes(itemIndexPath.item)
+        if rowsSpring {
+            let id = items[itemIndexPath.item].id
+            if let was = springOld.ids.firstIndex(of: id), was < springOld.tops.count {
+                start.frame.origin.y = springOld.tops[was]
+            } else {
+                start.alpha = 0
+            }
+            return start
+        }
         if let top = springFrom[items[itemIndexPath.item].id] { start.frame.origin.y = top }
         return start
     }
@@ -2544,6 +2581,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 }
                 UIView.animate(springDuration: 0.35, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
                     self.dataSource.apply(snapshot, animatingDifferences: true)
+                    // Carried out now, inside the spring: left to the next layout pass (the
+                    // disclosure's own, which runs with animations off) the rows cut.
+                    if disclosed { self.collectionView.layoutIfNeeded() }
                 } completion: { [weak self] _ in
                     self?.foldSpringEnded()
                 }
@@ -2684,10 +2724,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         layout.holdsHeights = true
         let springsWere = foldSprings
         disclosureSprings = Self.springsDisclosedRows
+        if disclosureSprings { layout.keepRowsForSpring() }
         UIView.performWithoutAnimation {
             reloadIfDisclosuresChanged()
             collectionView.layoutIfNeeded()
         }
+        if disclosureSprings { layout.forgetRowsForSpring() }
         disclosureSprings = false
         // The reload put rows in or took rows out on the spring (`chat.discloseRows`).
         let rowsSprang = foldSprings > springsWere

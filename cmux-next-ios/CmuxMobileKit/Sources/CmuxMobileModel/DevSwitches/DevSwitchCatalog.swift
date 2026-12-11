@@ -78,5 +78,6 @@ extension DevSwitches {
         .chatLateRows,
         .chatDiscloseRows,
         .chatRelayoutHold,
+        .chatReaderClamp,
     ]
 }

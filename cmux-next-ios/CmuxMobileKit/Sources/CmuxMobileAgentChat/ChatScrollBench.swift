@@ -656,7 +656,7 @@ final class ChatScrollBench: NSObject {
                 if index > 0 { steps += toNewest }
                 for n in 1...3 {
                     if n == 3 { steps.append(quiet("streamOn", .stream(on: true), 20)) }
-                    steps += [quiet("findCard\(n)", .findCapped, 40), quiet("rest", .rest, 0.7)]
+                    steps += [quiet("findCard\(n)", .findCapped, 30), quiet("rest", .rest, 1)]
                     steps.append(Step(pass: name, name: n == 3 ? "showAllBesideStream" : "showAll\(n)", drive: .showAll, seconds: 2))
                 }
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
@@ -667,7 +667,7 @@ final class ChatScrollBench: NSObject {
                 // follows, and (`foldturn`) under one who reads a third of a screen above the newest row.
                 steps.append(quiet("streamOn", .stream(on: true), 20))
                 steps += toNewest
-                steps.append(Step(pass: name, name: name == "foldturn" ? "followFold" : "followFine", drive: .rest, seconds: 30))
+                steps.append(Step(pass: name, name: name == "foldturn" ? "followFold" : "followFine", drive: .rest, seconds: 22))
                 if name == "foldturn" {
                     // A reader a quarter of a screen above the newest row has the running turn's rows on
                     // screen for a few seconds, until what streams pushes them under it.
@@ -1495,7 +1495,7 @@ final class ChatScrollBench: NSObject {
             }
         case .findCapped:
             if stepFrames == 0 { beginDrag(scrollView, list) }
-            velocity = -1500
+            velocity = -3000
             // A card cut short whose top is in the upper half of the band.
             if list.benchCappedRows().contains(where: { $0.y - offset > bandTop + 20 && $0.y - offset < (bandTop + bandBottom) / 2 }) {
                 stats.reachedEdge = true
@@ -1708,6 +1708,7 @@ final class ChatScrollBench: NSObject {
             "lateRows": ChatTranscriptList.measuresNear ? "near" : "budget", "syncRows": ChatTranscriptList.steadySyncRows,
             "discloseRows": ChatTranscriptList.springsDisclosedRows ? "spring" : "cut",
             "relayoutHold": ChatTranscriptList.holdsReaderOnRelayout ? "reader" : "none",
+            "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
