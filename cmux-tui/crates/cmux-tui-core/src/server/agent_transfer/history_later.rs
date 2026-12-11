@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::AgentTransfersReceiveExt as _;
 use super::{
     AgentTransfers, BundleFiles, CALL_TIMEOUT, Failure, MAX_MOVES, Move, Refusal, SurfaceId,
     guard_for, host_gate, is_plain_id, lock, tab_session, vm_word,
