@@ -143,6 +143,8 @@ final class ChatScrollBench: NSObject {
 
     /// The `kinds` pass taps each kind of disclosure this many times (open and shut each count).
     static let kindTaps = max(2, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_TAPS"] ?? "") ?? 12)
+    /// How long the `kinds` pass taps beside the stream at most (`CMUX_MOBILE_CHAT_BENCH_KIND_SECONDS`).
+    static let kindSeconds = max(20, Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_SECONDS"] ?? "") ?? 100)
     /// The `sendturn` pass to the composer (`ChatComposer`): `text` puts a draft in the field; none sends it.
     static let composeNotification = Notification.Name("cmux.chat.bench.compose")
     /// The `retitle` pass to the shell (CmuxMobileShell `ChatBenchLaunch`): `kind` is `tabs` (the open
@@ -530,7 +532,8 @@ final class ChatScrollBench: NSObject {
     private var lastRowMove: CGFloat = 0
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
-    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked"]
+    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked",
+                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.snapshots", "chat.foldSpring"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -863,7 +866,7 @@ final class ChatScrollBench: NSObject {
                 steps += toNewest
                 steps.append(quiet("streamOn", .stream(on: true), 20))
                 steps += toNewest
-                steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: 100))
+                steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: Self.kindSeconds))
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 steps += [quiet("rest", .rest, 4)] + toNewest
                 steps += [quiet("dragUp", .drag(velocity: -0.5 * screen / 0.5), 0.5), quiet("rest", .rest, 0.6)]
@@ -2808,6 +2811,14 @@ final class ChatScrollBench: NSObject {
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
         if runCounts["reloadTail"] != nil || runCounts["reloadChecked"] != nil { summary["reloadCheck"] = runCounts.mapValues { num($0, 0) } }
+        if ChatHostedRegistrations.probes > 0 {
+            // The pool probe's counts (`CMUX_MOBILE_CHAT_POOL_PROBE`): reconfigures it looked at, those about to
+            // dequeue from another pool than their cell's, and the planted one.
+            let probe: [String: Any] = ["probed": num(runCounts["poolProbed"] ?? 0, 0), "mismatched": num(runCounts["poolMismatch"] ?? 0, 0),
+                                        "planted": num(runCounts["poolPlanted"] ?? 0, 0), "mode": ChatHostedRegistrations.probes,
+                                        "kept": ChatTranscriptList.keepsCellPool]
+            summary["poolProbe"] = probe
+        }
         if let error { summary["error"] = error }
         for name in passes {
             let lines = results.filter { $0["pass"] as? String == name }
