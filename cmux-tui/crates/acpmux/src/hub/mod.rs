@@ -367,6 +367,7 @@ mod prompt_attribution;
 pub(crate) mod prompt_images;
 mod prompt_index;
 mod prompt_ledger;
+mod prompt_index;
 mod prompt_line;
 #[cfg(test)]
 mod prompt_line_tests;

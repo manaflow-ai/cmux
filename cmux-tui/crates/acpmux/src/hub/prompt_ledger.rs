@@ -490,8 +490,8 @@ impl Hub {
         // Only this prompt's records, as the arms below join them, are read whole: those naming
         // it, those of a turn or digest one of them names, every Stop (`stopped_turns`), and
         // those whose list (a digest's `took`) names one of its prompts.
-        let (kinds, mut keep) = (PROMPT_STATE_KINDS, keep_prompt(prompt_id));
-        let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut |rec| {
+        let kinds = PROMPT_STATE_KINDS;
+        let mut visit = |rec: EventRecord| {
             let field = |k: &str| rec.msg.get(k).and_then(Value::as_str);
             // Admission installs the live turn before user_message is durable. Stop can
             // therefore be journaled before we learn which turn owns this prompt.
@@ -669,7 +669,17 @@ impl Hub {
                 ended = Some(json!({"stopReason": "cancelled", "status": "cancelled"}));
             }
             true
-        });
+        };
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds) {
+            for record in records {
+                if !visit(record) {
+                    break;
+                }
+            }
+        } else {
+            let mut keep = keep_prompt(prompt_id);
+            let _ = self.store.scan_kinds_keyed(&session.id, kinds, &mut keep, &mut visit);
+        }
         let Some(turn_id) = turn_id else {
             return if outcome { self.last_turn_outcome(session, prompt_id) } else { None };
         };
