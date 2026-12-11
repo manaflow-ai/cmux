@@ -1188,7 +1188,7 @@ jobs:
         timeout-minutes: 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ci-infra-overlay-cmux-next
+          name: ci-infra-overlay-run  # one overlay per run, first upload wins (ci-infra-overlay.yml)
           path: ${{ runner.temp }}/ci-infra/scripts/ci
           retention-days: 1  # retention-class: handoff
           include-hidden-files: true
