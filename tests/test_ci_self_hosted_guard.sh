@@ -591,7 +591,6 @@ check_dmg_signing_uses_build_keychain() {
   for needle in \
     'CODESIGN_TOOL="${CMUX_CODESIGN_TOOL:-/usr/bin/codesign}"' \
     '"$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"' \
-    '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' \
     '--sign "$APPLE_SIGNING_IDENTITY"' \
     '"$CODESIGN_TOOL" --verify --verbose=2 "$out"' \
     'package_signed_dmg "$APP_PATH" "$DMG_RELEASE" "$DMG_TMP_DIR"' \
@@ -603,6 +602,14 @@ check_dmg_signing_uses_build_keychain() {
       exit 1
     fi
   done
+  # The DMG is signed in the job's own signing keychain: build.keychain, or since #78543 the per-job name
+  # scripts/ci/lib/signing-runtime-guard.sh gives (cmux_signing_keychain_name), which the helper must source.
+  if ! grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain' "$nightly_helper" &&
+    ! { grep -Fq -- '"$CODESIGN_RETRY_TOOL" --force --timestamp --keychain "$(cmux_signing_keychain_name)"' "$nightly_helper" &&
+      grep -Fq -- 'source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"' "$nightly_helper"; }; then
+    echo "FAIL: nightly notarization helper must sign the DMG through the job's signing keychain before submission"
+    exit 1
+  fi
 
   if grep -Eq -- '--identity([=[:space:]]|$)' "$release_workflow"; then
     echo "FAIL: release.yml must not let create-dmg codesign outside build.keychain"
@@ -1065,6 +1072,10 @@ check_no_github_hosted_runners() {
     # The visual gate's runner pick holds secrets and has no claim gate: the reserved nightly-only mini on a
     # nightly-next first attempt (the guarded bootstrap selector), else hosted Ubuntu, never Blacksmith.
     # Called only by nightly.yml (a nightly job, never Blacksmith); it holds contents: write and OIDC.
+    # backend-migrations' plan job: pull_request_target runs it for a fork's pull request, so no variable, re-run
+    # spill or owned label may pick its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows): a
+    # fork's code never reaches the fleet. It holds a read-only token, no secret, and runs base tooling only (#79808).
+    "backend-migrations.yml:    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request"
     # Dispatch-only Intel compatibility leg; Blacksmith has no Intel macOS image.
     # GitHub retired macos-14, so it is no longer an exception (#17068).
     "ci-macos-compat.yml:          - os: macos-15-intel"
@@ -1073,6 +1084,9 @@ check_no_github_hosted_runners() {
     # branch picks a GitHub-hosted label (scripts/ci/check_no_hosted_runs_on.py reads the expression).
     "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref != 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
     "nightly.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || vars.CI_NIGHTLY_MINI != '' && 'glaeda-trusted-next-signing' || 'glaeda-trusted-next-signing' }}"
+    # PR routing runs hosted on pull_request so land-queue checks never wait behind the shared cmux-linux queue.
+    "ci-infra-overlay.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
+    "pr-router.yml:    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
     # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
     # "It's fine to sign on GitHub hosted tonight"). Unset, they keep the trusted signer.
   )
@@ -1596,6 +1610,7 @@ PYTHON
   # Never exempt a bare label, another track, or an unguarded variable.
   local nightly_only_selector="github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
   local nightly_only_bootstrap="github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER"
+  local rc_xl_builder_selector="github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
   # Nightly native build selectors are pooled: main cache-writing builds use
   # the trusted pool, and NEXT build/prepare jobs use the controller-managed
   # side pool on attempt 1. Both are guarded by repository, event, ref, and
@@ -1624,6 +1639,7 @@ PYTHON
     if [[ "${line%%:*}" == "$ROOT_DIR/.github/workflows/nightly.yml" ]]; then
       content="${content/"$nightly_only_selector"/}"
       content="${content/"$nightly_only_bootstrap"/}"
+      content="${content/"$rc_xl_builder_selector"/}"
       content="${content/"$next_trusted_selector"/}"
       # Repository identity is a trust predicate, never a runner label.
       content="${content/"$next_repository_guard"/}"
