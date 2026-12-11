@@ -203,6 +203,12 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert secret_steps[0].get("name") == "Journey"
 
 
+def test_cloud_dogfood_cli_passes_the_selected_team_scope() -> None:
+    journey = (ROOT / "scripts/cmux-next/cloud-vm-dogfood-journey.ts").read_text()
+    assert 'const cliTeam = sessionAuth?.team ?? (useService ? serviceTeam : "");' in journey
+    assert 'CMUX_VM_TEAM_ID: cliTeam' in journey
+
+
 def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
     image_promote = workflow("cloud-vm-image-promote.yml")
     assert set(image_promote["on"]) == {"workflow_dispatch"}

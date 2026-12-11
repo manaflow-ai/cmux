@@ -592,10 +592,27 @@ export function AdvancedInfo() {
         <section className="group" data-card="advanced">
           <h3 className="group-title">Configuration</h3>
           <div className="rows">
+            {/* One row: the file's path, Show in Finder and Open (Leo 2026-12-08: the separate Open
+                cmux-next.json card merged in). */}
             <ActionRow title={t("settingsWindow.settingsFile")} help="">
-              <span className="row-help selectable">{host.settings_file}</span>
-              <Button type="button" className="button" onClick={() => store.revealSettingsFile()}>
+              <span className="row-help selectable" data-settings-file="">
+                {host.settings_file}
+              </span>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="reveal"
+                onClick={() => store.revealSettingsFile()}
+              >
                 {t("settingsWindow.showInFinder")}
+              </Button>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="open"
+                onClick={() => store.openNative("cmuxJSON")}
+              >
+                {t("settingsPage.settingsFile.open")}
               </Button>
             </ActionRow>
           </div>

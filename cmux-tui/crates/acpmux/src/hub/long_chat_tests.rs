@@ -54,7 +54,7 @@ fn long_log(turns: u64) -> Vec<EventRecord> {
 }
 
 fn hub_over(sessions: &std::path::Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
