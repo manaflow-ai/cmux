@@ -28,6 +28,8 @@ public actor ImportCookieSync {
     private let keySource: any SafeStorageKeyProviding
     private let stateDirectory: URL
     private let stopped: Stopped
+    /// The cmux profile's own `Cookies` database for an import target id (nil: none to compare against).
+    private let cmuxCookies: @Sendable (String) -> URL?
     private let log = Logger(subsystem: "com.cmuxterm.app.next", category: "cookie-sync")
     private var handle: CookieSyncHandle?
     /// Counts the syncs started: a report or an import of an earlier one changes nothing.
@@ -54,14 +56,18 @@ public actor ImportCookieSync {
     /// - Parameters:
     ///   - stateDirectory: Where the Rust sync keeps each source's last committed state.
     ///   - keys: The Keychain reader (each session reads through one ``OneReadSafeStorage``).
+    ///   - cmuxCookies: The target profile's own `Cookies` database: a cookie it holds newer than the
+    ///     source's is never overwritten (``KeepNewerInCmux``).
     public init(store: ImportedDataStore, grants: BrowserFolderGrants?, destination: any CookieDestination,
-                keys: any SafeStorageKeyProviding, stateDirectory: URL, stopped: @escaping Stopped) {
+                keys: any SafeStorageKeyProviding, stateDirectory: URL,
+                cmuxCookies: @escaping @Sendable (String) -> URL? = { _ in nil }, stopped: @escaping Stopped) {
         self.store = store
         self.grants = grants
         self.destination = destination
         keySource = keys
         self.stateDirectory = stateDirectory
         self.stopped = stopped
+        self.cmuxCookies = cmuxCookies
     }
 
     /// The sources being watched now.
@@ -172,7 +178,8 @@ public actor ImportCookieSync {
         self.keys = keys
         let started = ContinuousClock.now
         do {
-            let writes = CurrentSyncOnly(destination: destination) { [weak self] in await self?.isCurrent(sync) ?? false }
+            let newer = KeepNewerInCmux(destination: destination, database: cmuxCookies)
+            let writes = CurrentSyncOnly(destination: newer) { [weak self] in await self?.isCurrent(sync) ?? false }
             let result = try await CookieImporter(destination: writes, keys: keys)
                 .run(Self.profile(record, file: file), into: record.targetProfileID, filter: CookieDomainFilter(report.changed))
             let milliseconds = stats.imported(result.written, in: ContinuousClock.now - started)
@@ -320,6 +327,46 @@ private struct CurrentSyncOnly: CookieDestination {
     func setCookies(_ cookies: [ImportedCookie], profileID: String) async throws -> CookieWriteResult {
         guard await isCurrent() else { return CookieWriteResult(written: 0, rejected: 0) }
         return try await destination.setCookies(cookies, profileID: profileID)
+    }
+}
+
+/// Leo (2026-12-10): "i remember cookies kept breaking with updates to chromium. we want to make sure all that has
+/// good lifecycles and states and stuff". A sync re-imports a changed site whole; a cookie the cmux profile set after
+/// the source's copy (the person signed in again in cmux) is newer and stays: only the source cookies the cmux
+/// profile does not hold newer are written (`cmux_cookie_sync_held_newer`, by creation time). An unreadable cmux
+/// database writes nothing (the change is reported again), never an overwrite.
+struct KeepNewerInCmux: CookieDestination {
+    let destination: any CookieDestination
+    let database: @Sendable (String) -> URL?
+
+    func setCookies(_ cookies: [ImportedCookie], profileID: String) async throws -> CookieWriteResult {
+        guard !cookies.isEmpty, let file = database(profileID) else { return try await destination.setCookies(cookies, profileID: profileID) }
+        guard let held = Self.heldNewer(cookies, in: file) else { throw CookieImportError.storeUnavailable }
+        let kept = zip(cookies, held).compactMap { $1 ? nil : $0 }
+        guard !kept.isEmpty else { return CookieWriteResult(written: 0, rejected: 0) }
+        return try await destination.setCookies(kept, profileID: profileID)
+    }
+
+    /// Per cookie, whether `file` holds it created later; nil when it could not be read.
+    static func heldNewer(_ cookies: [ImportedCookie], in file: URL) -> [Bool]? {
+        struct Candidate: Encodable { let host: String; let name: String; let path: String; let created: Int64 }
+        let candidates = cookies.map { cookie in
+            Candidate(host: cookie.domain, name: cookie.name, path: cookie.path,
+                      created: cookie.created.map { Int64(($0.timeIntervalSince1970 + 11_644_473_600) * 1_000_000) } ?? 0)
+        }
+        guard let json = try? JSONEncoder().encode(candidates) else { return nil }
+        var held = [UInt8](repeating: 0, count: cookies.count)
+        let path = Array(file.path.utf8)
+        let count = path.withUnsafeBufferPointer { target in
+            json.withUnsafeBytes { bytes in
+                held.withUnsafeMutableBufferPointer { out in
+                    cmux_cookie_sync_held_newer(target.baseAddress, target.count, bytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                                bytes.count, out.baseAddress, out.count)
+                }
+            }
+        }
+        guard count == Int64(cookies.count) else { return nil }
+        return held.map { $0 != 0 }
     }
 }
 
