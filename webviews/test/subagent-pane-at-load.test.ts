@@ -203,7 +203,8 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     page.evaluate(async () => {
       type Bridge = { revealTurn?(value: string): void };
       const w = window as unknown as { cmuxAcpmuxBridge?: Bridge; __parentFrames?: string[]; __frames?: number };
-      for (let n = 0; n < 400 && !w.cmuxAcpmuxBridge?.revealTurn; n += 1)
+      // A cold dev server's first page can take tens of seconds to install its bridge.
+      for (let n = 0; n < 2400 && !w.cmuxAcpmuxBridge?.revealTurn; n += 1)
         await new Promise((resolve) => setTimeout(resolve, 25));
       w.cmuxAcpmuxBridge!.revealTurn!("subagent:a1");
       w.__parentFrames = [];
