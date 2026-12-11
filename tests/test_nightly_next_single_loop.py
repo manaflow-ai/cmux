@@ -63,7 +63,7 @@ else:
     # the retry then runs at that newer head, so resuming this run's unsigned app would publish the older one.
     # Run 48712495851: the dispatch on github.token alone hit a spent installation hour five times and the loop
     # stopped. The step that dispatches goes out on the CI pool with spares.
-    ask = next((step for step in retry.get("steps", []) if "retry-ask-push-group.sh" in str(step.get("run", ""))), {})
+    ask = next((step for step in retry.get("steps", []) if step.get("name") == "Ask the push group for the newest head"), {})
     if "CI_POOL_GH_TOKEN" not in str((ask.get("env") or {}).get("GH_TOKEN_SPARES", "")):
         failures.append("retry-nightly-next's dispatch must go out on the CI pool with spares (GH_TOKEN_SPARES)")
     if "nightly_next_unsigned_run" in body:
