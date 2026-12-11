@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48891762447",
+  "recorded_at": "2026-12-11T23:01:12Z",
+  "reason": "cmux-tui 9e589336fe67 changes the image's cmux-tui (pinned 9f177e2c1b69)",
+  "dry_run": false,
+  "cmux_tui": "9e589336fe67cf77a9c6f8f22738e2f0139fd69c",
+  "fixes": [
+    {
+      "sha": "d42fea7342837eb51114f69093f966f4015e0704",
+      "mergedAt": "2026-12-11T14:04:52-08:00",
+      "subject": "acpmux: send routes a name to its reply_to stand-in here, as resolve does (#80973)"
+    },
+    {
+      "sha": "518020befc40b77d9ae899434cd2cc36b19c8ea9",
+      "mergedAt": "2026-12-11T22:03:54Z",
+      "subject": "fix(acpmux): cold_archive tests age their idle chats' logs (#79543 base red) (#80929)"
+    },
+    {
+      "sha": "199fee42ec10e36bcb81b8a935c720741befe227",
+      "mergedAt": "2026-12-11T22:03:50Z",
+      "subject": "fix(acpmux): peer_verbs test reads OWN_HELP_SCOPES from extra_help.rs (#76764 base red) (#80924)"
+    },
+    {
+      "sha": "d96b390496570daf0e53c753c539f3026008be49",
+      "mergedAt": "2026-12-11T22:02:15Z",
+      "subject": "fix(acpmux): mark AGY_LOGS_FOR_TEST as holding no hook (test_hooks_tree base red) (#80849)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T23:01:12Z",
+    "snapshot_id": "sh-3af5c7ae948947219d30722a0ad7e903",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48891762447): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "179a03c2b780297032ecdfc24ace0ba7e4a02d9c",
+    "image": "cloud-native-auto-9e589336-48891762447-1",
+    "revision": "ci-48891762447-1",
+    "at": "2026-12-11T23:01:12Z"
+  },
+  "rolled_back": false
+}
