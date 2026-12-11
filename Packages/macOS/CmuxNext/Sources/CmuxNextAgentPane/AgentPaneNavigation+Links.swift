@@ -26,13 +26,18 @@ extension AgentPaneNavigation {
     /// password, and only by spending a real user gesture in the pane (``AgentPaneUserGestures``,
     /// which page script cannot record), so WebKit's link-activated flag is never the only proof.
     /// True when it opened.
-    /// A cmux app link (``isCmuxAppLink(_:)``) spends the gesture too and goes to `openApp`, the
-    /// app's own `link.open` (``LinkRouter/appLink``), never to the system.
+    /// A cmux app link (``isCmuxAppLink(_:)``) spends the gesture too and uses the pane's `open`
+    /// closure, preserving the clicked tab as the source. Tests may provide `openApp` to observe
+    /// or replace that app-link path. App links never go to the system.
     @MainActor static func openOutside(_ url: URL, gestures: AgentPaneUserGestures, open: (URL) -> Void,
-                                       openApp: (URL) -> Bool = { LinkRouter.shared.appLink($0, .init()) }) -> Bool {
+                                       openApp: ((URL) -> Bool)? = nil) -> Bool {
         if isCmuxAppLink(url) {
             guard gestures.consume() else { return false }
-            return openApp(url)
+            if let openApp { return openApp(url) }
+            // The pane's opener carries the clicked view's source tab. Keep app links on that
+            // path too, instead of falling back to LinkRouter's focused-pane default.
+            open(url)
+            return true
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               url.user == nil, url.password == nil, url.host?.isEmpty == false,

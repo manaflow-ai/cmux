@@ -45,7 +45,7 @@ enum CmuxAppLinks {
         guard link != nil || bare != nil else { return nil }
         let web = { @MainActor in LinkRouter.shared.open(url, as: click) }
         let intent: WindowActivation.Intent = click.background ? .bringForward : .raise
-        return (try? DeepLinkNavigator(services: services).openAgentLink(link, bare: bare, intent, asking: false, notFound: bare.map(DeepLink.isAgentReference) == true ? nil : web)) != nil
+        return (try? DeepLinkNavigator(services: services).openAgentLink(link, bare: bare, intent, asking: false, beside: click.source, notFound: bare.map(DeepLink.isAgentReference) == true ? nil : web)) != nil
     }
 
     /// A path link (`file:///…`: Home's form of a path an agent wrote): a file opens in the
