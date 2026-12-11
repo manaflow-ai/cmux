@@ -597,22 +597,38 @@ const HELP: &str = "cmux list-surfaces";
         self.assertIn("CMUX_SURFACE_ID", CHECKER.terminal_identity_env_names(CHECKER.TUI))
 
     def test_cli_allows_relay_transport_slot_but_rejects_resource_slot(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            tui = Path(directory)
-            path = tui / "crates/cmux-tui/src/main.rs"
-            write(
-                path,
-                """\
+        # Every public CLI file may name the transport flag, not only main.rs:
+        # `cmux ssh` forwards `--relay-slot` from cli/ssh_native.rs too.
+        for relative in (
+            "crates/cmux-tui/src/main.rs",
+            "crates/cmux-tui/src/cli.rs",
+            "crates/cmux-tui/src/cli/ssh_native.rs",
+        ):
+            with self.subTest(path=relative), tempfile.TemporaryDirectory() as directory:
+                tui = Path(directory)
+                write(
+                    tui / relative,
+                    """\
 const REMOTE_HELP: &str = "--relay-slot <routing-key>";
 const RESOURCE_HELP: &str = "--slot <value>";
 """,
+                )
+
+                diagnostics, _ = CHECKER.scan_public_boundaries(tui)
+
+                self.assertEqual(len(diagnostics), 1)
+                self.assertEqual(diagnostics[0].code, "boundary.private-identity")
+                self.assertEqual(diagnostics[0].line, 2)
+
+    def test_every_public_cli_rule_shares_the_transport_exceptions(self) -> None:
+        cli_rules = [rule for rule in CHECKER.SCAN_RULES if rule.cli_literals_only]
+        self.assertTrue(cli_rules)
+        for rule in cli_rules:
+            self.assertLessEqual(
+                CHECKER.CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
+                rule.private_identity_exceptions,
+                rule.path,
             )
-
-            diagnostics, _ = CHECKER.scan_public_boundaries(tui)
-
-            self.assertEqual(len(diagnostics), 1)
-            self.assertEqual(diagnostics[0].code, "boundary.private-identity")
-            self.assertEqual(diagnostics[0].line, 2)
 
     def test_docs_scan_only_public_entrypoints(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
