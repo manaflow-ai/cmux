@@ -397,6 +397,7 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
 const LEAD_WIDGET_CARD: Readonly<Partial<Record<Phase1LeadWidget, CategoryCard>>> = {
   updateHero: "appUpdate",
   textSize: "textSize",
+  backgroundShelf: "backdrops",
 };
 
 /** Every lazy card module `section` renders (lead, trail, and embedded Phase 1 lead widgets). */

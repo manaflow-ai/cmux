@@ -43,6 +43,7 @@ import {
   BACKGROUND_KEY,
   BACKGROUND_OPACITY_KEY,
   MATERIAL_KEY,
+  DISPLAY_ROWS,
   ROTATION_KEY,
   useBackdropsShown,
 } from "../cardRows";
@@ -77,7 +78,20 @@ function BackdropThumb({ src }: { src: string }) {
  * stays the default. Opened for a workspace, This Workspace makes the tiles choose that
  * workspace's own background (cx-t2x.5), shown while it is shown.
  */
-export function Backdrops({ focus = null, workspace = null }: { focus?: string | null; workspace?: string | null }) {
+/** `options`: under the Background shelf (Appearance > Background), only what the shelf does not
+ * draw: Screen Saver, Shuffle Your Images and the last folder, where the picture sits (Fill or Fit),
+ * Switch Automatically, how often a shuffle turns, each display's own background and rotation, and
+ * Your Images. The Phase 1 overhaul (#71825) dropped this card from the page (Leo, 2026-12-10: "on
+ * our sconsolidations, we lost a few options to customize the stuff"). */
+export function Backdrops({
+  focus = null,
+  workspace = null,
+  options = false,
+}: {
+  focus?: string | null;
+  workspace?: string | null;
+  options?: boolean;
+}) {
   const store = useStore();
   // What a tile's badges say to VoiceOver (the ▶ of a video, the cloud of a pending download).
   // It stands in for the credit tooltip as VoiceOver's description; the credit stays the pointer's
@@ -339,6 +353,131 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     if (last && last.key === key) last.choices.push(choice);
     else groups.push({ key, title: choice.collection_title ?? null, choices: [choice] });
   }
+  const switchRow = !own && (
+    <WallpaperSwitch
+      values={switchValues}
+      choices={pictures}
+      location={(read(LOCATION_KEY) as string | null) ?? null}
+      yoursFolder={usage?.folder ?? null}
+      disabled={!state.readable}
+      onWrite={(writes, label) =>
+        store.trackAppearance(
+          WALLPAPER_KEYS,
+          async () => {
+            // In order, stopping at a refusal: Background is written after the pictures it names.
+            for (const [key, value] of writes) {
+              const result = await (value === null ? store.reset(key) : store.set(key, value));
+              if (!result.ok) break;
+            }
+          },
+          { label },
+        )
+      }
+      onLocation={(value) => (value === null ? store.reset(LOCATION_KEY) : store.set(LOCATION_KEY, value))}
+      onChooseFolder={() => store.chooseBackdropFolder()}
+      rotation={rotating ? rotationRow : undefined}
+    />
+  );
+  // Where the one picture shown lies (appearance.backgroundPlacement): for All Workspaces' own
+  // picture; a shuffle, a mode or a workspace's own background has none to place here.
+  const placementPreview = !own && placementID !== null && (
+    <BackgroundPlacementPreview
+      src={`backdrop/${encodeURIComponent(encodeURIComponent(shownPicture))}`}
+      value={readPlacements(placementRow)[placementID] ?? CENTERED_FILL}
+      disabled={!state.readable}
+      onPlace={(next) => {
+        const value = placementsValue(placementRow, placementID, next);
+        void (value === null ? store.reset(PLACEMENT_KEY) : store.set(PLACEMENT_KEY, value));
+      }}
+    />
+  );
+  const ownImagesBar = (
+    <div className="backdrop-own-bar">
+      {usage !== null && (
+        <span className="row-help">{t("settingsWindow.backdropPicker.usage", formatBytes(usage.bytes, locale()))}</span>
+      )}
+      <Button type="button" className="button" onClick={() => store.revealBackdropImage()}>
+        {t("settingsWindow.showInFinder")}
+      </Button>
+    </div>
+  );
+  const ownTile = (choice: (typeof backdrops)[number]) => (
+    <div className="backdrop-own" key={choice.id}>
+      {tile(choice.id, choice.title, choice.attribution, {
+        video: choice.video,
+        pending: choice.downloaded === false,
+      })}
+      {/* The background in use stays: removing it would leave the window blank. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        icon
+        type="button"
+        className="icon-button backdrop-remove"
+        aria-label={t("settingsWindow.backdropPicker.remove", choice.title)}
+        disabled={current === choice.id}
+        onClick={() =>
+          void store
+            .removeBackdropImage(choice.id)
+            .then((bytes) => setUsage((now) => (bytes === null ? null : { bytes, folder: now?.folder ?? null })))
+        }
+      >
+        ×
+      </Button>
+    </div>
+  );
+  if (options) {
+    // The shelf draws None, Desktop, the recents, Daily Art, Upload, Link and Folder: these are the rest.
+    const yourImages = groups.find((group) => group.key === YOURS);
+    const displayRows = DISPLAY_ROWS.map((key) => rowsByKey.get(key)).filter((row) => row !== undefined);
+    const sources = screenSaver !== null || yours !== null || otherFolder !== null;
+    return (
+      <div className="backdrop-options" data-card="backdrop-options">
+        <span id={`${describe}-video`} hidden>
+          {t("settingsWindow.backdropPicker.video")}
+        </span>
+        <span id={`${describe}-pending`} hidden>
+          {t("settingsWindow.backdropPicker.downloadInSystemSettings")}
+        </span>
+        {sources && (
+          <div className="backdrop-grid">
+            {screenSaver &&
+              tile(screenSaver.id, t("settingsWindow.backdropPicker.screenSaver"), saverChoice?.title ?? null, {
+                video: true,
+                pending: screenSaver.pending,
+              })}
+            {yours &&
+              tile(
+                yours,
+                t("settingsWindow.backdropPicker.shuffleYours"),
+                t("settingsWindow.backdropPicker.shuffleYoursHelp"),
+              )}
+            {otherFolder &&
+              tile(
+                otherFolder,
+                t("settingsWindow.backdropPicker.shufflingFolder", folderName(otherFolder)),
+                otherFolder.slice(FOLDER_PREFIX.length),
+              )}
+          </div>
+        )}
+        {placementPreview}
+        {switchRow}
+        <div className="rows">
+          {!rotating && rotationRow}
+          {displayRows.map((row) => (
+            <SettingRow key={row.key} row={row} focused={focus === row.key} />
+          ))}
+        </div>
+        {yourImages && (
+          <div className="backdrop-group" data-collection={YOURS}>
+            {yourImages.title && <h4 className="row-help backdrop-group-title">{yourImages.title}</h4>}
+            {ownImagesBar}
+            <div className="backdrop-grid">{yourImages.choices.map(ownTile)}</div>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <section className="group" data-card="backdrop">
       <h3 className="group-title">{t("settingsWindow.backdropPicker.title")}</h3>
@@ -452,45 +591,9 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
           }}
         />
       )}
-      {/* Where the one picture shown lies (appearance.backgroundPlacement): for All Workspaces' own
-        picture; a shuffle, a mode or a workspace's own background has none to place here. */}
-      {!own && placementID !== null && (
-        <BackgroundPlacementPreview
-          src={`backdrop/${encodeURIComponent(encodeURIComponent(shownPicture))}`}
-          value={readPlacements(placementRow)[placementID] ?? CENTERED_FILL}
-          disabled={!state.readable}
-          onPlace={(next) => {
-            const value = placementsValue(placementRow, placementID, next);
-            void (value === null ? store.reset(PLACEMENT_KEY) : store.set(PLACEMENT_KEY, value));
-          }}
-        />
-      )}
+      {placementPreview}
       {/* Below the first tiles, so an editor opening never moves them. */}
-      {!own && (
-        <WallpaperSwitch
-          values={switchValues}
-          choices={pictures}
-          location={(read(LOCATION_KEY) as string | null) ?? null}
-          yoursFolder={usage?.folder ?? null}
-          disabled={!state.readable}
-          onWrite={(writes, label) =>
-            store.trackAppearance(
-              WALLPAPER_KEYS,
-              async () => {
-                // In order, stopping at a refusal: Background is written after the pictures it names.
-                for (const [key, value] of writes) {
-                  const result = await (value === null ? store.reset(key) : store.set(key, value));
-                  if (!result.ok) break;
-                }
-              },
-              { label },
-            )
-          }
-          onLocation={(value) => (value === null ? store.reset(LOCATION_KEY) : store.set(LOCATION_KEY, value))}
-          onChooseFolder={() => store.chooseBackdropFolder()}
-          rotation={rotating ? rotationRow : undefined}
-        />
-      )}
+      {switchRow}
       {own && ownPicture && (
         <WorkspaceOpacity background={own} onSaved={(saved) => setWorkspaceBackground({ ...own, opacity: saved })} />
       )}
@@ -508,54 +611,17 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
       {groups.map((group) => (
         <div key={group.key || "other"} className="backdrop-group" data-collection={group.key || undefined}>
           {group.title && <h4 className="row-help backdrop-group-title">{group.title}</h4>}
-          {group.key === YOURS && (
-            <div className="backdrop-own-bar">
-              {usage !== null && (
-                <span className="row-help">
-                  {t("settingsWindow.backdropPicker.usage", formatBytes(usage.bytes, locale()))}
-                </span>
-              )}
-              <Button type="button" className="button" onClick={() => store.revealBackdropImage()}>
-                {t("settingsWindow.showInFinder")}
-              </Button>
-            </div>
-          )}
+          {group.key === YOURS && ownImagesBar}
           <div className="backdrop-grid">
             {group.choices.map((choice) =>
-              choice.collection === "apple" ? (
-                tile(choice.id, choice.title, null, { pending: choice.downloaded === false })
-              ) : choice.collection === YOURS ? (
-                <div className="backdrop-own" key={choice.id}>
-                  {tile(choice.id, choice.title, choice.attribution, {
-                    video: choice.video,
-                    pending: choice.downloaded === false,
-                  })}
-                  {/* The background in use stays: removing it would leave the window blank. */}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    icon
-                    type="button"
-                    className="icon-button backdrop-remove"
-                    aria-label={t("settingsWindow.backdropPicker.remove", choice.title)}
-                    disabled={current === choice.id}
-                    onClick={() =>
-                      void store
-                        .removeBackdropImage(choice.id)
-                        .then((bytes) =>
-                          setUsage((now) => (bytes === null ? null : { bytes, folder: now?.folder ?? null })),
-                        )
-                    }
-                  >
-                    ×
-                  </Button>
-                </div>
-              ) : (
-                tile(choice.id, choice.title, choice.attribution, {
-                  video: choice.video,
-                  pending: choice.downloaded === false,
-                })
-              ),
+              choice.collection === "apple"
+                ? tile(choice.id, choice.title, null, { pending: choice.downloaded === false })
+                : choice.collection === YOURS
+                  ? ownTile(choice)
+                  : tile(choice.id, choice.title, choice.attribution, {
+                      video: choice.video,
+                      pending: choice.downloaded === false,
+                    }),
             )}
           </div>
         </div>
