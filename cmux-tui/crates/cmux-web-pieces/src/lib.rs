@@ -28,6 +28,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// The payload schema [`open`] reads.
 pub const SCHEMA: u64 = 1;
@@ -98,6 +99,8 @@ struct Payload {
     #[serde(default)]
     published_at: u64,
     #[serde(default)]
+    expires_at: Option<u64>,
+    #[serde(default)]
     pieces: BTreeMap<String, Value>,
     #[serde(default)]
     refuse: Vec<String>,
@@ -136,6 +139,8 @@ pub enum Refusal {
         serial: u64,
         floor: u64,
     },
+    /// Past its optional `expires_at` bound.
+    Expired(u64),
 }
 
 impl Refusal {
@@ -148,6 +153,7 @@ impl Refusal {
             Self::WrongPurpose(_) => "wrong_purpose",
             Self::WrongChannel(_) => "wrong_channel",
             Self::Stale { .. } => "stale",
+            Self::Expired(_) => "expired",
         }
     }
 }
@@ -162,6 +168,7 @@ impl std::fmt::Display for Refusal {
             Self::Stale { serial, floor } => {
                 write!(f, "serial {serial} is older than the last one taken ({floor})")
             }
+            Self::Expired(at) => write!(f, "the switch file expired at {at}"),
         }
     }
 }
@@ -179,10 +186,35 @@ pub fn open(
     channel: &str,
     floor: u64,
 ) -> Result<Switches, Refusal> {
+    open_at_with_ratchet(body, keys, channel, floor, 0, None)
+}
+
+/// [`open`] checking optional `expires_at` against `now` (unix seconds; 0 skips clock expiry).
+pub fn open_at(
+    body: &[u8],
+    keys: &[cmux_signed_envelope::Key],
+    channel: &str,
+    floor: u64,
+    now: u64,
+) -> Result<Switches, Refusal> {
+    open_at_with_ratchet(body, keys, channel, floor, now, None)
+}
+
+/// [`open_at`] with an isolated persistent post-quantum ratchet file at `ratchet_path`.
+pub fn open_at_with_ratchet(
+    body: &[u8],
+    keys: &[cmux_signed_envelope::Key],
+    channel: &str,
+    floor: u64,
+    now: u64,
+    ratchet_path: Option<&Path>,
+) -> Result<Switches, Refusal> {
     if body.len() > MAX_BYTES {
         return Err(Refusal::TooLarge(body.len()));
     }
-    let payload = cmux_signed_envelope::open(body, keys).map_err(Refusal::Unsigned)?;
+    let payload =
+        cmux_signed_envelope::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)
+            .map_err(Refusal::Unsigned)?;
     let payload: Payload = serde_json::from_slice(&payload)
         .map_err(|e| Refusal::Malformed(format!("the payload does not parse: {e}")))?;
     if payload.purpose != PURPOSE {
@@ -193,6 +225,16 @@ pub fn open(
     }
     if payload.channel != channel {
         return Err(Refusal::WrongChannel(payload.channel));
+    }
+    if let Some(expires_at) = payload.expires_at {
+        if expires_at < payload.published_at {
+            return Err(Refusal::Malformed(
+                "the switch file expires before it was published".to_owned(),
+            ));
+        }
+        if now > 0 && now >= expires_at {
+            return Err(Refusal::Expired(expires_at));
+        }
     }
     if payload.serial < floor {
         return Err(Refusal::Stale { serial: payload.serial, floor });
@@ -335,6 +377,15 @@ pub fn evaluate(input: &Value) -> Value {
 
 /// [`evaluate`] against `keys` (the tests' own).
 pub fn evaluate_with(input: &Value, keys: &[cmux_signed_envelope::Key]) -> Value {
+    evaluate_with_ratchet(input, keys, None)
+}
+
+/// [`evaluate_with`] using an isolated persistent post-quantum ratchet at `ratchet_path`.
+pub fn evaluate_with_ratchet(
+    input: &Value,
+    keys: &[cmux_signed_envelope::Key],
+    ratchet_path: Option<&Path>,
+) -> Value {
     let channel = input.get("channel").and_then(Value::as_str).unwrap_or_default();
     let floor = input.get("floor").and_then(Value::as_u64).unwrap_or(0);
     let active = input.get("active").and_then(Value::as_str);
@@ -347,10 +398,12 @@ pub fn evaluate_with(input: &Value, keys: &[cmux_signed_envelope::Key]) -> Value
     let last = input.get("last").and_then(switches_from_json).filter(|s| s.channel == channel);
     let (taken, refusal) = match input.get("envelope").and_then(Value::as_str) {
         None => (None, None),
-        Some(text) => match open(text.as_bytes(), keys, channel, floor) {
-            Ok(switches) => (Some(switches), None),
-            Err(refusal) => (None, Some(refusal)),
-        },
+        Some(text) => {
+            match open_at_with_ratchet(text.as_bytes(), keys, channel, floor, now, ratchet_path) {
+                Ok(switches) => (Some(switches), None),
+                Err(refusal) => (None, Some(refusal)),
+            }
+        }
     };
     let is_taken = taken.is_some();
     let switches = taken.or(last);

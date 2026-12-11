@@ -17,6 +17,8 @@ mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
 #[cfg(unix)]
+mod agent_move_v2;
+#[cfg(unix)]
 mod agent_names;
 #[cfg(unix)]
 mod agent_start;
@@ -72,13 +74,13 @@ mod engine_verbs;
 mod fs_stranded;
 #[cfg(unix)]
 mod share_requests;
+#[cfg(unix)]
+pub(crate) mod ssh_native;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
 mod change_background;
 #[cfg(unix)]
 mod chat_cd;
-#[cfg(unix)]
-mod chat_move;
 #[cfg(unix)]
 mod chat_pause;
 #[cfg(unix)]
@@ -122,8 +124,6 @@ mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
-mod cloud_preflight;
-#[cfg(unix)]
 mod cloud_preview;
 #[cfg(unix)]
 mod cloud_provider;
@@ -133,8 +133,6 @@ mod cloud_repo;
 mod cloud_retention;
 #[cfg(unix)]
 mod cloud_route;
-#[cfg(unix)]
-mod cloud_run_account;
 #[cfg(unix)]
 mod cloud_secret;
 #[cfg(unix)]
@@ -337,7 +335,9 @@ mod machine_link;
 mod machine_list_reads;
 #[cfg(unix)]
 mod machine_preview;
+#[cfg(unix)]
 mod machine_request;
+#[cfg(unix)]
 mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -420,6 +420,7 @@ mod usage_insights;
 mod video;
 #[cfg(unix)]
 mod wallpaper;
+mod welcome;
 mod wire;
 #[cfg(unix)]
 mod workflow;
@@ -704,61 +705,9 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "care",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "env",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-    "usage",
-    "feedback",
-];
-
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope> --help`; `cmux device help`,
-/// the one spelling `device` answers) for a scope in [`OWN_HELP_SCOPES`] the parser's help does not
-/// take. Global options change no help text and are dropped wherever they stood, so the scope is
-/// the first word every early dispatch reads (`raw_args.first()` for `chats` and `harness`). No-op
-/// elsewhere.
-pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
-    rewrite_help_word_on(args, Surface::current());
-}
-
-fn rewrite_help_word_on(args: &mut Vec<String>, surface: Surface) {
-    let Ok((_, command_args)) = parse_globals(args) else {
-        return;
-    };
-    let [help, scope] = command_args.as_slice() else {
-        return;
-    };
-    if help != "help" || !OWN_HELP_SCOPES.contains(&scope.as_str()) || surface.accepts(scope) {
-        return;
-    }
-    let own_help = if scope == "device" { "help" } else { "--help" };
-    *args = vec![scope.clone(), own_help.to_string()];
-}
+pub(crate) use extra_help::rewrite_help_word;
+#[cfg(test)]
+use extra_help::{OWN_HELP_SCOPES, rewrite_help_word_on};
 
 /// A scope's usage error when the scope prints its usage block as the
 /// refusal: the `--json` envelope (the usage in `details.usage`) under
@@ -1023,6 +972,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
         return code;
     }
+    // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
+    if let Some(code) = welcome::run_if_requested(args) {
+        return code;
+    }
     #[cfg(unix)]
     if let Some(code) = dev::run_if_requested(args, surface) {
         return code;
@@ -1161,11 +1114,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_cd::run_if_requested(args) {
         return code;
     }
-    // `chat move SESSION --on local|cloud|auto`: Local, Cloud or AutoCloud (chat_move.rs).
-    #[cfg(unix)]
-    if let Some(code) = chat_move::run_if_requested(args) {
-        return code;
-    }
     // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
     #[cfg(unix)]
     if let Some(code) = chat_pause::run_if_requested(args) {
@@ -1214,7 +1162,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
-        .or_else(|| cloud_preflight::run_if_requested(args))
         .or_else(|| hub::run_if_requested(args))
         .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
@@ -1244,7 +1191,6 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
-        .or_else(|| cloud_run_account::run_if_requested(args))
         .or_else(|| cloud_retention::run_if_requested(args))
         .or_else(|| cloud_pause_all::run_if_requested(args))
         .or_else(|| vm_usage::run_if_requested(args))

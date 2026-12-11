@@ -72,7 +72,8 @@ extension CornerFlush {
     /// What `current`, `chosen` and `isChosen` read, from the settings, the tunable and the density.
     @MainActor static var currentRequest: CornerFlushCurrentRequest {
         CornerFlushCurrentRequest(
-            compact: Metrics.density == .compact, gooeyTabs: DesignSettings.shared.gooeyTabs.isOn,
+            compact: !DesignSettings.shared.chromeStyle.drawsShell && Metrics.density == .compact,
+            gooeyTabs: DesignSettings.shared.gooeyTabs.isOn,
             tunableOverride: tunable.override, setting: DesignSettings.shared.cornerFlush, defaultFits: defaultFits)
     }
 

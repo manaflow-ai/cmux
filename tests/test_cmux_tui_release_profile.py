@@ -258,9 +258,11 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         rc, _ = self.args("fast")
         self.assertEqual(rc, 2)
 
-    def test_main_and_rc_keep_the_release_profile(self):
+    def test_main_and_rc_build_the_nightly_profile_too(self):
+        # Leo, 2026-12-08, before a release cut with dozens of builds: "if going to 16 lets us do that
+        # We should". main, rc/** and the rc-dry/** dry run build the giants at 16 units like every other ref.
         shipped = profiles()["shipped"]
-        self.assertEqual(shipped["release_profile_main"], "release")
+        self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
@@ -268,7 +270,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && "), value)
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/'))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 

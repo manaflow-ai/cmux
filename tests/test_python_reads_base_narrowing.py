@@ -180,11 +180,12 @@ class BaseComparisonNarrowingTests(unittest.TestCase):
         self.assertIn("tests/test_red_a.py", called_cmd)
         self.assertNotIn("tests/test_ok.py", called_cmd)
 
-    def test_worker_jobs_scales_up_to_sixteen_without_exceeding_cpus(self) -> None:
-        self.assertEqual(step.worker_jobs(None), 1)
-        self.assertEqual(step.worker_jobs(4), 4)
-        self.assertEqual(step.worker_jobs(16), 16)
-        self.assertEqual(step.worker_jobs(64), 16)
+    def test_worker_jobs_respects_shard_cap_without_exceeding_cpus(self) -> None:
+        # Each shard shares its runner with three others; the copied runner caps each at eight.
+        for cpus, expected in ((None, 1), (-1, 1), (0, 1), (1, 1), (4, 4),
+                               (7, 7), (8, 8), (9, 8), (16, 8), (64, 8)):
+            with self.subTest(cpus=cpus):
+                self.assertEqual(step.worker_jobs(cpus), expected)
 
 
 class LongestFirstSubmitOrderTests(unittest.TestCase):
@@ -218,6 +219,203 @@ class LongestFirstSubmitOrderTests(unittest.TestCase):
         rendered = output.getvalue()
         self.assertLess(rendered.index("==> tests/test_par_a.py"), rendered.index("==> tests/test_par_b.py"))
         self.assertLess(rendered.index("==> tests/test_par_b.py"), rendered.index("==> tests/test_par_c.py"))
+
+
+SHARDED_LANE_TEST = """\
+import os, pathlib, sys
+import unittest_shard
+log = pathlib.Path(os.environ["LANE_LOG"])
+shard_arg = next((sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == "--shard"), "none")
+with log.open("a", encoding="utf-8") as stream:
+    stream.write(f"shard {shard_arg}\\n")
+print(f"ran shard {shard_arg}", end="")
+if shard_arg == os.environ.get("FAIL_SHARD"):
+    print("\\nFAIL: test_boom (__main__.Suite)")
+    raise SystemExit(1)
+if __name__ == "__main__":
+    unittest_shard.main()
+"""
+
+HELPER_ONLY_SHARD_TEST = """\
+\"\"\"Mentions unittest_shard.main() in a docstring and inside a helper, not under __main__.\"\"\"
+import sys
+def _helper():
+    unittest_shard.main()
+assert "--shard" not in sys.argv, f"unexpected --shard: {sys.argv}"
+print("plain test ok")
+"""
+
+
+class ShardedFileFanoutTests(unittest.TestCase):
+    """Tests using unittest_shard.main() fan out across parallel --shard K/N workers when --jobs > 1."""
+
+    def _make_lane(self, entries: dict[str, tuple[str, bool]]) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="cmux-lane-shard-fanout-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "tests").mkdir()
+        (root / "tests" / "unittest_shard.py").write_text("def main(): pass\n", encoding="utf-8")
+        reg_lines = ["version = 1\n"]
+        for name, (source, is_serial) in entries.items():
+            (root / "tests" / f"{name}.py").write_text(source, encoding="utf-8")
+            reg_lines.append(f'\n[[test]]\npath = "tests/{name}.py"\nlane = "lane-a"\n')
+            if is_serial:
+                reg_lines.append("serial = true\n")
+        (root / "tests" / "test-execution.toml").write_text("".join(reg_lines), encoding="utf-8")
+        return root
+
+    def test_sharded_file_fans_out_under_parallel_jobs_and_emits_single_header(self) -> None:
+        root = self._make_lane({
+            "test_a_plain": (HELPER_ONLY_SHARD_TEST, False),
+            "test_b_sharded": (SHARDED_LANE_TEST, False),
+        })
+        log = root / "lane.log"
+        log.touch()
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.dict(runner.os.environ, {"LANE_LOG": str(log), "PYTHONPATH": str(root / "tests")}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "4"])
+        self.assertEqual(code, 0, output.getvalue())
+        shards = sorted(line.split()[1] for line in log.read_text().splitlines() if line.startswith("shard "))
+        self.assertEqual(shards, ["1/4", "2/4", "3/4", "4/4"])
+        rendered = output.getvalue()
+        self.assertEqual(rendered.count("==> tests/test_b_sharded.py "), 1, rendered)
+        self.assertIn("ran shard 1/4\nran shard 2/4\nran shard 3/4\nran shard 4/4\n", rendered)
+
+    def test_sharded_file_failure_propagates_and_parses_in_base_narrowing(self) -> None:
+        root = self._make_lane({"test_sharded_fail": (SHARDED_LANE_TEST, False)})
+        log = root / "lane.log"
+        log.touch()
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.dict(runner.os.environ, {"LANE_LOG": str(log), "FAIL_SHARD": "3/3",
+                                                    "PYTHONPATH": str(root / "tests")}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "3"])
+        self.assertEqual(code, 1, output.getvalue())
+        rendered = output.getvalue()
+        self.assertEqual(rendered.count("==> tests/test_sharded_fail.py FAILED (exit 1)"), 1, rendered)
+        head_out = root / "head.out"
+        head_out.write_text(rendered, encoding="utf-8")
+        self.assertEqual(step.head_failed_paths(head_out), {"tests/test_sharded_fail.py"})
+
+    def test_jobs_one_does_not_fan_out(self) -> None:
+        root = self._make_lane({
+            "test_serial_sharded": (SHARDED_LANE_TEST, True),
+            "test_conc_sharded": (SHARDED_LANE_TEST, False),
+        })
+        log = root / "lane.log"
+        log.touch()
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.dict(runner.os.environ, {"LANE_LOG": str(log), "PYTHONPATH": str(root / "tests")}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "1"])
+        self.assertEqual(code, 0, output.getvalue())
+        shards = [line.split()[1] for line in log.read_text().splitlines() if line.startswith("shard ")]
+        self.assertEqual(shards, ["none", "none"])
+
+    def test_serial_entry_does_not_fan_out_even_under_parallel_jobs(self) -> None:
+        root = self._make_lane({
+            "test_serial_sharded": (SHARDED_LANE_TEST, True),
+            "test_conc_sharded": (SHARDED_LANE_TEST, False),
+        })
+        log = root / "lane.log"
+        log.touch()
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.dict(runner.os.environ, {"LANE_LOG": str(log), "PYTHONPATH": str(root / "tests")}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "4"])
+        self.assertEqual(code, 0, output.getvalue())
+        lines = [line.split()[1] for line in log.read_text().splitlines() if line.startswith("shard ")]
+        self.assertEqual(lines[0], "none", lines)
+        self.assertEqual(sorted(lines[1:]), ["1/4", "2/4", "3/4", "4/4"])
+
+    def test_real_unittest_shard_single_case_file_passes_under_four_shards(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="cmux-lane-real-shard-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        (root / "tests").mkdir()
+        shutil.copy2(ROOT / "tests" / "unittest_shard.py", root / "tests" / "unittest_shard.py")
+        (root / "tests" / "test_single.py").write_text(
+            "import importlib.util, unittest\n"
+            "from pathlib import Path\n"
+            "class Only(unittest.TestCase):\n"
+            "    def test_one(self):\n"
+            "        self.assertTrue(True)\n"
+            "if __name__ == '__main__':\n"
+            "    _s = importlib.util.spec_from_file_location('unittest_shard', Path(__file__).resolve().parent / 'unittest_shard.py')\n"
+            "    unittest_shard = importlib.util.module_from_spec(_s)\n"
+            "    _s.loader.exec_module(unittest_shard)\n"
+            "    unittest_shard.main()\n",
+            encoding="utf-8",
+        )
+        (root / "tests" / "test-execution.toml").write_text(
+            'version = 1\n\n[[test]]\npath = "tests/test_single.py"\nlane = "lane-a"\n',
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with mock.patch.object(runner, "ROOT", root), \
+                mock.patch.object(runner, "recorded_seconds", return_value={}), \
+                mock.patch.object(runner.sys, "stdout", output):
+            code = runner.main(["--lane", "lane-a", "--jobs", "4"])
+        self.assertEqual(code, 0, output.getvalue())
+        self.assertIn("==> tests/test_single.py ok", output.getvalue())
+
+    def test_supports_unittest_shard_detects_main_guard_and_rejects_helpers_or_docstrings(self) -> None:
+        root = Path(tempfile.mkdtemp(prefix="cmux-shard-detect-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        real_shape = root / "test_real_shape.py"
+        real_shape.write_text(
+            "import importlib.util\n"
+            "from pathlib import Path\n"
+            "if __name__ == '__main__':\n"
+            "    _spec = importlib.util.spec_from_file_location('unittest_shard', Path('unittest_shard.py'))\n"
+            "    unittest_shard = importlib.util.module_from_spec(_spec)\n"
+            "    _spec.loader.exec_module(unittest_shard)\n"
+            "    unittest_shard.main()\n",
+            encoding="utf-8",
+        )
+        orelse_only = root / "test_orelse_only.py"
+        orelse_only.write_text(
+            "if __name__ == '__main__':\n"
+            "    pass\n"
+            "else:\n"
+            "    unittest_shard.main()\n",
+            encoding="utf-8",
+        )
+        helper_only = root / "test_helper_only.py"
+        helper_only.write_text(HELPER_ONLY_SHARD_TEST, encoding="utf-8")
+        plain = root / "test_plain.py"
+        plain.write_text("import unittest\nif __name__ == '__main__':\n    unittest.main()\n", encoding="utf-8")
+        self.assertTrue(runner.supports_unittest_shard(real_shape))
+        self.assertFalse(runner.supports_unittest_shard(orelse_only))
+        self.assertFalse(runner.supports_unittest_shard(helper_only))
+        self.assertFalse(runner.supports_unittest_shard(plain))
+        self.assertFalse(runner.supports_unittest_shard(root / "missing.py"))
+
+    def test_combine_shard_results_prefers_timeout_and_preserves_newlines(self) -> None:
+        combined = runner.combine_shard_results("tests/test_x.py", [
+            runner.Result("tests/test_x.py", 0, 1.5, "shard 1 ok"),
+            runner.Result("tests/test_x.py", 1, 2.0, "FAIL: a"),
+            runner.Result("tests/test_x.py", runner.TIMEOUT_EXIT, 900.0, "timed out\n"),
+            runner.Result("tests/test_x.py", 0, 0.5, ""),
+        ])
+        self.assertEqual(combined.returncode, runner.TIMEOUT_EXIT)
+        self.assertEqual(combined.seconds, 900.0)
+        self.assertEqual(combined.output, "shard 1 ok\nFAIL: a\ntimed out\n")
+
+    def test_sharded_files_submit_before_unsharded_files(self) -> None:
+        paths = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+        seconds = {"tests/test_a.py": 200.0, "tests/test_b.py": 5.0, "tests/test_c.py": 50.0}
+        self.assertEqual(
+            runner.concurrent_submit_order(paths, seconds, sharded={"tests/test_b.py"}),
+            [1, 0, 2],
+        )
 
 
 if __name__ == "__main__":

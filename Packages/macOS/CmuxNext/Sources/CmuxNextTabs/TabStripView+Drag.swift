@@ -4,6 +4,20 @@ import CmuxNextWakeups
 import QuartzCore
 // In-strip drag reorder and the hand-off to the App drag session.
 extension TabStripView {
+    /// Whether a tab or group drag is active in or hovering over this strip.
+    var isDraggingTabOrGroup: Bool {
+        drag != nil || detachedID != nil || dropPlaceholderIndex != nil || phantomPoint != nil
+            || groups.drag != nil || groups.detachedGroupID != nil
+    }
+
+    /// Hides `+` and its pane-type chooser while dragging tabs in or over the strip, restoring them when the drag ends.
+    func syncNewTabControlsVisibility() {
+        let hide = !model.showsNewTabButton || isDraggingTabOrGroup
+        if newTabButton.isHidden != hide { newTabButton.isHidden = hide }
+        let hideMenu = hide || !showsTypeChooser
+        if newTabMenuButton.isHidden != hideMenu { newTabMenuButton.isHidden = hideMenu }
+    }
+
     // MARK: - Drag reorder
 
     func beginDrag(_ press: TabStripPress) {
@@ -28,11 +42,11 @@ extension TabStripView {
             grabY: local.y,
             lastMoveX: contentX
         )
-        drag?.haptics.update(TabDragSlot(index: index, group: displayed[index].groupID)) // the lift's slot: quiet
         self.press = nil
         setHovered(nil)
         hoverCards.dismiss(.action)
         cells[press.id]?.isLifted = true
+        reportCornerLead()
         escapeMonitor.install()
         TabSeparatorVisibility.apply(to: self)
     }
@@ -80,7 +94,6 @@ extension TabStripView {
         if moved { drag.lastMoveX = contentX }
         drag.currentIndex = index
         drag.targetGroup = group
-        drag.haptics.update(TabDragSlot(index: index, group: group))
         self.drag = drag
         if moved {
             relayout(animated: !reduceMotion)
@@ -144,6 +157,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cells[drag.id]?.isLifted = false
+        reportCornerLead()
         if !dragCompanions.isEmpty { return endMultiDrag(drag) }
         // The release settles into the slot on a 200 ms ease-out from where it is (Chrome): `relayout`'s tabMove.
         let regrouped = drag.targetGroup != drag.originalGroup
@@ -214,6 +228,7 @@ extension TabStripView {
         self.drag = nil
         escapeMonitor.remove()
         cell.isLifted = false
+        reportCornerLead()
         detachedID = drag.id
         // Only the dragged tab leaves the strip; the other selected tabs show again (multi-tab moves
         // between strips, windows and the sidebar are a follow-up).

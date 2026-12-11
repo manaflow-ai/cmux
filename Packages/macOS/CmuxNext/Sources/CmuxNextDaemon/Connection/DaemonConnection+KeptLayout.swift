@@ -7,13 +7,23 @@ import Foundation
 public struct KeptTabRelaunch: Sendable, Equatable {
     public var surface: SurfaceID
 
-    /// The kept tabs of `tree` to restart on connect, in tree order. Parked
-    /// ones and ones in a protected folder (``TabRelaunch/startsOnShow(home:)``) wait until
-    /// their workspace is first shown.
+    /// The kept tabs of `tree` to restart on connect, in tree order. Legacy parked
+    /// tabs are included so relaunch does not wait for a workspace click. Tabs in a
+    /// protected folder still wait for their workspace's first show.
     public static func steps(tree: DaemonTree, home: String? = nil) -> [KeptTabRelaunch] {
-        tree.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
-            .filter { $0.kind == .pty && $0.dead && $0.relaunch.map { !$0.startsOnShow(home: home) } == true }
-            .map { KeptTabRelaunch(surface: $0.surface) }
+        var steps: [KeptTabRelaunch] = []
+        for workspace in tree.workspaces {
+            for screen in workspace.screens {
+                for pane in screen.panes {
+                    for tab in pane.tabs {
+                        guard tab.kind == .pty, tab.dead, let relaunch = tab.relaunch,
+                              relaunch.startsInBackground(home: home) else { continue }
+                        steps.append(KeptTabRelaunch(surface: tab.surface))
+                    }
+                }
+            }
+        }
+        return steps
     }
 }
 

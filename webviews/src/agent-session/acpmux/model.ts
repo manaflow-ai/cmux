@@ -788,6 +788,10 @@ export type AcpmuxRow = {
   frame?: string;
   /// The live turn's latest row, whose last thought may still stream (conversation/turns.ts).
   live?: boolean;
+  /// An ended turn's row drawn as its live turn drew it until it is off screen
+  /// (conversation/turnEndKeep.ts, thoughts.ts `withTurnEndKept`): a thought row keeps its last
+  /// thought, and a footer that would be empty (turns.ts isEmptyFooter) keeps the live line's slot.
+  turnEndKept?: true;
   /// A running turn's status line: the title of the call in flight (WorkingFor.tsx).
   doing?: string;
   /// Status line before the turn's first output: "Thinking" beside the turn's time (WorkingFor.tsx).
@@ -924,6 +928,12 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+  /// `person` (the person's Stop or Esc), `requested` (another agent or client), `message` (its agent
+  /// was interrupted to read a message and went on in the next turn), `moved`, `quit`, `restart`,
+  /// `agent` (its harness ended it). The fold says "You stopped after" only for `person`
+  /// (conversation/turns.ts `turnTimeKey`).
+  stopCause?: string;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -1180,9 +1190,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;
@@ -2980,6 +2987,7 @@ export function finalFooterId(rows: readonly AcpmuxRow[]): string | undefined {
 }
 /// turns.ts isEmptyFooter, which this module cannot import.
 const isBlankFooter = (row: AcpmuxRow) =>
+  row.turnEndKept !== true &&
   !row.text &&
   !row.githubConnect &&
   ((row.recovered === true && (row.status === "failed" || row.status === "error")) ||

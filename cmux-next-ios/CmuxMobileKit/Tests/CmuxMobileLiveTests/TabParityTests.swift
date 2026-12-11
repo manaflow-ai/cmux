@@ -25,7 +25,8 @@ import Testing
         #expect(tabs[0].isPinned && tabs[0].group == nil)
         #expect(!tabs[1].isPinned)
         #expect(tabs[1].group == WorkspaceTab.TabGroupRef(id: "tgrp_1", name: "Review", color: "green", isSaved: true))
-        #expect(tree.workspaces[0].tabs[0].pinned == nil)
+        // A tab that says nothing of pinning (an older daemon, or a row without its empty fields) is not pinned.
+        #expect(tree.workspaces[0].tabs[0].pinned == false)
         #expect(tree.workspaceNumbers == ["ws_a": 7, "ws_b": 9])
         #expect(tree.groupPanes == ["tgrp_1": 3])
         #expect(home.isHome && !tree.workspaces[0].isHome)

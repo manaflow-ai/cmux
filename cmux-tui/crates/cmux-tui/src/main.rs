@@ -67,8 +67,6 @@ mod host_orphan_policy;
 mod local_actor;
 #[cfg(unix)]
 mod machine_identity;
-#[cfg(unix)]
-mod machine_secrets;
 mod measure_clock;
 #[cfg(unix)]
 mod own_build_helpers;
@@ -1190,21 +1188,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     .with_build_time(build_time)
 }
 
-pub(crate) fn version_string() -> String {
-    // Packaged builds stamp both source identities so artifact validation can
-    // reject a cmux binary built against a different Ghostty checkout before
-    // it enters an app bundle. Local builds report the crate version alone.
-    // The version is the npm/PyPI release (version_report.rs), not the crate's.
-    let stamp = build_stamp();
-    version_report::version_text(
-        version_report::release_version(
-            version_report::DISTRIBUTION_VERSION,
-            env!("CARGO_PKG_VERSION"),
-        ),
-        stamp.build_commit(),
-        stamp.ghostty_commit(),
-    )
-}
+pub(crate) use version_report::version_string;
 
 /// `cmux --version --json`: the facts a tester's bug report needs.
 fn version_report_json() -> serde_json::Value {
@@ -1943,8 +1927,7 @@ pub fn main() -> std::process::ExitCode {
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
-    cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
-    acpmux::hub::install_build(acpmux_build_id::build());
+    cmux_tui_core::release::install_distribution_version(version_report::distribution_stamp());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
     acpmux_tui::install();
     #[cfg(unix)]
@@ -2125,16 +2108,6 @@ fn run_main() {
     // this process. It needs none of the mux's provider credentials or signal handlers.
     // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this
     // machine's daemon device at the device hub (acpmux `share-host`), with no app needed.
-    // `cmux autocloud …`: cmux stripped to the essentials (RFD 0139), an agent chat on any
-    // machine in the terminal: sign in, readiness, the agent's stream, and a chat that survives
-    // a dropped link. Its links dial through this binary (`carrier dial`, `acp stdio`).
-    if raw_args.first().map(String::as_str) == Some("autocloud") {
-        discard_provider_secret_environment();
-        let args = std::iter::once(OsString::from("cmux autocloud"))
-            .chain(raw_args.iter().skip(1).map(OsString::from))
-            .collect();
-        client_log::exit(cmux_autocloud::run(args));
-    }
     #[cfg(unix)]
     if let Some(args) = cli::share_screen_args(&raw_args) {
         discard_provider_secret_environment();
@@ -2238,6 +2211,10 @@ fn run_main() {
     #[cfg(target_os = "linux")]
     if let Some(exit_code) = provider_authority::try_run(&raw_args) {
         client_log::exit(exit_code);
+    }
+    #[cfg(unix)]
+    if let Some(code) = cli::ssh_native::try_dispatch(&mut raw_args) {
+        client_log::exit(code);
     }
     if let Err(error) = normalize_remote_resource_args(&mut raw_args) {
         // Its one refusal is a word `remote` does not have: a usage error.

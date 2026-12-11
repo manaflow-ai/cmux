@@ -30,7 +30,10 @@ available for recovery.
 
 Persistent sessions run bounded journal maintenance in the background. After
 4,096 new records it creates a checkpoint, then seals at most eight 1,024-record
-segments per 30-second tick. Segment preparation is outside the SQLite writer
+segments per 30-second tick. The daemon's own checkpoints mark a journal
+sequence and store no session state, so their cost does not grow with the
+session and no terminal count stops them; a restore preview builds the state
+when it is asked for. Segment preparation is outside the SQLite writer
 transaction. New registries enable incremental auto-vacuum, and older
 registries migrate to it once when they next open. Maintenance keeps up to
 64 MiB of free pages in the registry for new rows and returns what is free

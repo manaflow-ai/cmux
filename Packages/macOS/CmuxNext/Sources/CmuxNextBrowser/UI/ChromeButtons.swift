@@ -5,7 +5,7 @@ import CmuxNextDesign
 import CmuxNextIcons
 
 /// Borderless icon button with gray hover and press fills (no accent color).
-final class ChromeIconButton: ClickableButton {
+final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     private let density = DensityBinding()
     /// The pack icon the button draws (`BrowserToolbarReport.icons`).
     private(set) var iconName = IconName.placeholder
@@ -62,7 +62,7 @@ final class ChromeIconButton: ClickableButton {
         density.update { [weak self] in
             guard let self else { return }
             // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: side(toolbar: toolbar))
+            layer?.cornerRadius = OmnibarStyle.toolbarButtonCornerRadius(for: self, isToolbar: toolbar, side: side(toolbar: toolbar))
             applyIcon()
             onDensityChange?(); updateFill()
         }
@@ -227,7 +227,7 @@ final class ChromeIconButton: ClickableButton {
     var isMenuOpen = false {
         didSet {
             guard isMenuOpen != oldValue else { return }
-            if !isMenuOpen { hover?.refresh() }
+            if !isMenuOpen { if pressTracker == nil { holdsPress = false }; hover?.refresh() }
             updateFill()
         }
     }
@@ -306,7 +306,7 @@ final class ChromeIconButton: ClickableButton {
         MainRunLoopBlock.perform { [weak self] in
             guard let self, window != nil else { return }
             isMenuOpen = true
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: 2), in: self)
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(for: menu, in: self, gap: PopupPlacement.defaultGap), in: self)
             isMenuOpen = false
         }
     }
@@ -324,7 +324,7 @@ final class ChromeIconButton: ClickableButton {
 
     func updateFill(animated: Bool = false) {
         let newTab = isToolbar && isInNewTabRow
-        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledAlpha(isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
+        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledIconAlpha(for: self, isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
         performWithTheme {
             let color: NSColor = if !isEnabled {
                 .clear
@@ -337,7 +337,7 @@ final class ChromeIconButton: ClickableButton {
             }
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
             let active = isHovering || isHighlighted || isOn || isMenuOpen
-            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarRestTint(isNewTab: newTab)) : Palette.textSecondary
+            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarIconRestTint(for: self, isNewTab: newTab)) : Palette.textSecondary
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
         if progress != nil { updateProgressRing() }

@@ -223,6 +223,16 @@ pub fn is_context_overflow(message: &str) -> bool {
         || m.contains("exceeds the context window")
 }
 
+/// Whether `message` is Claude Code's "API Error: 409 resume id in use": a subagent (or chat) was
+/// resumed while another resume of the same id still ran, e.g. a background task's end waking a
+/// subagent while the lead's SendMessage resumed it (2026-12-05: 7 subagents of one chat died of
+/// it, some twice). The other resume ends in moments, so the same resume works then: waited out
+/// like a dropped connection, never final (handbook `resume-id-in-use`).
+pub fn is_resume_id_in_use(message: &str) -> bool {
+    let m = message.to_lowercase();
+    m.contains("409") && m.contains("resume id in use")
+}
+
 /// Why an agent's error is worth trying again in a moment, if it is: `capacity`
 /// ([`is_capacity_error`]) or `transport` ([`is_transport_error`]). A usage limit, a sign-in
 /// failure (`recovery::auth_kind`: not one that says the provider was unreachable), a bad
@@ -237,7 +247,9 @@ pub fn transient_cause(error: &str) -> Option<&'static str> {
     {
         return None;
     }
-    if is_capacity_error(error) {
+    if is_resume_id_in_use(error) {
+        Some("transport")
+    } else if is_capacity_error(error) {
         Some("capacity")
     } else if says_connection_dropped(error) || is_transient_not_found(error) {
         Some("transport")

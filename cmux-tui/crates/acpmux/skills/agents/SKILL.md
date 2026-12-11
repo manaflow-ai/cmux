@@ -437,6 +437,7 @@ person for a session id.
 ```bash
 cmux agent machine status                        # each machine: reachable, round trip, disk, load, build
 cmux agent machine pick                          # which machine new work would go to, and why
+cmux agent mac grants                            # folders on this Mac your other machines may read, and the asks waiting in the app; `mac revoke ID` stops one
 cmux agent run -m claude --machine MACHINE "…"       # start there; --cwd is a remote path
 cmux agent ensure NAME -m codex --machine MACHINE
 cmux agent send MACHINE/NAME "…"                     # wait, tail, history, cancel work the same
@@ -533,7 +534,8 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
 `trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,

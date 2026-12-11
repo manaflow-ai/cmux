@@ -23,6 +23,27 @@ def pack(filename: Path, contents: bytes) -> publisher.Pack:
 
 
 class PublishLanguagePacksTest(unittest.TestCase):
+    def test_tool_pack_uploads_share_the_language_pack_queue(self):
+        language = pack(Path("en.tar.zst"), b"language")
+        tool = pack(Path("cmux-mobile-host.tar.zst"), b"tool")
+        events = []
+
+        with tempfile.TemporaryDirectory() as directory:
+            tools = Path(directory) / "tools"
+            tools.mkdir()
+            (tools / "tool-packs.json").touch()
+            with (
+                patch.object(sys, "argv", [str(PUBLISHER), directory]),
+                patch.dict(publisher.os.environ, {"CMUX_LANGUAGE_PACKS_BUCKET": "bucket", "R2_ENDPOINT": "endpoint"}),
+                patch.object(publisher, "read_pin", side_effect=[[language], [tool]]),
+                patch.object(publisher, "upload", side_effect=lambda item, *_: events.append(("upload", item))),
+                patch.object(publisher, "verify", side_effect=lambda item: events.append(("verify", item))),
+            ):
+                self.assertEqual(publisher.main(), 0)
+
+        self.assertCountEqual(events[:2], [("upload", language), ("upload", tool)])
+        self.assertCountEqual(events[2:], [("verify", language), ("verify", tool)])
+
     def test_slow_pack_does_not_block_the_queue_and_all_uploads_precede_readbacks(self):
         packs = [pack(Path(f"pack-{i}.tar.zst"), b"pack") for i in range(10)]
         first_wave = threading.Barrier(publisher.WORKERS)

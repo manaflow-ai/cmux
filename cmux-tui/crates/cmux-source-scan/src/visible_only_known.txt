@@ -46,6 +46,3 @@ cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_all walks=4 clones=0 :: the screen'
 cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_content walks=0 clones=1 :: one pane frame's kitty graphics placements
 cmux-tui/crates/cmux-tui/src/ui/pane.rs draw_tab_bar walks=3 clones=2 :: REAL: every tab of a pane labelled each frame before the bar clips to what fits
 cmux-tui/crates/cmux-tui/src/ui/terminal_grid.rs draw_render_frame_with_catalog walks=1 clones=0 :: one terminal frame's rows (viewport-sized)
-# cmux-autocloud
-cmux-tui/crates/cmux-autocloud/src/ui.rs draw walks=1 clones=0 :: the board's fixed columns, a handful
-cmux-tui/crates/cmux-autocloud/src/ui.rs draw_chat walks=2 clones=0 :: REAL: every transcript item wrapped each frame; bound it to the viewport

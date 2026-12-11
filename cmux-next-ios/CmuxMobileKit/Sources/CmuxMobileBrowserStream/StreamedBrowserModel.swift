@@ -112,10 +112,27 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
-    /// The page's color at its top edge, from the frames it shows (`BrowserVideoDecoder.topEdge`
-    /// fills the screen above the page with it, frame by frame); here only when it changes, for
-    /// the toolbar's own light or dark. Nil before the first picture.
+    /// The page's own background: one steady color for everything around the picture (the screen
+    /// above it under the toolbar and status bar, below and beside it, the toolbar's own light or
+    /// dark). The Mac reads it from the page (`rb.page` `background`: `<html>`'s background, else
+    /// `<body>`'s, else `theme-color`), so it changes only when the page's property does (a new
+    /// page, a theme switch), never with what the frames show (Aziz, 2026-12-07: a header or a
+    /// scroll turned it "a lot" of colors). A Mac from before `background`: the top of one picture
+    /// after each page load, held until the next. Nil before the first; a new document keeps the
+    /// last page's color until its own arrives.
     public private(set) var topColor: CGColor?
+    /// The Mac says the page's background this session (an `rb.page` carried `background`): no
+    /// picture is read for it.
+    @ObservationIgnored private var macReportsBackground = false
+    /// The address a picture was last read for (a Mac without `background`): once per page load
+    /// (an `rb.page` that is loading clears it).
+    @ObservationIgnored private var sampledAddress: String?
+    /// A picture's top is asked for and not read yet.
+    @ObservationIgnored private var sampleAsked = false
+    /// An `rb.page` arrived this session: until one does, nothing says whether this Mac reports the
+    /// page's background, so no picture is read (a new tab's first frames come before its first
+    /// `rb.page`).
+    @ObservationIgnored private var pageSeen = false
     /// The page drew a picture of its own (not held by a freeze). Until it does,
     /// a tab opening with a frozen frame keeps that frame over the page
     /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
@@ -284,9 +301,9 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
         }
-        decoder.topColorChanged = { [weak self] color in
+        decoder.topColorSampled = { [weak self] color in
             let color = UncheckedColor(color)
-            Task { @MainActor in self?.topColor = color.value }
+            Task { @MainActor in self?.sampled(color.value) }
         }
     }
 
@@ -445,6 +462,9 @@ public final class StreamedBrowserModel: BrowserTabState {
         switch json["t"] as? String {
         case "welcome":
             welcomed = true
+            // A new session says again whether its Mac reports the page's background.
+            macReportsBackground = false
+            pageSeen = false
             updateWatch()
             appliedScreen = nil
             // The host reports focus only when it changes: a new session starts with none.
@@ -471,6 +491,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         case "rb.page":
             guard let page = RemoteBrowserPage(json: json) else { return }
             apply(page)
+            applyBackground(page)
         case "rb.screen_applied":
             phase = .live
         case "rb.menu.show":
@@ -576,6 +597,9 @@ public final class StreamedBrowserModel: BrowserTabState {
     private func note(_ shown: BrowserVideoDecoder.Shown) {
         if phase != .live { phase = .live }
         if !shown.held, !showsPicture { showsPicture = true }
+        // A Mac from before `background` that has not said the page loaded yet (a page that keeps
+        // loading): read the first picture, so the page is not on black until it finishes.
+        if pageSeen, !macReportsBackground, topColor == nil, !sampleAsked { askForSample() }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -675,6 +699,42 @@ public final class StreamedBrowserModel: BrowserTabState {
                 step(queued)
             }
         }
+    }
+
+    /// The page's background from its `rb.page`: the Mac's reading of the page's property, which
+    /// is the color from then on; or, from a Mac that does not send it, one read of a picture's
+    /// top once the page at a new address finished loading.
+    func applyBackground(_ page: RemoteBrowserPage) {
+        pageSeen = true
+        if page.reportsBackground {
+            macReportsBackground = true
+            // Null: the new document has not reported yet; the last page's color stays meanwhile.
+            if let color = page.background?.cgColor { setTopColor(color) }
+            return
+        }
+        guard !macReportsBackground else { return }
+        // A load starting (a reload of the same address too) is read again once it ends.
+        if page.loading { sampledAddress = nil; return }
+        guard page.url != sampledAddress else { return }
+        sampledAddress = page.url
+        askForSample()
+    }
+
+    private func askForSample() {
+        sampleAsked = true
+        decoder.sampleTopColor()
+    }
+
+    /// A picture's top, read as `askForSample` asked (only while the Mac does not say the page's
+    /// background).
+    private func sampled(_ color: CGColor) {
+        sampleAsked = false
+        guard !macReportsBackground else { return }
+        setTopColor(color)
+    }
+
+    private func setTopColor(_ color: CGColor) {
+        if topColor != color { topColor = color }
     }
 
     // MARK: Toolbar

@@ -2,12 +2,14 @@ import CmuxNextChecklist
 import CmuxNextDaemon
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The Todo page: a field that adds an item, then the workspace's checklist.
 struct WorkspaceTodoPageView: View {
     @Bindable var model: WorkspaceTodoPageModel
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 12) {
             if model.shown == nil {
                 Text(WorkspaceChecklistStrings.noWorkspace).foregroundStyle(.secondary)
