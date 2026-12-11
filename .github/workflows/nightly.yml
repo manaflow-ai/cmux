@@ -6806,10 +6806,8 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        # .publish-tooling: on a self-hosted runner the build tree reaches the workspace root only at the warm
-        # checkout below; a bare scripts/ path here exits 127. nightly-sim lint:
-        # script-before-checkout.
-        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
+        # PUBLISH_TOOLING is the mirror-or-checkout path prepared above, before the warm build checkout.
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh"
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-mint-the-release-app-token-for-the-warm-che.md
       - name: Mint the release App token for the warm checkout
         id: warm-fetch-token
