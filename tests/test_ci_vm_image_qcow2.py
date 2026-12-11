@@ -82,6 +82,31 @@ class Qcow2ExportTest(unittest.TestCase):
         self.assertRegex(stat, r"Mode:\s+0?750")
         self.assertRegex(run("debugfs", "-R", "stat /etc", str(raw)).stdout, r"User:\s+0\s+Group:\s+0")
 
+    @unittest.skipUnless(HAS_ROOTFS_TOOLS, "qemu-img, mkfs.ext4, fakeroot, debugfs or zstd not installed")
+    def test_rootfs_tarball_streams_from_stdin(self) -> None:
+        tarball = self.tmp / "rootfs.tar"
+        with tarfile.open(tarball, "w", format=tarfile.PAX_FORMAT) as tar:
+            data = b"streamed\n"
+            info = tarfile.TarInfo("etc/motd")
+            info.size, info.mode = len(data), 0o644
+            tar.addfile(info, io.BytesIO(data))
+        zst = self.tmp / "rootfs.tar.zst"
+        run("zstd", "-q", str(tarball), "-o", str(zst))
+        out = self.tmp / "cmux-vm-stdin.qcow2"
+        with zst.open("rb") as f:
+            subprocess.run(["bash", str(SCRIPT), "--rootfs-tar", "-", "--decompress", "zst", "--out", str(out), "--size-mib", "16"],
+                           stdin=f, check=True, capture_output=True)
+        self.check_sha256(out)
+        raw = self.tmp / "back.raw"
+        run("qemu-img", "convert", "-f", "qcow2", "-O", "raw", str(out), str(raw))
+        self.assertEqual(run("debugfs", "-R", "cat /etc/motd", str(raw)).stdout, "streamed\n")
+
+    def test_publish_streams_the_tarball_and_checks_its_sha(self) -> None:
+        text = (ROOT / "scripts/ci/vm-image-qcow2-publish.sh").read_text()
+        self.assertIn("--rootfs-tar - --decompress zst", text)
+        self.assertNotIn('-o "$work/rootfs.tar.zst"', text)
+        self.assertLess(text.index('[ "$got_sha" = "$tar_sha" ]'), text.index('presign "$name" PUT'))
+
     def test_refuses_bad_arguments(self) -> None:
         for args in ([], ["--raw", "x.raw"], ["--raw", "x", "--out", "x.img"], ["--raw", "a", "--rootfs-tar", "b", "--out", "x.qcow2"]):
             r = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env={**os.environ, "PATH": os.environ.get("PATH", "")}, stdin=subprocess.DEVNULL)
@@ -187,8 +212,9 @@ class RollWiringTest(unittest.TestCase):
         grant, revoke, export_job = self.q["qcow2-grant"], self.q["qcow2-revoke"], self.q["qcow2"]
         self.assertEqual(grant["environment"], "billing-e2e")
         self.assertEqual(revoke["environment"], "billing-e2e")
-        self.assertIs(grant["continue-on-error"], True)
-        self.assertIs(export_job["continue-on-error"], True)
+        # A failed export shows red: continue-on-error painted it green (run 48832713518).
+        self.assertNotIn("continue-on-error", grant)
+        self.assertNotIn("continue-on-error", export_job)
         self.assertIn("always()", revoke["if"])
         grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
         self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
