@@ -32,10 +32,13 @@ This guard covers every workflow:
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
 import importlib.util
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -301,9 +304,18 @@ def workflows() -> list[Path]:
     return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
 
 
-def load(path: Path) -> dict:
+@functools.lru_cache(maxsize=512)
+def _parse_workflow(text: str) -> dict:
     # BaseLoader keeps `on:` a string key and every scalar a string, as GitHub reads them.
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+    # Prefer libyaml when available, retaining the same scalar semantics.
+    return yaml.load(text, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader)) or {}
+
+
+def load(path: Path) -> dict:
+    # This suite traverses all workflows repeatedly. Parse each unique content
+    # once, but give every caller an independent document. Reading the current
+    # text also keeps the cache correct if a fixture rewrites a path in place.
+    return copy.deepcopy(_parse_workflow(path.read_text(encoding="utf-8")))
 
 
 def runs_on_cells(job: dict, workflow: str = "", job_id: str = "") -> list[str]:
@@ -1178,6 +1190,27 @@ class RunsOnFallbackTests(unittest.TestCase):
             "include": [{"pool": "blacksmith-6vcpu-macos-26", "note": "blacksmith-12vcpu-macos-26"}]}}}))
         self.assertFalse(lands_on_large_mac({"runs-on": "${{ " + owner + "needs.p.outputs.large == 'true' && "
                                                         "'blacksmith-12vcpu-macos-26' || 'blacksmith-6vcpu-macos-26' }}"}))
+
+
+class WorkflowParseCacheTests(unittest.TestCase):
+    def test_repeated_reads_reuse_parse_and_return_independent_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "workflow.yml"
+            text = "on: [push, pull_request]\njobs:\n  a: &job\n    name: yes\n  b: *job\n"
+            path.write_text(text, encoding="utf-8")
+            _parse_workflow.cache_clear()
+            self.addCleanup(_parse_workflow.cache_clear)
+            expected = yaml.load(text, Loader=yaml.BaseLoader)
+            first = load(path)
+            self.assertEqual(first, expected)
+            first["jobs"]["a"]["name"] = "changed-by-caller"
+            self.assertEqual(load(path), expected)
+            info = _parse_workflow.cache_info()
+            self.assertEqual((info.hits, info.misses), (1, 1))
+            # Same path, changed bytes (even the same length), must be reparsed.
+            path.write_text(text.replace("name: yes", "name: off"), encoding="utf-8")
+            self.assertEqual(load(path)["jobs"]["b"]["name"], "off")
+            self.assertEqual(_parse_workflow.cache_info().misses, 2)
 
 
 if __name__ == "__main__":

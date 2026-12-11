@@ -264,6 +264,64 @@ class FetchRunArtifact(unittest.TestCase):
         self.assertEqual(seen_budgets, [None, 45.0])
 
 
+class SetupDeadline(unittest.TestCase):
+    def test_initial_requests_share_the_explicit_budget(self):
+        now = [100.0]
+        api = mock.Mock()
+        artifact = {"id": 1, "digest": ""}
+        seen = []
+
+        def lookup(name, *, timeout):
+            seen.append(("lookup", timeout))
+            now[0] += 3
+            return artifact
+
+        def signed(found, *, timeout):
+            self.assertIs(found, artifact)
+            seen.append(("signed", timeout))
+            now[0] += 2
+            return "https://example.invalid/blob"
+
+        api.artifact.side_effect = lookup
+        api.blob_url.side_effect = signed
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(fra, "setup_clock", lambda: now[0]), \
+                mock.patch.object(fra, "blob_size") as probe:
+            with self.assertRaisesRegex(fra.Failed, "budget exhausted before blob size probe"):
+                fra.fetch(api, "art", Path(folder) / "dest", parts=1, stall=10, attempts=1, budget=5)
+            probe.assert_not_called()
+        self.assertEqual(seen, [("lookup", 5.0), ("signed", 2.0)])
+
+    def test_expired_lookup_never_mints_a_url(self):
+        now = [100.0]
+        api = mock.Mock()
+
+        def lookup(name, *, timeout):
+            now[0] += timeout
+            return {"id": 1}
+
+        api.artifact.side_effect = lookup
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(fra, "setup_clock", lambda: now[0]):
+            with self.assertRaisesRegex(fra.Failed, "budget exhausted before signed URL request"):
+                fra.fetch(api, "art", Path(folder) / "dest", parts=1, stall=10, attempts=1, budget=1)
+        api.blob_url.assert_not_called()
+
+    def test_lookup_forwards_its_deadline_to_the_http_adapter(self):
+        api = fra.Api("https://example.invalid/", TOKEN)
+        with mock.patch.object(api, "_call", return_value={"artifacts": [{"name": "art", "database_id": 1}]}) as call:
+            self.assertEqual(api.artifact("art", timeout=0.25)["id"], 1)
+        self.assertEqual(call.call_args.kwargs["timeout"], 0.25)
+
+    def test_invalid_budget_never_contacts_artifact_service(self):
+        for budget in (0, -1, float("nan"), float("inf")):
+            with self.subTest(budget=budget):
+                api = mock.Mock()
+                with self.assertRaisesRegex(fra.Failed, "positive and finite"):
+                    fra.fetch(api, "art", Path("unused"), parts=1, stall=10, attempts=1, budget=budget)
+                api.artifact.assert_not_called()
+
+
 class RangeWorkers(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

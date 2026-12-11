@@ -209,6 +209,7 @@ tests/test_ci_noclobber_sweep.py
 tests/test_ci_notification_semantics.py
 tests/test_ci_overflow_holds_no_secret.py
 tests/test_ci_overflow_pick_reads_pool.py
+tests/test_ci_overmac_shell.py
 tests/test_ci_owned_catch_up.py
 tests/test_ci_owned_linux_spill.py
 tests/test_ci_owned_mac_jobs_no_sudo.py

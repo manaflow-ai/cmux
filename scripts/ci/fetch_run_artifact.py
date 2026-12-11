@@ -27,6 +27,7 @@ import argparse
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -50,6 +51,7 @@ DEFAULT_BUDGET = 240.0
 # 240 s and handing off to single-stream download-artifact (run 48747967228).
 BUDGET_BYTES_PER_SECOND = 2 << 20
 MAX_AUTO_BUDGET = 900.0
+setup_clock = time.monotonic
 
 
 def budget_for_size(total: int, budget: float | None = None) -> float:
@@ -114,10 +116,10 @@ class Api:
             sizes[name] = max(sizes.get(name, 0), int(unwrap(a.get("size")) or 0))
         return sizes
 
-    def artifact(self, name: str) -> dict:
+    def artifact(self, name: str, *, timeout: float = 30.0) -> dict:
         found = self._call("ListArtifacts", {"workflow_run_backend_id": self.run_id,
                                              "workflow_job_run_backend_id": self.job_id,
-                                             "name_filter": name}).get("artifacts") or []
+                                             "name_filter": name}, timeout=timeout).get("artifacts") or []
         found = [a for a in found if a.get("name") == name]
         if not found:
             raise Failed(f"this run has no artifact named {name}")
@@ -291,17 +293,28 @@ def extract(archive: Path, dest: Path) -> list[str]:
     return names
 
 
+def setup_timeout(deadline: float, phase: str) -> float:
+    remaining = deadline - setup_clock()
+    if remaining <= 0:
+        raise Failed(f"download budget exhausted before {phase}")
+    return min(30.0, remaining)
+
+
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
           budget: float | None = None) -> None:
-    started = time.monotonic()
-    artifact = api.artifact(name)
+    started = setup_clock()
+    probe_budget = DEFAULT_BUDGET if budget is None else budget
+    if not math.isfinite(probe_budget) or probe_budget <= 0:
+        raise Failed("download budget must be positive and finite")
+    probe_deadline = started + probe_budget
+    artifact = api.artifact(name, timeout=setup_timeout(probe_deadline, "artifact lookup"))
     digest = str(artifact.get("digest") or "")
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest.parent / f".{dest.name}.{artifact['id']}.zip"
-    probe_budget = DEFAULT_BUDGET if budget is None else budget
     try:
-        url = api.blob_url(artifact)
-        total = blob_size(url, stall, started + probe_budget)
+        url = api.blob_url(artifact, timeout=setup_timeout(probe_deadline, "signed URL request"))
+        setup_timeout(probe_deadline, "blob size probe")
+        total = blob_size(url, stall, probe_deadline)
         effective_budget = budget_for_size(total, budget)
         ranged = Ranged(api, artifact, url, archive, total, parts=parts,
                         stall=stall, attempts=attempts, deadline=started + effective_budget)
