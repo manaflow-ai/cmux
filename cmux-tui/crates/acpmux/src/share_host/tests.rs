@@ -1316,6 +1316,7 @@ fn the_linux_status_says_whether_cmux_rds_host_is_set_up() {
         ("setting_up", false),
         ("set_up", true),
         ("already_set_up", true),
+        ("deferred", true),
         ("not_installed", false),
         ("enable_failed", false),
         ("timed_out", false),
@@ -1699,4 +1700,55 @@ fn idle_wake_a_join_written_wakes_the_join_watch_and_other_files_do_not() {
         rx.recv_timeout(Duration::from_secs(5)).is_ok(),
         "a removed join did not wake the check"
     );
+}
+
+/// Review F1 of #49079: the enable for a new or replaced cmux-rd restarts the host unit, so with
+/// no live share it runs now, and under a live share it waits and runs once the share ends.
+#[test]
+fn a_new_cmux_rd_is_set_up_now_or_once_the_live_share_ends() {
+    use super::linux::{Identity, Step, next_step, unless_live};
+    let id = |inode| Identity { size: 1, mtime: 2, mtime_nsec: 3, inode };
+    let (a, b) = (id(1), id(2));
+    // What the watcher does: it records an enable as tried, never a deferral.
+    let tick = |attempted: &mut Option<Identity>, now, live: bool| {
+        let mut asked = false;
+        let step = unless_live(next_step(attempted.as_ref(), Some(now)), |_| {
+            asked = true;
+            live
+        });
+        if let Step::Enable(id) = step {
+            *attempted = Some(id);
+        }
+        (step, asked)
+    };
+    // No live share: the first build and a replaced one are set up at once.
+    let mut attempted = None;
+    assert_eq!(tick(&mut attempted, a, false), (Step::Enable(a), true));
+    assert_eq!(tick(&mut attempted, a, false), (Step::Wait, false));
+    // A replaced build under a live share waits, tick after tick, without being recorded...
+    assert_eq!(tick(&mut attempted, b, true), (Step::Defer(b), true));
+    assert_eq!(tick(&mut attempted, b, true), (Step::Defer(b), true));
+    assert_eq!(attempted, Some(a));
+    // ...and is set up at the first tick after the share ends, once.
+    assert_eq!(tick(&mut attempted, b, false), (Step::Enable(b), true));
+    assert_eq!(tick(&mut attempted, b, true), (Step::Wait, false));
+    // Nothing installed is never deferred: there is nothing to restart.
+    assert_eq!(unless_live(next_step(None, None), |_| true), Step::NotInstalled);
+}
+
+/// The daemon's look at a live share is the one cmux-rd's share holds for its life.
+#[test]
+fn a_share_is_live_while_cmux_rds_share_holds_its_file() {
+    use cmux_hub_host::host_process::{SHARE_FILE, hold_share, share_live};
+    let dir = std::env::temp_dir().join(format!("share-host-live-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(!share_live(&dir));
+    let sharing = hold_share(&dir).unwrap();
+    assert!(dir.join(SHARE_FILE).exists());
+    assert!(share_live(&dir));
+    drop(sharing);
+    // The file stays; only its holder says a share is live.
+    assert!(!share_live(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
 }
