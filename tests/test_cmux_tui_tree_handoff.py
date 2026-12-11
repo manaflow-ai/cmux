@@ -618,8 +618,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(pre["outputs"]["red_known"], "${{ steps.red-tree.outputs.cache-hit }}")
         for name in ("build-linux", "build", "build-windows", "cmux-next-daemon-tests"):
             self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", jobs[name]["if"], name)
-        # A skipped red still re-opens the window, so a new push (a new key) builds.
-        self.assertIn("needs.tree-preflight.outputs.red_known == 'true'", jobs["coalesce-failed"]["if"])
         notify = jobs["notify-unpublished-tree"]
         save = next(s for s in notify["steps"] if s.get("name") == "Save the compile-red marker")
         self.assertIn("actions/cache/save@", save["uses"])

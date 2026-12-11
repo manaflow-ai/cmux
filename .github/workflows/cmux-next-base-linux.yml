@@ -145,6 +145,13 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "matrix.job == 'linux' && runner.environment == 'self-hosted'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # The pool admits a job on one job's need (17 GiB). The linux leg is not one job's: every step of the table
       # on a red base, cold cargo `gate` builds among them, for up to 80 minutes. Run 46206931100 (job
       # 141171770222, cmux-runner-pool-c1f-0313-2, 11-29 00:58Z) ran the VM's disk to zero: "No space left on

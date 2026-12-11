@@ -402,34 +402,76 @@ def bundle_id(app):
         return None
 
 
+def _control_socket_locations(state_name, temp_name):
+    """Control socket names under the app account's state, the temp link, and the caller's state."""
+    paths = [os.path.join(account_home(), ".local/state/cmux", state_name), os.path.join("/tmp", temp_name)]
+    home = os.environ.get("HOME")
+    if home and os.path.join(home, ".local/state/cmux", state_name) not in paths:
+        paths.append(os.path.join(home, ".local/state/cmux", state_name))
+    return paths
+
+
 def socket_candidates(tag):
     """Where a tagged DEV build's control socket can be, most likely first (ControlSocketPath.swift)."""
     name = f"cmux-debug-{tag}.sock"
-    paths = [os.path.join(account_home(), ".local/state/cmux", name), f"/tmp/{name}"]
-    home = os.environ.get("HOME")
-    if home and os.path.join(home, ".local/state/cmux", name) not in paths:
-        paths.append(os.path.join(home, ".local/state/cmux", name))
-    return paths
+    return _control_socket_locations(name, name)
 
 
 def rpc_at(path, method, params=None, timeout=60):
     """One newline-JSON request on the control socket; the result, or {"error": ..., "unreachable": bool}."""
     try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(path)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 22)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+            conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = conn.recv(1 << 22)
+                if not chunk:
+                    break
+                buf += chunk
         reply = json.loads(buf)
     except (OSError, ValueError) as error:
         return {"error": str(error), "unreachable": True}
+    if not isinstance(reply, dict):
+        return {"error": "invalid control socket reply"}
     return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+
+
+def control_socket_for_pid(pid, named=None, *, named_authoritative=False):
+    """Find this app's control socket, including side-instance.sh's private named path.
+
+    Never trust a path alone: another running app can own an inherited environment socket.
+    Capture callers can make an existing named path authoritative to avoid scanning during launch.
+    """
+    def belongs_to_app(path):
+        reply = rpc_at(path, "system.identify", timeout=5)
+        return isinstance(reply, dict) and reply.get("pid") == pid
+
+    if named_authoritative and named and os.path.exists(named):
+        return named if belongs_to_app(named) else None
+    explicit = [named, os.environ.get("CMUX_SOCKET_PATH"), os.environ.get("CMUX_NEXT_SOCKET_PATH")]
+    seen = set()
+
+    def probe(paths):
+        for path in paths:
+            if not path:
+                continue
+            real = os.path.realpath(path)
+            if real in seen:
+                continue
+            seen.add(real)
+            if belongs_to_app(path):
+                return path
+        return None
+
+    found = probe(explicit)
+    if found:
+        return found
+    patterns = _control_socket_locations("*.sock", "cmux-*.sock")
+    patterns.append(os.path.join(os.environ.get("TMPDIR") or "/tmp", "cmux-side-*.sock"))
+    candidates = {path for pattern in patterns for path in glob.glob(pattern)}
+    return probe(sorted(candidates))
 
 
 def socket_in_use(path):
