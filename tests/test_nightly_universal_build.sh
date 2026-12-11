@@ -997,6 +997,8 @@ if ! awk '
   in_publish && /variants=\(arm64\)/ { saw_all_variants=1 }
   in_publish && /--immutable .*CHANNEL_DMG_PREFIX.*-\$\{variant\}-\$\{NIGHTLY_BUILD\}\.dmg/ { saw_immutable_variants=1 }
   in_publish && /aliases=\("\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"\)/ { saw_four_aliases=1 }
+  # The ci-stable copy (RFD 0284) names one alias per published variant (arm64 unless decide selects more).
+  in_publish && index($0, "for variant in \"${variants[@]}\"; do aliases+=(\"${CHANNEL_DMG_PREFIX}-${variant}.dmg\"); done") { saw_four_aliases=1 }
   in_publish && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
   END { exit !(saw_publish_if && saw_publisher && saw_all_variants && saw_immutable_variants && saw_four_aliases && saw_feeds) }
 ' "$WORKFLOW_FILE"; then
