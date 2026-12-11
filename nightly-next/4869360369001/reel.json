@@ -1,0 +1,697 @@
+{
+  "version": 1,
+  "build": "4869360369001",
+  "notes": "notes/4869360369001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 79904,
+      "title": "fix(next): securely use local cmux browser cookies for local-egress Cloud tabs (#77330)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79980,
+      "title": "Verify Codex Cloud browser readback with its matching exit receipt",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79581,
+      "title": "scripts: no xtrace of a signing script prints a secret (cmux-owned scripts)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79656,
+      "title": "ci: move Sparkle deltas across volumes with shutil.move",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78372,
+      "title": "ci(stable-next): smoke-26 runs on the macOS 26 pool, never the macOS 27 side lane",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79901,
+      "title": "Dock: an empty Dock page; Cmd-W never closes the dock; a closed dock returns to the stage",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79448,
+      "title": "ci: daemon-test builds on the seed root's kept seed instead of downloading it again",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79817,
+      "title": "ios compose: room to tap out above the open panel, no scroll knob, Open Folder in Browse Folders",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80006,
+      "title": "WorkingURL: the stat helpers are nonisolated, so the detached reads compile",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79913,
+      "title": "ci: commit-authors reads a merge at the shallow boundary as a merge",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77052,
+      "title": "acpmux: a notice the agent lost its conversation for waits again, not dropped",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77052/hv-f106b3a22a46-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79428,
+      "title": "mobile Worker: fix the 502 membership_unavailable runs; hold a Mac's offline word for 8 s",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79847,
+      "title": "check-resource-api-boundary: the welcome banner's newSurface action id is a catalog key, not public vocabulary (spec checks base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79184,
+      "title": "test: lock steered turn default",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79931,
+      "title": "cmux-next: keep typed terminal continuations on remote machines",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79144,
+      "title": "fix: use configured secrets in Accounts NIGHTLY probe",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79955,
+      "title": "ci: feature-flag-review-drift report runs on main's label (twin of #79799)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76175,
+      "title": "ci: build the generated read maps where they are read, never commit them",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79708,
+      "title": "fast gates: hand a never-started controller check back after one hold",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79063,
+      "title": "cmux-tui tree request: re-run in full when a build leg never got a runner (test)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79366,
+      "title": "Publish Swift live-code variants for split Nightly NEXT runs",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79709,
+      "title": "Route apt-retry changes through the Windows batch suite",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79977,
+      "title": "nightly: revert #79754, the overlay reads ci-infra/stable again (decide died on exit 127)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79966,
+      "title": "ci(nightly): include node pin helper in sparse checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79878,
+      "title": "Fix cloud model switching and fork parity",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79975,
+      "title": "cmux NEXT: no realpath, stat or NSSound on the main thread (#79960)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79293,
+      "title": "ci: include the app copy helper in Nightly and Stable smoke",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79698,
+      "title": "ci(merge-freeze): outsider-started check and expire take the one-job JIT label alone",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79973,
+      "title": "fix(glass): light window tints reach liquid glass as gray",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79964,
+      "title": "fix(acpmux): no chat title from a tool call or a title label",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79493,
+      "title": "base linux: promote workflow test reads ci-infra-overlay; loopback egress helpers unqualified; cmux-github-refs panic-free",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79493/hv-525c7fe74675-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79939,
+      "title": "app try: detach the side-try watchdog so the idle TTL actually ends tries",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79867,
+      "title": "Mac pairing tests: IPhoneHostPairAskingTests fails in a minute instead of hanging",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79829,
+      "title": "acpmux: a Codex package install's helper is the harness's (cask, healed binary)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79583,
+      "title": "ci(next): validate release-build against its selected macOS SDK major",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79947,
+      "title": "fix(cmux NEXT): Settings > Cloud > Billing & Usage awaits its CLI runner through awaitConcurrently (rc crash signed out)",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79098,
+      "title": "ci: let every landed cmux-tui tree reach its publisher",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79735,
+      "title": "ci: trust only the head repository, never a branch name, in privileged workflow gates",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79512,
+      "title": "base linux reds: guard tests follow the ci-stable overlay; measure harness imports; NSWindow selectors; session_list baseline",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79417,
+      "title": "acpmux: accounts with lifecycle state for the composer and new tab page",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78931,
+      "title": "feat(sidebar): show remote hosts by default",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78931/hv-4fc2a09f9436-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79754,
+      "title": "ask-fdbc7253c9: stop nightly CI overlay redownloads",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79596,
+      "title": "measure: require actual passive UI redraw and preserved state in the DEV benchmark",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79370,
+      "title": "Restore chat loading and history paging regression checks",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79935,
+      "title": "measure cloud setup before first reply",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79869,
+      "title": "agent-conn-chaos: classify daemon setup failures",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79266,
+      "title": "ci: publish trusted PR dogfood artifacts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79383,
+      "title": "ci/run: re-exec under python 3.11+ or stop with a clear message",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73603,
+      "title": "Drop the stale web-validation cancellation exception",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79888,
+      "title": "hot-verify: a failed plan goes red instead of a silent green no-look",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79911,
+      "title": "acpmux: count a routed Codex (the pool wrapper, model_provider) as signed in",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79914,
+      "title": "ci(rc, release): refuse a cmux NEXT RC or release that leaves Intel Macs broken",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79706,
+      "title": "ci(backend-migrations): plan runs on the exact cmux-need-gate literal; pull_request_target jobs are never secret-free gates",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79247,
+      "title": "git-cache: on an interactive Mac, a first fill and a full repack wait for a quiet host",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79247/hv-68cb31da301e-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79519,
+      "title": "remote daemon manifest: optional feed-host download base (RFD 0265)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79536,
+      "title": "ui-proof tests: a look the fleet could not run never posts failure",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70128,
+      "title": "acpmux: a daemon swap no longer ends the turns it adopts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/70128/hv-a2238db7dda8-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79810,
+      "title": "ci: ci-infra-overlay's keyed fetch takes the one-job secret label, as main's twin does",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79529,
+      "title": "nightly: inline-25 runs from .publish-tooling; nightly-sim lint flags bare scripts/ before a self-hosted checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79689,
+      "title": "acpmux: hub carrier punch offers tailnet addresses first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79874,
+      "title": "nightly: sign a copy of the prepared app on the fleet sign workers (shadow)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79686,
+      "title": "ci: the 6 dispatchable secret-holding jobs name an existing environment",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79812,
+      "title": "web-overlay: a dev server that fails in codegen says the generator's reason",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79863,
+      "title": "cmux-vm start: read the mesh member row beside the ownership read",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79905,
+      "title": "Persist cloud options for the current composer project",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79807,
+      "title": "cmux-next: send a fork pull request's overmac runner to hosted macos-26",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79836,
+      "title": "ci: workflow time bounds kill the whole process group",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79616,
+      "title": "ci: base red: process_owner builds on Windows; projection.sh fetches into its own mirror",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75356,
+      "title": "git-cache credential: a stalled helper chain ends with its group, in 10 s",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79439,
+      "title": "ci: retain Swift bootstrap in the shared sparse checkout",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79416,
+      "title": "Swift packages on Linux: the Mac fallback submits by the run OIDC token (CMUX_CI_REACH=public)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79206,
+      "title": "ci: guard workflows run cmux-infra copied tests at ci-stable (RFD 0284 step 1)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79372,
+      "title": "fix: prepare Cloud model fixture before starting authenticated chat",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79639,
+      "title": "loop: reject initial lease success after ownership is lost",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 46038,
+      "title": "ci: rebuild launch-draft rescue on insider history",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/46038/hv-eb0fb7481083-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 79849,
+      "title": "ci: record and tell jobs take their own concurrency group",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79835,
+      "title": "swap-binary: place replaces the frameworks built from the commit's packages",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79782,
+      "title": "measure: retain workspace relaunch startup failures",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77192,
+      "title": "ci(nightly): reuse the local Ghostty helper before looking for an artifact",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79284,
+      "title": "ci: register UI gallery gateway metadata",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79902,
+      "title": "acpmux test: the rotation test's baseline waits for the maker's attachment to end",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79885,
+      "title": "Add a production-only signed Nightly Cloud proof",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79660,
+      "title": "cmux-bridge: a failed or lost lane is not a running turn",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79717,
+      "title": "ci(nightly): back under the file-size budget after #79219",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79851,
+      "title": "warm loop: keep an unmarked cargo profile instead of trimming its live units",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79850,
+      "title": "hot-verify: a look reads its shots with the kit's compiled text reader",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79589,
+      "title": "reload: wait for the running DEV app to acknowledge the exact Swift patch",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79681,
+      "title": "cli: app identify with no caller skips the daemon read barrier (canary identify timeouts)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77302,
+      "title": "Phone daemon lane: agent chats, messages and reviews follow the phone's own Full access",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77302/hv-2e242c5b5cf9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 66405,
+      "title": "cmux-wg: receiver reports media-direction loss in the ultra hello",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75803,
+      "title": "cmux-next-ios: ask the Mac's folder trust question wherever a start is refused for it (T45 fix-forward)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78987,
+      "title": "iOS Settings: steady scrolling under a busy Mac",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79789,
+      "title": "test: product-reuse guard lets the golden shadow token steps read CMUX_BOT_APP_ID (base red after #79219)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78152,
+      "title": "iOS: Chief's and New Message's message box lights under a finger, as the terminal's does",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79422,
+      "title": "cmux-tui artifacts: fail a run fast when a build leg sits queued 15 min",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79447,
+      "title": "cmux next: settings > models shows one stack per provider, and every big provider signs in from it",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79311,
+      "title": "fix: preserve reload output after relink fallback",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79547,
+      "title": "fast gates: bound the RFD 0284 overlay step; the route test copies pr_head_ref.py (tooling-tests-2 base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79563,
+      "title": "Preserve unread flags for tab notifications without a terminal",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79733,
+      "title": "[ask-9a08bd8220] ci: warm queued terminal rebuilds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79106,
+      "title": "backend: preview job runs on the owned Docker pool, not a Namespace label",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79629,
+      "title": "live code: refresh watcher inputs after build adoption",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79155,
+      "title": "iOS: New Workspace's + takes its own tap while dimmed and says why",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79752,
+      "title": "nightly: a CI_INFRA_PIN GitHub does not have takes ci-infra/stable, never the in-tree scripts/ci",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79820,
+      "title": "ci: required-checks.toml lists the checks main requires (RFD 0265)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79746,
+      "title": "loop: report warm project rebuilds as incremental",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79544,
+      "title": "screen stream eval: measure only on the 12-core class its encode budget was set on",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79404,
+      "title": "ci(nightly): staple the app inside the NIGHTLY DMG again (fixes notarize exit 65)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79653,
+      "title": "iOS: the top toast sits under the navigation bar, not on it",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79553,
+      "title": "stable perf-budgets: ask the build fleet's base-verdict class",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79394,
+      "title": "ci-guards: run the ci-stable live-ref check on the PR's workflows",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79585,
+      "title": "cmux-tui: require valid tree keys before reusing local client",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79838,
+      "title": "cmux-next: make right-pane targets readiness-safe",
+      "author": "Leo",
+      "clip": "no clip"
+    }
+  ]
+}
