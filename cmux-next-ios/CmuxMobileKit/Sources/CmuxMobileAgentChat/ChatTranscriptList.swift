@@ -681,6 +681,8 @@ final class ChatRowCell: UICollectionViewCell {
     var known: (height: CGFloat, width: CGFloat)?
     #if DEBUG
     var costKind = "?"
+    /// The row's kind while the hosted-row census counts (`ChatHostedCensus`).
+    var censusKind: String?
     #endif
 
     #if DEBUG
@@ -703,6 +705,8 @@ final class ChatRowCell: UICollectionViewCell {
         // lays its cell out first (`ChatSteadyHeights.measure`), so the height the row went in at was
         // right both times. `chat.cellFit` at `cell` does the same here (the bench: 0 misses of 186).
         #if DEBUG
+        let censusCpu = censusKind == nil ? 0 : ChatHostedCensus.cpuMs()
+        defer { if let censusKind { ChatHostedCensus.cellWork(censusKind, cpuMs: ChatHostedCensus.cpuMs() - censusCpu) } }
         let contentWidth = contentView.bounds.width
         if abs(contentWidth - attributes.size.width) > 0.5 {
             ChatPerfSignal.count("chat.sizedUnlaid")
@@ -3157,6 +3161,10 @@ final class ChatRowLookup {
         let start = CACurrentMediaTime()
         let cpu = ChatRowCost.isEnabled ? ChatRowCost.cpuSeconds() : 0
         if ChatRowCost.isEnabled { cell.costKind = row.costKind }
+        let censusKind = ChatHostedCensus.isOn ? row.censusKind : nil
+        let censusCpu = censusKind == nil ? 0 : ChatHostedCensus.cpuMs()
+        cell.censusKind = censusKind
+        defer { if let censusKind { ChatHostedCensus.configured(censusKind, cpuMs: ChatHostedCensus.cpuMs() - censusCpu) } }
         defer {
             ChatRowCost.add(row.costKind, "config", CACurrentMediaTime() - start)
             if ChatRowCost.isEnabled {

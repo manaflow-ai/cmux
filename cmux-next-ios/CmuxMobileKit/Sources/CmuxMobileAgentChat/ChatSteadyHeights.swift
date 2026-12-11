@@ -170,6 +170,10 @@ final class ChatSteadyHeights {
         let start = CACurrentMediaTime()
         let openMark = ChatOpenTrace.mark()
         defer { ChatOpenTrace.end("row.measure", openMark) }
+        #if DEBUG
+        let census = ChatHostedCensus.isOn
+        let censusCpu = census ? ChatHostedCensus.cpuMs() : 0
+        #endif
         let key = row.hostedReuseKey
         let cell: ChatRowCell
         if let made = sizers[key] {
@@ -202,6 +206,13 @@ final class ChatSteadyHeights {
         let size = fit()
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
+        #if DEBUG
+        if census {
+            ChatHostedCensus.measured(row, cpuMs: ChatHostedCensus.cpuMs() - censusCpu,
+                                      accessibilitySize: cell.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+                                      disclosures: context.surface.disclosures)
+        }
+        #endif
         releaseSizersWhenIdle()
         return max(1, ceil(size.height))
     }
