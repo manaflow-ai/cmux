@@ -32,6 +32,21 @@ public final class SidebarMirror {
     /// What a call that answered does to `Views`: nothing, its request is the list's, or it was a read aside.
     private nonisolated enum Viewing { case none, drawn, aside }
 
+    /// The projection the mirror last answered, its generation and the live workspaces it was asked over: the next
+    /// `project` sends only what it needs (no live when the live list is the same) and gets back what changed (RFD 0226
+    /// piece 4). Held for a whole `projection`, which takes `gate` inside it.
+    private nonisolated let projectionBase = OSAllocatedUnfairLock<ProjectionBase?>(initialState: nil)
+    private nonisolated struct ProjectionBase: Sendable {
+        var generation: UInt64
+        var projection: SidebarDocWire.Projection
+        var live: [SidebarDocWorkspaceRef]
+    }
+
+    /// The bytes `project` moved over the bridge (request and reply), in this process: one pin's redraw costs the rows
+    /// it changed, not every row (RFD 0226 piece 4). Read by the redraw cost tests.
+    nonisolated var projectBytes: Int { projectBytesCounter.withLock { $0 } }
+    private nonisolated let projectBytesCounter = OSAllocatedUnfairLock(initialState: 0)
+
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
         public var code: String
@@ -106,12 +121,12 @@ public final class SidebarMirror {
 
     /// One JSON call's reply bytes.
     private nonisolated func reply(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
-                                   _ request: Data, viewing: Viewing = .none) -> Data? {
+                                   _ request: Data, viewing: Viewing = .none, drawnAs: Data? = nil) -> Data? {
         let handle = handle
         // The reply string is the caller's own (freed here), so only the call holds the gate.
         guard let text = gate.withLockUnchecked({ views -> UnsafeMutablePointer<CChar>? in
             let text = request.withUnsafeBytes { entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }
-            if text != nil { Self.note(viewing, request, in: &views) }
+            if text != nil { Self.note(viewing, drawnAs ?? request, in: &views) }
             return text
         }) else { return nil }
         defer { cmux_sidebar_mirror_string_free(text) }
@@ -250,11 +265,67 @@ public final class SidebarMirror {
     /// The sections the rows of `request` draw, regrouped by the reducer (`sidebar_doc::project`) from the document as
     /// shown, pending intents included. One JSON call, only on a structural rebuild; its rows are the next drag's.
     /// Callable off the main actor (`SidebarDocStore.show(live:connectedRemotes:)` makes it there).
+    ///
+    /// The mirror answers what changed since the projection it last gave (`sidebar_doc::project_delta`), folded here
+    /// onto that one, so a pin's redraw moves the rows the pin changed over the bridge, not every row.
     nonisolated func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
         SidebarPerfCounters.timedMirror {
-            guard let body = try? JSONEncoder().encode(request) else { return nil }
-            return json("project", cmux_sidebar_mirror_project, body, viewing: .drawn, as: SidebarDocWire.Projection.self)
+            projectionBase.withLockUnchecked { held in
+                let base = held
+                held = nil
+                switch project(since: base, request) {
+                case nil: return nil
+                case let .bare(projection): return projection
+                case let .delta(answer):
+                    if let full = answer.full {
+                        held = ProjectionBase(generation: answer.gen, projection: full, live: request.live)
+                        return full
+                    }
+                    if var projection = base?.projection, let delta = answer.delta, projection.apply(delta) {
+                        held = ProjectionBase(generation: answer.gen, projection: projection, live: request.live)
+                        return projection
+                    }
+                }
+                // Not the base it was made from: ask again for the whole projection (no `since`).
+                switch project(since: nil, request) {
+                case let .bare(projection): return projection
+                case let .delta(whole):
+                    guard let full = whole.full else { return nil }
+                    held = ProjectionBase(generation: whole.gen, projection: full, live: request.live)
+                    return full
+                case nil: return nil
+                }
+            }
         }
+    }
+
+    /// Drops the delta base: the next `project` is the whole projection (a test's fresh rebuild).
+    nonisolated func forgetProjectionBase() { projectionBase.withLock { $0 = nil } }
+
+    /// Whether the mirror answered the last `project` with a generation (`{gen, full}` or `{gen, delta}`), so the next
+    /// one asks for what changed. False after a bare projection: an app FFI from before the delta.
+    nonisolated var holdsProjectionBase: Bool { projectionBase.withLock { $0 != nil } }
+
+    /// A `project` answer: `{gen, full | delta}`, or the bare projection of an app FFI from before the delta, which
+    /// ignores `delta` and `since`. A bare answer keeps no base, so the next ask sends `live` again and no `since`.
+    private nonisolated enum ProjectAnswer {
+        case delta(SidebarDocWire.DeltaReply)
+        case bare(SidebarDocWire.Projection)
+    }
+
+    private nonisolated func project(since base: ProjectionBase?, _ request: SidebarViewRequest) -> ProjectAnswer? {
+        let ask = SidebarDocWire.DeltaRequest(since: base?.generation, live: base?.live == request.live ? nil : request.live,
+                                              filter: request.filter, collapsed: request.collapsed)
+        // The mirror's rows become this view's, so a drag's `viewDrawnAgain` re-views the whole request, not the delta ask.
+        guard let body = try? JSONEncoder().encode(ask), let drawn = try? JSONEncoder().encode(request) else { return nil }
+        guard let answer = reply("project", cmux_sidebar_mirror_project, body, viewing: .drawn, drawnAs: drawn) else {
+            projectBytesCounter.withLock { $0 += body.count }
+            return nil
+        }
+        projectBytesCounter.withLock { $0 += body.count + answer.count }
+        let decoder = JSONDecoder()
+        if let delta = try? decoder.decode(SidebarDocWire.DeltaReply.self, from: answer) { return .delta(delta) }
+        return (try? decoder.decode(SidebarDocWire.Projection.self, from: answer)).map(ProjectAnswer.bare)
     }
 
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the

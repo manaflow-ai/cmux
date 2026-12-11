@@ -81,3 +81,25 @@ fn plan_reads_the_shown_document() {
         json!({"ok": true, "ops": [{"op": "section.update", "id": "sec_m_mini", "patch": {"host_group": true}}]})
     );
 }
+
+/// Without `delta` the answer is the bare projection, as the Swift on the base reads it (the pinned FFI and the Swift
+/// move in separate steps); with it, `{gen, full}` and then `{gen, delta}` since that generation (RFD 0226 piece 4).
+#[test]
+fn project_answers_bare_without_delta_and_keyed_with_it() {
+    let mut mirror = Mirror::new();
+    assert_eq!(call(&mut mirror, Mirror::load, &document())["ok"], json!(true));
+    let bare = call(&mut mirror, Mirror::project, &request());
+    assert!(bare.get("gen").is_none() && bare["machines"]["mini"].is_array(), "{bare}");
+    let mut ask = request();
+    ask["delta"] = json!(true);
+    let full = call(&mut mirror, Mirror::project, &ask);
+    let generation = full["gen"].as_u64().expect("a delta answer carries its generation");
+    assert_eq!(full["full"], bare, "the first delta answer is the whole projection");
+    let again = call(
+        &mut mirror,
+        Mirror::project,
+        &json!({"delta": true, "since": generation, "collapsed": []}),
+    );
+    assert_eq!(again["gen"].as_u64(), Some(generation), "nothing changed: {again}");
+    assert!(again.get("delta").is_some() && again.get("full").is_none(), "{again}");
+}
