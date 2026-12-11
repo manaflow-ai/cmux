@@ -8,6 +8,12 @@ enum LinkMachineStrings {
                table: "RemoteLocalhost", bundle: .localizedModule)
     }
 
+    /// A tab of another computer's terminal that names no computer: nothing opens beside it (never on this Mac instead).
+    static var computerUnknown: String {
+        String(localized: "linkMachine.computerUnknown", defaultValue: "cmux does not know which computer this terminal runs on, so no tab opens beside it.",
+               table: "RemoteLocalhost", bundle: .localizedModule)
+    }
+
     /// The help of the "this Mac" chip on a tab that a terminal of this Mac opened in a workspace with other computers.
     static var helpThisMacBound: String {
         String(localized: "linkMachine.help.thisMacBound", defaultValue: "localhost is this Mac: the terminal that opened this tab runs here.",

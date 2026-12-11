@@ -37,6 +37,7 @@ enum TabLifecycle {
             // From another computer's terminal: the workspace and its terminal on that computer, in its folder (D3).
             let origin = ctx.services.remoteTerminals.origin(of: selected, home: ctx.services.daemon(for: focused))
             if case .notConnected(let name) = origin { return ctx.refuse(RemoteStrings.notConnected(name)) }
+            if case .unknown = origin { return ctx.refuse(RemoteStrings.computerUnknown) }
             let daemon = origin.remote?.daemon ?? ctx.services.daemon(for: focused)
             let start = cwd ?? origin.remote?.folder ?? NewTerminalStart.uninherited(.window, services: ctx.services, daemon: daemon, besides: selected)
                 ?? NewTerminalStart.inherited(besides: selected, in: focused, services: ctx.services) ?? selected?.cwd ?? focused.tabs.first?.cwd

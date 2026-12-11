@@ -1,6 +1,137 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "linkMachine.computerUnknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يعرف cmux الكمبيوتر الذي تعمل عليه هذه الطرفية، لذلك لا تُفتح علامة تبويب بجانبها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne zna na kojem računaru radi ovaj terminal, pa se pored njega ne otvara kartica."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ved ikke, hvilken computer denne terminal kører på, så ingen fane åbnes ved siden af den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux weiß nicht, auf welchem Computer dieses Terminal läuft, daher öffnet sich daneben kein Tab."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux does not know which computer this terminal runs on, so no tab opens beside it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no sabe en qué ordenador se ejecuta este terminal, así que no se abre ninguna pestaña a su lado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne sait pas sur quel ordinateur ce terminal s’exécute, donc aucun onglet ne s’ouvre à côté."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non sa su quale computer è in esecuzione questo terminale, quindi accanto non si apre alcuna scheda."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux はこのターミナルがどのコンピュータで動いているか分からないため、隣にタブは開きません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនដឹងថាទែមីណាល់នេះដំណើរការលើកុំព្យូទ័រណាទេ ដូច្នេះគ្មានផ្ទាំងបើកនៅក្បែរវាទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 터미널이 어느 컴퓨터에서 실행되는지 알 수 없으므로 옆에 탭이 열리지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux vet ikke hvilken datamaskin denne terminalen kjører på, så ingen fane åpnes ved siden av den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie wie, na którym komputerze działa ten terminal, więc obok niego nie otworzy się żadna karta."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não sabe em qual computador este terminal é executado, então nenhuma aba abre ao lado dele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не знает, на каком компьютере работает этот терминал, поэтому рядом с ним не откроется вкладка."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่ทราบว่าเทอร์มินัลนี้ทำงานบนคอมพิวเตอร์เครื่องใด จึงไม่มีแท็บเปิดข้าง ๆ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu terminalin hangi bilgisayarda çalıştığını bilmiyor, bu yüzden yanında sekme açılmaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не знає, на якому комп’ютері працює цей термінал, тому поруч із ним не відкриється вкладка."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không biết terminal này chạy trên máy tính nào, nên không có thẻ nào mở bên cạnh nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 不知道此终端在哪台计算机上运行，因此不会在其旁边打开标签页。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 不知道此終端機在哪台電腦上執行，因此不會在其旁邊開啟分頁。"
+          }
+        }
+      }
+    },
     "linkMachine.help.thisMacBound": {
       "extractionState": "manual",
       "localizations": {

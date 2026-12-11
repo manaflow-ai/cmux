@@ -245,10 +245,13 @@ package final class MachineLinks {
     /// opens it as before), also for a WebKit tab, which cannot reach another computer's localhost.
     package func newTab(_ url: URL?, engine: String?, source: TabModel?, holder: DaemonService, profile: BrowserProfileID,
                         adopt: @escaping @MainActor (any BrowserTab) -> Bool) -> Bool {
-        // A tab of a computer not connected gets no tab, never one of the pane's own computer instead (D3).
-        if let source, source.kind != .browser, case .notConnected(let name)? = origin?(source, holder) {
-            refuse(LinkMachineStrings.notConnected(name))
-            return true
+        // A tab of a computer not connected or not known gets no tab, never one of the pane's own computer instead (D3).
+        if let source, source.kind != .browser {
+            switch origin?(source, holder) {
+            case .notConnected(let name)?: refuse(LinkMachineStrings.notConnected(name)); return true
+            case .unknown?: refuse(LinkMachineStrings.computerUnknown); return true
+            default: break
+            }
         }
         guard engine != CmuxNextDaemon.BrowserEngine.webkit.rawValue, let machine = newTabMachine(source: source, holder: holder) else { return false }
         makePage(url, machine: machine, profile: profile, adopt: adopt)

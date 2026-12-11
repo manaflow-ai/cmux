@@ -54,6 +54,7 @@ enum DebugRemoteOrigin {
                         case .home: "home"
                         case .machine(_, let name, _): "machine:\(name)"
                         case .notConnected(let name): "notConnected:\(name)"
+                        case .unknown: "unknown"
                         }
                     }
                     let controller = services.paneController(for: pane)

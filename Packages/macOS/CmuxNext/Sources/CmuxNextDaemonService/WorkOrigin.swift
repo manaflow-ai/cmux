@@ -16,12 +16,14 @@ public struct ConnectedMachine {
 }
 
 /// The computer new work beside a tab starts on (remote-spaces-DESIGN.md D3, S13): the pane's own (`home`, whose
-/// folder rules are NewTerminalStart's), another connected one in the tab's folder there, or one not connected (refused,
-/// never This Mac instead).
+/// folder rules are NewTerminalStart's), another connected one in the tab's folder there, or one not connected or not
+/// known (refused, never This Mac instead).
 public enum WorkOrigin {
     case home
     case machine(ConnectedMachine, name: String, folder: String?)
     case notConnected(name: String)
+    /// Another computer's terminal tab that names no computer (a remote-terminal tab without its reference).
+    case unknown
 
     /// The connected computer's daemon and the tab's folder there, for ``machine(_:name:folder:)``; nil otherwise.
     public var remote: (daemon: DaemonService, folder: String?)? {
