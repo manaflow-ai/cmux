@@ -159,6 +159,12 @@ def route_variants(expected: str) -> set[str]:
         # clause and their push-only signer clause.  Accept that base-preserved
         # form alongside the ordinary Linux route.
         fork_fallback = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        legacy_rc = ("startsWith(github.ref, 'refs/heads/rc-dry/') && "
+                     "github.repository_owner == 'manaflow-ai' && 'mac-std' ||  ")
+        if suffix.startswith(legacy_rc):
+            tail = suffix[len(legacy_rc):]
+            return {expected, RC_DRY_ROUTE_PREFIX + tail,
+                    RC_DRY_ROUTE_PREFIX + fork_fallback + tail}
         return {expected, RC_DRY_ROUTE_PREFIX + suffix,
                 RC_DRY_ROUTE_PREFIX + fork_fallback + suffix}
     return {expected}
