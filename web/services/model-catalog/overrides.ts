@@ -1,4 +1,4 @@
-import type { EffortValue, HarnessModel } from "./types";
+import type { EffortValue, HarnessModel, SearchWords } from "./types";
 
 // cmux's layer over the public model feed: which harnesses the composer lists, which feed models
 // each one offers, and what the feed does not say (display names, harness ids, fast mode, effort).
@@ -75,6 +75,22 @@ const GATEWAY_VARIANTS = [
   "*-tts", "*-image", "*-image-preview", "*-live", "*-live-extended-thinking", "*-transcribe",
 ];
 
+/** The catalog's `searchWords`: spellings the app's model search reads besides model names. A word added
+ *  here reaches every app at its next catalog refresh (about an hour), with no app release. The app
+ *  keeps its own copy of these as a fallback and never lets a word here change one it already knows.
+ *  A level or mode spelling is never a model word: pick one no model name uses ("pro", "mini" would
+ *  hide those models from search). */
+export const SEARCH_WORDS: SearchWords = {
+  efforts: {
+    medium: ["med", "mid"],
+    low: ["lo"],
+    high: ["hi"],
+    xhigh: ["xh", "x-high", "extrahigh", "extra-high"],
+    max: ["maximum"],
+  },
+  modes: { ultracode: ["ultracode", "uc"] },
+};
+
 export const HARNESS_OVERRIDES: HarnessOverride[] = [
   {
     id: "claude", docsUrl: "https://docs.claude.com/en/docs/claude-code/setup",
@@ -99,9 +115,11 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
     sources: [
       { provider: "openai", include: ["gpt-"], exclude: ["gpt-oss", "gpt-realtime", "gpt-image", "gpt-audio", "*-latest", "*-nano", "*-pro"], minReleaseDate: "2026-04-01" },
     ],
-    // New Codex chats start on GPT-6.1 Sol at medium effort (Lawrence 2026-10-13).
-    defaultModel: "gpt-6.1-sol",
+    // New Codex chats start on GPT-6.2 Sol at high effort, what `codex` in a terminal runs
+    // (cmux#48354, 2026-11-20); other Codex models still start at medium.
+    defaultModel: "gpt-6.2-sol",
     defaultEffort: "medium",
+    models: { "gpt-6.2-sol": { defaultEffort: "high" } },
     dropEfforts: ["none"],
     familyNames: {
       "gpt-sol": "Sol",
@@ -163,4 +181,6 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
   { id: "cursor", name: "Cursor", brand: "cursor", families: ["cursor"], modelSource: "probe" },
   { id: "hermes", docsUrl: "https://github.com/NousResearch/hermes-agent", name: "Hermes Agent", brand: "hermes", families: ["hermes"], modelSource: "probe" },
   { id: "deepseek", name: "DeepSeek", brand: "deepseek", families: ["deepseek"], modelSource: "probe" },
+  { id: "openclaw", docsUrl: "https://github.com/openclaw/openclaw", name: "OpenClaw", brand: "openclaw", families: ["openclaw"], modelSource: "probe" },
+  { id: "kiro", docsUrl: "https://kiro.dev/docs/cli/acp/", name: "Kiro", brand: "kiro", families: ["kiro"], modelSource: "probe" },
 ];

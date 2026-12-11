@@ -29,6 +29,7 @@ purpose (a long wait) prints a heartbeat inside N.
 from __future__ import annotations
 
 import argparse
+import inspect
 import shlex
 import sys
 from pathlib import Path
@@ -67,6 +68,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.error("--timeout-seconds, --tail-lines and --sample-seconds must not be negative")
     if args.log:
         args.log.parent.mkdir(parents=True, exist_ok=True)
+    # CI lays cmux-infra's ci-stable scripts/ci over this tree (RFD 0284). A hung_test_watchdog there that predates
+    # step mode takes only the arguments it knows: a silent step still ends, with its timeout code (124), on a
+    # pseudo-terminal as it always ran.
+    wanted = dict(step=True, tail_lines=args.tail_lines, silence_exit=SILENT_EXIT, use_pty=args.pty)
+    known = inspect.signature(hung_test_watchdog.run).parameters
     return hung_test_watchdog.run(
         command,
         label=args.label or shlex.join(command)[:120],
@@ -74,10 +80,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         timeout_seconds=args.timeout_seconds,
         sample_seconds=args.sample_seconds,
         log_path=args.log,
-        step=True,
-        tail_lines=args.tail_lines,
-        silence_exit=SILENT_EXIT,
-        use_pty=args.pty,
+        **{k: v for k, v in wanted.items() if k in known},
     )
 
 

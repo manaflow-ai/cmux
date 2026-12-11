@@ -96,11 +96,8 @@ fn cancelling_rpc_terminates_its_process_group_and_removes_partial_patch() {
 
     let sidecar_pid =
         rustix::process::Pid::from_raw(child.id().cast_signed()).expect("sidecar pid");
-    let git_pid = wait_for_direct_child(child.id());
-    assert_eq!(
-        rustix::process::getpgid(Some(git_pid)).expect("git process group"),
-        sidecar_pid
-    );
+    // The patch's git runs in the sidecar's group; `wait_for_git_in_group` checks that.
+    let git_pid = wait_for_git_in_group(child.id(), sidecar_pid);
 
     rustix::process::kill_process_group(sidecar_pid, rustix::process::Signal::TERM)
         .expect("terminate process group");
@@ -183,24 +180,33 @@ fn write_cancellation_test_authorization(root: &Path, repo: &Path, token: &str) 
 }
 
 #[cfg(unix)]
-fn wait_for_direct_child(parent_pid: u32) -> rustix::process::Pid {
+fn wait_for_git_in_group(parent_pid: u32, group: rustix::process::Pid) -> rustix::process::Pid {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
+        // Only the long-running git: the sidecar's short-lived cmux host call is a child too, and
+        // `pgrep -P` alone could hand back that one, which is in a group of its own. A short git
+        // the sidecar runs first through cmux-git is in a group of its own too (cmux-git's
+        // `process_group(0)`) and may be gone before `getpgid` reads it: the base red of
+        // 2026-12-09 read one as `Pid(37360) != Pid(37295)`, then as ESRCH. Wait for a git in
+        // `group`; a git that never joins it fails at the deadline as before.
         let output = Command::new("/usr/bin/pgrep")
+            .arg("-x")
+            .arg("git")
             .arg("-P")
             .arg(parent_pid.to_string())
             .output()
             .expect("inspect sidecar children");
         if let Some(pid) = String::from_utf8_lossy(&output.stdout)
             .lines()
-            .find_map(|line| line.trim().parse::<i32>().ok())
-            .and_then(rustix::process::Pid::from_raw)
+            .filter_map(|line| line.trim().parse::<i32>().ok())
+            .filter_map(rustix::process::Pid::from_raw)
+            .find(|pid| rustix::process::getpgid(Some(*pid)).ok() == Some(group))
         {
             return pid;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "git child did not start"
+            "no git child in the sidecar's process group started"
         );
         std::thread::yield_now();
     }
@@ -1139,23 +1145,35 @@ fn rpc_sessions_hide_white_space_when_asked() {
         "{text}"
     );
 
-    // A branch change keeps the choice for its new session.
-    let mut change = branch_change_request(group, &repo, "main", token);
+    branch_change_keeps_hidden_white_space(&root, cmux, &repo, group, token);
+    patch_source_shows_white_space(&root, cmux, token);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A branch change keeps `ignoreWhitespace` for its new session.
+fn branch_change_keeps_hidden_white_space(
+    root: &Path,
+    cmux: &Path,
+    repo: &Path,
+    group: &str,
+    token: &str,
+) {
+    let mut change = branch_change_request(group, repo, "main", token);
     change["params"]["ignoreWhitespace"] = serde_json::json!(true);
-    let changed = stdio_rpc_json(&root, cmux, &[], &change);
+    let changed = stdio_rpc_json(root, cmux, &[], &change);
     assert_eq!(changed["result"]["type"], "sessionOpened", "{changed}");
     assert_eq!(
         changed["result"]["value"]["ignoreWhitespace"], true,
         "{changed}"
     );
-    let merge_base = String::from_utf8(git_stdout(&repo, &["merge-base", "HEAD", "main"]))
+    let merge_base = String::from_utf8(git_stdout(repo, &["merge-base", "HEAD", "main"]))
         .expect("merge base")
         .trim()
         .to_owned();
     assert_eq!(
-        session_patch(&root, token, &changed, "cmux-diff-viewer://"),
+        session_patch(root, token, &changed, "cmux-diff-viewer://"),
         git_stdout(
-            &repo,
+            repo,
             &[
                 "diff",
                 "--no-ext-diff",
@@ -1167,10 +1185,12 @@ fn rpc_sessions_hide_white_space_when_asked() {
             ]
         )
     );
+}
 
-    // A patch source is fixed text: it opens as it is and says white space is shown.
+/// A patch source is fixed text: it opens as it is and says white space is shown.
+fn patch_source_shows_white_space(root: &Path, cmux: &Path, token: &str) {
     let patch_source = stdio_rpc_json(
-        &root,
+        root,
         cmux,
         &[],
         &serde_json::json!({
@@ -1192,7 +1212,6 @@ fn rpc_sessions_hide_white_space_when_asked() {
         patch_source["result"]["value"]["ignoreWhitespace"], false,
         "{patch_source}"
     );
-    let _ = std::fs::remove_dir_all(root);
 }
 
 /// The branch base follows the session host's `Repository::base_branch`

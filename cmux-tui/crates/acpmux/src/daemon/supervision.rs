@@ -81,10 +81,27 @@ pub(crate) fn handing_over() -> bool {
     )
 }
 
+/// Why this daemon stops, as a log line names it (`update_turns.rs` notes it with a restart).
+pub(crate) fn cause_label() -> Option<String> {
+    STOPPING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|c| format!("{c:?}"))
+}
+
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
-    if restart || reason.starts_with("handover") || reason.contains("update") {
+    // The app's version handoff ("app: version handoff: another build (build A -> B)") stops this
+    // daemon so the new build's starts: an update, whose chats' waiting retries the next daemon
+    // restores. Read as a meant stop, it settled every waiting rate-limit continuation for good
+    // (2026-12-02 07:47Z: 15 Antigravity chats stranded for 21 h).
+    if restart
+        || reason.starts_with("handover")
+        || reason.contains("update")
+        || reason.contains("version handoff")
+    {
         StopCause::Update(reason.to_owned())
     } else {
         StopCause::Intentional(reason.to_owned())
@@ -104,6 +121,13 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         super::stop_causes::EXIT_TASK_PANIC => {
             StopCause::SelfStop("a supervised task could not go on (70)".into())
         }
+        super::stop_causes::EXIT_RUNTIME_STALL => {
+            StopCause::SelfStop("the runtime ran no task past the stall exit's bound (72)".into())
+        }
+        #[cfg(unix)]
+        super::stop_causes::EXIT_HANDOFF_FAILED => {
+            StopCause::SelfStop("a restart's exec in place failed (71)".into())
+        }
         _ => named.unwrap_or_else(|| StopCause::Intentional("stopped".into())),
     };
     if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write) {
@@ -111,7 +135,8 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
     }
 }
 
-/// The `supervisor` block of `_acpmux/status`: this daemon's owner record and today's stops.
+/// The `supervisor` block of `_acpmux/status`: this daemon's owner record, the app it follows
+/// ([`owner_app`]) and today's stops.
 pub(crate) fn status(home: &Path) -> Value {
     let files = files(home);
     let ledger = files.budget.today();
@@ -121,11 +146,37 @@ pub(crate) fn status(home: &Path) -> Value {
     json!({
         "state": if state.exceeded() { "restart-budget-exceeded" } else { "running" },
         "owner": owner,
+        "ownerApp": owner_app(),
         "budget": state,
         "stopsToday": ledger.stops,
         "faultsToday": ledger.faults,
         "recent": recent,
     })
+}
+
+/// `supervisor.ownerApp`: the app launch this daemon follows (`owner_exit.rs`: the one that started
+/// it, or the same app relaunched), `{pid, gone}`; null for a daemon no app started (the CLI's, a
+/// service unit's). Another launch of the same app reads it to tell a daemon a newer launch
+/// started, which it leaves alone, from a leftover one it may hand off (`AcpmuxPersonKey.swift`):
+/// two launches that each handed off the other's daemon restarted it 267 times in 7 minutes
+/// (2026-12-01, try5).
+fn owner_app() -> Value {
+    crate::owner_exit::current_pid()
+        .map_or(Value::Null, |pid| json!({"pid": pid, "gone": crate::owner_exit::owner_gone()}))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod shutdown_cause_tests {
+    use super::*;
+
+    #[test]
+    fn the_apps_version_handoff_is_an_update() {
+        let reason =
+            "app: version handoff: another build (build c56e475d9 2026-12-02 -> 1e8c3 2026-12-02)";
+        assert!(matches!(shutdown_cause(reason, false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("handover: another daemon", false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("cli: acpmux shutdown", false), StopCause::Intentional(_)));
+    }
 }
 
 /// The owner record in `home`, if any.
