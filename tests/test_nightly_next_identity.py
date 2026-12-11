@@ -255,6 +255,16 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
 
 
+def test_first_intel_rc_app_build_targets_the_xl_builder():
+    route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
+    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+    assert rc in route
+    assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+    for name in ("build-sign-notarize-nightly", "publish-nightly"):
+        assert "glaeda-nightly-only-xl-builder" not in job_block(name)
+
+
 def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # cmux NEXT 2.0 release candidate reuses classic's side-by-side RC identity (com.cmuxterm.app.rc,
     # https://files.cmux.com/rc, environment: release) without touching classic's stable feed.
