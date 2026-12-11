@@ -20,9 +20,11 @@
 //! Every transcript `depth` back has its own seq band, all below the seeded transcript's
 //! (`native_history::native_seq`) and each below the newer one, so the pane sorts them oldest
 //! first: depth d holds `[-2^52 - d·2^47, -2^52 - (d-1)·2^47)`, a 64-byte cursor bucket by
-//! 2^18 records, safe in JavaScript down to [`MAX_DEPTH`]. Within a transcript a Claude Code
-//! compaction (its `isCompactSummary` line) shows as a "compacted" divider before the turn
-//! after it.
+//! 2^18 records, safe in JavaScript down to [`MAX_DEPTH`] (the legacy cursor bands).
+//! Deeper history uses the remaining negative safe-integer range, with one fixed-size band per
+//! page rather than per file. A c2 cursor carries the page ordinal, so a repeated read is stable
+//! and older pages always sort below newer ones. Existing c1 marks and their seqs stay unchanged.
+//! Within a transcript a Claude Code compaction shows as a "compacted" divider.
 //!
 //! Memory stays one page's: a hop reads only file metadata and the mark's 4 KiB, never the
 //! older transcript; its pages come one request at a time as the pane asks.
@@ -33,8 +35,11 @@ use std::path::Path;
 
 /// The prefix of a mark naming an earlier transcript of the chat.
 const CHAIN_PREFIX: &str = "c1:";
-/// How many transcripts back a chat's scrollback goes; each depth is a seq band.
+/// Last depth with a legacy c1 per-transcript seq band.
 pub(super) const MAX_DEPTH: u32 = 31;
+/// Deeper pages use the remaining 2^47 slots, leaving the unsafe -2^53 endpoint unused.
+const MAX_OVERFLOW_PAGES: u32 = (1 << (47 - 18)) - 1;
+const OVERFLOW_PREFIX: &str = "c2:";
 /// A depth's seq band, under the seeded transcript's 2^52.
 const BAND_BITS: u32 = 47;
 /// A record's place on its page (as `native_history::KEY_BITS`).
@@ -45,23 +50,94 @@ const BUCKET_SHIFT: u32 = 6;
 /// What a `host_notice` divider says it came from: never the pane's skipped `resume` source.
 const SOURCE: &str = "transcript";
 
-/// A chained mark: transcript `id`, `depth` transcripts before the seeded one, and the
-/// `native_history` mark of its cursor.
+/// The ordering of a native page. The legacy bands derive order from the file offset.
+/// Beyond those bands, a cursor names a page's position in the backward walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct PageOrder {
+    pub depth: u32,
+    overflow_page: Option<u32>,
+}
+
+impl PageOrder {
+    pub(super) const SEED: Self = Self { depth: 0, overflow_page: None };
+
+    pub(super) fn seq(self, before: u64, k: usize) -> i64 {
+        match self.overflow_page {
+            None => seq(self.depth, before, k),
+            Some(page) => {
+                debug_assert!(self.depth > MAX_DEPTH && page > 0 && page <= MAX_OVERFLOW_PAGES);
+                debug_assert!(k < 1 << KEY_BITS);
+                let legacy_floor = -(1i64 << 52) - i64::from(MAX_DEPTH) * (1i64 << BAND_BITS);
+                legacy_floor - (i64::from(page) << KEY_BITS) + k as i64
+            }
+        }
+    }
+
+    /// The next page of this same transcript.
+    pub(super) fn next_page(self) -> Option<Self> {
+        match self.overflow_page {
+            None => Some(self),
+            Some(page) => {
+                let page = page.checked_add(1).filter(|p| *p <= MAX_OVERFLOW_PAGES)?;
+                Some(Self { depth: self.depth, overflow_page: Some(page) })
+            }
+        }
+    }
+
+    /// The first page of a transcript further back (possibly skipping missing files).
+    fn older(self, depth: u32) -> Option<Self> {
+        if depth <= self.depth {
+            return None;
+        }
+        if depth <= MAX_DEPTH {
+            Some(Self { depth, overflow_page: None })
+        } else {
+            let page = self.overflow_page.unwrap_or(0).checked_add(1)?;
+            (page <= MAX_OVERFLOW_PAGES).then_some(Self { depth, overflow_page: Some(page) })
+        }
+    }
+
+    pub(super) fn mark(self, id: &str, inner: &str) -> String {
+        match self.overflow_page {
+            None => chain_mark(self.depth, id, inner),
+            Some(page) => format!("{OVERFLOW_PREFIX}{}:{page}:{id}:{inner}", self.depth),
+        }
+    }
+}
+
+/// A chained mark: the transcript, its page ordering, and its validated native cursor mark.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Chained {
-    pub depth: u32,
+    pub order: PageOrder,
     pub id: String,
     pub inner: String,
 }
 
 /// The chained mark `mark` names; None for a seeded transcript's own mark.
 pub(super) fn parse(mark: &str) -> Option<Chained> {
-    let rest = mark.strip_prefix(CHAIN_PREFIX)?;
+    let (rest, overflow) = if let Some(rest) = mark.strip_prefix(CHAIN_PREFIX) {
+        (rest, false)
+    } else {
+        (mark.strip_prefix(OVERFLOW_PREFIX)?, true)
+    };
     let (depth, rest) = rest.split_once(':')?;
+    let depth = depth.parse::<u32>().ok()?;
+    let (overflow_page, rest) = if overflow {
+        if depth <= MAX_DEPTH {
+            return None;
+        }
+        let (page, rest) = rest.split_once(':')?;
+        let page = page.parse::<u32>().ok().filter(|p| (1..=MAX_OVERFLOW_PAGES).contains(p))?;
+        (Some(page), rest)
+    } else {
+        if !(1..=MAX_DEPTH).contains(&depth) {
+            return None;
+        }
+        (None, rest)
+    };
     let (id, inner) = rest.split_once(':')?;
-    let depth = depth.parse::<u32>().ok().filter(|d| (1..=MAX_DEPTH).contains(d))?;
     super::subagent_transcript::plain_id(id).then(|| Chained {
-        depth,
+        order: PageOrder { depth, overflow_page },
         id: id.to_owned(),
         inner: inner.to_owned(),
     })
@@ -130,18 +206,35 @@ pub(super) struct Next {
 pub(super) struct Hop {
     /// Earlier ids, oldest first, whose transcript is not on disk.
     pub missing: Vec<String>,
+    /// Bound the notice payload even when a long chain has many absent files.
+    extra_missing: usize,
+    exhausted: bool,
     pub next: Option<Next>,
 }
 
 impl Hop {
+    fn note_missing(&mut self, id: &str) {
+        if self.missing.len() < 64 {
+            self.missing.insert(0, id.to_owned());
+        } else {
+            self.extra_missing = self.extra_missing.saturating_add(1);
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.missing.is_empty() && self.next.is_none()
+        self.missing.is_empty() && self.extra_missing == 0 && !self.exhausted && self.next.is_none()
     }
 
     /// The divider texts, oldest first: a missing transcript is older than the join it ends at.
     pub fn dividers(&self, joined_at: Option<u64>) -> Vec<String> {
         let mut out: Vec<String> =
             self.missing.iter().map(|_| "earlier transcript not found".to_owned()).collect();
+        if self.extra_missing > 0 {
+            out.insert(0, format!("{} additional earlier transcripts not found", self.extra_missing));
+        }
+        if self.exhausted {
+            out.insert(0, "earlier transcript cursor capacity exhausted".to_owned());
+        }
         if !self.is_empty() {
             out.push(match joined_at {
                 Some(ms) => format!("resumed {}", clock(ms)),
@@ -155,26 +248,41 @@ impl Hop {
 /// Where paging goes on from the transcript `depth` back, given the ids before it (newest first,
 /// [`older_ids`]): the first whose file is in `home`; the ones before it that are not are
 /// missing. Reads directory entries and one 4 KiB mark, nothing more.
-pub(super) fn hop(home: Option<&Path>, older: &[String], depth: u32) -> Hop {
+pub(super) fn hop(home: Option<&Path>, older: &[String], order: PageOrder) -> Hop {
     let mut hop = Hop::default();
     for (n, id) in older.iter().enumerate() {
-        let depth = depth + 1 + n as u32;
-        if depth > MAX_DEPTH || !super::subagent_transcript::plain_id(id) {
+        let next_order = u32::try_from(n).ok()
+            .and_then(|n| order.depth.checked_add(n))
+            .and_then(|n| n.checked_add(1))
+            .and_then(|depth| order.older(depth));
+        let Some(next_order) = next_order else {
+            hop.exhausted = true;
             break;
+        };
+        if !super::subagent_transcript::plain_id(id) {
+            // The daemon-owned list can contain legacy invalid ids. Skip them without opening
+            // anything, so they cannot hide the rest of an otherwise readable chain.
+            hop.note_missing(id);
+            continue;
         }
         let found = home.and_then(|home| crate::adopt::find_claude(home, id));
         let next = found.and_then(|file| {
             let mut input = std::fs::File::open(&file).ok()?;
             let before = input.metadata().ok()?.len();
             let inner = super::native_history::mark(&mut input, before)?;
-            Some(Next { id: id.clone(), depth, before, mark: chain_mark(depth, id, &inner) })
+            Some(Next {
+                id: id.clone(),
+                depth: next_order.depth,
+                before,
+                mark: next_order.mark(id, &inner),
+            })
         });
         match next {
             Some(next) => {
                 hop.next = Some(next);
                 break;
             }
-            None => hop.missing.insert(0, id.clone()),
+            None => hop.note_missing(id),
         }
     }
     hop

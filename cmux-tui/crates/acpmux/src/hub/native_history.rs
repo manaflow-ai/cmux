@@ -257,7 +257,7 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     };
     let meta = session.meta();
     let home = super::subagent_transcript::claude_home(hub, &meta).await;
-    let (file, depth, seed, mark) =
+    let (file, order, seed, mark) =
         which_transcript(hub, &session, &meta, home.clone(), mark).await?;
     // Where paging goes on once this transcript is read to its start (`native_history_chain.rs`).
     let older = chain::older_ids(&meta, seed.as_deref());
@@ -310,16 +310,22 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
                 return Err(stale());
             }
             let next_mark = if page.start > 0 { self::mark(&mut input, page.start) } else { None };
-            // An earlier transcript's cursor stays chained, so its next page keeps its own band.
-            let next_mark = match (depth, seed.as_deref()) {
-                (1.., Some(id)) => next_mark.map(|inner| chain::chain_mark(depth, id, &inner)),
-                _ => next_mark,
+            // An earlier transcript's cursor stays chained. Deep history advances a page
+            // ordinal even when a page holds no turns; legacy cursors keep their offset band.
+            let next_mark = match (order.depth, seed.as_deref(), next_mark) {
+                (1.., Some(id), Some(inner)) => {
+                    let next = order.next_page().ok_or_else(|| {
+                        RpcError::invalid_params("earlier transcript cursor capacity exhausted")
+                    })?;
+                    Some(next.mark(id, &inner))
+                }
+                (_, _, mark) => mark,
             };
             if page.start == 0 && hop.is_none() {
-                hop = Some(chain::hop(home.as_deref(), &older, depth));
+                hop = Some(chain::hop(home.as_deref(), &older, order));
             }
             let at_start = hop.as_ref().filter(|_| page.start == 0);
-            let mut reply = page_reply_at(&session, depth, before, page, next_mark, at_start);
+            let mut reply = page_reply_at(&session, order, before, page, next_mark, at_start);
             if result_bytes(&reply) <= REPLY_BYTES || turn_count <= 1 {
                 if reread > 0 {
                     let read = reply.get("read").and_then(Value::as_u64).unwrap_or(0);
@@ -351,7 +357,7 @@ async fn which_transcript(
     meta: &crate::store::SessionMeta,
     home: Option<PathBuf>,
     mark: Option<String>,
-) -> Result<(PathBuf, u32, Option<String>, Option<String>), RpcError> {
+) -> Result<(PathBuf, chain::PageOrder, Option<String>, Option<String>), RpcError> {
     if let Some(chained) = mark.as_deref().and_then(chain::parse) {
         let (Some(home), true) = (home, chain::authorized(meta, &chained.id)) else {
             return Err(stale());
@@ -362,7 +368,7 @@ async fn which_transcript(
             .ok()
             .flatten()
             .ok_or_else(stale)?;
-        return Ok((file, chained.depth, Some(chained.id), Some(chained.inner)));
+        return Ok((file, chained.order, Some(chained.id), Some(chained.inner)));
     }
     let watched = meta.watching.as_ref().is_some_and(|w| w.family == "claude");
     let current = transcript(hub, session).await;
@@ -392,12 +398,12 @@ async fn which_transcript(
                 .ok()
                 .flatten();
         if let Some((id, file)) = found {
-            return Ok((file, 0, Some(id), Some(mark)));
+            return Ok((file, chain::PageOrder::SEED, Some(id), Some(mark)));
         }
     }
     let file = current
         .ok_or_else(|| RpcError::invalid_params("the chat has no Claude Code transcript"))?;
-    Ok((file, 0, seed, mark))
+    Ok((file, chain::PageOrder::SEED, seed, mark))
 }
 
 /// The chat's Claude Code transcript: the one it watches, else its Claude session's in its store.
@@ -418,19 +424,20 @@ fn page_reply(
     page: crate::adopt_replay::ClaudePage,
     mark: Option<String>,
 ) -> Value {
-    page_reply_at(session, 0, before, page, mark, None)
+    page_reply_at(session, chain::PageOrder::SEED, before, page, mark, None)
 }
 
 /// The reply for `page`, `depth` transcripts back. `hop`, given when the page reached its
 /// transcript's start, puts the joins' dividers first and points the cursor at the older one.
 fn page_reply_at(
     session: &Session,
-    depth: u32,
+    order: chain::PageOrder,
     before: u64,
     page: crate::adopt_replay::ClaudePage,
     mark: Option<String>,
     hop: Option<&chain::Hop>,
 ) -> Value {
+    let depth = order.depth;
     let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
     // A record the transcript gives no time takes the one before it, else the page's first.
     let first_at = page.turns.iter().find_map(|t| t.prompt_at.or(t.answer_at));
@@ -439,7 +446,7 @@ fn page_reply_at(
     for text in hop.map(|hop| hop.dividers(first_at)).unwrap_or_default() {
         events.push(chain::divider(
             &session.id,
-            chain::seq(depth, before, events.len()),
+            order.seq(before, events.len()),
             at,
             &text,
         ));
@@ -447,7 +454,7 @@ fn page_reply_at(
     let mut compactions = page.compactions.iter().copied().peekable();
     for (i, turn) in page.turns.iter().enumerate() {
         while compactions.next_if(|&c| c <= i).is_some() {
-            let seq = chain::seq(depth, before, events.len());
+            let seq = order.seq(before, events.len());
             let when = turn.prompt_at.unwrap_or(at);
             events.push(chain::divider(&session.id, seq, when, "compacted"));
         }
@@ -458,7 +465,7 @@ fn page_reply_at(
         };
         let mut turn_seq = 0;
         for record in turn_records(turn, &agent_sid, &turn_id, &prompt_id) {
-            let seq = chain::seq(depth, before, events.len());
+            let seq = order.seq(before, events.len());
             let mut msg = record.msg;
             if record.names_turn {
                 msg.set("turnSeq", json!(turn_seq));
@@ -475,7 +482,7 @@ fn page_reply_at(
     if compactions.next().is_some() {
         events.push(chain::divider(
             &session.id,
-            chain::seq(depth, before, events.len()),
+            order.seq(before, events.len()),
             at,
             "compacted",
         ));

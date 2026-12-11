@@ -160,7 +160,11 @@ fn chained_marks_name_only_plain_ids_within_depth() {
     let mark = chain_mark(3, "abc-1", "v1:1:2:3:4:ff");
     assert_eq!(
         parse(&mark),
-        Some(Chained { depth: 3, id: "abc-1".into(), inner: "v1:1:2:3:4:ff".into() })
+        Some(Chained {
+            order: PageOrder { depth: 3, overflow_page: None },
+            id: "abc-1".into(),
+            inner: "v1:1:2:3:4:ff".into(),
+        })
     );
     assert_eq!(parse("v1:1:2:3:4:ff"), None);
     assert_eq!(parse("c1:0:abc:v1:x"), None, "depth 0 is the seeded transcript's own mark");
@@ -182,6 +186,58 @@ fn every_band_sorts_below_the_newer_one_and_stays_safe_in_javascript() {
         assert!(seq(depth, 64, 0) > seq(depth, 0, (1 << 18) - 1), "a later page sorts after");
         newer_low = low;
     }
+}
+
+#[test]
+fn deep_cursor_order_is_stable_and_below_every_legacy_band() {
+    let legacy = PageOrder { depth: MAX_DEPTH, overflow_page: None };
+    let deep = legacy.older(MAX_DEPTH + 1).unwrap();
+    let next = deep.next_page().unwrap();
+    let older = next.older(MAX_DEPTH + 4).unwrap();
+    let min_safe = -((1i64 << 53) - 1);
+    let largest = (1 << KEY_BITS) - 1;
+    assert!(deep.seq(32 << 30, largest) < legacy.seq(0, 0));
+    assert!(next.seq(32 << 30, largest) < deep.seq(0, 0));
+    assert!(older.seq(32 << 30, largest) < next.seq(0, 0));
+    let mark = deep.mark("old", "v1:1:2:3:4:ff");
+    let parsed = parse(&mark).unwrap();
+    assert_eq!(parsed.order, deep);
+    assert_eq!(parsed.order.seq(100, 12), deep.seq(100, 12));
+    assert!(parse("c2:31:1:old:v1").is_none());
+    assert!(parse("c2:32:0:old:v1").is_none());
+    assert!(parse("c2:32:1:../other:v1").is_none());
+    let last = PageOrder { depth: 32, overflow_page: Some(MAX_OVERFLOW_PAGES) };
+    assert!(last.seq(0, 0) >= min_safe);
+    assert!(last.next_page().is_none());
+    assert!(parse(&format!("c2:32:{}:old:v1", MAX_OVERFLOW_PAGES + 1)).is_none());
+}
+
+/// An adopted chat with 40 prior native files still reaches its oldest prompts. The deepest
+/// transcript spans multiple pages, exercising both c2 progression within and between files.
+#[tokio::test]
+async fn a_chat_pages_past_thirty_one_prior_transcripts() {
+    let home = home("deep");
+    let hub = hub(&home);
+    let ids: Vec<String> = (0..40).map(|n| format!("part-{n}")).collect();
+    for (n, id) in ids.iter().enumerate() {
+        transcript(&file(&home, id), id, if n == 0 { 230 } else { 1 }, None);
+    }
+    transcript(&file(&home, "cur"), "cur", 210, None);
+    let all_ids: Vec<&str> = ids.iter().map(String::as_str).chain(std::iter::once("cur")).collect();
+    run_under(&hub, &all_ids);
+    let session = hub.resolve("chat").unwrap();
+    hub.replay_adopted(&session, "claude", file(&home, "cur")).await;
+    let pages = page_all(&hub, seeded(&hub)).await;
+    let (got, seqs) = rows(&pages);
+    let prompts: Vec<&str> = got.iter().filter(|row| !row.starts_with("---")).map(String::as_str).collect();
+    let mut want: Vec<String> = (0..230).map(|n| format!("part-0 {n}")).collect();
+    want.extend((1..40).map(|n| format!("part-{n} 0")));
+    want.extend((0..10).map(|n| format!("cur {n}")));
+    assert_eq!(prompts, want.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+    assert!(seqs.iter().all(|seq| *seq >= -((1i64 << 53) - 1) && *seq < 1));
+    assert!(pages.iter().any(|p| p["mark"].as_str().is_some_and(|m| m.starts_with("c2:"))));
+    let _ = std::fs::remove_dir_all(home);
 }
 
 /// Leo's chat: adopted from one Claude transcript (`mid`), which continued another (`old`); then
@@ -254,6 +310,11 @@ async fn a_chained_cursor_to_a_stranger_transcript_is_refused() {
     let inner = super::super::native_history::mark(&mut input, len).unwrap();
     let params =
         json!({"sessionId": "chat", "before": len, "mark": chain_mark(1, "other", &inner)});
+    let refused = handle(&hub, &params).await.unwrap_err();
+    assert_eq!(refused.data.as_ref().unwrap()["reason"], "transcriptRead.stale");
+    let deep = PageOrder { depth: MAX_DEPTH + 1, overflow_page: Some(1) };
+    let params =
+        json!({"sessionId": "chat", "before": len, "mark": deep.mark("other", &inner)});
     let refused = handle(&hub, &params).await.unwrap_err();
     assert_eq!(refused.data.as_ref().unwrap()["reason"], "transcriptRead.stale");
     let _ = std::fs::remove_dir_all(home);
