@@ -793,6 +793,76 @@ fn vm_runs_every_cloud_verb_and_keeps_its_machine_verbs() {
     }
 }
 
+#[test]
+fn legacy_cloud_open_port_alias_uses_open_browser() {
+    assert_eq!(
+        cloud_open_alias(&args(&["cloud", "open", "brave-otter:port/49374"])),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&["--json", "cloud", "open", "vm:vm_1:port/49374/docs"])),
+        Some(args(&[
+            "--json",
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:vm_1",
+            "--port",
+            "49374",
+            "--path",
+            "/docs",
+        ])),
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
+    let vm = args(&["vm", "open", "brave-otter:port/49374"]);
+    let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
+    assert_eq!(
+        cloud_open_alias(&cloud),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ]))
+    );
+    assert_eq!(
+        cloud_open_alias(&args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ])),
+        None
+    );
+}
+
+#[test]
+fn legacy_cloud_open_port_alias_rejects_invalid_endpoints() {
+    for endpoint in [
+        "brave-otter:port/0",
+        "brave-otter:port/65536",
+        "brave-otter:port/not-a-port",
+        "brave-otter:desktop",
+        ":port/49374",
+    ] {
+        assert_eq!(cloud_open_alias(&args(&["cloud", "open", endpoint])), None, "{endpoint}");
+    }
+}
+
 /// `cmux cloud … --yes` is the app's `--confirm` only on a verb that deletes.
 #[test]
 fn a_yes_that_is_a_value_stays_as_typed() {
