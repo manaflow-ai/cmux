@@ -3045,7 +3045,7 @@ async fn dispatch_method(
         method::MUX_ARCHIVE => {
             hub.op_once
                 .run(m, &params, || async {
-                    let s = hub.resolve(session_key(&params)?)?;
+                    let s = hub.resolve_archive(session_key(&params)?)?;
                     let archived =
                         params.get("archived").and_then(Value::as_bool).ok_or_else(|| {
                             RpcError::invalid_params("archived must be true or false")

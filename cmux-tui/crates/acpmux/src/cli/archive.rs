@@ -10,7 +10,6 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::cli::orchestrate::expand_session_key;
-use crate::cli::run::resolve_id;
 use crate::client::Client;
 use crate::output::print_json;
 use crate::rpc::method;
@@ -24,7 +23,10 @@ pub(crate) async fn run(
 ) -> Result<()> {
     let mut ids = Vec::with_capacity(sessions.len());
     for key in &sessions {
-        ids.push(resolve_id(&client, &expand_session_key(key)?).await?);
+        let params =
+            json!({"sessionId": expand_session_key(key)?, "row": true, "archiveTarget": true});
+        let info = client.request(method::MUX_INFO, params).await?;
+        ids.push(crate::resolve::routed_id(&info)?);
     }
     let mut rows = Vec::with_capacity(ids.len());
     for id in ids {
