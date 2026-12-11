@@ -91,15 +91,12 @@ TEST_SWIFT_TEXT = "func testIt() { cmux_demo_test_only() }\n"
 BASELINE_TEXT = (f"{HEADER}\tcmux_demo_comment_only\n{HEADER}\tcmux_demo_test_only\n{HEADER}\tcmux_demo_uncalled\n")
 
 
-# tests/script_module.py, loaded by path: one module object per script file across test files.
-_script_module_spec = importlib.util.spec_from_file_location(
-    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
-_script_module = importlib.util.module_from_spec(_script_module_spec)
-_script_module_spec.loader.exec_module(_script_module)
-
-
 def load(name: str, path: Path):
-    return _script_module.load(path, name)
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 class Fixture:

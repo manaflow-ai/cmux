@@ -28,15 +28,12 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parent.parent
 
 
-# tests/script_module.py, loaded by path: one module object per script file across test files.
-_script_module_spec = importlib.util.spec_from_file_location(
-    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
-_script_module = importlib.util.module_from_spec(_script_module_spec)
-_script_module_spec.loader.exec_module(_script_module)
-
-
 def _load(name, rel):
-    return _script_module.load(ROOT / rel, name)
+    spec = importlib.util.spec_from_file_location(name, ROOT / rel)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 live = _load("cmux_next_owner_live", "scripts/cmux-next/owner_live.py")
