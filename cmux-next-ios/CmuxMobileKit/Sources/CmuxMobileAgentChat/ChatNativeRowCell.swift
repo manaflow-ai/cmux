@@ -345,6 +345,13 @@ final class ChatNativeRowCell: UICollectionViewCell {
         return nil
     }
 
+    #if DEBUG
+    /// The scroll bench: the row's tap regions, and its code card's "Show all N lines".
+    var benchHits: [ChatNativeLayout.HitArea] { hits }
+    var benchCapped: Bool { codeCard.map { !$0.isHidden && $0.benchCapped } ?? false }
+    func benchShowAll() { actions.showAll() }
+    #endif
+
     /// A tap region's action, from a tap or an assistive technology's activation.
     func perform(_ hit: ChatNativeLayout.Hit) {
         if case .copyAnswer(let index) = hit, index < symbols.count {
@@ -570,6 +577,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private let showAll = UIButton(type: .system)
     private var code = ""
     private var capped = false
+    #if DEBUG
+    var benchCapped: Bool { capped }
+    #endif
     private var showAllAction: () -> Void = {}
     private var copiedReset: Task<Void, Never>?
     /// Where Copy writes (`.general`; a test hands in a named one: a hostless test has no general pasteboard).
