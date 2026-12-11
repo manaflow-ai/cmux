@@ -151,7 +151,7 @@ CMUX_LINUX_JOBS = (
     "build-nightly-inputs", "find-nightly-next-recovery", "route-visual-gate-nightly",
     "attest-nightly-remote-daemon", "fixit-handoff", "visual-gate-nightly-verdict",
     "report-visual-gate-nightly", "report-nightly-failure", "report-nightly-fix-forward",
-    "report-nightly-shelf-red", "republish-nightly-next",
+    "report-nightly-shelf-red", "republish-nightly-next", "supersede-queued-nightly-next",
     "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client",
     "published-build",
     "prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",

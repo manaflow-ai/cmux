@@ -77,7 +77,7 @@ CMUX_LINUX_JOBS = (
     'build-nightly-inputs', 'find-nightly-next-recovery', 'route-visual-gate-nightly',
     'attest-nightly-remote-daemon', 'fixit-handoff', 'visual-gate-nightly-verdict',
     'report-visual-gate-nightly', 'report-nightly-failure', 'report-nightly-fix-forward',
-    'report-nightly-shelf-red', 'republish-nightly-next',
+    'report-nightly-shelf-red', 'republish-nightly-next', 'supersede-queued-nightly-next',
     'resolve-nightly-ghostty-cli-helper', 'resolve-nightly-cmux-tui-client',
     'published-build',
     'prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
@@ -966,7 +966,9 @@ class NightlyTrustedRouting(unittest.TestCase):
             for name in TAIL_CONTROL_JOBS:
                 with self.subTest(job=name):
                     self.assertEqual(check(runs_on_text(DOC['jobs'][name], name)), 0)
-            route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
+            # Keep the mutation checks on a genuinely scoped Mac route; the tail controls above are now
+            # deliberately portable and use the literal isolated Linux pool.
+            route = workflow_jobs.single_runs_on(DOC['jobs']['build-nightly-app'])
             for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
                              ("track == 'nightly-next'", "track == 'nightly'"),
                              ("github.run_attempt == 1", "github.run_attempt >= 1"),
