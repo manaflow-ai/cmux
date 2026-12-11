@@ -1,6 +1,6 @@
 //! Attach replay and live-stream delivery, shared by every native attach caller.
 use super::agent_session_link::list_gate::SessionListFilter;
-use super::agent_session_link::list_source;
+use super::agent_session_link::{lane_refusal, list_source};
 use super::*;
 use crate::panic_free::JsonFields;
 use cmux_json::JsonSet as _;
@@ -11,7 +11,7 @@ pub(super) fn connect_and_attach(
     mux: Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     surface: SurfaceId,
     record_session: String,
     params: Value,
@@ -25,37 +25,53 @@ pub(super) fn connect_and_attach(
     let newest_first = params.get("afterSeq").is_none() || params.get("beforeSeq").is_some();
     let filtered = params.get("kinds").is_some();
     let slot: Arc<Mutex<ReaderSlot>> = Arc::default();
-    let reader_slot = slot.clone();
     let reader_mux = Arc::downgrade(&mux);
-    let link = AcpmuxLink::connect(&socket, move |inbound| {
-        let inbound = match reader_slot.lock().unwrap_or_else(|e| e.into_inner()).hold(inbound) {
-            Ok(()) => return,
-            Err(inbound) => inbound,
-        };
-        let attachment = reader_slot.lock().unwrap_or_else(|e| e.into_inner()).attachment.clone();
-        let Some(attachment) = attachment else { return };
-        deliver(&attachment, inbound);
-        if attachment.ended.load(Ordering::Acquire)
-            && let Some(mux) = reader_mux.upgrade()
-        {
-            mux.control_clients().agent_sessions.remove(&attachment);
-        }
-    });
-    let link = match link {
-        Ok(link) => link,
-        Err(_) => {
-            release(sessions);
-            refuse(&writer, id, Refusal::Unavailable);
-            return;
-        }
+    // A phone's daemon lane attaches as the phone (`AcpmuxSocket::for_client`): every verb of the
+    // attachment runs on this link.
+    let open = || {
+        let (reader_slot, reader_mux) = (slot.clone(), reader_mux.clone());
+        AcpmuxLink::open(&socket, move |inbound| {
+            let inbound = match reader_slot.lock().unwrap_or_else(|e| e.into_inner()).hold(inbound)
+            {
+                Ok(()) => return,
+                Err(inbound) => inbound,
+            };
+            let attachment =
+                reader_slot.lock().unwrap_or_else(|e| e.into_inner()).attachment.clone();
+            let Some(attachment) = attachment else { return };
+            deliver(&attachment, inbound);
+            if attachment.ended.load(Ordering::Acquire)
+                && let Some(mux) = reader_mux.upgrade()
+            {
+                mux.control_clients().agent_sessions.remove(&attachment);
+            }
+        })
     };
-    let page = match link.call("_acpmux/attach", params, CALL_TIMEOUT) {
-        Ok(page) => bound_page(page, newest_first),
-        Err(error) => {
-            release(sessions);
-            link.close();
-            refuse(&writer, id, Refusal::of(error));
-            return;
+    let mut reopened = false;
+    let (link, page) = loop {
+        let link = match open() {
+            Ok(link) => link,
+            Err(error) => {
+                release(sessions);
+                // A phone's lane acpmux refused says so (a removed phone: `device.revoked`).
+                refuse(&writer, id, lane_refusal(&error).unwrap_or(Refusal::Unavailable));
+                return;
+            }
+        };
+        match link.call("_acpmux/attach", params.clone(), CALL_TIMEOUT) {
+            Ok(page) => break (link, bound_page(page, newest_first)),
+            // The phone's Full access changed under the attach (on or off): acpmux attached
+            // nothing and ended the lane, so once more on a lane served by the setting now.
+            Err(error) if !reopened && agent_session_start::access_changed(&error) => {
+                link.close();
+                reopened = true;
+            }
+            Err(error) => {
+                release(sessions);
+                link.close();
+                refuse(&writer, id, Refusal::of(error));
+                return;
+            }
         }
     };
     let overflow = closed_event(surface, "overflow");
@@ -113,7 +129,7 @@ pub(super) fn connect_and_attach(
     // without it gets v1's requests and no more; the watch goes on before the kin are read, so
     // a child started meanwhile is followed.
     let source = if capabilities.iter().any(|c| c == list_source::INFO_ROWS) {
-        agent_session_children::kin_source(&socket, &link)
+        agent_session_children::kin_source(socket.path(), &link)
     } else {
         Ok(None)
     };
