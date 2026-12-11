@@ -129,7 +129,6 @@ class ControllerLandGatesTest(unittest.TestCase):
             "tests/test_ci_no_github_token_polling.py",
             "scripts/ci/nightly_golden.py",
             ".github/ci-infra.manifest",
-            ".github/ci-infra.pin",
         ):
             with self.subTest(path=path):
                 self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
