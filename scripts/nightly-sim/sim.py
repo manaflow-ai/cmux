@@ -27,6 +27,7 @@ import argparse
 import copy
 import fnmatch
 import json
+import math
 import os
 import re
 import shutil
@@ -174,6 +175,11 @@ class Sim:
         # (all labels are live, as before) and an explicitly empty one (nothing
         # can start).
         self.runner_hosts = self._runner_hosts(scenario)
+        for host in self.runner_hosts or []:
+            ready = self._vcpu_number(host.get("available_at", 0))
+            if ready is None or not math.isfinite(ready) or ready < 0:
+                raise ValueError(f"invalid runner available_at for {host.get('name', 'unnamed host')}")
+            host["available_at"] = ready
         self.controller_labels = self._controller_key_labels(scenario)
 
     # --- graph
@@ -270,6 +276,9 @@ class Sim:
             for r in self.runs:
                 nxt += [j.end for j in r.jobs.values() if j.state == "running" and j.end is not None and j.end > t]
             nxt += [e["at"] for e in self.world.timeline if e["at"] > t]
+            if any(j.state == "waiting" and j.why.startswith("queued: eligible runner")
+                   for r in self.runs if not r.cancelled for j in r.jobs.values()):
+                nxt += [h["available_at"] for h in self.runner_hosts or [] if h["available_at"] > t]
             if not nxt:
                 break
             t = min(nxt)
@@ -381,14 +390,21 @@ class Sim:
                 js.state, js.result, js.end = "done", "skipped", t
                 js.why = self.explain_false(run, name)
                 return True
-            # runs-on
+        waiting_for_runner = js.state == "waiting" and js.why.startswith("queued:")
+        if waiting_for_runner and run.cancelled:
+            js.state, js.result, js.end = "done", "cancelled", t
+            js.why = run.cancel_reason
+            return True
+        if js.state == "new" or (waiting_for_runner and js.why.startswith("queued: eligible runner")):
             labels = self._labels(run, name, job, ev)
-            route_reason = self._route_failure(run, name, job, ev, labels)
+            route_reason = self._route_failure(run, name, job, ev, labels, t)
             if route_reason:
-                js.state = "waiting"
-                js.why = route_reason
-                return True
-        if js.state == "waiting" and js.why.startswith("queued:"):
+                changed = js.state != "waiting" or js.why != route_reason
+                js.state, js.why = "waiting", route_reason
+                return changed
+            if waiting_for_runner:
+                js.why = ""
+        elif waiting_for_runner:
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
         conc = job.get("concurrency")
@@ -567,12 +583,13 @@ class Sim:
             return True
         return required is None or capacity >= required
 
-    def _route_failure(self, run: Run, name: str, job: dict, ev, labels: list[str]) -> str | None:
+    def _route_failure(self, run: Run, name: str, job: dict, ev, labels: list[str], t: float = 0) -> str | None:
         if self.runner_hosts is not None:
             rendered = self._runs_on_value(run, job, ev)
             required = self._required_vcpu(job, rendered, labels)
             label_missing = []
             any_vcpu_fit = False
+            next_ready = math.inf
             for host in self.runner_hosts:
                 served = self._label_list(host.get("served_labels", host.get("labels", [])))
                 missing = [label for label in labels if not any(
@@ -581,8 +598,13 @@ class Sim:
                     label_missing.extend(missing)
                     continue
                 if self._host_vcpu_fits(host, required):
-                    return None
+                    ready = host["available_at"]
+                    if ready <= t:
+                        return None
+                    next_ready = min(next_ready, ready)
                 any_vcpu_fit = True
+            if math.isfinite(next_ready):
+                return f"queued: eligible runner becomes available at simulated minute {next_ready:g}"
             if labels and label_missing and not any_vcpu_fit:
                 missing = sorted(set(label_missing))
                 return f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"

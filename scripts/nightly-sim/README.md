@@ -74,6 +74,9 @@ A job's `runs-on` takes precedence over the workflow-level `runs-on`. Both value
 is present, every requested label must be in one host's `served_labels` and that host's `vcpu_fits` must accept the
 job's requested vCPU count. The legacy `runners.labels` form remains glob matching, and omitting `runners` keeps every
 label live. A numeric `vcpu_fits` is a host capacity, while a boolean is a direct fit result.
+A host can specify `available_at` in simulated minutes (default 0). A job with a matching label and
+capacity waits until that point; the replay jumps there without sleeping. This models a recorded runner
+coming online, not consumption or release of live fleet slots.
 
 ## Invariants
 
