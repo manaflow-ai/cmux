@@ -52,6 +52,19 @@ stalled_status=124
 stall_dir="${CMUX_XCODEBUILD_STALL_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-stall}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
+# The package graph xcodebuild resolves first clones from github.com with
+# Xcode's own git, through the self-hosted mini's loopback egress proxy. A dead
+# or half-dead proxy fails that resolve (cmux runs 45830236598, 45836332236,
+# 2026-11-26), so the proxy is probed before the build and a resolve that
+# failed on it runs the build once more, direct (github-egress-direct.sh).
+# shellcheck source=scripts/ci/github-egress-direct.sh
+source "$script_dir/github-egress-direct.sh"
+github_egress_probe
+# The shared SwiftPM fetch classifier and retry delays (swiftpm__network_fetch_failure,
+# CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS); sourcing it defines functions only.
+# shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
+source "$script_dir/swiftpm-binary-module-guard.sh"
+
 set +e
 collect_process_tree() {
   local pid="$1"
@@ -158,7 +171,29 @@ mkfifo "$output_fifo"
 tee "$output_log" <"$output_fifo" &
 tee_pid=$!
 
-"$@" >"$output_fifo" 2>&1 &
+# Xcode 27.2's build service aborts (bad_optional_access in
+# swift::FileSpecificDiagnosticConsumer::subconsumerForLocation, under
+# replayCachedDiagnostics) when it replays the cached diagnostics of a batch
+# Swift job; nightly-next builds hit it and then rebuilt without the cache.
+# One file per Swift job replays cleanly (a 60-file repro on 27.2: batch mode
+# crashed on the second cached build, batch off passed with cache hits; #77461
+# sets the same for compile admission on main). So a build that turns the
+# compilation cache on compiles Swift one file per job, unless the caller
+# chose batch mode itself. Only the command that runs gets it: the crash rerun
+# below rebuilds from the caller's own arguments.
+run_cmd=("$@")
+cache_on=0
+batch_given=0
+for arg in "$@"; do
+  [[ "$arg" == COMPILATION_CACHE_ENABLE_CACHING=YES ]] && cache_on=1
+  [[ "$arg" == SWIFT_ENABLE_BATCH_MODE=* ]] && batch_given=1
+done
+if (( cache_on && ! batch_given )); then
+  run_cmd+=(SWIFT_ENABLE_BATCH_MODE=NO)
+  echo "xcodebuild: compilation cache on, so Swift compiles one file per job (SWIFT_ENABLE_BATCH_MODE=NO; Xcode 27.2 crashes replaying a cached batch job)"
+fi
+
+"${run_cmd[@]}" >"$output_fifo" 2>&1 &
 child_pid=$!
 interrupted_signal=0
 handle_signal() {
@@ -194,8 +229,8 @@ trap 'handle_signal 15' TERM
     [[ "$stall_seconds" -gt 0 ]] || continue
     size="$(wc -c <"$output_log" 2>/dev/null | tr -d ' ')"
     snapshot="$(build_tree_snapshot)"
-    pids="$(awk '{ print $1 }' <<<"$snapshot" | paste -sd, -)"
-    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' <<<"$snapshot")"
+    pids="$(awk '{ print $1 }' < <(printf '%s\n' "$snapshot") | paste -sd, -)"
+    cpu="$(awk '{ s += $2 } END { printf "%.2f", s + 0 }' < <(printf '%s\n' "$snapshot"))"
     if [[ "$size" != "$idle_size" || "$pids" != "$idle_pids" ]] \
       || awk -v c="$cpu" -v b="$idle_cpu" -v m="$stall_cpu_seconds" 'BEGIN { exit !(c - b >= m) }'; then
       idle_since="$now_epoch"
@@ -237,6 +272,98 @@ done
 kill "$tee_pid" 2>/dev/null || true
 wait "$tee_pid" 2>/dev/null || true
 trap - INT TERM
+
+# The first attempt already wrote its -resultBundlePath, and xcodebuild
+# refuses an existing bundle ("Existing file at -resultBundlePath", status
+# 64), so a rerun would fail on that instead of building. The bundle belongs
+# to this build; clear it so the rerun can write it again.
+clear_result_bundle() {
+  local prev_arg="" arg
+  for arg in "$@"; do
+    if [[ "$prev_arg" == "-resultBundlePath" && -n "$arg" ]]; then
+      rm -rf "$arg"
+    fi
+    prev_arg="$arg"
+  done
+}
+
+if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
+  && grep -qE 'Could not resolve package dependencies|Failed to resolve dependencies' "$output_log" 2>/dev/null \
+  && github_egress_retry_direct "$output_log"; then
+  echo "xcodebuild: the package resolve failed on the github.com proxy (status=$status); running it once more, direct"
+  rm -rf "$output_dir"
+  clear_result_bundle "$@"
+  exec "$script_dir/$(basename "$0")" -- "$@"
+fi
+
+# A package or binary-target download that failed on the network (timed out, reset, a 5xx) is the host's
+# network, not the commit: the golden compile went red when Sentry's and GhosttyNextKit's downloads timed out
+# ("The request timed out.", run 48471380662, 2026-12-09). The build runs again after each delay of
+# CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS (default "5 20": three tries), the bound and classifier `swift package
+# resolve` uses (swiftpm-binary-module-guard.sh). CMUX_XCODEBUILD_RESOLVE_TRY counts the tries across the reruns.
+# A process substitution, not a here-string: a here-string can hang bash 5.3 on macOS 27 (tests/test_shell_no_here_strings.py).
+read -r -a resolve_retry_delays < <(printf "%s\n" "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}")
+resolve_try="${CMUX_XCODEBUILD_RESOLVE_TRY:-1}"
+if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
+  && [[ "$resolve_try" =~ ^[0-9]+$ ]] && (( resolve_try <= ${#resolve_retry_delays[@]} )) \
+  && grep -qE 'Could not resolve package dependencies|Failed to resolve dependencies' "$output_log" 2>/dev/null \
+  && swiftpm__network_fetch_failure "$output_log"; then
+  resolve_delay="${resolve_retry_delays[resolve_try - 1]}"
+  echo "::warning::xcodebuild: a package download failed on the network (status=$status, try $resolve_try of $(( ${#resolve_retry_delays[@]} + 1 ))); building again in ${resolve_delay}s"
+  sleep "$resolve_delay"
+  rm -rf "$output_dir"
+  clear_result_bundle "$@"
+  CMUX_XCODEBUILD_RESOLVE_TRY=$(( resolve_try + 1 )) exec "$script_dir/$(basename "$0")" -- "$@"
+fi
+
+# Xcode's build service can crash mid-build and xcodebuild then ends with
+# "error: unexpected service error: The Xcode build system has crashed. Build
+# again to continue." (status 65). Xcode 27.2's build service did that in two
+# of three nightly-next Release builds on 2026-11-27 (runs 46029967132,
+# 46033303025), each part way through compiling code that builds clean. The
+# message says to build again, so the build runs once more with the same
+# arguments and DerivedData (a new xcodebuild starts a new build service).
+# Only that exact message counts, and only once:
+# CMUX_XCODEBUILD_SERVICE_CRASH_RETRIED marks the rerun, which reports its own
+# failure as usual.
+#
+# The rerun builds without the compilation cache when the build had it on.
+# From 22:12Z on 2026-11-27 every nightly-next build on ultra1-glaeda crashed
+# the build service ("bad_optional_access was thrown in -fno-exceptions mode",
+# then a dependency file rename failed) on both attempts, clean DerivedData
+# included (runs 46074261734, 46076637784, 46079235693), with no settings or
+# build change in the 47 commits since the last good build. A clean
+# DerivedData still keeps the host's CAS (nightly_build_state.prepare_host
+# links it across clean builds), so the cache is the one input every crashed
+# attempt shared; a same-arguments rerun read it again and crashed again.
+build_service_crash_message='The Xcode build system has crashed. Build again to continue.'
+# A crash on a kept host build root marks it, so its next build drops the CAS and
+# DerivedData first (nightly_build_state.prepare_host, HOST_CRASH_MARK).
+if [[ "$status" -ne 0 && -n "${CMUX_NIGHTLY_HOST_ROOT:-}" && -d "${CMUX_NIGHTLY_HOST_ROOT:-}" ]] \
+  && grep -qF "$build_service_crash_message" "$output_log" 2>/dev/null; then
+  : >"$CMUX_NIGHTLY_HOST_ROOT/xcode-service-crashed" || true
+fi
+if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
+  && [[ "${CMUX_XCODEBUILD_SERVICE_CRASH_RETRIED:-0}" != 1 ]] \
+  && grep -qF "$build_service_crash_message" "$output_log" 2>/dev/null; then
+  rerun=()
+  cache_dropped=0
+  for arg in "$@"; do
+    if [[ "$arg" == COMPILATION_CACHE_ENABLE_CACHING=YES ]]; then
+      arg=COMPILATION_CACHE_ENABLE_CACHING=NO
+      cache_dropped=1
+    fi
+    rerun+=("$arg")
+  done
+  if (( cache_dropped )); then
+    echo "::warning::xcodebuild: the Xcode build service crashed (status=$status: \"$build_service_crash_message\"); building once more, without the compilation cache"
+  else
+    echo "::warning::xcodebuild: the Xcode build service crashed (status=$status: \"$build_service_crash_message\"); building once more, same arguments"
+  fi
+  rm -rf "$output_dir"
+  clear_result_bundle "$@"
+  CMUX_XCODEBUILD_SERVICE_CRASH_RETRIED=1 exec "$script_dir/$(basename "$0")" -- "${rerun[@]}"
+fi
 set -e
 
 # A compiler crash (swift-frontend or clang signal) prints a "Stack dump:" block

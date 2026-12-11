@@ -54,6 +54,16 @@ app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 version="$(plutil -extract CFBundleVersion raw -o - "$app/Contents/Info.plist")"
 echo "SB nightly $nightly version=$version commit=$commit"
+# A nightly stamps CMUXCommit with 7 hex, and a short sha cannot be fetched by itself ("couldn't find remote ref
+# 5e1a0f8", then "SB refused: the head's diff is not one a swap carries", 2026-12-06): resolve it to the full commit
+# as ui-proof-look.sh does (hot-apply.py app-commit: this checkout, the bundle, or a fetch of feat-cmux-next).
+if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+  short="$commit"
+  commit="$(python3 -I "$root/scripts/cmux-next/hot-apply.py" app-commit "$app" --repo "$root" 2>/dev/null \
+    | python3 -I -c 'import json, sys; d = json.load(sys.stdin); print(d["commit"] if d["resolved"] else "")' 2>/dev/null || true)"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ && "$commit" == "$short"* ]] || { echo "SB cannot resolve the nightly's CMUXCommit $short to a full commit"; exit 3; }
+  echo "SB nightly commit $short is $commit"
+fi
 "$tool" check "$commit" "$head" || { echo "SB refused: the head's diff is not one a swap carries"; exit 3; }
 
 base_build_s=""
@@ -94,7 +104,8 @@ launch() {
   local name="$1" sock t0 pid
   sock="$("$side" socket "$name")"
   t0="$(python3 -I -c 'import time; print(int(time.time() * 1000))')"
-  "$side" launch "$name" >"$out/launch-$name.log" 2>&1 || { echo "SB-LAUNCH $name failed"; return 1; }
+  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
+  "$side" launch "$name" -- --skip-onboarding >"$out/launch-$name.log" 2>&1 || { echo "SB-LAUNCH $name failed"; return 1; }
   pid="$(cat "$CMUX_SIDE_ROOT/$name/pid")"
   python3 -I - "$sock" "$t0" "$name" "$pid" <<'PY'
 import socket, sys, time

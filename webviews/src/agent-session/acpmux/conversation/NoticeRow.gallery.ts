@@ -375,6 +375,39 @@ function chips() {
   );
 }
 
+/// A failed task whose own description is long, then the turn's "Worked for 6s", then a paragraph.
+/// Leo, 2026-11-29, on such an end drawn over the row under it: "ok so failed tasks make overlays we
+/// need to help this". The line stays one line: the chip gives way, cut by its ellipsis, and the
+/// title keeps "(exit 5)".
+const RETRY_LANE: BgEnd = {
+  task: "bg-5e1f03c2a9d4",
+  command: "tools/lane retry owned-transport-no-ssh-storm-p1-count-what-spawns-ssh --wait",
+  exit: 5,
+  output: "lane retry: the lane VM did not answer within 120s",
+};
+function failedLong() {
+  return chat(
+    [
+      ...opening,
+      received(
+        bgText(RETRY_LANE),
+        {
+          ...bgProvenance(RETRY_LANE),
+          bgTaskDescription: "retry lane owned-transport-no-ssh-storm-p1-count-what-spawns-ssh",
+        },
+        12,
+      ),
+      summary(11.9, { status: "completed", durationMs: 6_000, toolCount: 0 }),
+      assistant(
+        "The retry failed with exit 5: the lane VM did not answer within two minutes. I'll start the lane on another host and send it the same brief, then check its first push.",
+        11.8,
+      ),
+      summary(11.7, { status: "completed", durationMs: 2_000, toolCount: 0 }),
+    ],
+    { title: "coordinator", sessions },
+  );
+}
+
 /// Opens the review's end.
 const openReview: Play = async (ctx) => {
   const lines = () => [...ctx.document.querySelectorAll(".cv-received.cv-notice .cv-disclosure__toggle")];
@@ -567,6 +600,15 @@ const variants: Record<string, AgentPaneVariant> = {
     snapshot: chips(),
     play: async (ctx) => ctx.hover({ selector: ".cv-received.cv-notice .cv-notice__lead" }),
   },
+  "failed-long": {
+    note: 'A failed task (exit 5) whose chip is its long description, then "Worked for 6s", then a paragraph: the notice stays one line, the chip cut by its ellipsis and "(exit 5)" kept, never wrapping over the row under it (Leo, 2026-11-29: "ok so failed tasks make overlays we need to help this").',
+    snapshot: failedLong(),
+  },
+  "failed-long-hover": {
+    note: "The same failed task under the pointer: the hover actions take their room on the line and the title still keeps one line.",
+    snapshot: failedLong(),
+    play: async (ctx) => ctx.hover({ selector: ".cv-received.cv-notice .cv-notice__lead" }),
+  },
   "background-digest-open": {
     note: "The two ends that went in together, opened: each under its own title, no [notice from …] head.",
     snapshot: background(),
@@ -586,6 +628,7 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/NoticeMark.css",
     "agent-session/acpmux/conversation/noticeLook.ts",
     "agent-session/acpmux/conversation/IncomingMessageCard.tsx",
+    "agent-session/acpmux/conversation/conversation.css",
   ],
   variants,
 });

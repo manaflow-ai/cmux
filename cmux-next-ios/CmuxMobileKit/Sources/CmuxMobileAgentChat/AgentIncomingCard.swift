@@ -14,12 +14,7 @@ struct AgentIncomingCard: View {
     /// The images and files the prompt carried, as the person's bubble draws them.
     var attachments: [AgentAttachment] = []
     let at: Date
-    /// The transcript's key for whether a single message is open (`ChatDisclosures`).
-    var disclosureKey: String?
     @State private var open: Set<Int> = []
-    @State private var localOpen = false
-    @Environment(\.chatDisclosures) private var disclosures
-    @Environment(\.transcriptFoldHold) private var holdFold
 
     var body: some View {
         if incoming.chief != nil, let message = incoming.messages.first {
@@ -31,7 +26,7 @@ struct AgentIncomingCard: View {
 
     /// A message a Chief's turn sent this chat (acpmux `fromChief`), as the person asked (CMUX-51: "if
     /// sent from chief, make it a blue bubble (not from me)"): a blue bubble at the right, under the
-    /// Chief's own name and a "Chief" tag, so it never reads as the person's grey bubble. Its sender
+    /// Chief's own name and a "Chief" tag (only once: none when the name says Chief), so it never reads as the person's grey bubble. Its sender
     /// is said in words too (the line and the accessibility label), not by colour alone.
     private func chiefBubble(_ message: AgentIncoming.Message) -> some View {
         let name = message.sender
@@ -45,7 +40,7 @@ struct AgentIncomingCard: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                AgentIncomingChip(label: "Chief")
+                if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
                 if incoming.edited { AgentIncomingChip(label: "edited") }
                 Text(at, style: .time)
                     .font(.caption)
@@ -62,13 +57,13 @@ struct AgentIncomingCard: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .background(Color(uiColor: .systemBlue), in: .rect(cornerRadius: 20, style: .continuous))
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
-                .contextMenu { menu }
+                // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
+                .textSelection(.enabled)
         }
-        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.8 }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { $0 * 0.8 }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("From Chief \(name): \(message.text)"))
+        .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)") : Text("From Chief \(name): \(message.text)"))
         .accessibilityIdentifier("agent-chat.chief-bubble")
     }
 
@@ -79,18 +74,6 @@ struct AgentIncomingCard: View {
             ?? AttributedString(text)
     }
 
-    @ViewBuilder private var menu: some View {
-        Section(AgentTurn.menuTimestamp(at)) {
-            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = incoming.text }
-            Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(incoming.text) }
-            // The prompt the agent got, envelope and all.
-            Button("Copy as Sent", systemImage: "envelope") { UIPasteboard.general.string = incoming.raw }
-            if let id = incoming.messageID {
-                Button("Copy Message ID \(id)", systemImage: "number") { UIPasteboard.general.string = id }
-            }
-        }
-    }
-
     private var card: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
@@ -98,10 +81,7 @@ struct AgentIncomingCard: View {
                 SentAttachments(attachments: attachments)
             }
             if incoming.messages.count == 1 {
-                if singleOpen {
-                    MarkdownView(markdown: incoming.messages[0].text, margin: 0)
-                        .transition(.disclosureReveal)
-                }
+                MarkdownView(markdown: incoming.messages[0].text, margin: 0)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(incoming.messages.enumerated()), id: \.offset) { index, message in
@@ -116,8 +96,7 @@ struct AgentIncomingCard: View {
         .background(Color.cmuxMobileBubble.opacity(0.55), in: .rect(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.separator, lineWidth: 0.5))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(.contextMenuPreview, .rect(cornerRadius: 16, style: .continuous))
-        .contextMenu { menu }
+        .textSelection(.enabled)
         .accessibilityElement(children: .contain)
     }
 
@@ -139,44 +118,11 @@ struct AgentIncomingCard: View {
             } label: {
                 headerLine(chevron: allOpen).contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(allOpen ? "Closes every message" : "Opens every message")
         } else {
-            // One message starts closed: its sender's line and its first line, muted; a tap opens the
-            // whole message in place, as the Mac's received line does (Leo, 2026-11-17: "collapse the
-            // agent messages that come in by default ... rn they're just all expanded and it's kinda
-            // undreadable").
-            Button {
-                toggleDisclosure(holdFold, key: disclosureKey, in: disclosures) {
-                    if let disclosureKey, let disclosures { disclosures.set(disclosureKey, !singleOpen) } else { localOpen.toggle() }
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    headerLine(chevron: singleOpen)
-                    if !singleOpen {
-                        Text(Self.firstLine(incoming.messages.first?.text ?? ""))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.cmuxPressFill)
-            .accessibilityValue(singleOpen ? "Expanded" : "Collapsed")
-            .accessibilityHint(singleOpen ? "Closes the message" : "Opens the message")
-            .accessibilityIdentifier("agent-chat.incoming-line")
+            headerLine(chevron: nil)
         }
-    }
-
-    /// The transcript's disclosure key for a single message's row.
-    static func key(_ rowID: String) -> String { "incoming-\(rowID)" }
-
-    /// Whether a single message shows in full: the transcript's disclosure by `disclosureKey` (its
-    /// rows are reused cells), else this view's own.
-    private var singleOpen: Bool {
-        disclosureKey.flatMap { disclosures?.isOpen($0) } ?? localOpen
     }
 
     private func headerLine(chevron open: Bool?) -> some View {
@@ -184,7 +130,7 @@ struct AgentIncomingCard: View {
             // One sender, however many messages: its family's mark and its own badge, in the tone of
             // its session id (the Mac's), else its name.
             let one = incoming.oneSenderKey.flatMap { _ in incoming.messages.first }
-            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey ?? "messages", assignedTone: one?.tone, size: 16)
+            AgentSenderIcon(harness: one.flatMap(harness(for:)), identity: one?.toneKey, assignedTone: one?.tone, size: 16)
             Group {
                 if incoming.messages.count != 1 {
                     Text("\(incoming.messages.count) messages")
@@ -199,7 +145,7 @@ struct AgentIncomingCard: View {
                 .truncationMode(.middle)
             // acpmux could not verify who sent it (Leo, 2026-11-05: "why is it sending it as if it
             // were me?"): never the person's.
-            AgentIncomingChip(label: incoming.unverified ? "unverified" : "agent")
+            if let tag = incoming.tag { AgentIncomingChip(label: tag.label) }
             if incoming.edited { AgentIncomingChip(label: "edited") }
             Spacer(minLength: 4)
             Text(at, style: .time)
@@ -241,7 +187,7 @@ struct AgentIncomingCard: View {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.cmuxPressLine)
             .accessibilityHint(isOpen ? "Closes the message" : "Opens the message")
             if isOpen {
                 MarkdownView(markdown: message.text, margin: 0)
@@ -255,6 +201,17 @@ struct AgentIncomingCard: View {
         let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         return line.replacingOccurrences(of: #"^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+)"#, with: "", options: .regularExpression)
             .replacingOccurrences(of: #"[*_`]"#, with: "", options: .regularExpression)
+    }
+}
+
+extension AgentIncoming.Tag {
+    /// The capsule's word.
+    var label: LocalizedStringKey {
+        switch self {
+        case .chief: "Chief"
+        case .unverified: "unverified"
+        case .agent: "agent"
+        }
     }
 }
 

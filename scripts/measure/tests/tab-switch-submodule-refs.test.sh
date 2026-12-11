@@ -14,7 +14,9 @@ git_fixture_trap_exit 'rm -rf -- "$tmp"'
 
 home="$tmp/home"
 mkdir -p "$home"
-export HOME="$home" GIT_CONFIG_NOSYSTEM=1
+# The global config is this fake HOME's own file: a runner that exports GIT_CONFIG_GLOBAL=/dev/null (the fleet
+# pool) would otherwise send `git config --global` to /dev/null ("could not lock config file /dev/null").
+export HOME="$home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$home/.gitconfig"
 git config --global user.email t@example.invalid
 git config --global user.name t
 git config --global protocol.file.allow always
@@ -44,6 +46,7 @@ superproject() { # NAME POINTER URL: a repository whose HEAD records ghostty and
   local repo="$tmp/$1"
   mkdir -p "$repo/scripts/measure"
   cp "$script" "$repo/scripts/measure/tab-switch.sh"
+  cp "$(dirname "$script")/remove-scratch.sh" "$repo/scripts/measure/"  # tab-switch.sh sources it
   printf '#!/usr/bin/env bash\necho PAST_CHECK >&2\nexit 97\n' >"$repo/scripts/download-prebuilt-ghosttykit.sh"
   chmod +x "$repo/scripts/download-prebuilt-ghosttykit.sh"
   git -C "$repo" init -q

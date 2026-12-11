@@ -5,14 +5,57 @@ public nonisolated enum BrowserPermissionKind: Hashable, Sendable {
     case camera
     case microphone
     case cameraAndMicrophone
+    /// The page's screen share (getDisplayMedia): asked every time, never remembered.
+    case screenShare
     /// A second download without a fresh user gesture
     /// (`AutomaticDownloadPolicy`): Allow or Block, remembered for the site.
     case automaticDownloads
     /// The device's location (Geolocation API): Block or Allow, remembered
     /// for the site.
     case location
+    /// Access to the system clipboard, remembered for the site.
+    case clipboard
     /// Web notifications (WebKit tabs): Block or Allow, remembered for the site.
     case notifications
+    /// Access to devices on the user's local network (Local Network Access).
+    case localNetwork
+    /// Access to services running on this device (127.0.0.1 / ::1 loopback).
+    case loopbackNetwork
+}
+
+/// A macOS privacy grant cmux itself needs before a page's capture can work: Chromium and WebKit
+/// capture in cmux's own process, so a page's camera, microphone or screen share fails while
+/// macOS keeps the grant off (Privacy & Security), whatever the page was allowed.
+public nonisolated enum BrowserSystemCapture: Hashable, Sendable, CaseIterable {
+    case camera
+    case microphone
+    /// Screen & System Audio Recording (getDisplayMedia's screen and system audio).
+    case screenRecording
+
+    /// The Privacy & Security list in System Settings where the person turns cmux on.
+    public var settingsURL: URL? {
+        let anchor = switch self {
+        case .camera: "Privacy_Camera"
+        case .microphone: "Privacy_Microphone"
+        case .screenRecording: "Privacy_ScreenCapture"
+        }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
+    }
+
+    /// Whether a change of the grant reaches cmux only after it quits and reopens (macOS reads
+    /// Screen Recording once per launch; camera and microphone apply at once).
+    public var needsRelaunch: Bool { self == .screenRecording }
+
+    /// The grants a page's request needs from macOS.
+    public static func needed(by kind: BrowserPermissionKind) -> [BrowserSystemCapture] {
+        switch kind {
+        case .camera: [.camera]
+        case .microphone: [.microphone]
+        case .cameraAndMicrophone: [.camera, .microphone]
+        case .screenShare: [.screenRecording]
+        case .automaticDownloads, .location, .clipboard, .notifications, .localNetwork, .loopbackNetwork: []
+        }
+    }
 }
 
 /// What a prompt asks the user.
@@ -28,6 +71,27 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// the app named `app`? Answered `.allowOnce` (Open), `.allow` (Open,
     /// always for the site) or `.cancel`.
     case openExternalApp(app: String, scheme: String)
+    /// A page sent the tab to `scheme` with no gesture (a sign-in's return by
+    /// redirect or script, `BrowserExternalApps`) and no app on this Mac opens
+    /// it: told, not asked, so the flow never just stops (Safari's "can't open
+    /// the page" alert). Answered `.accept` (OK).
+    case noAppForScheme(scheme: String)
+    /// macOS keeps `capture` off for cmux, so the page's camera, microphone or screen share
+    /// cannot work (`BrowserSystemCaptureGate`): told, with the System Settings list one click
+    /// away. Answered `.accept` (Open System Settings) or `.cancel` (Not Now).
+    case systemCaptureOff(BrowserSystemCapture)
+    /// The page's screen share, captured by the Screen Sharing helper `helper` (its name as System Settings lists
+    /// it): the person picks a display or window from `sources` (answered `.source(id)`) or refuses (`.deny`).
+    /// `justGranted` when the helper's grant came on while the page waited.
+    case screenShareSources(helper: String, sources: [BrowserCaptureSource], justGranted: Bool)
+    /// The Screen Sharing helper `helper` may not record the screen yet, so a page's screen share waits, or the
+    /// helper did not start (`.notRunning`): answered `.accept` (Continue, Open System Settings, OK) or `.cancel`
+    /// (Don't Allow, Not Now).
+    case helperCaptureOff(helper: String, stage: BrowserHelperGrantStage)
+    /// The page was allowed its location, but the Screen Sharing helper `helper`, which reads it, cannot
+    /// (`reason`): told, with System Settings one click away. Answered `.accept` (Open System Settings, or OK when
+    /// the helper did not start) or `.cancel` (Not Now).
+    case helperLocationOff(helper: String, reason: BrowserHelperLocationOff)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered
     /// `.accept` (Save / Update), `.deny` (never for the site) or `.cancel`
@@ -65,4 +129,6 @@ public nonisolated enum BrowserPromptResponse: Hashable, Sendable {
     /// Credentials prompt submitted.
     /// `remember`: the user checked "Remember password".
     case credentials(user: String, password: String, remember: Bool = false)
+    /// Screen share: the display or window picked (a ``BrowserCaptureSource/id``).
+    case source(String)
 }

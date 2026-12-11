@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import Foundation
 public import WebKit
 public import CmuxNextDesign
@@ -37,6 +38,8 @@ public final class WebKitEngine: BrowserEngine {
     private let openTabs = NSHashTable<WebKitTab>.weakObjects()
     /// The default profile's next new tab, made at an idle moment (``WebKitSpareTab``).
     public let spareTab: WebKitSpareTab
+    /// Pages made and loading before their tab's pane takes them (`makeTabAhead`).
+    let tabsAhead = WebKitTabsAhead()
     /// The highest rate of a window's display (tests replace it).
     var displayFramesPerSecond: (NSWindow) -> Int = { $0.screen?.maximumFramesPerSecond ?? 60 }
     /// Re-showing a live page after a rate change: nil snapshot takes
@@ -212,14 +215,11 @@ public final class WebKitEngine: BrowserEngine {
         // replaces it (PaneFullscreenScript).
         configuration.preferences.isElementFullscreenEnabled = false
         // Private preference: enables "Inspect Element" in the context menu.
-        configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        CheckedKVC.set("developerExtrasEnabled", to: true, on: configuration.preferences)
         // Private preference: a page's video may enter picture-in-picture
         // (`requestPictureInPicture`, the controls' button); off, WebKit
-        // refuses it with NotSupportedError.
-        // crash-allow: guarded by responds(to:) on the private setter the KVC key resolves to; absent on older WebKit, skipped.
-        if configuration.preferences.responds(to: NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")) { // crash-allow: same guard
-            configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
-        }
+        // refuses it with NotSupportedError. Absent on older WebKit: skipped.
+        CheckedKVC.set("allowsPictureInPictureMediaPlayback", to: true, on: configuration.preferences)
         // Every tab gets its own controller. A page-opened configuration is a
         // copy of the opener's and would otherwise share its message handlers.
         configuration.userContentController = WKUserContentController()

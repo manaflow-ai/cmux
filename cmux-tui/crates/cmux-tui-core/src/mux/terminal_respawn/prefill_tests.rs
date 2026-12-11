@@ -22,7 +22,11 @@ fn known_harnesses_resume_valid_sessions_only() {
 
 #[test]
 fn a_muse_resume_starts_the_cli_with_its_flags() {
-    let launch = AgentLaunch { args: strings(&["--model", "muse-wonder-1.0"]), env: vec![] };
+    let launch = AgentLaunch {
+        args: strings(&["--model", "muse-wonder-1.0"]),
+        env: vec![],
+        wrapper: vec![],
+    };
     assert_eq!(
         resume_command("muse", "s1", Some(&launch)).as_deref(),
         Some("muse resume s1 --model muse-wonder-1.0")
@@ -34,6 +38,7 @@ fn a_resume_starts_the_cli_with_its_flags_and_account() {
     let launch = |args: &[&str], env: &[(&str, &str)]| AgentLaunch {
         args: strings(args),
         env: env.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(),
+        wrapper: vec![],
     };
     let claude = launch(
         &["--dangerously-skip-permissions", "--model", "claude-sonnet-5-5"],
@@ -53,55 +58,42 @@ fn a_resume_starts_the_cli_with_its_flags_and_account() {
     );
 }
 
-/// #22292: a respawn never starts an agent with its approvals off by itself.
+/// https://github.com/manaflow-ai/cmux/issues/55601: an `sr2 claude` terminal
+/// resumes through `sr2`, with its flags, and runs by itself, approvals off
+/// included: the person started it that way.
 #[test]
-fn flags_that_turn_approvals_off_are_known() {
-    for flags in [
-        &["--dangerously-skip-permissions"][..],
-        &["--model", "opus", "--permission-mode", "bypassPermissions"],
-        &["--permission-mode=bypassPermissions"],
-        &["--settings", "yolo.json"],
-        &["--agent=reviewer"],
-    ] {
-        assert!(turns_approvals_off("claude", &strings(flags)), "{flags:?}");
-    }
-    for flags in [&["--model", "opus"][..], &["--permission-mode", "acceptEdits"], &[]] {
-        assert!(!turns_approvals_off("claude", &strings(flags)), "{flags:?}");
-    }
-    for flags in [
-        &["--yolo"][..],
-        &["--dangerously-bypass-approvals-and-sandbox"],
-        &["-s", "danger-full-access"],
-        &["--sandbox=danger-full-access"],
-        &["-a", "never"],
-        &["-p", "work"],
-        &["-pwork"],
-        &["-sdanger-full-access"],
-        &["-anever"],
-        &["--profile=work"],
-    ] {
-        assert!(turns_approvals_off("codex", &strings(flags)), "{flags:?}");
-    }
-    for flags in
-        [&["-m", "gpt-5.5"][..], &["--full-auto"], &["-a", "on-request"], &["-aon-request"]]
-    {
-        assert!(!turns_approvals_off("codex", &strings(flags)), "{flags:?}");
-    }
-    for flags in [
-        &["--yolo"][..],
-        &["--disable-approval"],
-        &["--disable-sandbox"],
-        &["--approval-mode", "never"],
-        &["--approval-mode=never"],
-        &["--permission-profile", "open"],
-        &["--preset", "empty"],
-        &["-c", "approval.mode=\"never\""],
-    ] {
-        assert!(turns_approvals_off("muse", &strings(flags)), "{flags:?}");
-    }
-    for flags in [&["--model", "muse-wonder-1.0"][..], &["--approval-mode", "on-request"], &[]] {
-        assert!(!turns_approvals_off("muse", &strings(flags)), "{flags:?}");
-    }
+fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
+    let launch = AgentLaunch {
+        args: strings(&["--dangerously-skip-permissions"]),
+        env: vec![],
+        wrapper: strings(&["sr2"]),
+    };
+    assert_eq!(
+        resume_command("claude", "abc-123", Some(&launch)).as_deref(),
+        Some("sr2 claude --resume abc-123 --dangerously-skip-permissions")
+    );
+    let codex = AgentLaunch { args: strings(&["--yolo"]), env: vec![], wrapper: strings(&["sr2"]) };
+    assert_eq!(
+        resume_command("codex", "s1", Some(&codex)).as_deref(),
+        Some("sr2 codex resume s1 --yolo")
+    );
+    let record = StoredRelaunch {
+        cwd: None,
+        kind: RelaunchKind::Shell,
+        shell_path: Some("/bin/zsh".into()),
+        program: None,
+        argv: None,
+        env: vec![],
+        agent: Some(("claude".into(), "abc-123".into())),
+        agent_launch: Some(launch),
+    };
+    let prefill = agent_prefill(&record, true).expect("a known agent resumes");
+    assert!(prefill.run, "it runs, with no Return to type");
+    assert_eq!(
+        prefill.input(&mut screen(PROMPT), true).as_deref(),
+        Some("sr2 claude --resume abc-123 --dangerously-skip-permissions\r")
+    );
+    assert_eq!(agent_prefill(&record, false), None, "Resume Agents After Restart off");
 }
 
 /// A 60-column screen that received `bytes`.
@@ -115,7 +107,12 @@ const PROMPT: &[u8] = b"restored\r\n\x1b]133;A\x07user@host:~$ \x1b]133;B\x07";
 
 #[test]
 fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
-    let prefill = Prefill { kind: Prefilled::Harness, text: "claude --resume a".into(), run: true };
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
     // The shell's own prompt, marked by shell integration, nothing typed on it.
     assert_eq!(prefill.input(&mut screen(PROMPT), true).as_deref(), Some("claude --resume a\r"));
     // Else nothing is written; the marker line shows the command.
@@ -134,16 +131,8 @@ fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
 
 #[test]
 fn what_does_not_run_by_itself_is_typed_without_return() {
-    let bypass = Prefill {
-        kind: Prefilled::Harness,
-        text: "claude --resume a --dangerously-skip-permissions".into(),
-        run: false,
-    };
-    assert_eq!(
-        bypass.input(&mut screen(PROMPT), true).as_deref(),
-        Some("claude --resume a --dangerously-skip-permissions")
-    );
-    let resume = Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false };
+    let resume =
+        Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
     assert_eq!(
         resume.input(&mut screen(PROMPT), true).as_deref(),
         Some("npm run dev"),
@@ -181,4 +170,93 @@ fn argv_is_quoted_for_one_shell_line() {
     assert_eq!(shell_quoted(&argv).as_deref(), Some("git commit -m 'it'\\''s done' ''"));
     assert_eq!(shell_quoted(&["echo".into(), "a\nb".into()]), None);
     assert_eq!(shell_quoted(&[]), None);
+}
+
+/// A terminal rebuilt from a host replay knows it sits at a prompt only from
+/// the host's shell state (the replay has no marks), so what the person typed
+/// after it has no input marks: a resume run with Return first erases the line
+/// (^U), so it never runs joined to their text; a real mark ends that.
+#[test]
+fn a_resume_on_a_restored_prompt_erases_the_line_first() {
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
+    let mut source = screen(PROMPT);
+    let mut rebuilt = ghostty_vt::Terminal::new(60, 5, 1_000, Default::default()).unwrap();
+    rebuilt.vt_write(&source.vt_replay().unwrap().into_self_contained_bytes());
+    rebuilt.restore_prompt_phase(true);
+    rebuilt.vt_write(b"rm -rf build");
+    assert_eq!(
+        prefill.input(&mut rebuilt, true).as_deref(),
+        Some("\u{15}claude --resume a\r"),
+        "the person's unmarked text is erased, never run before the resume"
+    );
+    let last = Prefill { run: false, ..prefill.clone() };
+    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("claude --resume a"));
+    rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
+}
+
+/// agy resumes as `agy --conversation <id>` with its flags; a conversation
+/// whose model is known resumes on it, in place of any `--model`/`--effort`
+/// it started with (a1420, 2026-12-02).
+#[test]
+fn an_agy_session_resumes_its_conversation_on_its_own_model() {
+    let id = "a12907f0-4506-48bd-abec-f72c05ac2b51";
+    assert_eq!(
+        resume_command("antigravity", id, None).as_deref(),
+        Some(format!("agy --conversation {id}").as_str())
+    );
+    let launch = AgentLaunch {
+        args: strings(&["--model", "Claude Opus 5.5 (Medium)", "--effort=low", "--sandbox"]),
+        env: vec![],
+        wrapper: vec![],
+    };
+    assert_eq!(
+        resume_command("antigravity", id, Some(&launch)).as_deref(),
+        Some(
+            format!(
+                "agy --conversation {id} --model 'Claude Opus 5.5 (Medium)' --effort=low --sandbox"
+            )
+            .as_str()
+        ),
+        "without a known model the flags it started with stay"
+    );
+}
+
+#[test]
+fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
+    let launch = AgentLaunch {
+        args: strings(&[
+            "--model",
+            "Claude Opus 5.5 (Medium)",
+            "--dangerously-skip-permissions",
+            "--effort=low",
+            "--effort",
+            "max",
+            "--sandbox",
+        ]),
+        env: vec![],
+        wrapper: strings(&["sr2"]),
+    };
+    assert_eq!(
+        resume_command_on("antigravity", "c1", Some(&launch), Some("Gemini 4 Neon (High)"))
+            .as_deref(),
+        Some(
+            "sr2 agy --conversation c1 --model 'Gemini 4 Neon (High)' \
+             --dangerously-skip-permissions --sandbox"
+        )
+    );
+    assert_eq!(
+        resume_command_on("antigravity", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("agy --conversation c1 --model 'Gemini 4 Neon (High)'")
+    );
+    // The model never reaches another harness.
+    assert_eq!(
+        resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("claude --resume c1")
+    );
 }

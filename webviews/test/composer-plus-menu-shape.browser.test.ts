@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // The composer's + menu in the real gallery stages, laid out by Chromium (Leo, 2026-10-31: "our +
-// button is ass" / "inside chat and in the composer it's ass"; the reference is ChatGPT's + menu):
+// button is bad" / "inside chat and in the composer it's bad"; the reference is ChatGPT's + menu):
 // - skills are not rows of +: a chat with 30 skills shows one Commands and skills… row, which opens the slash list;
 // - each row's title and muted description sit on one line with a gap between them;
 // - the menu's height is bounded, and it scrolls inside past that;
@@ -19,7 +19,9 @@ import designScale from "../../schemas/design-scale/design-scale.json";
 await requireBrowserLane("composer-plus-menu-shape.browser.test.ts", async () => {
   /** Every popup's glass is the menu level (ui/glass/glass.css GLASS LEVELS; Leo, 2026-11-11: "the styles
    * mix and they don't look good"): its tint, over its 32 px frost, is how dense the + menu is. */
-  const MENU_TINT = (designScale.glass.find((level) => level.name === "menu")?.tint ?? 78) / 100;
+  // The menu level's clearer side: dark runs a few points under light (design-scale glass menu darkTint).
+  const menuLevel = designScale.glass.find((level) => level.name === "menu") as { tint: number; darkTint?: number };
+  const MENU_TINT = Math.min(menuLevel.tint, menuLevel.darkTint ?? menuLevel.tint) / 100;
   setDefaultTimeout(150_000);
   try {
     await (await chromium.launch({ headless: true })).close();

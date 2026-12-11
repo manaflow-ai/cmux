@@ -84,7 +84,8 @@ struct AgentPaneColdChatRevealTests {
 
         // The loading cover is deliberately just the pane background and its delayed busy mark.
         // Transcript-shaped bars are a skeleton and must never return to the chat-open path.
-        #expect(view.loadingView.subviews.allSatisfy { $0 === view.loadingView.indicator },
+        // The sight probe (``AgentPaneVisibilityProbe``) has no size and draws nothing.
+        #expect(view.loadingView.subviews.allSatisfy { $0 === view.loadingView.indicator || $0 is AgentPaneVisibilityProbe },
                 "a cold chat loading cover drew a transcript skeleton")
     }
 
@@ -233,6 +234,57 @@ struct AgentPaneColdChatRevealTests {
         try await Task.sleep(for: .milliseconds(400))
         #expect(view.loadingView.superview != nil, "a pane nobody could see gave up on its page")
         #expect(!view.model.hasPainted)
+    }
+
+    /// The paint checks' deadline fires so far (the wakeups the idle bench's ledger names `agentPane.paintCheck`).
+    private static func paintChecks() -> UInt64 {
+        WakeupLedger.shared.snapshot().filter { $0.owner == "agentPane.paintCheck" }.reduce(0) { $0 + $1.count }
+    }
+
+    /// App idle, cmux20-bench 2026-11-29: the app at 3.41/s against a 1.0/s budget, 0.49/s of it
+    /// `agentPane.paintCheck` deadlines. Out of sight the give-up looked again every interval, for as
+    /// long as the pane stayed unseen: two unpainted chats behind the window woke the app every 2 s.
+    /// Out of sight it now arms no timer; coming into sight (moved into the window's content, shown
+    /// again) starts the checks, and the page shows as it is at its bound as before.
+    @Test func aPaneOutOfSightWaitsWithNoTimerAndChecksOnceSeen() async throws {
+        let (view, window) = try Self.pane()
+        defer { window.close() }
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        window.contentView = content
+        let parking = NSView(frame: NSRect(x: 10_000, y: 10_000, width: 400, height: 300))
+        content.addSubview(parking)
+        view.frame = parking.bounds
+        parking.addSubview(view)
+        view.loadingView.paintCheckInterval = .milliseconds(50)
+        try await Task.sleep(for: .milliseconds(200))
+        let before = Self.paintChecks()
+        try await Task.sleep(for: .milliseconds(400))
+        let unseen = Self.paintChecks() - before
+        print("paint-check out of sight: \(unseen) checks in 400 ms, pending \(view.loadingView.paintCheckIsPending)")
+        #expect(unseen == 0, "a pane nobody sees checked \(unseen) times in 400 ms: a wakeup every interval")
+        #expect(!view.loadingView.paintCheckIsPending)
+        #expect(view.loadingView.awaitsGiveUp)
+
+        content.addSubview(view) // a pane takes it: into the window's content
+        view.frame = content.bounds
+        #expect(await Self.revealed(view), "a pane that came into sight never showed its page")
+        #expect(view.model.hasPainted)
+    }
+
+    /// The same for a pane hidden in its window (a tab another tab took, a workspace switched away).
+    @Test func aHiddenPaneWaitsWithNoTimerAndChecksOnceShown() async throws {
+        let (view, window) = try Self.pane()
+        defer { window.close() }
+        view.loadingView.paintCheckInterval = .milliseconds(50)
+        view.isHidden = true
+        try await Task.sleep(for: .milliseconds(200))
+        let before = Self.paintChecks()
+        try await Task.sleep(for: .milliseconds(400))
+        let hidden = Self.paintChecks() - before
+        print("paint-check hidden: \(hidden) checks in 400 ms, pending \(view.loadingView.paintCheckIsPending)")
+        #expect(hidden == 0, "a hidden pane checked \(hidden) times in 400 ms: a wakeup every interval")
+        view.isHidden = false
+        #expect(await Self.revealed(view), "a pane shown again never showed its page")
     }
 
     @Test func aNewTabPageShowsInOneFrame() throws {

@@ -2,9 +2,7 @@
 //! gateway, started and kept running by the cmux app (CmuxNextCloud `PersonalGateway`), answering
 //! their Cloud machines' model calls from the logins already on the Mac. Nothing to set up.
 //!
-//! The Mac's local CodeRouter (`cmux-coderouter`) cannot be the upstream: it forwards only to the
-//! hosted cmux router with the cmux sign-in or the free-tier token, and answers `/v1/responses`
-//! with 501. So the gateway reads the agents' own logins:
+//! The gateway reads the agents' own logins:
 //!
 //! - Claude (`/v1/messages`, `/v1/messages/count_tokens`): Claude Code's sign-in, BORROWED. Its
 //!   access token is read from `<CLAUDE_CONFIG_DIR or ~/.claude>/.credentials.json`, else (macOS)
@@ -254,7 +252,7 @@ pub(super) async fn enable_once(
     if tokio::fs::try_exists(marker).await.unwrap_or(false) {
         return Ok(false);
     }
-    let common = Common { api: api.to_owned(), team: None, token: token.clone() };
+    let common = Common { api: Some(api.to_owned()), team: None, token: token.clone() };
     let verb = Verb::Mode { personal: true, mode: "gateway".into(), machine: None };
     let (answer, code) = super::inference_gateway_admin::run(&common, &verb).await;
     if code != 0 {
