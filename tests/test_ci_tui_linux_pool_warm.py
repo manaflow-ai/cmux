@@ -121,20 +121,27 @@ class LinuxPoolWarmTest(unittest.TestCase):
         self.assertIn("steps.r2-cargo-strip.outcome == 'success'", named("Save the cargo build to R2")["if"])
         self.assertIn("steps.r2-cargo-strip.outputs.target-path", named("Save the cargo build to R2")["with"]["path"])
 
-    def test_dependency_snapshot_preserves_the_linux_target_and_keeps_darwin_strip(self):
-        for darwin_on_linux in ("false", "true"):
-            with self.subTest(darwin_on_linux=darwin_on_linux):
+    def test_dependency_snapshot_preserves_every_persistent_target(self):
+        for darwin_on_linux, triple, persistent in (
+            ("false", "x86_64-unknown-linux-musl", True),
+            ("false", "x86_64-unknown-linux-musl", False),
+            ("true", "aarch64-apple-darwin", True),
+            ("true", "aarch64-apple-darwin", False),
+        ):
+            with self.subTest(darwin_on_linux=darwin_on_linux, persistent=persistent):
                 with tempfile.TemporaryDirectory() as folder:
                     repo = Path(folder)
-                    target = repo / "persistent" / "target"
-                    profile = target / "groups/1/x86_64-unknown-linux-musl/release"
+                    checkout = repo / "cmux-tui/target"
+                    target = repo / "persistent/target" if persistent else checkout
+                    profile = target / "groups" / "1" / triple / "release"
                     for path in (".fingerprint/workspace-123/lib.json", "deps/libworkspace-123.rlib",
                                  "deps/libdependency-123.rlib", "incremental/session/object.o"):
                         dest = profile / path
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         dest.write_text(path)
-                    (repo / "cmux-tui").mkdir()
-                    (repo / "cmux-tui/target").symlink_to(target, target_is_directory=True)
+                    if persistent:
+                        checkout.parent.mkdir()
+                        checkout.symlink_to(target, target_is_directory=True)
                     script = repo / "scripts/ci/cargo_target_strip.py"
                     script.parent.mkdir(parents=True)
                     shutil.copyfile(ROOT / "scripts/ci/cargo_target_strip.py", script)
@@ -159,12 +166,14 @@ class LinuxPoolWarmTest(unittest.TestCase):
                     )
                     snapshot = repo / output.read_text().strip().split("=", 1)[1]
                     relative = profile.relative_to(target)
-                    preserved = darwin_on_linux == "false"
-                    self.assertEqual(snapshot.is_symlink(), not preserved)
-                    self.assertEqual((profile / "deps/libworkspace-123.rlib").is_file(), preserved)
-                    self.assertEqual((profile / ".fingerprint/workspace-123/lib.json").is_file(), preserved)
-                    self.assertEqual((profile / "incremental/session/object.o").is_file(), preserved)
+                    self.assertFalse(snapshot.is_symlink())
+                    self.assertEqual(snapshot == target, not persistent)
+                    self.assertEqual(checkout.is_symlink(), persistent)
+                    self.assertEqual((profile / "deps/libworkspace-123.rlib").is_file(), persistent)
+                    self.assertEqual((profile / ".fingerprint/workspace-123/lib.json").is_file(), persistent)
+                    self.assertEqual((profile / "incremental/session/object.o").is_file(), persistent)
                     self.assertFalse((snapshot / relative / "deps/libworkspace-123.rlib").exists())
+                    self.assertFalse((snapshot / relative / ".fingerprint/workspace-123").exists())
                     self.assertFalse((snapshot / relative / "incremental").exists())
                     dependency = Path("deps/libdependency-123.rlib")
                     self.assertTrue((snapshot / relative / dependency).is_file())
