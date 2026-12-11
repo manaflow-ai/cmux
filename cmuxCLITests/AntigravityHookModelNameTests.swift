@@ -21,9 +21,7 @@ struct AntigravityHookModelNameTests {
         let sessionStart = runAgentHook(
             context: context,
             subcommand: "session-start",
-            standardInput: #"""
-            {"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"SessionStart","modelName":"gemini-3-pro"}
-            """#,
+            standardInput: #"{"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"SessionStart","modelName":"gemini-3-pro"}"#,
             extraEnvironment: launchEnvironment
         )
         #expect(sessionStart.timedOut == false, Comment(rawValue: sessionStart.stderr))
@@ -41,6 +39,57 @@ struct AntigravityHookModelNameTests {
         #expect(
             try storedSessionRecord(context)["lastModelName"] as? String == "gemini-3-pro",
             "A model-less later hook must not drop the stored observation"
+        )
+    }
+
+    @Test func hookPublishersCarryTheObservedModelIntoTheResumeBinding() throws {
+        let context = try makeHookContext(name: "antigravity-binding-model")
+        defer { context.cleanup() }
+        let launchEnvironment = agentLaunchEnvironment(context: context)
+        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+
+        // Session-start publishes the first observation into the binding.
+        let sessionStart = runAgentHook(
+            context: context,
+            subcommand: "session-start",
+            standardInput: #"""
+            {"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"SessionStart","modelName":"gemini-3-pro"}
+            """#,
+            extraEnvironment: launchEnvironment
+        )
+        #expect(sessionStart.timedOut == false, Comment(rawValue: sessionStart.stderr))
+        #expect(sessionStart.status == 0, Comment(rawValue: sessionStart.stderr))
+        let startBinding = try lastResumeBindingParams(context)
+        #expect(
+            startBinding["model_name"] as? String == "gemini-3-pro",
+            "The session-start publisher must carry the observed model, saw \(startBinding)"
+        )
+        let startCommand = try #require(startBinding["command"] as? String)
+        #expect(startCommand.contains("--model"), "The resume command must re-apply the model, saw \(startCommand)")
+        #expect(startCommand.contains("gemini-3-pro"), "The resume command must re-apply the model, saw \(startCommand)")
+
+        // Prompt-submit publishes the newest observation.
+        let promptSubmit = runAgentHook(
+            context: context,
+            subcommand: "prompt-submit",
+            standardInput: #"{"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"PreInvocation","prompt":"continue","modelName":"gemini-3-flash"}"#,
+            extraEnvironment: launchEnvironment
+        )
+        #expect(promptSubmit.timedOut == false, Comment(rawValue: promptSubmit.stderr))
+        #expect(promptSubmit.status == 0, Comment(rawValue: promptSubmit.stderr))
+        #expect(
+            try lastResumeBindingParams(context)["model_name"] as? String == "gemini-3-flash",
+            "The prompt-submit publisher must carry the newest observation"
+        )
+
+        // A stop that omits the model falls back to the stored observation.
+        let stop = runHookWithoutModel(context: context, extraEnvironment: launchEnvironment)
+        #expect(stop.timedOut == false, Comment(rawValue: stop.stderr))
+        #expect(stop.status == 0, Comment(rawValue: stop.stderr))
+        let stopBinding = try lastResumeBindingParams(context)
+        #expect(
+            stopBinding["model_name"] as? String == "gemini-3-flash",
+            "A model-less stop must publish the session's stored observation, saw \(stopBinding)"
         )
     }
 
@@ -116,6 +165,16 @@ struct AntigravityHookModelNameTests {
         return try #require(sessions[context.sessionId] as? [String: Any])
     }
 
+    private func lastResumeBindingParams(_ context: HookContext) throws -> [String: Any] {
+        let request = try #require(
+            context.state.snapshot().compactMap(jsonObject).last {
+                $0["method"] as? String == "surface.resume.set"
+            },
+            "The hook must publish a surface.resume.set binding"
+        )
+        return try #require(request["params"] as? [String: Any])
+    }
+
     private func runHookWithoutModel(
         context: HookContext,
         extraEnvironment: [String: String]
@@ -123,9 +182,7 @@ struct AntigravityHookModelNameTests {
         runAgentHook(
             context: context,
             subcommand: "stop",
-            standardInput: #"""
-            {"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"Stop","fullyIdle":true}
-            """#,
+            standardInput: #"{"session_id":"\#(context.sessionId)","cwd":"\#(context.root.path)","hook_event_name":"Stop","fullyIdle":true}"#,
             extraEnvironment: extraEnvironment
         )
     }
