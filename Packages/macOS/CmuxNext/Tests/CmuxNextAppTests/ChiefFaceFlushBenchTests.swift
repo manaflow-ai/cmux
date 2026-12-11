@@ -5,12 +5,12 @@ import Testing
 /// Leo 2026-11-27: "rfd for this would be quite good. i think we can prob do some fast-bench type things for
 /// risky areas" (RFD 0225). Lawrence's NIGHTLY beachballed 2-6 s at a time (c6ff124, 1104 workspaces, a
 /// ~160 KB cmux.json): each sidebar flush mapped every Chief-owned row, each row asked every Chief's picture,
-/// and each picture sent the whole settings file over the Rust bridge (`welcome.mascotPicked`, cmux#59531).
+/// and each picture sent the whole settings file over the Rust bridge (cmux#59531).
 ///
 /// This times the sidebar's full flush alone: a settings or theme change gives the `SidebarRowFeed` new
 /// inputs, so every one of the 1104 rows maps again through `SidebarLaneStatus.applying` with the
 /// `chiefAvatar` SidebarBridge passes (`SidebarChiefFixture`: five Chiefs owning every chat, the ~160 KB
-/// settings file, each picture from `ChiefPetSettingsRows.chosenPicture` with the real file root).
+/// settings file).
 /// SidebarChiefLagTests budgets the ticking frames around it; this budgets the one pass that remaps them all.
 /// It prints `SIDEBAR-CHIEF-FLUSH` and fails when the worst measured pass is over 250 ms of main-thread CPU.
 /// `cmux-next-sidebar-bench.yml` runs it on pull requests that touch the sidebar, Chief or Home rule paths.

@@ -27,6 +27,7 @@ import { isAgentMotionOff } from "../shared/motion";
 import { LoadFadeWindow } from "../shared/loadFade";
 import { entranceAllowed, pageAway } from "../shared/pageReveal";
 import { holdUntilSettled } from "./conversation/unsettledHeights";
+import { fadeInOpenedChat } from "./transcript/openFade";
 import { endOffscreenMotion } from "./conversation/offscreenMotion";
 import { shelfLine } from "./conversation/shelvedRows";
 import {
@@ -63,6 +64,7 @@ import { JUMP_CURVE, jumpDuration, jumpGlideStart } from "./threadMinimap/model"
 import { cssTimeMs, foldMotion, foldMs } from "./conversation/fold";
 import { threadTransaction, transactionOn } from "./conversation/motionTransaction";
 import { drawTranscriptShell } from "./transcript/transcriptShell";
+import { useHiddenRelease } from "./transcript/useHiddenRelease";
 import { useLiveRows } from "./transcript/useLiveRows";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
@@ -80,7 +82,10 @@ import {
 } from "./conversation/scrollCoordinates";
 import { scrollWrites, writeScrollBy, writeScrollTop } from "./conversation/scrollController";
 import { AnchoredList } from "./list/AnchoredList";
-import { anchoredListEnabled } from "./list/listFlag";
+import { heightLook } from "./list/listEstimate";
+import { TanStackTranscript } from "./list/TanStackTranscript";
+import { pageLanes } from "./schedule";
+import { anchoredListEnabled, tanStackVirtualEnabled } from "./list/listFlag";
 import { createFollowGlide, followRoom } from "./conversation/followGlide";
 import { createTailGlide, type PlacedRows, type TailGlide } from "./conversation/tailGlide";
 import {
@@ -115,7 +120,9 @@ import { rowsDrawnNow } from "./liveThought";
 import { followTrace } from "./followTrace";
 import {
   FIELD_GROWTH_EVENT,
+  type FieldGrowthDetail,
   growthTranslate,
+  shiftTranslate,
   type FieldGrowthEvent,
   growthPendingIn,
 } from "./composer/fieldGrowthEvent";
@@ -142,6 +149,7 @@ import {
   turnOpener,
   type ReferenceScope,
   type ReferenceScopeCache,
+  setReferenceChat,
 } from "./conversation/bareReferences";
 import { stopReadingAloud } from "./conversation/readAloud";
 import { heightFoldInFlight, heightFoldPlaying, settleFoldsIn } from "./conversation/fold";
@@ -249,7 +257,6 @@ import {
 } from "./conversation/roomUnder";
 import { type ChatOpen, type ChatRows, drawnKey, happenedAfterOpen, openChat } from "./conversation/openBreakpoint";
 import { hasPromptTops, keepPromptTops, knownPromptTop } from "./conversation/transcriptHeights";
-import { pageDrawn } from "../../pages/shared/drawnAway";
 import { holdWebSwap } from "../../pages/shared/webSwap";
 import { playChatSwitch, type ChatSwitchPlay } from "./chatSwitch";
 import { chatSwitchMotion } from "./chatSwitch.experiment";
@@ -321,9 +328,10 @@ import {
 } from "./transcript/scrollAnchors";
 import { jumpToLatestWith, placeViewWith, pressUpWith } from "./transcript/jumpWiring";
 import { indexOfRow, mountedIndexOf } from "./transcript/rowIndex";
+import { toLatestKey } from "./transcript/rowKeys";
 import { type TranscriptReferences, LIST_PROPS, sameList } from "./transcript/references";
 import { type LastEstimate, estimateFrom, nearView } from "./transcript/liveEstimate";
-import { SNAPSHOT_HOST_TAG, TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./chatSnapshot/shared";
+import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
 import { useStreamAppendDeclaration } from "./devMotionAudit";
 export { RowContent } from "./transcript/RowFrame";
 export type { ScrollAnchor } from "./transcript/scrollAnchors";
@@ -418,27 +426,6 @@ type ScrollDrawn = {
   key: string;
 };
 
-/// Longest a cold-opened chat takes to fade in (Leo 2026-10-21: "a fast fade in").
-const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in token (micro, 120 ms)
-
-/// Fades in a cold-opened chat's transcript over the host's fade-in token (motion scale's micro
-/// step), at most CHAT_OPEN_FADE_MS: opacity only, from the frame rows first draw. None when motion
-/// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
-function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
-  if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
-  const style = getComputedStyle(document.documentElement);
-  const token = style.getPropertyValue("--agent-motion-in").trim();
-  const value = Number.parseFloat(token);
-  const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;
-  const duration = Math.min(asked, CHAT_OPEN_FADE_MS);
-  if (!(duration > 0)) return undefined;
-  return node.animate([{ opacity: 0 }, { opacity: 1 }], {
-    duration,
-    easing: style.getPropertyValue("--agent-ease-out").trim() || "ease-out",
-  });
-}
-
 /// Whether `entry` is the height already kept for its row. Heights compare exactly: a fold's last
 /// frame draws a fraction short (145.72px, then 146px), and with slack the row kept that height, so
 /// rows below sat too high over the row above. Unchanged heights compare equal and render nothing.
@@ -479,11 +466,6 @@ const scrollPosition = (node: HTMLElement, totalHeight: number) => ({
   top: node.scrollTop,
   atLatest: layoutScrollTop(node) >= totalHeight - node.clientHeight - FOLLOW_BOTTOM_DEADBAND_PX,
 });
-
-/// End or Cmd-Down without Shift (Shift-End extends a row range): the go-to-end keys.
-function toLatestKey(event: Pick<KeyboardEvent, "key" | "metaKey" | "shiftKey">): boolean {
-  return !event.shiftKey && (event.key === "End" || (event.metaKey && event.key === "ArrowDown"));
-}
 
 /// Whether reader input moves toward the latest row (wheel down or a down-scrolling key). It never
 /// leaves the latest row, so follow-bottom need not wait for it.
@@ -704,9 +686,15 @@ export type VirtualTranscriptProps = Omit<React.ComponentProps<typeof Transcript
 
 /// The bare `#N` scopes of `source` (referenceScopes), kept as the last value while every scope is
 /// unchanged: same reading of every earlier row, same scope for the last row's turn.
-function useTranscriptReferences(source: readonly AcpmuxRow[]): TranscriptReferences {
+function useTranscriptReferences(
+  source: readonly AcpmuxRow[],
+  chat: string | undefined,
+  folder: string | undefined,
+): TranscriptReferences {
   const cache = useRef<ReferenceScopeCache>(undefined as unknown as ReferenceScopeCache);
   cache.current ??= newReferenceScopeCache();
+  // The chat whose evidence its rows are read into, and its folder's remote (githubRefsStore.ts).
+  setReferenceChat(cache.current, chat, folder);
   const held = useRef<
     | {
         source: readonly AcpmuxRow[];
@@ -766,14 +754,25 @@ export function VirtualTranscript(props: VirtualTranscriptProps) {
       stable[key] = kept;
     } else stable[key] = value;
   }
+  const extraTopInset = stable.extraTopInset as number | undefined;
+  if (extraTopInset) {
+    stable.topInset = ((stable.topInset as number | undefined) ?? 0) + extraTopInset;
+  }
+  delete stable.extraTopInset;
   const source = (stable.sourceRows ?? stable.rows) as readonly AcpmuxRow[];
   delete stable.sourceRows;
-  const references = useTranscriptReferences(source);
+  const references = useTranscriptReferences(
+    source,
+    stable.sessionId as string | undefined,
+    stable.githubRepository as string | undefined,
+  );
   // A working turn grows the transcript at its end: declare that layout move here so every
   // transcript (chat, pane, galleries), not only App.tsx, gets it.
   useStreamAppendDeclaration(props.working === true);
-  // The anchored list (list/AnchoredList.tsx, clean slate step 4) draws a live chat's transcript behind its flag.
-  if (props.streams && anchoredListEnabled())
+  // Native TanStack Virtual chat scroller (list/TanStackTranscript.tsx) is the default.
+  if (tanStackVirtualEnabled())
+    return <TanStackTranscriptMemo {...(stable as VirtualTranscriptProps)} references={references} />;
+  if (anchoredListEnabled())
     return <AnchoredListMemo {...(stable as VirtualTranscriptProps)} references={references} />;
   return <TranscriptViewMemo {...(stable as VirtualTranscriptProps)} references={references} />;
 }
@@ -858,7 +857,8 @@ function TranscriptView({
   showMinimap = true,
   endReserve: cardReserve = 0,
   minimapBeside = false,
-  topInset = 0,
+  topInset: rawTopInset = 0,
+  extraTopInset = 0,
   corner,
 }: {
   rows: readonly AcpmuxRow[];
@@ -1036,10 +1036,13 @@ function TranscriptView({
   /// `soloTab`): the scroller runs under the row, rows draw this much lower and content is this much
   /// taller, so the first row rests below the row and the latest above the composer. 0 below a header.
   topInset?: number;
+  /// Additional CSS px reserved at scrollTop 0 for floating in-card headers (Shell / Connected Tab Sheet).
+  extraTopInset?: number;
   /// Small controls floated in the top end corner over the rows, taking no row's room: a subagent
   /// view's close and Resume (subagents/SubagentViewCorner.tsx). Rows lie as a chat's do.
   corner?: React.ReactNode;
 }) {
+  const topInset = rawTopInset + extraTopInset;
   // Debug measurement (acpmuxPerf): committed transcript renders (perf.ts `renders`); tests count
   // them (test/composer-smooth-grow.test.ts).
   useCountedRender("transcript");
@@ -1919,9 +1922,14 @@ function TranscriptView({
     // The prompt field's growth motion (composer/fieldGrowth.ts), while it runs: the field, its end height, and the rows' move on its curve. The stack is measured as it will be once the field lands (drawn height plus what the field has yet to grow), so the motion's frames render nothing here: the room takes the end height once, at the start, and the rows go home on the compositor with the field.
     let growth: { field: HTMLElement; to: number } | undefined;
     let rowsMove: Animation | undefined;
+    // perf-hot: no render in the key's frame composer-field-growth. A view that follows its latest row and overflows by the growth takes no room in the key's frame (chat-render-pipeline.md stage 7): the rows ride the field's curve up by the growth on `translate` (the compositor, R6), and the room takes the end height once, in the idle lane after the field lands (R11), or at once when anything else moves (`takeRoom`). The render in the key's frame cost the growth its frames under load (Leo, 2026-12-08: "the composer growing animation loses frames under load"). As list/listDockMotion.ts plays it for the anchored and TanStack lists.
+    let deferred: { detail: FieldGrowthDetail; from: number } | undefined;
+    const roomKey = `transcript:growth-room:${++growthRoomKeys}`;
     // The reader's input wins over the rise: the rows freeze where painted (the rise's part handed to the follow chase) and the card grows on over them, as `cardHold` does. Played on, the rise moved rows while the reader scrolled up. Two style reads, only while a rise plays. The stack's own moves (below) freeze the same way.
     const stackMoves = new Set<Animation>();
     freezeGrowthRise.current = () => {
+      // The room first: a rise whose room waits holds nothing the chase can carry.
+      takeRoom();
       const rows = thread.current;
       const move = rowsMove;
       const playing = (one: Animation | undefined) => one && one.playState !== "finished" && one.playState !== "idle";
@@ -2005,6 +2013,19 @@ function TranscriptView({
       }
       const rows = thread.current;
       const ownClock = ownClockMoved();
+      // The field's own frames while its room waits for it to land (`deferred`): the rows ride it, and nothing renders. Anything else that moved, or a resize once the field landed, takes the room now.
+      if (deferred && growth && !ownClock && !asksFolding()) {
+        if (growth.field.getAnimations().length > 0) return;
+        // perf-hot: no render in the growth's last frame composer-field-growth. The field landed where its growth went and the rise (fill forwards) draws the rows where the room puts them: the room waits for the idle lane, as the rise's finish does (chat-render-pipeline.md R11), or for whatever measures first.
+        if (growth.field.isConnected && Math.abs(growth.field.getBoundingClientRect().height - growth.to) < 0.5) {
+          const move = rowsMove;
+          pageLanes().idle(roomKey, () => {
+            if (rowsMove === move && deferred) takeRoom();
+          });
+          return;
+        }
+      }
+      takeRoom();
       if (!rows || growth || asksFolding() || ownClock) {
         take();
         return;
@@ -2040,6 +2061,84 @@ function TranscriptView({
       move.addEventListener("finish", () => stackMoves.delete(move));
     };
     const observer = new ResizeObserver(resized);
+    /// The rise's keyframes from `start` px to `end` px on the growth's curve.
+    const riseFrames = (detail: FieldGrowthDetail, start: number, end: number): Keyframe[] =>
+      (detail.progress ?? [0, 1]).map((value) => ({ translate: `0 ${start + (end - start) * value}px` }));
+    /// The keyframes the rise plays, so a room taken mid-growth replays them laid over (`takeRoom`).
+    let riseKeys: Keyframe[] | undefined;
+    const playRise = (rows: HTMLElement, detail: FieldGrowthDetail, frames: Keyframe[], fill: FillMode) => {
+      const move = rows.animate(frames, {
+        duration: detail.duration,
+        easing: detail.progress ? "linear" : detail.easing,
+        composite: "add",
+        fill,
+      });
+      if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
+      rowsMove = move;
+      riseKeys = frames;
+      move.addEventListener("finish", () => {
+        if (rowsMove !== move) return;
+        if (!deferred) {
+          rowsMove = undefined;
+          return;
+        }
+        // The landed rows draw where the room puts them, so taking it shows nothing new: it waits for the idle lane, out of the field's last frame. Anything that takes the room first (a resize, the reader's input) takes it then.
+        pageLanes().idle(roomKey, () => {
+          if (rowsMove === move && deferred) takeRoom();
+        });
+      });
+      return move;
+    };
+    /// The room takes the field's height now, in one render: the rows' rise is dropped in the same task, so the frame draws them where the rise left them. A growth still moving goes on on its own curve from where the rows are drawn.
+    function takeRoom() {
+      const growing = deferred;
+      if (!growing) return;
+      deferred = undefined;
+      const rows = thread.current;
+      if (!rows) return take();
+      const before = rows.getBoundingClientRect().top;
+      const riding = rowsMove;
+      const keys = riseKeys;
+      // The room is taken under the rise as drawn, so what the render moved is the room's alone.
+      take();
+      if (riding && rowsMove === riding && keys && riding.playState === "running" && growth) {
+        // Mid-growth (a wheel, a resize): the same rise on the same clock, laid over by the room, draws the rows where they were in this frame and goes on with the field.
+        const delta = before - rows.getBoundingClientRect().top;
+        riding.cancel();
+        playRise(rows, growing.detail, shiftTranslate(keys, delta), "none");
+        return;
+      }
+      if (rowsMove === riding) {
+        riding?.cancel();
+        rowsMove = undefined;
+      }
+      const delta = before - rows.getBoundingClientRect().top;
+      if (Math.abs(delta) < 0.5) return;
+      if (growth && growth.field.getAnimations().length > 0) {
+        playRise(rows, growing.detail, growthTranslate(growing.detail, delta), "none");
+        return;
+      }
+      // Landed: the rise drew the rows where the room puts them, so this moves nothing; a stack that read otherwise (a row that came meanwhile) glides the rest on the fold's clock.
+      const ms = foldMs(rows);
+      if (!(ms > 0)) return;
+      const move = rows.animate([{ translate: `0 ${delta}px` }, { translate: "0 0" }], {
+        duration: ms,
+        easing: foldMotion.easing(rows),
+        composite: "add",
+      });
+      stackMoves.add(move);
+      move.addEventListener("finish", () => stackMoves.delete(move));
+    }
+    /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride that far on the compositor and the room wait for the field to land: the view follows its latest row, overflows already (taking the room scrolls it to the end by as much), and the stack stays inside the view.
+    const riseFirst = (rise: number) => {
+      const view = ref.current;
+      if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
+      if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
+      if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
+      const stack = dock.getBoundingClientRect();
+      const box = view.getBoundingClientRect();
+      return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
+    };
     // perf-hot: one render and two layout reads per growth (not per frame) composer-field-growth
     const grew = (event: Event) => {
       const { detail, target } = event as FieldGrowthEvent;
@@ -2068,6 +2167,24 @@ function TranscriptView({
       queueMicrotask(() => {
         const rows = thread.current;
         if (!rows || growth?.field !== target) return;
+        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
+        // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
+        const start = deferred?.from ?? target.getBoundingClientRect().height;
+        const whole = detail.to - start;
+        if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
+          const top = rows.getBoundingClientRect().top;
+          let drawn = 0;
+          if (rowsMove) {
+            rowsMove.cancel();
+            drawn = top - rows.getBoundingClientRect().top;
+          }
+          rowsMove = undefined;
+          deferred = { detail, from: start };
+          playRise(rows, detail, riseFrames(detail, drawn, -whole), "forwards");
+          return;
+        }
+        // Else as it always played: the room takes the end height now and the rows go home from where they are drawn.
+        takeRoom();
         const before = rows.getBoundingClientRect().top;
         rowsMove?.cancel();
         rowsMove = undefined;
@@ -2076,21 +2193,11 @@ function TranscriptView({
         const delta = before - rows.getBoundingClientRect().top;
         if (Math.abs(delta) < 0.5) return;
         // A move already in flight (a send's, the stack's): the growth joins its plan, one curve.
-        const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
         if (tx?.active()) {
           tx.move(delta, "field");
           return;
         }
-        const move = rows.animate(growthTranslate(detail, delta), {
-          duration: detail.duration,
-          easing: detail.progress ? "linear" : detail.easing,
-          composite: "add",
-        });
-        if (detail.animation.startTime !== null) move.startTime = detail.animation.startTime;
-        rowsMove = move;
-        move.addEventListener("finish", () => {
-          if (rowsMove === move) rowsMove = undefined;
-        });
+        playRise(rows, detail, growthTranslate(detail, delta), "none");
       });
     };
     dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -2109,6 +2216,7 @@ function TranscriptView({
       observer.disconnect();
       dock.removeEventListener("click", toggled, { capture: true });
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      deferred = undefined;
       if (waitedForGrowth) cancelAnimationFrame(waitedForGrowth);
       rowsMove?.cancel();
       for (const move of stackMoves) move.cancel();
@@ -2320,73 +2428,18 @@ function TranscriptView({
     document.addEventListener("visibilitychange", clearHiddenEntrances);
     return () => document.removeEventListener("visibilitychange", clearHiddenEntrances);
   }, []);
-  // HIDDEN RELEASE: a hidden page's chat (another chat tab or workspace shows) releases its mounted
-  // rows and keeps the rows, drawn heights, layout and scroller offset over a spacer holding the
-  // layout's height. A hidden chat held ~71 rows of hooks, effects, fibers and memo caches (~4.1 MB
-  // JS heap) and 3.7 MB of DOM/style in the shared renderer, so each grew every major collection
-  // (bench/sim-ladder.bench.ts chats; cmuxterm-hq goals/sim-fidelity-flat-ladder.md). Shown again,
-  // rows mount at the same offset in the `visibilitychange` inside `flushSync`, so placement and
-  // measures run before the first frame (`anchorNow` reads that place throughout).
-  // Only a page the engine stopped drawing releases: one the host keeps drawn out of sight
-  // (AgentPageDrawnParking.swift) reads "hidden" too, and releasing there showed an empty transcript
-  // under the composer on switch back (https://github.com/manaflow-ai/cmux/issues/66573).
-  // Release waits one task: the hide work (chat copy, chatSnapshot/live.ts) reads the rows first.
-  // A focused row or selected transcript text keeps rows mounted to avoid losing them.
-  const [rowsReleased, setRowsReleased] = useState(false);
-  const rowsReleasedRef = useRef(false);
-  // Shown again, the `flushSync` mounts only the rows the view shows (`ahead`, like a cold open's
+  // HIDDEN RELEASE (transcript/useHiddenRelease.ts): a hidden page's chat releases its mounted rows and
+  // keeps the rows, drawn heights, layout and scroller offset over a spacer holding the layout's
+  // height. Shown again, rows mount at the same offset in the `visibilitychange` inside `flushSync`,
+  // so placement and measures run before the first frame (`anchorNow` reads that place throughout).
+  // That `flushSync` mounts only the rows the view shows (`ahead`, like a cold open's
   // first frame with `deferHistory` below); warm rows and history above stay stand-ins at their
   // drawn boxes until that frame paints, then mount in full (effect below). Mounting all ~71 in the
   // show was a 26 ms synchronous render that missed vsync (settled-page bench PROFILE=1,
   // workspace_switch idle; Leo, 2026-11-21:
   // "workspace switch ... reach a settled page ... within 2x of a derived bound").
   const [showingView, setShowingView] = useState(false);
-  useEffect(() => {
-    const node = ref.current;
-    const doc = node?.ownerDocument ?? document;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const set = (released: boolean) => {
-      rowsReleasedRef.current = released;
-      flushSync(() => {
-        setRowsReleased(released);
-        if (!released) setShowingView(true);
-      });
-    };
-    const changed = () => {
-      clearTimeout(timer);
-      timer = undefined;
-      // Hidden to the reader but still drawn (chat tab parked drawn, ../../pages/shared/drawnAway.ts):
-      // rows stay, since the pane shows the last drawing the moment the tab returns.
-      if (pageDrawn(doc)) {
-        if (rowsReleasedRef.current) set(false);
-        return;
-      }
-      timer = setTimeout(() => {
-        timer = undefined;
-        const scroller = ref.current;
-        if (pageDrawn(doc) || !scroller || rowsReleasedRef.current) return;
-        const active = doc.activeElement;
-        if (active && active !== scroller && scroller.contains(active)) return;
-        const selection = doc.getSelection();
-        if (selection && !selection.isCollapsed && selection.anchorNode && scroller.contains(selection.anchorNode))
-          return;
-        set(true);
-      }, 0);
-    };
-    doc.addEventListener("visibilitychange", changed);
-    return () => {
-      clearTimeout(timer);
-      doc.removeEventListener("visibilitychange", changed);
-    };
-  }, []);
-  // The released state is also on the scroller for the chat copy's writer (chatSnapshot/live.ts): a
-  // transcript with rows released is not what the chat shows, so the copy written on hide stays.
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    if (rowsReleased) node.setAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE, "");
-    else node.removeAttribute(TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE);
-  }, [rowsReleased]);
+  const rowsReleased = useHiddenRelease(ref, () => setShowingView(true));
   // Rows arriving live (a reply, tool call, status line) enter once. Rows at first render, and many
   // at once (session switch, older history), are a load and do not.
   const knownRows = useRef<Set<string> | null>(null);
@@ -2856,7 +2909,7 @@ function TranscriptView({
   /// live line's, held while the reader has the view, pinnedLiveLine.ts); every MOUNTED row (O(mounted),
   /// never O(chat)) is read at its current height and open state, and placed before paint when any
   /// changed. Reading only folded rows left a row whose height changed under the motion at its old height:
-  /// a hole between activity rows (Leo, 2026-11-17: "why is there this big gap when i have shit expanded").
+  /// a hole between activity rows (Leo, 2026-11-17: "why is there this big gap when i have stuff expanded").
   /// Call outside a commit (task, frame, animation event, microtask): it may render.
   const settleMotion = useCallback(() => {
     endRowFlip(rowFlip.current);
@@ -3825,7 +3878,7 @@ function TranscriptView({
       sameSession
         ? keptLayouts.seed(sessionId, rows, rowHeights.current.heights, gridScale(), {
             width: rowWidth,
-            lookKey: `${String(chatLook)}:${String(attachmentView)}`,
+            lookKey: heightLook({ look: chatLook, attachments: attachmentView }),
           })
         : undefined,
       kept,
@@ -3879,7 +3932,7 @@ function TranscriptView({
       rowHeights.current.heights,
       last.width,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
   // Batch-hydrate finished turns' parsed markdown and measured heights from IndexedDB on chat open / older page.
@@ -3889,7 +3942,7 @@ function TranscriptView({
       rows,
       scaledRowWidth,
       gridScale(),
-      `${String(chatLook)}:${String(attachmentView)}`,
+      heightLook({ look: chatLook, attachments: attachmentView }),
     );
   }, [sessionId, rows, scaledRowWidth, chatLook, attachmentView]);
   // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
@@ -8054,3 +8107,6 @@ function TranscriptView({
 
 const TranscriptViewMemo = React.memo(TranscriptView);
 const AnchoredListMemo = React.memo(AnchoredList);
+/// Each transcript's own key for its growth room's idle task.
+let growthRoomKeys = 0;
+const TanStackTranscriptMemo = React.memo(TanStackTranscript);

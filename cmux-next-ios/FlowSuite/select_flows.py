@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pick the iOS flows a change can affect, from flows.json.
+"""Pick the iOS flows a change can affect, from flows.json and flows/<id>.json.
 
   select_flows.py --changed-files FILE        one repo-relative path per line
   select_flows.py --base SHA --head SHA       git diff --name-only BASE...HEAD
@@ -12,6 +12,9 @@ Prints {"ios": bool, "compile": bool, "flows": [...], "kit": [...], "ui": [...],
 --print-compile-paths prints the globs that make a change iOS-affecting.
 --check validates the manifest against the tree (every suite exists, every
 regression row has a flow) and exits non-zero on a problem.
+
+The manifest is flows.json (header and its frozen "flows" array) plus one flow per file in
+flows/<id>.json, appended in filename order (load_manifest).
 
 Rules (README.md): a change is iOS-affecting iff a changed file, after
 compile.ignore, matches a compile glob (compile.paths plus the Swift packages
@@ -36,8 +39,47 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 MANIFEST = HERE / "flows.json"
 MANIFEST_PATH = "cmux-next-ios/FlowSuite/flows.json"
+FLOWS_DIR = "flows"  # beside the manifest: one flow per file, <id>.json
+FLOWS_DIR_PATH = "cmux-next-ios/FlowSuite/flows"
 REGRESSION_ROWS = 20
 README = HERE / "README.md"
+
+
+def build_manifest(text: str, files: dict[str, str]) -> dict:
+    """flows.json's text plus the flows folder's files (name -> text): the folder's flows go after the array, in
+    name order. `flow_files` records [name, id] for each, so check() can name a file that is not <id>.json."""
+    manifest = json.loads(text)
+    flows = list(manifest.get("flows", []))
+    named = []
+    for name in sorted(files):
+        try:
+            flow = json.loads(files[name])
+        except json.JSONDecodeError as e:
+            raise ValueError(f"{FLOWS_DIR}/{name}: {e}") from None
+        if not isinstance(flow, dict) or not isinstance(flow.get("id"), str):
+            raise ValueError(f"{FLOWS_DIR}/{name}: not one flow object with an id")
+        flows.append(flow)
+        named.append([name, flow["id"]])
+    manifest["flows"] = flows
+    if named:
+        manifest["flow_files"] = named
+    return manifest
+
+
+def load_manifest(path: Path = MANIFEST) -> dict:
+    """The manifest at PATH plus every PATH's-folder/flows/*.json, in name order."""
+    path = Path(path)
+    folder = path.parent / FLOWS_DIR
+    files = {f.name: f.read_text() for f in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+    return build_manifest(path.read_text(), files)
+
+
+def flow_path(manifest: dict, fid: str) -> str:
+    """The repo path that holds flow FID: its flows/<name>.json, or flows.json."""
+    for name, got in manifest.get("flow_files", []):
+        if got == fid:
+            return f"{FLOWS_DIR_PATH}/{name}"
+    return MANIFEST_PATH
 
 
 def readme_regression_rows(text: str) -> set[int]:
@@ -174,7 +216,8 @@ def compile_globs(manifest: dict, root: Path) -> list[str]:
 
 
 def select(manifest: dict, changed: list[str], root: Path = REPO, edited: list[str] = ()) -> dict:
-    """`edited` names flows the change adds or edits in flows.json: they run too, so the PR adding a flow proves it."""
+    """`edited` names flows the change adds or edits (flows.json or flows/<id>.json): they run too, so the PR adding
+    a flow proves it."""
     ignore = manifest.get("compile", {}).get("ignore", [])
     files = [f for f in changed if f and not matches(f, ignore)]
     cglobs = compile_globs(manifest, root)
@@ -184,7 +227,7 @@ def select(manifest: dict, changed: list[str], root: Path = REPO, edited: list[s
     for flow in manifest["flows"]:
         hits = [f for f in files if matches(f, flow.get("paths", []))]
         if flow["id"] in edited:
-            hits = hits or [MANIFEST_PATH]
+            hits = hits or [flow_path(manifest, flow["id"])]
         if hits:
             reason[flow["id"]] = hits
             chosen.append(flow)
@@ -249,7 +292,11 @@ def check(manifest: dict, root: Path = REPO) -> list[str]:
     problems = []
     ids = [f["id"] for f in manifest["flows"]]
     if len(ids) != len(set(ids)):
-        problems.append("duplicate flow ids")
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        problems.append("duplicate flow ids: " + ", ".join(dupes))
+    for name, fid in manifest.get("flow_files", []):
+        if name != f"{fid}.json":
+            problems.append(f"{FLOWS_DIR}/{name}: holds flow {fid}; name it {fid}.json")
     rows = {s for f in manifest["flows"] for s in f.get("source", []) if s.startswith("regression:")}
     # Rows 1-20 (some only in REGRESSIONS-2026-11.md) and every numbered row the README's table adds.
     readme = root / "cmux-next-ios/FlowSuite/README.md"
@@ -300,15 +347,38 @@ def changed_from_git(base: str, head: str) -> list[str]:
     return out.splitlines()
 
 
+def touches_manifest(changed: list[str]) -> bool:
+    return any(c == MANIFEST_PATH or c.startswith(FLOWS_DIR_PATH + "/") for c in changed)
+
+
+def manifest_at(rev: str, repo: Path = REPO) -> dict | None:
+    """The manifest as commit REV had it (flows.json plus its flows folder), or None without a flows.json there."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    old = git("show", f"{rev}:{MANIFEST_PATH}")
+    if old.returncode != 0:
+        return None
+    files = {}
+    listing = git("ls-tree", "--name-only", f"{rev}:{FLOWS_DIR_PATH}")  # fails when the folder is not there yet
+    for name in listing.stdout.splitlines() if listing.returncode == 0 else []:
+        if name.endswith(".json"):
+            files[name] = git("show", f"{rev}:{FLOWS_DIR_PATH}/{name}").stdout
+    return build_manifest(old.stdout, files)
+
+
+def changed_flow_ids(manifest: dict, before: dict | None) -> list[str]:
+    """The flows in `manifest` that BEFORE (the manifest at the base, None for none) lacks or has different."""
+    old = {f["id"]: f for f in before["flows"]} if before else {}
+    return [f["id"] for f in manifest["flows"] if old.get(f["id"]) != f]
+
+
 def edited_flows(manifest: dict, base: str, head: str) -> list[str]:
     """The flows in `manifest` that are new or changed since the merge base of BASE and HEAD."""
-    if MANIFEST_PATH not in changed_from_git(base, head):
+    if not touches_manifest(changed_from_git(base, head)):
         return []
     mb = subprocess.run(["git", "-C", str(REPO), "merge-base", base, head],
                         check=True, capture_output=True, text=True).stdout.strip()
-    old = subprocess.run(["git", "-C", str(REPO), "show", f"{mb}:{MANIFEST_PATH}"], capture_output=True, text=True)
-    before = {f["id"]: f for f in json.loads(old.stdout)["flows"]} if old.returncode == 0 else {}
-    return [f["id"] for f in manifest["flows"] if before.get(f["id"]) != f]
+    return changed_flow_ids(manifest, manifest_at(mb))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -323,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--print-compile-paths", action="store_true")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
-    manifest = json.loads(Path(a.manifest).read_text())
+    manifest = load_manifest(Path(a.manifest))
     if a.check:
         problems = check(manifest)
         for p in problems:

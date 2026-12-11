@@ -1,0 +1,15 @@
+{
+  "caption": "Make a space from the sidebar: the Create a Space page asks for its name, icon, browser profile and theme.",
+  "frameInterval": 0.25,
+  "settings": {"sidebar": {"showSpaces": true}},
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window for the + click", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "Click the + after the space dots", "rpc": {"method": "debug.mouse", "params": {"action": "click", "x": 52, "y": 784}}, "wait": 2, "clip": true},
+    {"title": "The Create a Space page", "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0.04, 0.28, 0.96],
+  "lead": 0.6,
+  "hold": 1.2
+}

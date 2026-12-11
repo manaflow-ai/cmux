@@ -129,6 +129,17 @@ import Testing
         #expect(Set(plan.due) == ["dev", "shell"])
     }
 
+    /// An idle vim, htop or ssh session is a running command (it keeps its workspace's shells under `never`), but
+    /// `relaunch` never frees it: starting it again would lose its buffer or its remote session.
+    @Test func relaunchKeepsAnInteractiveCommand() {
+        var vim = Self.running("vim")
+        vim.interactive = true
+        var relaunch = Self.on
+        relaunch.runningCommands = .relaunch
+        #expect(WorkspaceFreeingPlanner().plan([vim, Self.idle("shell")], policy: relaunch, now: Self.now).due == ["shell"])
+        #expect(WorkspaceFreeingPlanner().plan([vim, Self.idle("shell")], policy: Self.on, now: Self.now).due.isEmpty)
+    }
+
     @Test func settingsParseTheAgentAndRunningCommandKeys() throws {
         #expect(WorkspaceHibernationSettings().freeingAgents == true)
         #expect(WorkspaceHibernationSettings().freeingRunningCommands == .never)

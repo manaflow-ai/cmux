@@ -11,9 +11,9 @@
 //! cd cmux-tui && cargo test --release -p cmux-tui-core --lib launch_read_bench -- --ignored --nocapture
 
 use super::super::tests::captured_writer;
-use crate::tree_wire::skip_tree_entity_check;
 use super::*;
 use crate::mux::tests::workspace_close_cost::file_session_for_bench;
+use crate::tree_wire::skip_tree_entity_check;
 
 const ITERATIONS: usize = 20;
 const SIZES: [usize; 2] = [5, 120];
