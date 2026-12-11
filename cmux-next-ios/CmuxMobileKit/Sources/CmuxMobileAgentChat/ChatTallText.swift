@@ -48,59 +48,75 @@ enum ChatTallText {
     static func cut(_ run: ChatNativeLayout.Text) -> [ChatNativeLayout.Text] {
         guard run.frame.height > limit, run.text.length > 1 else { return [run] }
         let width = run.frame.width
-        let ranges = lineGroups(run.text, width: width, pieces: Int((run.frame.height / stride).rounded(.up)))
-        guard ranges.count > 1 else { return [run] }
-        let parts: [(text: NSAttributedString, height: CGFloat)] = ranges.map { range in
-            let text = piece(of: run.text, range)
-            return (text, ChatNativeLayout.measureDrawn(text, width: width).height)
-        }
-        // The one label draws its lines with no font leading, centered in its frame: the pieces
-        // start where that text would, and the space between two pieces is what the label puts
-        // between the two lines there (the paragraph's line spacing).
-        let drawn = min(ChatNativeLayout.measureDrawn(run.text, width: width).height, run.frame.height)
-        let used = parts.reduce(0) { $0 + $1.height }
-        let gap = max(0, (drawn - used) / CGFloat(parts.count - 1))
-        var y = run.frame.minY + (run.frame.height - drawn) / 2
+        let lines = Lines(run.text, width: width)
+        let groups = lines.groups(Int((run.frame.height / stride).rounded(.up)))
+        guard groups.count > 1 else { return [run] }
+        // The one label draws its lines with no font leading, centered in its frame
+        // (`ChatNativeLayout.measureDrawn`): each piece starts where its first line is in that
+        // layout, so the space between two pieces is what the label puts between those two lines.
+        let origin = run.frame.minY + max(0, (run.frame.height - lines.height) / 2)
         var pieces: [ChatNativeLayout.Text] = []
-        for (index, part) in parts.enumerated() {
+        for (index, group) in groups.enumerated() {
+            let text = piece(of: run.text, group.range)
+            let height = min(ChatNativeLayout.measureDrawn(text, width: width).height, limit)
             // On the pixel grid from the run's own top, and never past its bottom.
-            var top = run.frame.minY + ((y - run.frame.minY) * 3).rounded() / 3
-            if index == parts.count - 1 { top = min(top, max(run.frame.maxY - part.height, run.frame.minY)) }
-            var text = ChatNativeLayout.Text(text: part.text, frame: CGRect(x: run.frame.minX, y: top, width: width, height: part.height),
+            var top = run.frame.minY + ((origin + group.top - run.frame.minY) * 3).rounded() / 3
+            if index == groups.count - 1 { top = min(top, max(run.frame.maxY - height, run.frame.minY)) }
+            if let before = pieces.last { top = max(top, before.frame.maxY) }
+            var made = ChatNativeLayout.Text(text: text, frame: CGRect(x: run.frame.minX, y: top, width: width, height: height),
                                              isHeader: run.isHeader)
-            if index == 0 { text.spoken = run.text.string } else { text.continues = true }
-            pieces.append(text)
-            y += part.height + gap
+            if index == 0 { made.spoken = run.text.string } else { made.continues = true }
+            pieces.append(made)
         }
         return pieces
     }
 
-    /// The character ranges of `text`'s lines at `width`, grouped into about `pieces` runs of
-    /// whole lines of equal height (TextKit, as `ChatNativeLayout.lineCount`).
-    static func lineGroups(_ text: NSAttributedString, width: CGFloat, pieces: Int) -> [NSRange] {
-        let storage = NSTextStorage(attributedString: text)
-        let manager = NSLayoutManager()
-        manager.usesFontLeading = false
-        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        manager.addTextContainer(container)
-        storage.addLayoutManager(manager)
-        manager.ensureLayout(for: container)
-        let each = manager.usedRect(for: container).height / CGFloat(max(pieces, 1))
-        var ranges: [NSRange] = []
-        var start = 0, end = 0
-        var top: CGFloat = 0
-        manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { rect, _, _, glyphs, _ in
-            // This line would take the piece past its share: the piece ends before it.
-            if rect.maxY - top > each, end > start {
-                ranges.append(NSRange(location: start, length: end - start))
-                start = end
-                top = rect.minY
+    /// `text`'s lines at a width, as a label lays them out (TextKit with no font leading, as
+    /// `ChatNativeLayout.lineCount`).
+    struct Lines {
+        /// Each line's characters and where it starts and ends, from the text's top.
+        private(set) var lines: [(range: NSRange, top: CGFloat, bottom: CGFloat)] = []
+        /// The height of all the lines.
+        private(set) var height: CGFloat = 0
+
+        init(_ text: NSAttributedString, width: CGFloat) {
+            let storage = NSTextStorage(attributedString: text)
+            let manager = NSLayoutManager()
+            manager.usesFontLeading = false
+            let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            manager.addTextContainer(container)
+            storage.addLayoutManager(manager)
+            manager.ensureLayout(for: container)
+            var lines: [(range: NSRange, top: CGFloat, bottom: CGFloat)] = []
+            manager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: manager.numberOfGlyphs)) { rect, _, _, glyphs, _ in
+                lines.append((manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil), rect.minY, rect.maxY))
             }
-            end = NSMaxRange(manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil))
+            self.lines = lines
+            height = lines.last?.bottom ?? 0
         }
-        if text.length > start { ranges.append(NSRange(location: start, length: text.length - start)) }
-        return ranges
+
+        /// The lines in about `count` runs of whole lines of equal height: each run's characters
+        /// and where its first line starts.
+        func groups(_ count: Int) -> [(range: NSRange, top: CGFloat)] {
+            guard let first = lines.first, let last = lines.last else { return [] }
+            let each = height / CGFloat(max(count, 1))
+            var groups: [(range: NSRange, top: CGFloat)] = []
+            var start = first.range.location, top = first.top
+            var end = start
+            for line in lines {
+                // This line would take the run past its share: the run ends before it.
+                if line.bottom - top > each, end > start {
+                    groups.append((NSRange(location: start, length: end - start), top))
+                    start = end
+                    top = line.top
+                }
+                end = NSMaxRange(line.range)
+            }
+            let whole = NSMaxRange(last.range)
+            if whole > start { groups.append((NSRange(location: start, length: whole - start), top)) }
+            return groups
+        }
     }
 
     /// The lines of `text` in `range` as a label of their own draws them alone: without the line

@@ -132,6 +132,6 @@ final class ChatTallParagraphUITests: XCTestCase {
     }
 
     override func tearDown() {
-        XCUIDevice.shared.appearance = .unspecified
+        XCUIDevice.shared.appearance = .light
     }
 }
