@@ -82,9 +82,16 @@ fn browser_tabs_agents_and_ended_agents_come_over() {
     assert_eq!(tabs[0].title, None);
     assert_eq!(
         tabs[1].agent,
-        Some(Agent { harness: "claude".into(), session_id: "s-1".into(), working_directory: None })
+        Some(Agent {
+            harness: "claude".into(),
+            session_id: "s-1".into(),
+            working_directory: None,
+            auto_resume: true,
+            account_directory: None,
+        })
     );
     assert_eq!(tabs[2].agent.as_ref().unwrap().working_directory.as_deref(), Some("/x"));
+    assert!(!tabs[2].agent.as_ref().unwrap().auto_resume);
     assert!(tabs[3..].iter().all(|tab| tab.agent.is_none()));
 }
 
@@ -421,4 +428,23 @@ fn classic_window_dock_decodes_splits_tabs_and_skips_empty_docks() {
     let repaired_dock = repaired.windows[0].dock.as_ref().unwrap();
     assert_eq!(repaired_dock.working_directory, "/home/me");
     assert_eq!(repaired_dock.layout.tabs()[0].working_directory.as_deref(), Some("/home/me"));
+}
+
+#[test]
+fn classic_terminal_resume_preserves_only_matching_accounts_and_local_liveness() {
+    let agent = json!({"kind":"codex", "sessionId":"test", "launchCommand":{
+        "environment":{"CODEX_HOME":"/account one", "OTHER":"ignored"}, "arguments":["ignored"]
+    }});
+    let snapshot = decode_one(json!({"panels":[
+        terminal("a", json!({"agent":agent,"wasAgentRunning":true})),
+        terminal("b", json!({"agent":agent,"wasAgentRunning":false})),
+        terminal("c", json!({"agent":agent,"isRemoteTerminal":true})),
+        terminal("d", json!({"agent":agent,"resumeBinding":{"source":"cli"}})),
+    ]}));
+    let tabs = snapshot.windows[0].workspaces[0].layout.tabs();
+    let first = tabs[0].agent.as_ref().unwrap();
+    assert!(first.auto_resume);
+    assert_eq!(first.account_directory.as_deref(), Some("/account one"));
+    assert!(!serde_json::to_string(first).unwrap().contains("ignored"));
+    assert!(tabs[1..].iter().all(|tab| !tab.agent.as_ref().unwrap().auto_resume));
 }

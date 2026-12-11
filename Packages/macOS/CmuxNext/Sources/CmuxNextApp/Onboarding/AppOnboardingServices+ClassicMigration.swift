@@ -10,7 +10,6 @@ import CmuxNextWakeups
 import Foundation
 
 /// The one-time migration from classic cmux (plans/cmux-next/classic-migration-DESIGN.md).
-///
 /// At launch, after restore, it brings classic's last saved session over once:
 /// every window, its workspaces in sidebar order with their splits and tabs,
 /// their groups, colors and pins. A ledger in cmux-next's own folder records
@@ -271,6 +270,7 @@ extension AppOnboardingServices {
         let client = run.client
         try await client.record(.workspace(key: saved.key, stage: .pending))
         var made: String?
+        var resumes: [SurfaceID: ClassicSessionAgent] = [:]
         // This call's own copies, merged after: nothing holds the run's state across a suspension.
         var summary = ClassicImportSummary()
         var unreachable = run.unreachable
@@ -283,7 +283,7 @@ extension AppOnboardingServices {
         do {
             made = try await ActionRunScope.$current.withValue(scope) { // concurrency-allow: the async overload binds inside this run's task
                 try await importClassicWorkspace(saved, into: run.targets[index], frame: frame, summary: &summary,
-                                                 unreachable: &unreachable,
+                                                 unreachable: &unreachable, resumes: &resumes,
                                                  on: saved.remote.flatMap { run.hosts[$0.sshDestination] }) { id in
                     _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
                 }
@@ -297,7 +297,7 @@ extension AppOnboardingServices {
         // Nothing came over (an SSH host that did not connect): the next manual run tries again.
         guard let made else { return }
         await applyClassicIdentity(saved, to: made, groups: run.groups)
-        try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made))
+        try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))
         run.outcome.opened.append(made)
         // Park background workspaces during automatic runs, Stage 4 onboarding, and large manual imports so PTYs never exhaust.
         if run.parksBackgroundTerminals, saved.key != window.selectedKey { await parkClassicTerminals(of: made, saved: saved) }
