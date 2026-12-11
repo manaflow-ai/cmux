@@ -111,7 +111,7 @@ private struct InternalHeaderCard: View {
                 .foregroundStyle(theme.colors.label)
                 .multilineTextAlignment(.center)
             Text(String(localized: "mobile.internal.header.detail",
-                        defaultValue: "Choices the team lives with on real phones before they ship to everyone. The App Store and Beta builds don't have this page and always use the defaults.",
+                        defaultValue: "Choices the team tries on real phones before everyone gets them. App Store and Beta builds don't have this page and use the defaults.",
                         bundle: .module))
                 .font(.subheadline)
                 .foregroundStyle(theme.colors.label2)

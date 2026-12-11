@@ -508,15 +508,15 @@
     "mobile.internal.header.detail": {
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Choices the team lives with on real phones before they ship to everyone. The App Store and Beta builds don't have this page and always use the defaults."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Optionen, die das Team auf echten iPhones ausprobiert, bevor sie für alle erscheinen. App Store- und Beta-Versionen haben diese Seite nicht und nutzen immer die Standardwerte."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Des choix que l'équipe essaie sur de vrais iPhone avant de les proposer à tous. Les versions App Store et Bêta n'ont pas cette page et utilisent toujours les valeurs par défaut."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "خيارات يجربها الفريق على أجهزة iPhone حقيقية قبل إتاحتها للجميع. لا تحتوي إصدارات App Store والإصدار التجريبي على هذه الصفحة وتستخدم دائمًا القيم الافتراضية."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Opciones que el equipo prueba en iPhone reales antes de llegar a todos. Las versiones de App Store y Beta no tienen esta página y siempre usan los valores predeterminados."}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "團隊先在實機上試用、之後才向所有人推出的選項。App Store 版與 Beta 版沒有此頁面，一律使用預設設定。"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "团队先在真机上试用、之后才面向所有人推出的选项。App Store 版和 Beta 版没有此页面，始终使用默认设置。"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "모두에게 제공하기 전에 팀이 실제 iPhone에서 먼저 써 보는 옵션입니다. App Store 및 베타 빌드에는 이 페이지가 없으며 항상 기본값을 사용합니다."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "全員に提供する前に、チームが実機で試している選択肢です。App Store 版とベータ版にはこのページがなく、常にデフォルトが使われます。"}}
+        "en": {"stringUnit": {"state": "translated", "value": "Choices the team tries on real phones before everyone gets them. App Store and Beta builds don't have this page and use the defaults."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Optionen, die das Team auf echten iPhones testet, bevor alle sie bekommen. App Store- und Beta-Versionen haben diese Seite nicht und nutzen die Standardwerte."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Des choix que l'équipe essaie sur de vrais iPhone avant de les proposer à tous. Les versions App Store et Bêta n'ont pas cette page et utilisent les valeurs par défaut."}},
+        "ar": {"stringUnit": {"state": "translated", "value": "خيارات يجربها الفريق على أجهزة iPhone حقيقية قبل أن يحصل عليها الجميع. لا تحتوي إصدارات App Store والإصدار التجريبي على هذه الصفحة وتستخدم القيم الافتراضية."}},
+        "es": {"stringUnit": {"state": "translated", "value": "Opciones que el equipo prueba en iPhone reales antes de que lleguen a todos. Las versiones de App Store y Beta no tienen esta página y usan los valores predeterminados."}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "團隊先在實機上試用、之後才提供給所有人的選項。App Store 版與 Beta 版沒有此頁面，並使用預設設定。"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "团队先在真机上试用、之后才提供给所有人的选项。App Store 版和 Beta 版没有此页面，并使用默认设置。"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "모두에게 제공하기 전에 팀이 실제 iPhone에서 먼저 써 보는 옵션입니다. App Store 및 베타 빌드에는 이 페이지가 없으며 기본값을 사용합니다."}},
+        "ja": {"stringUnit": {"state": "translated", "value": "全員に届く前に、チームが実機で試している選択肢です。App Store 版とベータ版にはこのページがなく、デフォルトが使われます。"}}
       }
     },
     "mobile.internal.workspacesIndicator.header": {
