@@ -140,10 +140,6 @@ RELEASE_JOBS_FORK_GATED = {
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
-    "admit-nightly-next-source": "takes the nightly-next signer admission under release-next; runs only on manaflow-ai/cmux's "
-    "nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
-    "release-unadopted-nightly-next-source": "hands back an admission nightly-next-one did not adopt, under release-next; "
-    "needs admit-nightly-next-source (owner-only), on the nightly JIT runner behind the owner fork branch",
     "shadow-release-publisher": "writes the shadow appcast and comparison rows under R2's nightly-next/shadow/ (no app reads "
     "them, #75046); runs only on manaflow-ai/cmux's nightly-next ref (an owner-only job), on cmux-linux",
     "admit-nightly-next-source": "reserves the build source's signer lease under release-next (#76932); runs only on "
