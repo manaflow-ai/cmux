@@ -18,6 +18,7 @@ public extension NSApplication {
             guard NSApp.isRunning else {
                 refusedTerminations.append(site)
                 let stack = asker.joined(separator: "\n")
+                // concurrency-allow: a test process only (no app runs): the line names in the test log who asked to quit
                 FileHandle.standardError.write(Data("NSApp.terminate refused: the app is not running (a test process); asked at \(site) by\n\(stack)\n".utf8))
                 return
             }

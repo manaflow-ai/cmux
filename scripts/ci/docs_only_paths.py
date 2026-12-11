@@ -91,6 +91,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
+    "cmux-next-ios/FlowSuite/README.md",  # tests/test_ci_ios_verify_detach.py (FlowSuite/select_flows.py)
+    "cmux-next-ios/verify/public-beta.md",  # tests/test_ios_beta_testflight.py
     # Read by the cmux-tui spec checks (scripts/ci/spec_checks.py INPUTS; tests/test_ci_spec_checks.py lists any new
     # one): an event heading removed from spec/events.md alone is a spec inventory red (#56203's class).
     "cmux-tui/spec/**",
@@ -299,12 +301,19 @@ concurrency:
   cancel-in-progress: true
 
 {API_CALL_LOG_ENV}jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: docs-only-fallback
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
+
   gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: {gate_condition()}
-    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -312,6 +321,7 @@ concurrency:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -330,6 +340,12 @@ concurrency:
             .gitmodules
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: List the workflows that should have started and did not
         id: plan
         env:

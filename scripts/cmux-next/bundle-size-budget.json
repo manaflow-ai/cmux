@@ -6,7 +6,7 @@
       "dmg_max_bytes": 250000000,
       "app_max_bytes": 795000000,
       "components": {
-        "Contents/Frameworks/Chromium Embedded Framework.framework": 350000000,
+        "Contents/Frameworks/Chromium Embedded Framework.framework": 303000000,
         "Contents/Resources/bin": 198000000,
         "Contents/Frameworks/CmuxNextApp.framework": 104000000,
         "Contents/MacOS/cmux": 1000000,
@@ -20,6 +20,7 @@
       },
       "forbidden": [
         "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/v8_context_snapshot.x86_64.bin",
+        "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Resources/webui_code_cache.*.pak",
         "**/*.map",
         "**/node_modules",
         "**/*.dSYM",

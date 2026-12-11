@@ -20,8 +20,8 @@
 1 Packages/macOS/CmuxNext/Sources/CmuxNextFileGrid/FileGridView.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileActionsMenu.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileSidebarView.swift
-2 Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefPetPanel.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextHistory/TitlebarHistoryMenu.swift
+1 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/ChiefOnboarding/HomeChiefOnboardingPopup.swift
 1 Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomePlusMenu.swift
 2 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefTeleport/ChiefTeleportMenuBuilder.swift
 2 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefSettingsView.swift

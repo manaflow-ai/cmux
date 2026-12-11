@@ -4,7 +4,7 @@
 Leo, 2026-11-19: "why are there even 20,000? What are the 20,000 [jobs] doing?" At 20:12Z 28,318 cmux jobs
 were queued, 12,848 of them for commits a newer push on the same branch had already replaced. The janitors
 that should shed them run on Blacksmith labels and queue behind what they would cancel, and
-scripts/ci/queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
+cmux main's queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
 
 One sweep (.github/workflows/ci-shed-superseded-runs.yml, every 10 minutes on an owned runner):
   1. one `git ls-remote --heads` for every branch tip,
@@ -70,7 +70,7 @@ MAX_DEPTH = 16
 
 PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
-    r"nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
+    r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
 # need an extra fix forward on 5%, that's ok"). At 11:52Z on 2026-11-20, 2,921 queued Linux jobs sat on
 # feat-cmux-next push runs a newer push had replaced. Only push runs: a base issue_comment, workflow_run, schedule
@@ -87,14 +87,29 @@ BASE_KEEP_PATHS = frozenset({".github/workflows/cmux-tui-artifacts.yml"})
 # (base_started() cannot help a run no runner has reached): no backend push run finished from 2026-12-05T16:49Z
 # to 03:00Z the next day (runs 47588352679 to 47598225414, each cancelled by a sweep), production two days behind, and each shed run's cancelled
 # deploy-staging job read as a red staging deploy in the production promote's soak window.
-BASE_SELF_COALESCING_PATHS = frozenset({".github/workflows/backend.yml"})
+# cmux#80030 gave five range-checking base workflows the same one-running, newest-pending push group (each run checks
+# every commit since its last verdict); a sweep cancelling the run that holds the group would starve them alike.
+BASE_SELF_COALESCING_PATHS = frozenset({
+    ".github/workflows/backend.yml",
+    ".github/workflows/cmux-next-head-compile.yml",
+    ".github/workflows/cmux-next-tip-compile.yml",
+    ".github/workflows/cmux-next-base-linux.yml",
+    ".github/workflows/cmux-next-live-code-seed.yml",
+    ".github/workflows/cmux-next-fast-tier-seed.yml",
+})
 # Base push workflows whose run answers every push since their last success, not one commit, so a newer push does
 # not replace it: cmux-next base autofix repairs all of that range and regenerates the settings and action exports at
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's
 # "action exports (Mac)" job sat queued without a runner on a commit that was no longer the tip, each sweep
 # cancelled it as superseded-base (run 45371841534 by sweep 45378739122), and no run completed after 20:04Z on
-# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys.
-BASE_RANGE_PATHS = frozenset({".github/workflows/cmux-next-base-autofix.yml"})
+# 2026-11-23, so base's generated exports stayed stale for every push that added settings keys. The iPhone source
+# scanners also read the complete current source tree, so their last successful path-triggered run covers later
+# unrelated pushes; shedding that queued run (runs 47887325140 and 47887342388 on 2026-12-07) leaves the next source
+# change without a scanner verdict.
+BASE_RANGE_PATHS = frozenset({
+    ".github/workflows/cmux-next-base-autofix.yml",
+    ".github/workflows/ios-source-scanners-linux.yml",
+})
 # Lane events a newer push to the same branch replaces. workflow_run runs carry the triggering run's branch and
 # head, so a follow-up of a replaced head (attribution, PR media) reads a commit nobody looks at any more.
 LANE_EVENTS = ("push", "pull_request", "workflow_run")
