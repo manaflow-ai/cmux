@@ -5540,7 +5540,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!cloudIncludedOffer || !includedIsDefault(cloudIncludedOffer, cloudAgentPick() ?? rememberedCloudAgentPick()))
       return;
     includedPreselectedHere.current = true;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- includedOfferId names the offer: a new one preselects once.
     holdCloudAgentPick({ harness: cloudIncludedOffer.agent, model: cloudIncludedOffer.model }, { remember: false });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- includedOfferId names the offer: a new one preselects once.
   }, [includedOfferId]);
   /// The person picked the included model themselves and it runs in shared-data mode they have not agreed to: the
   /// consent sheet asks at the pick. (The backend's own default is not their pick: its start asks instead.)

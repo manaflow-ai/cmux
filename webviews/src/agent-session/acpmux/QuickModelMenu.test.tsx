@@ -1245,8 +1245,8 @@ test("leadRoute: installed Antigravity never silently falls back to legacy Gemin
   expect(leadRoute(tabs[0]!, "claude").id).toBe("antigravity");
   // An existing chat already running Gemini CLI keeps its own route.
   expect(leadRoute(tabs[0]!, "gemini").id).toBe("gemini");
-  // Legacy Gemini CLI remains explicitly selectable under Other accounts when Antigravity is unavailable.
-  expect(otherTabRoutes(tabs[0]!, "antigravity").map((route) => route.id)).toEqual(["gemini"]);
+  // Nor does it surface Gemini CLI as another account: sibling routes show only on SR2 setups (cmux#79447).
+  expect(otherTabRoutes(tabs[0]!, "antigravity").map((route) => route.id)).toEqual([]);
 });
 
 // cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
