@@ -6,7 +6,7 @@ import Testing
 /// phone opened, because a refusal stood until someone tapped Retry).
 @Suite struct PairingRetryTests {
     @Test func aMacThatWasNotReadyIsAskedAgainSoonThenEvery30Seconds() {
-        for code in ["unavailable", "timeout", "closed", "pairing", "busy"] {
+        for code in ["unavailable", "closed", "pairing", "busy"] {
             let delays = (0..<8).map { LinkPairing.retryDelay(after: code, attempt: $0) }
             #expect(delays == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15), .seconds(30), .seconds(30), .seconds(30)])
         }
@@ -22,6 +22,19 @@ import Testing
         for code in ["mac_identity_changed", "bad_mac_proof", "wrong_mac", "bad_request", "unpaired"] {
             #expect(LinkPairing.retryDelay(after: code, attempt: 0) == nil)
         }
+    }
+
+    /// Nobody answered in the Mac's whole wait (30 minutes): the phone does not ask again on a
+    /// timer (2026-12-03: every ~2 minutes on a Mac Aziz was not using). It asks again when the
+    /// person opens that Mac, or on a new link.
+    @Test func anAskNobodyAnsweredIsNotRepeatedOnATimer() {
+        #expect(LinkPairing.retryDelay(after: "timeout", attempt: 0) == nil)
+        #expect(LinkPairing.retryDelay(after: "timeout", attempt: 5) == nil)
+    }
+
+    /// The phone outlasts the Mac's 30-minute hold, so an Allow given late still lets it in at once.
+    @Test func thePhoneWaitsAsLongAsTheMacHoldsItsAsk() {
+        #expect(LinkPairing.defaultApprovalTimeout >= .seconds(30 * 60))
     }
 
     @Test func aRateLimitedAskWaitsAMinute() {

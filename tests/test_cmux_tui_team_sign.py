@@ -20,6 +20,14 @@ import unittest
 from pathlib import Path
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_team_sign.py"
@@ -75,7 +83,7 @@ def publish_tree(served: Served, *, cmux=b"cmux-adhoc", cloud=b"cloud-adhoc", ho
         binaries[f"cmux-tui-holder-{TARGET}"] = sha(holder)
         served.put(f"{OWNER}/cmux-tui-holder-{TARGET}", holder)
     served.put(f"{OWNER}/manifest.json", {"binaries": binaries})
-    return {"cmux": cmux, "cmux-cloud": cloud}
+    return {"cmux": cmux, "cmux-cloud-plugin": cloud}
 
 
 class TeamSignScript(unittest.TestCase):
@@ -116,7 +124,7 @@ class TeamSignScript(unittest.TestCase):
         bodies = publish_tree(self.served, holder=b"holder-adhoc")
         self.assertEqual(self.run_main("fetch", KEY, str(self.out))[0], 0)
         self.assertEqual((self.out / "cmux").read_bytes(), bodies["cmux"])
-        self.assertEqual((self.out / "cmux-cloud").read_bytes(), bodies["cmux-cloud"])
+        self.assertEqual((self.out / "cmux-cloud-plugin").read_bytes(), bodies["cmux-cloud-plugin"])
         self.assertEqual((self.out / "cmux-holder").read_bytes(), b"holder-adhoc")
         record = json.loads((self.out / "unsigned.json").read_text())
         self.assertEqual(record["commit"], OWNER)
@@ -166,6 +174,53 @@ class TeamSignScript(unittest.TestCase):
         (self.out / "cmux").write_bytes(b"tampered")
         self.assertEqual(self.run_main("verify", str(self.out))[0], 1)
 
+    @unittest.skipUnless(__import__("shutil").which("zstd"), "no zstd")
+    def test_pack_names_a_zstd_copy_of_each_signed_file_uploaded_before_completion(self):
+        publish_tree(self.served)
+        self.run_main("fetch", KEY, str(self.out))
+        self.sign()
+        self.run_main("manifest", KEY, str(self.out), "--team", "7WLXT3NR37", "--commit", OWNER)
+        self.assertEqual(self.run_main("pack", str(self.out))[0], 0)
+        completion = json.loads((self.out / "completion.json").read_text())
+        entry = completion["files"]["cmux"]
+        zst = self.out / "cmux.zst"
+        self.assertEqual(entry["zst_size"], zst.stat().st_size)
+        unpacked = subprocess.run(["zstd", "-dc", str(zst)], check=True, capture_output=True).stdout
+        self.assertEqual(sha(unpacked), entry["sha256"])
+        self.assertEqual(self.run_main("verify", str(self.out))[0], 0)
+        lines = self.run_main("objects", str(self.out))[1].splitlines()
+        digest = sha(b"cmux-adhoc+signed")
+        self.assertIn(f"cmux-tui/tree/{KEY}/team-signed/{digest}/cmux.zst {zst}", lines)
+        self.assertTrue(lines[-1].endswith("completion.json"))
+
+    def test_the_publish_job_packs_after_it_checks_the_set(self):
+        steps = [step.get("name", "") for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
+        self.assertLess(steps.index("Check the signed set"), steps.index("Pack the signed set (zstd copies)"))
+        self.assertLess(steps.index("Pack the signed set (zstd copies)"),
+                        steps.index("Sign the Team-signed completion envelope"))
+        self.assertLess(steps.index("Sign the Team-signed completion envelope"),
+                        steps.index("Upload the signed set, completion.json last"))
+
+    def test_signed_completion_carries_purpose_and_uploads_before_legacy_completion(self):
+        publish_tree(self.served)
+        self.run_main("fetch", KEY, str(self.out))
+        self.sign()
+        self.assertEqual(
+            self.run_main("manifest", KEY, str(self.out), "--team", "7WLXT3NR37", "--commit", OWNER)[0], 0
+        )
+        completion = json.loads((self.out / "completion.json").read_text())
+        self.assertEqual(completion["purpose"], "cmux-team-signed-set")
+        (self.out / "completion.signed.json").write_text('{"schema":1,"payload":"","signatures":[]}\n')
+        lines = self.run_main("objects", str(self.out))[1].splitlines()
+        self.assertEqual(
+            lines[-2],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.signed.json {self.out / 'completion.signed.json'}",
+        )
+        self.assertEqual(
+            lines[-1],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.json {self.out / 'completion.json'}",
+        )
+
 
 class TeamSignedWorkflow(unittest.TestCase):
     def setUp(self):
@@ -177,19 +232,62 @@ class TeamSignedWorkflow(unittest.TestCase):
         self.assertEqual(self.jobs["sign"]["environment"], "release-next")
         self.assertEqual(self.jobs["sign"]["needs"], "plan")
 
-    def test_only_the_sign_job_holds_the_signing_secrets_and_it_deletes_its_keychain(self):
+    def test_only_the_sign_jobs_hold_the_signing_secrets_and_they_delete_their_keychain(self):
+        signers = {"sign", "sign-helper"}
         for name, job in self.jobs.items():
             text = yaml.safe_dump(job)
             holds = "APPLE_CERTIFICATE" in text or "APPLE_SIGNING_IDENTITY" in text
-            self.assertEqual(holds, name == "sign", name)
-        steps = self.jobs["sign"]["steps"]
-        runs = [step.get("run", "") for step in steps]
-        create = next(i for i, run in enumerate(runs) if "signing-keychain.sh create" in run)
+            self.assertEqual(holds, name in signers, name)
+        for name in signers:
+            steps = self.jobs[name]["steps"]
+            runs = [step.get("run", "") for step in steps]
+            create = next(i for i, run in enumerate(runs) if "signing-keychain.sh create" in run)
+            delete = next(i for i, run in enumerate(runs) if "signing-keychain.sh delete" in run)
+            self.assertLess(next(i for i, run in enumerate(runs) if "signing-runner-claim.sh" in run), create)
+            self.assertLess(create, delete)
+            self.assertEqual(steps[delete].get("if"), "always()")
+            self.assertNotIn("env", self.jobs[name])
+            self.assertEqual(self.jobs[name]["environment"], "release-next")
+
+    def test_the_helper_is_built_without_secrets_and_signed_as_data(self):
+        build = self.jobs["build-helper"]
+        self.assertNotIn("environment", build)
+        self.assertNotIn("secrets.", yaml.safe_dump(build))
+        self.assertEqual(build["needs"], "plan")
+        self.assertIn("needs.plan.outputs.helper_needed == 'true'", build["if"])
+        sign = self.jobs["sign-helper"]
+        self.assertEqual(sign["needs"], ["plan", "build-helper"])
+        # Its checkout is this workflow's tools, never the commit: no commit code runs where the key is.
+        refs = [step["with"]["ref"] for step in sign["steps"] if "actions/checkout@" in step.get("uses", "")]
+        self.assertEqual(refs, ["${{ github.sha }}"])
+        runs = [step.get("run", "") for step in sign["steps"]]
+        self.assertIn("screen_sharing_helper_release.py check", "\n".join(runs))
+        self.assertNotIn("cargo", "\n".join(runs))
         delete = next(i for i, run in enumerate(runs) if "signing-keychain.sh delete" in run)
-        self.assertLess(next(i for i, run in enumerate(runs) if "signing-runner-claim.sh" in run), create)
-        self.assertLess(create, delete)
-        self.assertEqual(steps[delete].get("if"), "always()")
-        self.assertNotIn("env", self.jobs["sign"])
+        record = next(i for i, run in enumerate(runs) if "screen_sharing_helper_release.py record" in run)
+        self.assertLess(delete, record)
+        publish = "\n".join(step.get("run", "") for step in self.jobs["publish-helper"]["steps"])
+        self.assertIn("--write-once", publish)
+        self.assertIn("screen_sharing_helper_release.py objects", publish)
+        self.assertEqual(self.jobs["publish-helper"]["needs"], ["plan", "sign-helper"])
+
+    def test_the_plan_checks_the_commit_from_git_not_the_api(self):
+        # Runs 45646188220 and 45645935931 (2026-11-25) failed at "Check the commit": the REST compare
+        # call was refused for the installation's rate limit past a 5-minute wait, so the helper was never
+        # signed and the Mac live file of 965f1485 went out with no screen_sharing_helper. The plan reads
+        # feat-cmux-next's history with git and makes no GitHub API call at all.
+        steps = self.jobs["plan"]["steps"]
+        names = [step.get("name") for step in steps]
+        check = steps[names.index("Check the commit")]
+        self.assertIn("git -C onbranch fetch", check["run"])
+        self.assertIn("refs/heads/feat-cmux-next", check["run"])
+        self.assertIn('grep -qx "$COMMIT"', check["run"])
+        self.assertNotIn("GH_TOKEN", check.get("env", {}))
+        # A failed fetch is named as one, never read as "not on feat-cmux-next".
+        self.assertIn("could not read feat-cmux-next's history", check["run"])
+        for step in steps:
+            self.assertNotRegex(step.get("run", ""), r"\bgh (api|run|workflow)\b", step.get("name"))
+            self.assertNotIn("GH_TOKEN", step.get("env", {}), step.get("name"))
 
     def test_it_never_writes_the_ad_hoc_tree(self):
         run = "\n".join(step.get("run", "") for step in self.jobs["publish"]["steps"])
@@ -201,6 +299,9 @@ class TeamSignedWorkflow(unittest.TestCase):
         request = jobs["request-team-signed-tree"]
         self.assertTrue(request["continue-on-error"])
         self.assertIn("refs/heads/feat-cmux-next", request["if"])
+        # The windowed tree build is a feat-cmux-next dispatch; its tree's pushes deferred before it
+        # published, so a push-only request never signed it (run 44978301534, 2026-11-22).
+        self.assertIn("(github.event_name == 'push' || github.event_name == 'workflow_dispatch')", request["if"])
         # A push whose tree another run published (the same-key owner wait) asks too: run 43725236906,
         # #43724's own merge, skipped the request when it read publish-tree's result.
         self.assertEqual(request["needs"], ["tree-preflight", "publish-tree-tested"])

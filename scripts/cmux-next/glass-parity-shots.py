@@ -55,6 +55,9 @@ A backdrop that moves is measured frame by frame at fixed offsets (`offset`): ea
 one after the other, so a capture mid-motion would compare two different frames of Liquid Glass's adaptive look.
 """
 import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -62,7 +65,10 @@ parser.add_argument("--tag", required=True)
 parser.add_argument("--out", required=True)
 parser.add_argument("--matrix", default="full", choices=["full", "quick", "none"])
 parser.add_argument("--vdisplay", default="")
-parser.add_argument("--vdisplay-hidpi", action="store_true")
+parser.add_argument("--vdisplay-hidpi", nargs="?", const="hidpi", default="", choices=["hidpi", "hidpi-points"])
+# The virtual display's size in points (the 900 x 600 test window fits any): a 2x display of 1920x1200 points
+# is 3840x2400 pixels, over what some hosts' virtual displays take (scripts/measure/vdisplay-hidpi-probe.sh).
+parser.add_argument("--vdisplay-size", default="1920x1200")
 parser.add_argument("--hz", type=float, default=60)
 parser.add_argument("--activate", action="store_true")
 parser.add_argument("--frames", action="store_true")
@@ -178,10 +184,13 @@ def passes(diff, gate=GATE):
 display = None
 if opts.vdisplay:
     out_path = os.path.join(opts.out, "vdisplay.out")
-    display = subprocess.Popen([os.path.join(opts.vdisplay, "Contents/MacOS/VDisplay"), f"{opts.hz:g}", "7200", "main", "1920x1200"]
-                               + (["hidpi"] if opts.vdisplay_hidpi else []),
+    display = subprocess.Popen([os.path.join(opts.vdisplay, "Contents/MacOS/VDisplay"), f"{opts.hz:g}", "7200", "main",
+                                opts.vdisplay_size] + ([opts.vdisplay_hidpi] if opts.vdisplay_hidpi else []),
                                stdout=open(out_path, "w"), stderr=subprocess.STDOUT)
-    wait(lambda: open(out_path).read().startswith(("ready", "error")), 20)
+    # A 2x display can take 20 s to list and 15 s more for its modes (vdisplay.m): wait for its "ready" line, not
+    # for the first line, which is a diagnostic while it comes up (runs 4-10 printed an empty "vdisplay:").
+    wait(lambda: any(line.startswith(("ready", "error")) for line in open(out_path).read().splitlines()),
+         60 if opts.vdisplay_hidpi else 20)
     print("vdisplay:", open(out_path).read().strip(), flush=True)
 
 with open(os.path.join(opts.app, "Contents/Info.plist"), "rb") as f:
@@ -198,6 +207,9 @@ ENV = {
     "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
     "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief"),
     "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,900,600", "ACPMUX_AGENT_LAUNCH": "deny", "NX_REMOTE": "1"}
+# The Chromium column's capture is checked for the page's child window (below): in-tree pages, on by default, draw the
+# page in the App's window with no child window, so this run keeps them off (in_tree_mode.py) and checks it did.
+in_tree_mode.apply("off", ENV)
 if opts.activate:
     del ENV["CMUX_NEXT_NO_ACTIVATE"]
 app = subprocess.Popen([BINARY], env=ENV,
@@ -240,7 +252,12 @@ def measure_frames(appearance, scale):
 try:
     if not wait(lambda: os.path.exists(SOCKET) and not (rpc("debug.window_frame") or {}).get("error"), 180):
         sys.exit("the tagged app did not come up")
-    time.sleep(3)  # capture harness: the first window settles
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        sys.exit(in_tree_problem)
+    # The first window settles: its frame and the app's surfaces stop changing.
+    wait_stable(lambda: (rpc("debug.window_frame"), rpc("debug.surfaces")), "the first window", timeout=20,
+                interval=0.2, reads=5, raise_on_timeout=False)
     for appearance in ("light", "dark"):
         rpc("debug.appearance", {"mode": appearance})
         time.sleep(1.0)  # capture harness: the theme repaints
@@ -333,12 +350,12 @@ try:
                         if gated and not ok:
                             failures.append(f"{reply['stem']} {kind} {engine}: glass mean {material.get('mean')} "
                                             f"p99 {material.get('p99')} max {material.get('max')}")
-                        # Text is gated where the two sides rasterize alike: WebKit with the same font smoothing as
-                        # the native text (the text axis), which run c2c44e1f measured exact (mean 0.005, p99 0).
-                        # Chromium shapes with HarfBuzz and rasterizes with Skia (other subpixel glyph positions,
-                        # about 16% less ink) and the shipped `auto` pairing smooths only the native side, so
-                        # those stay reported, not gated.
-                        if gated and engine == "webkit" and scenario.get("text") in ("flat", "smooth") \
+                        # WebKit text is gated on every text axis: the pages draw with the native text's smoothing
+                        # (appearance.fontSmoothing `auto`, WebTheme.pageSmoothing; `flat` and `smooth` pin both
+                        # sides), which run c2c44e1f measured exact (mean 0.005, p99 0). Chromium shapes with
+                        # HarfBuzz and rasterizes with Skia (other subpixel glyph positions, about 16% less ink),
+                        # so its text stays reported, not gated.
+                        if gated and engine == "webkit" and scenario.get("text", "standard") in ("standard", "flat", "smooth") \
                                 and not passes(full, TEXT_TOLERANCE):
                             failures.append(f"{reply['stem']} {kind} {engine}: text mean {full.get('mean')} "
                                             f"p99 {full.get('p99')} (same smoothing on both sides)")

@@ -1,7 +1,7 @@
 // The Harnesses page's rows (cx-uj5g8): every harness the model catalog names and every one acpmux
 // found on this Mac, each with its state here. The installed ones first, then the rest, each in
 // the catalog's order: a sign-in check that answers later changes a row's state, never its place.
-import { type HarnessHealth, needsLogin } from "../harnessHealthNoticeModel";
+import { type HarnessHealth, type HarnessVerdict, needsLogin } from "../harnessHealthNoticeModel";
 import type { AcpmuxSnapshot } from "../model";
 import type { PickerCatalog } from "../modelCatalogData";
 import { withNetworkRetry } from "./installRetry";
@@ -37,6 +37,22 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
   opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
+  // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
+  antigravity: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    { probeUrl: "https://antigravity.google" },
+  ),
+  openclaw: npmOrNative(
+    "openclaw",
+    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    "https://openclaw.ai",
+  ),
+  kiro: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
+    { probeUrl: "https://cli.kiro.dev" },
+  ),
 };
 
 export type HarnessRow = {
@@ -54,7 +70,43 @@ export type HarnessRow = {
   docsUrl?: string;
   /** The command that installs it, run in place. */
   install?: string;
+  /** The harness this row needs before it can run (Chief needs Claude Code): its install, sign-in and
+   * checks are that harness's, and the row's own state is that harness's. */
+  needs?: { harness: string; name: string };
 };
+
+/** acpmux's family of the built-in Chief harness (acpmux `CHIEF_FAMILY`). */
+const CHIEF_FAMILY = "chief";
+/** The Chief's own Claude routes: with one configured the Chief answers through it (optchat-chief
+ * `host::default_harness`), so its row is left as acpmux reports it. */
+const CHIEF_ROUTES = ["claude-cr", "claude-sr2"];
+/** The harness a Chief answers through when no route is configured: the person's own Claude Code. */
+const CHIEF_AGENT = "claude";
+
+/// The Chief row as what it answers through, Claude Code (first-run findings row 7: "Chief: Ready" on a
+/// Mac with no Claude Code while Chief refused every message). Ready only when Claude Code is; else
+/// Claude Code's own fix: install it, or sign in to it. Its row is the evidence, so a check that has not
+/// answered leaves Chief checking too.
+function chiefRow(chief: HarnessRow, agent: HarnessRow): HarnessRow {
+  const needs = { harness: agent.harness, name: agent.name };
+  const { detail: _detail, login: _login, install: _install, docsUrl: _docs, ...base } = chief;
+  return {
+    ...base,
+    status: agent.status,
+    needs,
+    ...(agent.detail ? { detail: agent.detail } : {}),
+    ...(agent.login ? { login: agent.login } : {}),
+    ...(agent.install ? { install: agent.install } : {}),
+    ...(agent.docsUrl ? { docsUrl: agent.docsUrl } : {}),
+  };
+}
+
+/// A row's state from acpmux's one verdict (harness_health/verdict.rs), as the picker and Settings read it.
+function verdictStatus(verdict: HarnessVerdict, unavailable: string | undefined): HarnessStatus {
+  if (verdict === "missing") return "notInstalled";
+  if (verdict === "installed-signed-out") return "signIn";
+  return unavailable ? "unavailable" : "ready";
+}
 
 export function harnessRows(
   catalog: PickerCatalog,
@@ -73,19 +125,22 @@ export function harnessRows(
       // is the unqualified fallback while health has not answered.
       const login =
         checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
-      const status: HarnessStatus = !entry.installed
-        ? checking
-          ? "checking"
-          : "notInstalled"
-        : !checked
-          ? "checking"
-          : needsLogin(checked.auth)
-            ? "signIn"
-            : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
-              // state this page does not know) is not ready, and the row offers its fix instead.
-              checked.auth !== "signedIn" || entry.unavailable
-              ? "unavailable"
-              : "ready";
+      const verdict = checked?.verdict;
+      const status: HarnessStatus = verdict
+        ? verdictStatus(verdict, entry.unavailable)
+        : !entry.installed
+          ? checking
+            ? "checking"
+            : "notInstalled"
+          : !checked
+            ? "checking"
+            : needsLogin(checked.auth)
+              ? "signIn"
+              : // Ready only on evidence of a sign-in: an answer without one (no `auth`, unknown, or a
+                // state this page does not know) is not ready, and the row offers its fix instead.
+                checked.auth !== "signedIn" || entry.unavailable
+                ? "unavailable"
+                : "ready";
       return {
         harness,
         name: entry.name,
@@ -101,5 +156,12 @@ export function harnessRows(
   const installed = new Set(
     catalog.harnesses.filter((entry) => entry.installed).map((entry) => entry.acpmuxHarness ?? entry.id),
   );
-  return [...rows.filter((row) => installed.has(row.harness)), ...rows.filter((row) => !installed.has(row.harness))];
+  const chief = catalog.harnesses.find((entry) => entry.family === CHIEF_FAMILY);
+  const agent = rows.find((row) => row.harness === CHIEF_AGENT);
+  const routed = acpmux.some((entry) => CHIEF_ROUTES.includes(entry.id));
+  const shown =
+    chief && agent && !routed
+      ? rows.map((row) => (row.harness === (chief.acpmuxHarness ?? chief.id) ? chiefRow(row, agent) : row))
+      : rows;
+  return [...shown.filter((row) => installed.has(row.harness)), ...shown.filter((row) => !installed.has(row.harness))];
 }

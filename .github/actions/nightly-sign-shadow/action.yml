@@ -1,0 +1,38 @@
+name: NIGHTLY signer shadow on the fleet
+description: >-
+  RFD 0265 step 2, shadow only. Uploads the unsigned app tarball (prepared-app-handoff/cmux-prepared-app.tar.gz) by its
+  sha256 straight to the fleet's artifact store, then submits scripts/ci/nightly-sign-shadow.sh on a sign worker with
+  that one input. The submit carries this job's GitHub OIDC token (audience cmux-nightly-sign), which the controller
+  requires of every nightly-sign job. Submit-only: the job does not wait; the fleet signs, notarizes and checks a copy
+  while this job signs the real one. Nothing it makes ships.
+inputs:
+  controller:
+    description: The controller's URL (vars.CMUX_FLEET_CONTROLLER).
+    required: true
+  ref:
+    description: The commit the step checks out (its script and entitlements).
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/fleet-client
+      with:
+        controller: ${{ inputs.controller }}
+    - name: Upload the unsigned app and submit the signer shadow step
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: |
+        set -euo pipefail
+        app=prepared-app-handoff/cmux-prepared-app.tar.gz
+        [[ -f "$app" ]] || { echo "::warning title=signer shadow::no $app: nothing to sign"; exit 0; }
+        digest="$(shasum -a 256 "$app" | awk '{print $1}')"
+        # The step's workspace and the upload's lane are one name, so only this run's step reads the bytes.
+        lane="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        started=$(date +%s)
+        "$CMUX_CI_CLIENT" artifact-put --file "$app" --sha256 "$digest" --lane "$lane"
+        echo "signer shadow: uploaded sha256:$digest in $(( $(date +%s) - started )) s"
+        "$CMUX_CI_CLIENT" run --class light --os macos --repo "$GITHUB_REPOSITORY" --ref "$REF" \
+          --script scripts/ci/nightly-sign-shadow.sh --input "prepared-app=sha256:$digest" --workspace "$lane" \
+          --key "nightly-sign-shadow-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${digest:0:12}" --submit-only | tee "$RUNNER_TEMP/signer-shadow.json"
+        echo "### Signer shadow submitted: $(cat "$RUNNER_TEMP/signer-shadow.json")" >> "$GITHUB_STEP_SUMMARY"

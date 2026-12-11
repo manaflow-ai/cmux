@@ -80,8 +80,8 @@ final class AgentHarnessCenter {
 
     /// Moves a user profile aside (`_acpmux/harness/remove`); the answer's `backup` restores it.
     @discardableResult
-    func remove(id: String) async throws -> JSONValue {
-        let answer = try await manage(.remove, ["id": id])
+    func remove(id: String, endpointRevision: String? = nil) async throws -> JSONValue {
+        let answer = try await manage(.remove, ["id": id, "endpointRevision": endpointRevision].compactMapValues { $0 })
         removed = ["id": .string(id), "backup": answer["backup"] ?? .null]
         doctors[id] = nil
         await refresh()
@@ -109,13 +109,13 @@ final class AgentHarnessCenter {
 
     /// Starts the harness and runs the ACP handshake (`_acpmux/harness/doctor`); Settings shows
     /// the steps. `noPrompt` stops after session/new (no model call); otherwise the check sends one
-    /// real hello turn (`prompt: true`), what the Chief editor needs before it saves a backend.
+    /// real hello turn (`prompt: true`), what the Chief editor needs before it saves a backend (`extra`: `chief`, `chiefId`).
     @discardableResult
-    func doctor(id: String, noPrompt: Bool = false) async throws -> JSONValue {
+    func doctor(id: String, noPrompt: Bool = false, extra: [String: any Sendable] = [:]) async throws -> JSONValue {
         doctors[id] = ["running": true]
         publish()
         do {
-            let answer = try await manage(.doctor, noPrompt ? ["id": id, "noPrompt": true] : ["id": id, "prompt": true])
+            let answer = try await manage(.doctor, extra.merging(noPrompt ? ["id": id, "noPrompt": true] : ["id": id, "prompt": true]) { $1 })
             doctors[id] = answer
             publish()
             return answer
@@ -129,6 +129,11 @@ final class AgentHarnessCenter {
     /// `_acpmux/models`: every harness's probed models, with their efforts.
     func models() async throws -> JSONValue {
         try await call(.models)
+    }
+
+    /// `_acpmux/connections` as the daemon answers it (Settings > Models' connections).
+    func connections() async throws -> JSONValue {
+        try await call(.connections)
     }
 
     /// `_acpmux/harnesses` as the daemon answers it (the Chief editor's backend list).
@@ -201,5 +206,19 @@ final class AgentHarnessCenter {
     static func text(_ error: any Error) -> String {
         (error as? AgentHarnessFailure)?.message ?? (error as? AcpmuxRPCError)?.message
             ?? (error as? ActionFailure)?.message ?? error.localizedDescription
+    }
+}
+
+nonisolated enum AgentHarnessFailure: Error, Equatable {
+    /// No local acpmux (a mock agent host, or no binary).
+    case noDaemon
+    /// The daemon predates the harness operations.
+    case unsupported
+
+    var message: String {
+        switch self {
+        case .noDaemon: AgentHarnessStrings.noDaemon
+        case .unsupported: AgentHarnessStrings.unsupported
+        }
     }
 }

@@ -253,8 +253,7 @@ import Testing
 
     /// A group dragged up to an empty titled section above it opens that section's zone and drops there: its plan,
     /// made again with the zone open, keeps the group's own place as its origin, so the release is no cancel.
-    /// The document's Pinned refuses an item from outside it, as `SidebarDocRecords.keepingPinned` does (Pin is the
-    /// way in): it opens no zone that would take nothing, at the lift or at the top edge.
+    /// A document Pinned that refuses the drag opens no zone that would take nothing, at the lift or at the top edge.
     @Test func aPinnedThatRefusesOpensNoZone() throws {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
@@ -340,8 +339,8 @@ import Testing
             list.updateDrag(windowPoint: list.convert(NSPoint(x: start.x, y: y), to: nil))
         }
         #expect(drag.openZone == "sec_later", "the group at the title did not open its zone (collapsed: \(collapsed))")
-        let plan = try #require(drag.group)
-        #expect(plan.slot != plan.plan.origin, "the zone's slot is taken for the group's own place")
+        let held = try #require(drag.group)
+        #expect(held.slot != held.slots.origin, "the zone's slot is taken for the group's own place")
         list.finishDrag()
         #expect(drops.count == 1, "the release into the empty section sent \(drops.count) drops")
     }
