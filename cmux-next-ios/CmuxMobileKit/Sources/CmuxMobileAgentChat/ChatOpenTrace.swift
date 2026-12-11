@@ -79,11 +79,12 @@ public enum ChatOpenTrace {
     /// A step that timed itself (it may run off the main actor's sight, in a layout or a cache):
     /// `cpu` milliseconds of the main thread go to `name`, one run.
     @inline(__always)
-    public static func add(_ name: String, cpu: Double) {
+    public static func add(_ name: String, cpu: Double, wall: Double = 0) {
         #if DEBUG && os(iOS)
         guard isOn else { return }
         var entry = spans[name] ?? (0, 0, 0)
         entry.cpu += cpu
+        entry.wall += wall
         entry.runs += 1
         spans[name] = entry
         frameSpans[name, default: 0] += cpu

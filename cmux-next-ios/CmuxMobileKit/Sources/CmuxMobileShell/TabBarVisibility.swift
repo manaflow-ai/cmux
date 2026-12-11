@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileDesign
+import CmuxMobileModel
 import OSLog
 import SwiftUI
 import UIKit
@@ -28,7 +29,7 @@ struct TabBarVisibility: ViewModifier {
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
                 if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }
-            }))
+            }, wantsHidden: { [shell, tab, layoutClass] in !shell.showsTabBar(on: tab, layout: layoutClass) }))
     }
 }
 
@@ -41,12 +42,16 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
     /// A finger went down on the bar (true), or the last one lifted or was cancelled (false):
     /// ``TabBarTouchWatch``, for ``ShellModel/tabBarPressed``.
     let pressed: @MainActor (Bool) -> Void
+    /// The shell's value now, outside an update (``TabBarEarlyHide``).
+    let wantsHidden: @MainActor () -> Bool
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.hidden = hidden
         controller.pressed = pressed
+        controller.wantsHidden = wantsHidden
+        controller.followEarlyHide()
         controller.applyAfterUpdate(animated: !context.transaction.disablesAnimations)
     }
 
@@ -68,6 +73,28 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         private var hideWaited = false
         #endif
         var pressed: (@MainActor (Bool) -> Void)?
+        var wantsHidden: (@MainActor () -> Bool)?
+        private var followsEarlyHide = false
+
+        /// `devswitch.shell.tabBarHide` = `before`: this tab's bar hides as the shell's path grows.
+        func followEarlyHide() {
+            guard TabBarEarlyHide.isOn, !followsEarlyHide else { return }
+            followsEarlyHide = true
+            TabBarEarlyHide.follow { [weak self] in
+                guard let self else { return false }
+                self.hideEarly()
+                return true
+            }
+        }
+
+        /// The shell's value changed to hidden outside an update (a workspace is about to be pushed):
+        /// the bar hides now, so the page SwiftUI builds next is built once, for the screen without
+        /// the bar. A show, and every change inside an update, still goes through `applyAfterUpdate`.
+        private func hideEarly() {
+            guard view.window != nil, !hidden, pendingAnimated == nil, let wantsHidden, wantsHidden() else { return }
+            hidden = true
+            apply(animated: true)
+        }
         /// A change from an update waits for the update to end (`applyAfterUpdate`).
         private var pendingAnimated: Bool?
         /// `apply` is moving the bar. Moving it lays the tab container out at once, and a tab
@@ -168,6 +195,33 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             }
             return false
         }
+    }
+}
+
+/// `devswitch.shell.tabBarHide` = `before` (read once a launch; `after`, today's, by default).
+///
+/// A workspace row's tap grows the stack's path. Today the bar hides a main-queue turn after
+/// SwiftUI's update for that (`applyAfterUpdate`): the update builds the workspace page for the
+/// safe area with the bar, the hide changes the safe area, and the page's views that read it
+/// (the tab page, the transcript, the composer's accessory) are evaluated and laid out again, all
+/// in the frame of the tap (the open bench counted each of them three times in that frame,
+/// 2026-12-11). On, ``ShellModel/workspacesPath`` tells this when it grows, before SwiftUI's
+/// update: each tab's enforcer reads the shell's value and hides its bar then. A path's setter
+/// runs from a tap's action or a link, never inside a view update, so the hide changes no safe
+/// area under a view being computed (the cycle `applyAfterUpdate` avoids).
+@MainActor
+enum TabBarEarlyHide {
+    static let isOn = DevSwitch.shellTabBarHide.current() == "before"
+    /// Each enforcer's hide; false once its controller is gone.
+    private static var followers: [@MainActor () -> Bool] = []
+
+    static func follow(_ hide: @escaping @MainActor () -> Bool) {
+        followers.append(hide)
+    }
+
+    static func pathGrew() {
+        guard isOn, !followers.isEmpty else { return }
+        followers = followers.filter { $0() }
     }
 }
 

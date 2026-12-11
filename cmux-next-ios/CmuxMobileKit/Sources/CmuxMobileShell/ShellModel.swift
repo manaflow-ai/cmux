@@ -100,6 +100,10 @@ final class ShellModel {
         didSet {
             updateInteractiveOpen()
             updateShownMacs()
+            #if os(iOS)
+            // `devswitch.shell.tabBarHide` = `before`: the bar hides before SwiftUI builds the page.
+            if workspacesPath.count > oldValue.count { TabBarEarlyHide.pathGrew() }
+            #endif
         }
     }
     /// The Workspaces tab shows the list beside the open workspace (a regular-width window:

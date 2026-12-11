@@ -627,6 +627,7 @@ enum ChatSymbols {
         // glyph's document read that the size asks for next).
         let timed = pthread_main_np() != 0 && MainActor.assumeIsolated { ChatOpenTrace.isOn }
         let before = timed ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
+        let beforeWall = timed ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0
         #endif
         guard let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font)) else { return nil }
         cache.setObject(image, forKey: key)
@@ -635,7 +636,8 @@ enum ChatSymbols {
         if timed {
             _ = image.size
             let spent = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - before) / 1e6
-            MainActor.assumeIsolated { ChatOpenTrace.add("sym.missMain", cpu: spent) }
+            let wall = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - beforeWall) / 1e6
+            MainActor.assumeIsolated { ChatOpenTrace.add("sym.missMain", cpu: spent, wall: wall) }
         }
         #endif
         return image
