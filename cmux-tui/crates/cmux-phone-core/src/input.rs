@@ -201,6 +201,76 @@ pub fn swipe(
     Ok(touches)
 }
 
+/// The gap between a double tap's two taps (UIKit's double-tap window is 0.3 s).
+pub const DOUBLE_TAP_GAP_MICROS: i64 = 120_000;
+/// A long press's default hold, and its shortest (UIKit's long-press minimum is 0.5 s).
+pub const DEFAULT_LONG_PRESS: f64 = 1.0;
+pub const SHORTEST_LONG_PRESS: f64 = 0.5;
+/// The longest hold or gesture one input sends, in seconds.
+pub const LONGEST_GESTURE: f64 = 30.0;
+
+fn seconds_or(seconds: f64, default: f64, shortest: f64) -> f64 {
+    let seconds = if seconds.is_finite() && seconds > 0.0 { seconds } else { default };
+    seconds.clamp(shortest, LONGEST_GESTURE)
+}
+
+/// Two taps at one point, [`DOUBLE_TAP_GAP_MICROS`] apart.
+pub fn double_tap(screen: (f64, f64), point: (f64, f64)) -> Result<Vec<Touch>, OutsideScreen> {
+    let first = tap(screen, point)?;
+    let second = first.iter().map(|touch| Touch {
+        offset_micros: touch.offset_micros + 50_000 + DOUBLE_TAP_GAP_MICROS,
+        ..*touch
+    });
+    let mut touches = first.clone();
+    touches.extend(second);
+    Ok(touches)
+}
+
+/// Down, held still for `seconds` (default [`DEFAULT_LONG_PRESS`]), then up.
+pub fn long_press(
+    screen: (f64, f64),
+    point: (f64, f64),
+    seconds: f64,
+) -> Result<Vec<Touch>, OutsideScreen> {
+    let (x, y) = normalized(screen, point).ok_or(OutsideScreen)?;
+    let held = seconds_or(seconds, DEFAULT_LONG_PRESS, SHORTEST_LONG_PRESS);
+    Ok(vec![
+        Touch { phase: TouchPhase::Began, x, y, offset_micros: 0 },
+        Touch {
+            phase: TouchPhase::Ended,
+            x,
+            y,
+            offset_micros: (held * 1_000_000.0).round() as i64,
+        },
+    ])
+}
+
+/// Down at `from`, still for `hold` seconds (a drag that lifts an icon or a
+/// list row needs one), then a swipe to `to` over `seconds`.
+pub fn drag(
+    screen: (f64, f64),
+    from: (f64, f64),
+    to: (f64, f64),
+    seconds: f64,
+    hold: f64,
+) -> Result<Vec<Touch>, OutsideScreen> {
+    let hold = if hold.is_finite() { hold.clamp(0.0, LONGEST_GESTURE) } else { 0.0 };
+    let moving = swipe(screen, from, to, seconds.min(LONGEST_GESTURE))?;
+    let shift = (hold * 1_000_000.0).round() as i64;
+    let mut touches = Vec::with_capacity(moving.len() + 1);
+    let mut moves = moving.into_iter();
+    if let Some(began) = moves.next() {
+        touches.push(began);
+        if shift > 0 {
+            // A move in place at the hold's end, so the touch reads as held, not lifted.
+            touches.push(Touch { phase: TouchPhase::Moved, offset_micros: shift, ..began });
+        }
+    }
+    touches
+        .extend(moves.map(|touch| Touch { offset_micros: touch.offset_micros + shift, ..touch }));
+    Ok(touches)
+}
+
 /// A rectangle in AppKit coordinates (bottom-left origin).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
