@@ -299,111 +299,6 @@ jobs:
             /scripts/fuzz/macos-matrix/images.json
             /scripts/ci/
           sparse-checkout-cone-mode: false
-      - &ci-infra-scripts
-        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
-        # Why: docs/ci/nightly-workflow-notes/timeout-minutes-3.md
-        timeout-minutes: 3
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          set -euo pipefail
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
-          ref=refs/heads/ci-infra/stable how=ci-infra/stable
-          if [ -n "${CI_INFRA_PIN:-}" ]; then
-            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
-            else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
-          fi
-          # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
-          fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
-          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-          trap 'rm -rf "$work"' EXIT
-          # Why: docs/ci/nightly-workflow-notes/find-github-workspace-maxdepth-4-type-d-path-scr.md
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
-            > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
-          if [ ! -s "$work/checkouts" ]; then
-            echo "cmux-infra overlay: no scripts/ci checkout yet"
-            exit 0
-          fi
-          # Why: docs/ci/nightly-workflow-notes/t-work-tree.md
-          t="$work/tree"
-          g() { git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
-          git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
-            && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
-          # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
-          what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
-          missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
-          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-pin-missing-takes-stable.md
-          unpin() {
-            echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
-            ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)"
-            what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
-            missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
-          }
-          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md
-          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
-          if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
-          else
-            want=$(perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 git -c http.extraheader= ls-remote \
-              https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
-          fi
-          got= try=0
-          if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
-            t="$cache/$want" got=cache
-            touch "$t/.complete" 2>/dev/null || true
-          fi
-          while [ -z "$got" ] && [ "$try" -lt 2 ]; do
-            try=$((try + 1))
-            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
-              got=git; break
-            fi
-            sed 's/^/  git: /' "$work/fetch.err" >&2 || true
-            if grep -qiE "couldn't find remote ref|not our ref|unadvertised object" "$work/fetch.err"; then
-              [ "$ref" != refs/heads/ci-infra/stable ] || fail "$missing"
-              unpin; try=0; continue
-            fi
-            sleep 5
-          done
-          if [ -z "$got" ]; then
-            echo "both git tries of $what failed; trying codeload.github.com"
-            code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
-              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
-            if [ "$code" = 404 ] && [ "$ref" != refs/heads/ci-infra/stable ]; then
-              unpin
-              code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
-                "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
-            fi
-            [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
-            [ "$code" = 200 ] || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code"
-            rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
-              || fail "codeload's tarball of $what did not unpack"
-            got=codeload
-          fi
-          if [ "$got" = git ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ "$(g rev-parse HEAD 2>/dev/null)" = "$want" ] \
-            && [ -d "$t/scripts/ci" ] && mkdir -p "$cache" && part=$(mktemp -d "$cache/.part.XXXXXXXX"); then
-            if cp -R "$t/scripts" "$t/.cmux-infra-sha" "$part/" && touch "$part/.complete" \
-              && rm -rf "${cache:?}/$want" && mv "$part" "$cache/$want"; then
-              # Keep the five most recently used commits.
-              ls -1t "$cache" | grep -E '^[0-9a-f]{40}$' | tail -n +6 | while IFS= read -r old; do rm -rf "${cache:?}/$old"; done
-            else rm -rf "$part"; fi
-          fi
-          src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
-          sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
-          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
-          n=0
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
-          while IFS= read -r d; do
-            hit=
-            for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
-            [ -n "$hit" ] || continue
-            cp -R "$src/." "$d/" || fail "could not overlay cmux-infra scripts into $d"
-            n=$((n + 1))
-          done < "$work/checkouts"
-          [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
-          echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
       - name: Every routing label has an online runner
         id: census
         if: github.repository == 'manaflow-ai/cmux'
@@ -7799,8 +7694,6 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-      # Why: docs/ci/nightly-workflow-notes/ci-infra-scripts-3.md
-      - *ci-infra-scripts
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
       - *claim-publication-mac
       - *one-paths
@@ -8939,7 +8832,6 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
-      - *ci-infra-scripts
       # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
       - name: Mint the cmux bot App token for the report
         id: report-token
