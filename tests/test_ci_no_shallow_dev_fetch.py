@@ -71,6 +71,7 @@ OWN_REPOSITORY = {
     "scripts/ios-live/host.sh": "fetches only into $base_root/hostsh.git, the `git init --bare` repository ios-live's host_boot made",
     "scripts/measure/warm-tree.sh": "fetches into its own `git init --bare` scratch repository ($gitsrc)",
     "scripts/measure/projection.sh": "fetches ci-infra/stable only into $mirror, the `git init --bare` mktemp directory it just made (#79378)",
+    "scripts/measure/projection.sh": "fetches ci-infra/stable only into $mirror, the `git init --bare` repository it just made",
     "scripts/cmux-next/media/whats-new-clips.py": "pr_media_git_files fetches pr-media into its own `git init --bare` "
                                                   "scratch repository",
     "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
@@ -111,6 +112,12 @@ OWN_REPOSITORY = {
         "fetches only into the `git init --bare` $GAP_REPO it just made",
     "scripts/cmux-next/media/whats-new-clips.py":
         "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
+    "scripts/ci/ci_infra_overlay.sh":
+        "eager fetches ci-infra/stable only into $work/tree-$i, the repository it just ran `git init` in under its "
+        "own mktemp -d step directory (cmux-infra's copy, laid by the RFD 0284 overlay)",
+    "scripts/ci/tui-tree-minutes-bench.py":
+        "source-fetch fetches only into work/src, which it just ran `git init` in under its own TemporaryDirectory "
+        "(cmux-infra's copy, laid by the RFD 0284 overlay)",
     "webviews/src/agent-session/acpmux/session-info/commandRules.ts":
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
     "scripts/cmux-next/media/whats-new-clips.py":

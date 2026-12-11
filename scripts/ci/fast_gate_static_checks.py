@@ -154,12 +154,40 @@ def copy_step_inputs(root: Path) -> tuple[str, ...]:
         return COPY_INPUTS_FALLBACK
 
 
-# The step's base is the merge's first parent; here that is HEAD^1 in both trees (the base export's HEAD^1 is the
-# base's parent, see give_history), so each tree is judged on its own change: the merge's red names the pull request's
-# files, which the base's output does not (added_findings).
+# Each tree is judged on its own change: the base export's HEAD^1 is the base's parent (see give_history), and the
+# merge tree's base is --base (copy_base), so the merge's red names the pull request's files, which the base's output
+# does not (added_findings).
+COPY_BASE_ENV = "CMUX_CI_COPY_BASE=HEAD^1"
 GUARDS.append((COPY_GUARD,
-               ["env", "CMUX_CI_COPY_BASE=HEAD^1", "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
+               ["env", COPY_BASE_ENV, "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
                copy_step_inputs(Path(__file__).resolve().parents[2])))
+
+
+def copy_base(repo: Path, base: str, head: str) -> str:
+    """The copy guard's base on the merge tree: where HEAD left --base, not HEAD^1.
+
+    HEAD^1 is the base only on GitHub's merge ref. A controller placement or overflow ci-step checks out the pull
+    request's head, and a head that merged the base in ("Merge feat-cmux-next into lane/x") has the lane as HEAD^1: the
+    guard then judged everything the base brought in as the pull request's change. 2026-12-11 02:05Z, cmux#78989,
+    #79859 and #79742: the base's pin bump came in with the merge, the guard checked the whole copy, found the base's own
+    drift (cmux#79422 edited scripts/ci/affected-jobs.json by hand) and said "this pull request turns it red" on three
+    pull requests that never touched scripts/ci. A tree without the history for merge-base gets --base itself, which
+    the guard fetches when it is missing."""
+    try:
+        if git(repo, "rev-parse", "--verify", "-q", f"{head}^1^{{commit}}").strip() == \
+                git(repo, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").strip():
+            return "HEAD^1"
+    except subprocess.CalledProcessError:
+        pass
+    try:
+        return git(repo, "merge-base", base, head).strip() or base
+    except subprocess.CalledProcessError:
+        return base
+
+
+def on_merge(cmd: list[str], base: str) -> list[str]:
+    """CMD with the copy guard's base set to BASE for the merge tree (the base tree keeps HEAD^1)."""
+    return [f"CMUX_CI_COPY_BASE={base}" if a == COPY_BASE_ENV else a for a in cmd]
 
 TIMEOUT_S = 600
 
@@ -456,7 +484,8 @@ def main(argv: list[str] | None = None) -> int:
             concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
         base_root = tmp
         exported = pool.submit(export, repo, args.base, Path(tmp))
-        merge_futs = {name: pool.submit(run, cmd, repo) for name, cmd, _ in guards}
+        merge_base = copy_base(repo, args.base, args.head)
+        merge_futs = {name: pool.submit(run, on_merge(cmd, merge_base), repo) for name, cmd, _ in guards}
 
         def on_base(cmd: list[str]) -> tuple[int, str, float]:
             exported.result()
