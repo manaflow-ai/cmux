@@ -1444,10 +1444,12 @@ jobs:
       helper: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
       blacksmith: ${{ steps.pick.outputs.blacksmith }}
       attempt: ${{ steps.pick.outputs.attempt }}
+      # An Intel RC's first app build takes the xl builder only while one is idle now (cmux#80376; rc-xl below).
+      rc_xl_builder: ${{ steps.rc-xl.outputs.xl_builder }}
     steps:
       - *github-token-for-git
       - name: Checkout the runner picker at the workflow commit
-        if: github.ref == 'refs/heads/nightly-next'
+        if: github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/heads/rc/')
         uses: *a-checkout
         with: &publish-tooling-scripts-ci
           persist-credentials: false
@@ -1507,6 +1509,31 @@ jobs:
           POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
           MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+
+      # The xl Mac Studio carries two builder runners: an Intel RC asks for them only while one is idle now, never a
+      # queue on that one host (tests/test_ci_runs_on_fallback.py, the nightly builder idle-pick rule).
+      - name: Mint the runner read token for an Intel RC's xl builder pick
+        id: rc-route-token
+        if: github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with: *glaeda-app-with
+      - name: Pick the xl builder for an Intel RC while one is idle
+        id: rc-xl
+        if: steps.rc-route-token.outputs.token != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          ROUTE_TOKEN: ${{ steps.rc-route-token.outputs.token }}
+        # The rc-xl mode lands in cmux-infra (ci-copy-pin) and reaches scripts/ci with the pin bump; until then the
+        # empty answer keeps build-nightly-app on the plain nightly label, never on the xl builder alone (cmux#80376).
+        run: |
+          if grep -q "def rc_xl_builder_route" .publish-tooling/scripts/ci/nightly_build_runner.py; then
+            python3 .publish-tooling/scripts/ci/nightly_build_runner.py rc-xl
+          else
+            echo "xl_builder=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label
         id: pick
@@ -1576,7 +1603,7 @@ jobs:
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true' && (!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.result == 'success' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && github.run_attempt == 1 && endsWith(needs.pick-nightly-build-runner.outputs.owned, '-xcode-27.2'))"
     # Why: docs/ci/nightly-workflow-notes/2026-11-27-builder-cache-context.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-2.md
-    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder' || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder != '' && needs.pick-nightly-build-runner.outputs.rc_xl_builder || inputs.verify_xcode_27_2 && needs.pick-nightly-build-runner.outputs.owned || github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && (needs.pick-nightly-build-runner.outputs.trusted && fromJSON(needs.pick-nightly-build-runner.outputs.trusted) || needs.pick-nightly-build-runner.outputs.owned) || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && needs.decide.outputs.fast_build != 'true' && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && vars.CI_PR_POOL_OWNED == '1' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     environment: ${{ github.ref == 'refs/heads/main' && 'ci-cache-writer' || github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app.md
     timeout-minutes: ${{ 150 }}

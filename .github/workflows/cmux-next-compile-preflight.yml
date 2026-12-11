@@ -153,7 +153,9 @@ jobs:
 
       # The live-base helper detaches the root checkout below. Keep the artifact outside the checkout until that
       # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
-      - name: Stage ci-stable scripts/ci outside checkout for live-base reset
+      # Named without the in-checkout path: this step writes only under runner.temp, never the checkout
+      # (tests/test_ci_infra_overlay_steps.py reads a step naming that path as a reader).
+      - name: Stage the ci-stable CI helpers in runner.temp for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

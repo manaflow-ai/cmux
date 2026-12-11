@@ -6922,7 +6922,7 @@ jobs:
           overwrite: true
 
   request-cmux-next-dev-publish:
-    needs: [cmux-scheme-compile, dev-release-fleet]
+    needs: [cmux-scheme-compile, dev-release-fleet, ci-infra-overlay]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && (needs.cmux-scheme-compile.result == 'success' || needs.dev-release-fleet.outputs.verdict == 'pass') && (inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha) && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' }}
     name: Request cmux NEXT DEV publication
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -7011,6 +7011,15 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: ${{ (github.event_name != pull_request && github.event_name != pull_request_target) || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".ci-pool-mint/scripts/ci"
       - name: Mint the CI pool's tokens
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true

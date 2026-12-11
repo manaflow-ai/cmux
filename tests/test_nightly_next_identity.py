@@ -257,7 +257,8 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
 
 def test_first_intel_rc_app_build_targets_the_xl_builder():
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
-    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+    # The xl builder only while one is idle now: rc-xl in pick-nightly-build-runner (tests/test_ci_runs_on_fallback.py).
+    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder != '' && needs.pick-nightly-build-runner.outputs.rc_xl_builder"
     assert rc in route
     assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
     assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
