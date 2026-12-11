@@ -107,18 +107,28 @@ function rowNames(rows: Element[]): string[] {
 const ROW_KINDS = ["cv-message", "cv-worked", "cv-tool", "cv-turn-actions"];
 
 /// What the person sees: the drawn copy's shadow root while it shows (the live page under it is at
-/// opacity 0 and lays out unseen), else the page.
+/// opacity 0 and lays out unseen), else the page. A copy whose sheets still load is in the document at
+/// opacity 0 (paint.ts) and is not seen: read as shown, its unstyled frame (the composer 32 px tall near
+/// the top, the transcript unscrolled) was the bench's first paint, and the swap to the live chat scored
+/// 6 chat shifts that no one saw (relaunch-shift bench, 2026-12-10), also on a launch where that copy
+/// never showed at all ("late: the page drew the chat first").
 function shownScope(): { scope: ParentNode; copy: boolean } {
   const host = document.querySelector<HTMLElement>(SNAPSHOT_HOST_TAG);
   const root = host?.shadowRoot;
-  if (host && root && host.style.visibility !== "hidden") return { scope: root, copy: true };
+  if (host && root && host.style.visibility !== "hidden" && host.style.opacity !== "0")
+    return { scope: root, copy: true };
   return { scope: document, copy: false };
 }
 
 function boxOf(node: Element): Box | undefined {
   const rect = node.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return undefined;
-  return { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height) };
+  return {
+    x: Math.round(rect.x),
+    y: Math.round(rect.y),
+    w: Math.round(rect.width),
+    h: Math.round(rect.height),
+  };
 }
 
 /// The transcript's scroller: the tallest scrollable element holding a row.
@@ -254,7 +264,12 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       );
       if (delta > tolerance && !moved.has(name)) {
         moved.add(name);
-        shifts.push({ element: name, at_ms: Math.round(frame.at), from: was, to: box });
+        shifts.push({
+          element: name,
+          at_ms: Math.round(frame.at),
+          from: was,
+          to: box,
+        });
       }
     }
   }
@@ -266,7 +281,10 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
       const before = index ? later[index - 1]! : base;
       return before.copy === frame.copy && Math.abs(frame.scrollTop - before.scrollTop) > tolerance;
     })
-    .map((frame) => ({ at_ms: Math.round(frame.at), scroll_top: frame.scrollTop }));
+    .map((frame) => ({
+      at_ms: Math.round(frame.at),
+      scroll_top: frame.scrollTop,
+    }));
   // What the transcript's end was when its height changed: a row that came or grew late shows here.
   const grew = later
     .filter((frame, index) => {
@@ -299,10 +317,20 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     snapshot: chatSnapshotReport(),
     first_from_copy: base.copy,
     swap_ms: swappedAt === undefined ? null : Math.round(swappedAt),
-    first_parts: { scroll_top: base.scrollTop, scroll_height: base.scrollHeight, ...base.parts() },
+    first_parts: {
+      scroll_top: base.scrollTop,
+      scroll_height: base.scrollHeight,
+      ...base.parts(),
+    },
     swap_parts: (() => {
       const frame = later.find((each, index) => (index ? later[index - 1]! : base).copy && !each.copy);
-      return frame ? { scroll_top: frame.scrollTop, scroll_height: frame.scrollHeight, ...frame.parts() } : null;
+      return frame
+        ? {
+            scroll_top: frame.scrollTop,
+            scroll_height: frame.scrollHeight,
+            ...frame.parts(),
+          }
+        : null;
     })(),
     shifts,
     appeared,
@@ -336,7 +364,12 @@ export function composerFrames(): Record<string, { x: number; y: number; width: 
     const node = [...document.querySelectorAll<HTMLElement>(selector)].find((each) => boxOf(each));
     if (!node) return;
     const rect = node.getBoundingClientRect();
-    frames[name] = { x: round(rect.left), y: round(rect.top), width: round(rect.width), height: round(rect.height) };
+    frames[name] = {
+      x: round(rect.left),
+      y: round(rect.top),
+      width: round(rect.width),
+      height: round(rect.height),
+    };
   };
   add("model", ".acpmux-model .acpmux-picker-button");
   add("access", ".acpmux-access-trigger");
