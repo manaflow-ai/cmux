@@ -302,7 +302,8 @@ class PythonAndShellSiteTests(Scratch):
         self.assertIn("CalledProcessError", broken.stderr)
         self.assertNotIn("stale Cargo.lock", broken.stderr)
 
-    # Site 2: "FAST-TIER FAIL build:crate: the tests do not build".
+    # Site 2: "FAST-TIER FAIL build:crate core: the tests do not build" (one build per cargo package, named
+    # "<path> <package>": scripts/cmux-next/fast-tier.py's cargo builds).
     def test_fast_tier(self) -> None:
         root = self.tmp / "root"
         (root / "crate").mkdir(parents=True)
@@ -319,12 +320,12 @@ class PythonAndShellSiteTests(Scratch):
                 out = stale.stdout + stale.stderr
                 self.assertEqual(stale.returncode, 1, out)
                 self.assert_stale_block(out, "crate/Cargo.lock")
-                self.assertIn("FAST-TIER FAIL build:crate: a stale Cargo.lock", out)
+                self.assertIn("FAST-TIER FAIL build:crate core: a stale Cargo.lock", out)
                 self.assertNotIn("the tests do not build", out)
         broken = self.run_site(argv, self.tmp, FAKE_CARGO="broken")
         out = broken.stdout + broken.stderr
         self.assertEqual(broken.returncode, 1)
-        self.assertIn("FAST-TIER FAIL build:crate: the tests do not build", out)
+        self.assertIn("FAST-TIER FAIL build:crate core: the tests do not build", out)
         self.assertNotIn("stale Cargo.lock", out)
 
     # Site 3: "left: cargo clippy --fix could not build a (see the job log)".
@@ -514,8 +515,11 @@ class WorkflowSiteTests(unittest.TestCase):
     def run_daemon_test_loop(self, transcripts: list[tuple[int, str]]) -> tuple[int, int]:
         """Run the workflow's real cargo-test step with a fake cargo that plays one (exit, output)
         transcript per call (the last repeats). Returns (step exit status, cargo calls)."""
-        run = next(step["run"] for _, step in steps(ROOT / ".github/workflows/cmux-tui-artifacts.yml")
-                   if "retrying Cargo registry" in (step.get("run") or ""))
+        # The workflow step runs the loop's one script (the GitHub job and our own machines both run it).
+        step = next(step["run"] for _, step in steps(ROOT / ".github/workflows/cmux-tui-artifacts.yml")
+                    if "scripts/ci/cmux-next-daemon-tests.sh" in (step.get("run") or ""))
+        self.assertEqual(step.strip(), "../scripts/ci/cmux-next-daemon-tests.sh")
+        run = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             (base / "cmux-tui").mkdir()
@@ -534,7 +538,10 @@ class WorkflowSiteTests(unittest.TestCase):
             (base / "bin/sleep").write_text("#!/bin/sh\nexit 0\n")
             for tool in (base / "bin").iterdir():
                 tool.chmod(0o755)
-            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base), "PATH": f"{base / 'bin'}:{os.environ['PATH']}"}
+            (base / "scripts/ci/cmux-next-daemon-test-packages.sh").chmod(0o755)
+            subprocess.run(["git", "init", "-q", str(base)], check=True)
+            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base), "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
+                   "CMUX_NEXT_TESTS_MIN_FREE_GIB": "0", "CMUX_DAEMON_TESTS_SLIM_BELOW_GIB": "0"}
             done = subprocess.run(["bash", "-c", run], cwd=base / "cmux-tui", env=env, capture_output=True, text=True)
             calls = int((base / "n").read_text()) if (base / "n").exists() else 0
             return done.returncode, calls
