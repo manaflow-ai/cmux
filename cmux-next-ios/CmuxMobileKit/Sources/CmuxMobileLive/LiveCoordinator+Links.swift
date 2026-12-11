@@ -34,6 +34,8 @@ extension LiveCoordinator {
                 self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             case .kept:
                 self.linkKept(session)
+            case .standbyEnded:
+                self.refocusIfFocusedLinkLost(session)
             }
         }
         session.link.endpoint = { [weak self] macID in

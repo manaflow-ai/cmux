@@ -1075,7 +1075,8 @@ public final class LiveCoordinator {
         guard session.macID == focusedMacID, let team = store.activeTeam, registeredTeamID == team.id else { return }
         let macs = listedMacs(team)
         guard LinkMachine.focusFollowsPresenceAgain(macs.first { $0.id == session.macID },
-                                                    linkConnected: session.link.phase.isConnected) else { return }
+                                                    linkConnected: session.link.phase.isConnected,
+                                                    standby: session.link.holdsStandby) else { return }
         // Only for another Mac that is there: with none, the focus stays where it is (its status
         // says offline, and a dial of the last known Mac keeps its target).
         guard macs.contains(where: { $0.id != session.macID && ($0.isOnline || sessions[$0.id]?.link.phase.isConnected == true) }) else { return }

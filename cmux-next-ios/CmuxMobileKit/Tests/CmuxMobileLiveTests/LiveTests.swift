@@ -1277,13 +1277,31 @@ final class Seen: @unchecked Sendable {
     @Test func theFocusMovesOnceTheKeptMacsLinkIsGone() {
         var other = stale
         other.isOnline = true
-        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true))
-        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true, standby: false))
+        // Kept as standby and probed: not given up yet, the focus waits.
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: true))
+        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false, standby: false))
         #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: [])?.id == "stale")
         var online = e2e
         online.isOnline = true
-        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false))
-        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false, standby: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false, standby: false))
+    }
+
+    /// A Mac that said why it went (it quit, it sleeps) loses the focus at once, though its link
+    /// has not closed yet (two Macs on the rig, 2026-12-11: Chief reached the other Mac 30 s
+    /// after the focused one quit, when its link's keepalive timed out).
+    @Test func aLinkedMacThatSaidItQuitLosesTheFocusAtOnce() {
+        var other = stale
+        other.isOnline = true
+        var quit = e2e
+        quit.offlineReason = .quit
+        #expect(LinkMachine.target(in: [other, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        var asleep = e2e
+        asleep.offlineReason = .sleep
+        #expect(LinkMachine.target(in: [other, asleep], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "stale")
+        // With no other Mac there, the picked one keeps the focus (its status says why).
+        #expect(LinkMachine.target(in: [stale, quit], remembered: "e2e", current: "e2e", linked: ["e2e"])?.id == "e2e")
     }
 }
 

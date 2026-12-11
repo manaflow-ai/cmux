@@ -569,7 +569,9 @@ extension LinkMachine {
     /// Mac's signaling refreshed).
     public static func target(in macs: [MacDevice], remembered: String?, current: String?,
                               linked: Set<String> = []) -> MacDevice? {
-        func online(_ mac: MacDevice) -> Bool { mac.isOnline || linked.contains(mac.id) }
+        // A Mac that said why it went (it quit, it sleeps) is gone, link or no link: its link is
+        // about to close, and the focus moves now as it did before links counted.
+        func online(_ mac: MacDevice) -> Bool { mac.isOnline || (linked.contains(mac.id) && mac.offlineReason == nil) }
         return macs.first { $0.id == remembered && online($0) }
             ?? macs.first { $0.id == current && online($0) }
             ?? macs.first(where: online)
@@ -580,12 +582,14 @@ extension LinkMachine {
 
     /// Whether the focus must be chosen again now that `mac`'s link changed. A linked Mac keeps
     /// the focus while presence calls it offline (``target(in:remembered:current:linked:)``), so
-    /// the presence event that used to move the focus has already passed when its link then
-    /// stops: the Mac really went (it quit, its network died). Without this the focus stayed on
-    /// it until something else chose again (two Macs on the rig, 2026-12-11: Chief reached the
-    /// other Mac 30 s after the focused one quit, 7 s before the focus stayed linked).
-    public static func focusFollowsPresenceAgain(_ mac: MacDevice?, linkConnected: Bool) -> Bool {
+    /// the presence event that used to move the focus has already passed when its link is then
+    /// given up: the Mac really went without saying (it crashed, its network died). Without this
+    /// the focus stayed on it until something else chose again. A link kept as standby
+    /// (`standby`) is not given up yet: the Mac may only be slow, and the focus waits for it
+    /// (two Macs on the rig, 2026-12-11: choosing again while the standby was probed moved Chief
+    /// to the other Mac and back at each frozen blip).
+    public static func focusFollowsPresenceAgain(_ mac: MacDevice?, linkConnected: Bool, standby: Bool) -> Bool {
         guard let mac else { return false }
-        return !mac.isOnline && !linkConnected
+        return !mac.isOnline && !linkConnected && !standby
     }
 }
