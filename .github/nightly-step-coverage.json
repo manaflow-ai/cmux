@@ -1682,6 +1682,10 @@
         },
         "Reserve this Nightly build source and check its appcasts": {
           "nightly_only": "reserves the nightly build source against the live appcasts so one run builds it; a pull request publishes nothing"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
         }
       },
       "pick-nightly-next-signer": {
@@ -2354,6 +2358,10 @@
         },
         "Release the reservation if the signer did not adopt it": {
           "nightly_only": "releases a build source reservation no signer adopted; pull requests reserve no nightly source"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
         }
       },
       "shadow-release-publisher": {
@@ -2603,6 +2611,10 @@
         },
         "Reserve this Nightly build source and check its appcasts": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
         }
       },
       "release-manual-nightly-next-source": {
