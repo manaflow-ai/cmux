@@ -40,8 +40,10 @@ await requireBrowserLane("agent-pane-wheel-glide.test.ts", async () => {
             const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
             // The glide runs on the clock, so a loaded runner painting a frame every ~76 ms fit the
             // ~190 ms move into two frames (#27710's base replay). A 1 s move spans several painted
-            // frames however slowly they come; a jump still lands in one.
-            node.style.setProperty("--agent-motion-move", "1s");
+            // frames however slowly they come; a jump still lands in one. The pin goes on the root:
+            // the pane reads its motion tokens once and keeps them, keyed by the root's inline style
+            // (#52080), so a pin on the scroll node alone is never read.
+            document.documentElement.style.setProperty("--agent-motion-move", "1s");
             const values = [node.scrollTop];
             const times = [performance.now()];
             const prevented: boolean[] = [];
@@ -126,15 +128,19 @@ await requireBrowserLane("agent-pane-wheel-glide.test.ts", async () => {
         try {
           const gaps = await page.evaluate(async () => {
             const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-            node.style.setProperty("--agent-motion-move", "1s");
+            const root = document.documentElement;
+            root.style.setProperty("--agent-motion-move", "1s"); // on the root, as above (#52080)
             node.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, deltaMode: 1, cancelable: true }));
             await window.cmuxPaintFrame();
             // The wheel glide read its 1s step at the wheel; the send's ride reads the standard step.
-            node.style.setProperty("--agent-motion-move", "180ms"); // motion-allow: a fixture pin in the page's context
             // The product's send step is currently 0ms, so pin the fixture to a visible ride clock.
             // This checks that an unfinished wheel never pulls the send ride back, independent of the
-            // chosen product duration (the wheel clock above is pinned for the same reason).
+            // chosen product duration (the wheel clock above is pinned for the same reason). The node
+            // pin passes the slim arm's 120 ms cap on the scroll node; the root writes after it change
+            // the key the kept token reads go by (#52080), so both pins are read.
             node.style.setProperty("--agent-motion-send", "180ms"); // motion-allow: a fixture pin in the page's context
+            root.style.setProperty("--agent-motion-move", "180ms"); // motion-allow: a fixture pin in the page's context
+            root.style.setProperty("--agent-motion-send", "180ms"); // motion-allow: a fixture pin in the page's context
             await window.cmuxAcpmuxActions!["chat.send"]!({ text: "Wheel ownership" });
             const gaps: number[] = [];
             for (let i = 0; i < 60; i++) {
@@ -163,15 +169,15 @@ await requireBrowserLane("agent-pane-wheel-glide.test.ts", async () => {
         try {
           await shot.evaluate(async () => {
             const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-            node.style.setProperty("--agent-motion-move", "1s");
+            const root = document.documentElement;
+            root.style.setProperty("--agent-motion-move", "1s"); // on the root, as above (#52080)
             node.dispatchEvent(new WheelEvent("wheel", { deltaY: -20, deltaMode: 1, cancelable: true }));
             await window.cmuxPaintFrame();
             await window.cmuxPaintFrame();
           });
           await shot.screenshot({ path: `${dir}/0-wheel-glide-under-way.png` });
           await shot.evaluate(async () => {
-            const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-            node.style.setProperty("--agent-motion-move", "180ms"); // motion-allow: a fixture pin in the page's context
+            document.documentElement.style.setProperty("--agent-motion-move", "180ms"); // motion-allow: a fixture pin in the page's context
             await window.cmuxAcpmuxActions!["chat.send"]!({ text: "Wheel ownership" });
           });
           for (let frame = 1; frame <= 40; frame += 1) {

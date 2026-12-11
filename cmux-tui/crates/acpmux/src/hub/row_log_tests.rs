@@ -410,6 +410,9 @@ async fn a_change_that_may_reach_every_row_resets_every_older_cursor() {
 #[path = "row_log_bench_tests.rs"]
 mod bench;
 
+#[path = "handler_busy_bench_tests.rs"]
+mod handler_busy_bench;
+
 /// A follow whose one changed row is larger than a reply (#42131 review, F2): the row goes trimmed
 /// or as a stub with its keys, as a page's does, and the reply stays under the cap rather than
 /// ending in `message.too_large`.

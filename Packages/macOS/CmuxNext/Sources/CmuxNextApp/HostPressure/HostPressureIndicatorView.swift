@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
-import CmuxNextHostPressure
+import CmuxNextHostPressureTunables
 
 /// The window's host pressure indicator in the top row, after the toolbar band
 /// and the incognito badge (`WindowRootView.hostPressureIndicator`; never the
@@ -16,8 +16,8 @@ import CmuxNextHostPressure
 /// Off by default (`HostPressureTunables.enabled`): it subscribes to the app's `HostPressureService` only
 /// while `HostPressureSampling.samples` holds (the toggle is on and its window can be seen). Stop condition: the
 /// toggle going off, or the window (or the whole app) hiding, minimizing, being fully occluded or
-/// closing, unsubscribes it, and the service stops the monitor and its one 15 s
-/// timer when no window is subscribed. Cleanup: leaving the window, and deinit,
+/// closing, unsubscribes it, and the service stops the monitor and its memory
+/// pressure source when no window is subscribed. Cleanup: leaving the window, and deinit,
 /// cancel the notification, toggle and level observations (from any thread) and
 /// unsubscribe (`HostPressureSubscription` ends itself if it is released without that). While the toggle is off it never creates the service at all.
 final class HostPressureIndicatorView: NSView {
@@ -110,7 +110,7 @@ final class HostPressureIndicatorView: NSView {
 
     /// The gate's inputs now: the toggle and whether the window can be seen. A forced level
     /// (Debug Settings only, for captures) counts as seen while the indicator is in a window:
-    /// capture minis run windows the occlusion state calls hidden. The 15 s read then runs while
+    /// capture minis run windows the occlusion state calls hidden. The monitor then runs while
     /// the level stays forced; Off restores the window gate, and leaving the window still stops it.
     var sampling: HostPressureSampling {
         let forced = HostPressureTunables.force.value(in: store) != .off && window != nil
@@ -165,9 +165,10 @@ final class HostPressureIndicatorView: NSView {
         // task-owner: `levels` (cancelled when it stops sampling and in deinit); event-driven (Observation)
         let store = store
         levels.add(Task { [weak self] in
-            for await (level, verdict, style, bannerOn, spell) in ObservationStream({
+            // The gauges' look only redraws the popover (`show` passes it to `update`).
+            for await (level, verdict, style, bannerOn, spell, _) in ObservationStream({
                 (service.level, service.verdict, HostPressureTunables.style.value(in: store),
-                 HostPressureTunables.banner.value(in: store), service.criticalSpell)
+                 HostPressureTunables.banner.value(in: store), service.criticalSpell, HostPressureTunables.gauges.value(in: store))
             }) {
                 // A value queued before leave() cancelled this shows nothing.
                 guard !Task.isCancelled, let self else { return }
@@ -202,7 +203,7 @@ final class HostPressureIndicatorView: NSView {
             // The popover opens only above normal, so it is made (lazily) and shown only then.
             if wasLevel != .normal { popover.close() }
         } else {
-            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false)
+            popover.content.update(level: level, verdict: verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         }
         if wasHidden != isHidden || oldWidth != width {
             // The root lays the top row out: without this its layoutSubtreeIfNeeded keeps the old frame
@@ -261,7 +262,7 @@ final class HostPressureIndicatorView: NSView {
 
     func openPopover() {
         guard level != .normal else { return }
-        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false)
+        popover.content.update(level: level, verdict: service?.verdict, canStop: service?.isForced == false, gauges: HostPressureTunables.gauges.value(in: store))
         popover.show(relativeTo: button)
     }
 

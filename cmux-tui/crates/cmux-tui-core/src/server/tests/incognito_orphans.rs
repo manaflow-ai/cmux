@@ -11,7 +11,7 @@ use super::*;
 /// An app connection: role main, its socket peer `peer_key`.
 fn app(mux: &Arc<Mux>, peer_key: &str) -> (u64, MessageWriter, Arc<BoundedOutbound>) {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     origin_gate::set_peer_identity_at_accept(mux, client, Some(peer_key.to_string()), None);
     assert!(origin_gate::set_hello(
         mux,

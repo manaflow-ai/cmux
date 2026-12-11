@@ -12,7 +12,10 @@ export function watchStageErrors(entryPath: string | undefined): void {
   const hot = import.meta.hot as unknown as ViteHotContext | undefined;
   if (!hot) return;
   if (window.top === window)
-    hot.on("cmux-gallery:entry", (data: { files: string[] }) => {
+    hot.on("cmux-gallery:entry", (data: { files: string[]; hot?: boolean }) => {
+      // A component save the entry imports is already swapped in by Fast Refresh: reloading here threw
+      // that away (and the stage's state) on every save. Only an entry-chain save reloads.
+      if (data.hot) return;
       if (!entryPath || data.files.includes(entryPath)) location.reload();
     });
   let shown: { error: LiveError; element: HTMLElement } | undefined;

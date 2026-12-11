@@ -7,6 +7,7 @@ use std::os::unix::net::UnixStream;
 fn hello(secret: &str) -> Frame {
     Frame::Hello {
         version: crate::provider::PROVIDER_VERSION,
+        version_min: None,
         provider_id: "app".into(),
         install_id: "inst".into(),
         secret: ProviderSecret::new(secret),
@@ -26,6 +27,7 @@ fn tab(target_id: &str, engine: &str) -> TabAnnounce {
         visible: true,
         input_scale: 1.0,
         touch: false,
+        incognito: false,
     }
 }
 
@@ -207,6 +209,54 @@ fn hello_needs_the_secret_and_gets_the_bundle() {
     let (mut r, mut w) = (host.try_clone().unwrap(), host);
     let refused = accept(&mut r, &mut w, &ProviderSecret::new("right"), "x").unwrap_err();
     assert_eq!(refused.code, crate::protocol::ErrorCode::Forbidden);
+}
+
+/// Runs one handshake with RAW as the provider's `hello` JSON.
+fn handshake_raw(raw: Value) -> Result<ProviderInfo, DriverError> {
+    let (mut app, host) = UnixStream::pair().unwrap();
+    let body = serde_json::to_vec(&raw).unwrap();
+    app.write_all(&(body.len() as u32).to_be_bytes()).unwrap();
+    app.write_all(&body).unwrap();
+    let (mut r, mut w) = (host.try_clone().unwrap(), host);
+    accept(&mut r, &mut w, &ProviderSecret::new("right"), "agent();")
+}
+
+fn raw_hello(version: u32, version_min: Option<u32>) -> Value {
+    let mut hello = serde_json::to_value(hello("right")).unwrap();
+    hello["version"] = json!(version);
+    if let Some(min) = version_min {
+        hello["version_min"] = json!(min);
+    }
+    hello
+}
+
+/// An app from before ranges sends `hello` with `version` and no `version_min`: it is served
+/// (hq RFD 0246 rule 2, old-peer test).
+#[test]
+fn an_app_from_before_ranges_is_served() {
+    let mut old = serde_json::to_value(hello("right")).unwrap();
+    old.as_object_mut().unwrap().remove("version_min");
+    assert!(handshake_raw(old).is_ok());
+    assert!(handshake_raw(raw_hello(crate::provider::PROVIDER_VERSION_MIN, None)).is_ok());
+}
+
+/// A newer app that still speaks this host's protocol is served; outside the window the refusal
+/// is the typed `version.incompatible` naming the side to update.
+#[test]
+fn a_provider_outside_the_window_gets_version_incompatible() {
+    use crate::provider::{PROVIDER_VERSION, PROVIDER_VERSION_MIN};
+    assert!(handshake_raw(raw_hello(PROVIDER_VERSION + 1, Some(PROVIDER_VERSION))).is_ok());
+
+    let old = handshake_raw(raw_hello(PROVIDER_VERSION_MIN - 1, None)).unwrap_err();
+    assert_eq!(old.code, crate::protocol::ErrorCode::VersionIncompatible);
+    assert_eq!(old.data.as_ref().unwrap()["update"], "provider");
+
+    let new =
+        handshake_raw(raw_hello(PROVIDER_VERSION + 2, Some(PROVIDER_VERSION + 1))).unwrap_err();
+    assert_eq!(new.code, crate::protocol::ErrorCode::VersionIncompatible);
+    assert_eq!(new.data.as_ref().unwrap()["update"], "host");
+    let wire = serde_json::to_value(&new).unwrap();
+    assert_eq!(wire["code"], "version.incompatible");
 }
 
 #[test]

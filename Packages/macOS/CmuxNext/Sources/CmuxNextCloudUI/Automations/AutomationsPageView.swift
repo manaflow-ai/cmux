@@ -1,5 +1,7 @@
+import AppKit
 public import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The Automations page (docs/automations-platonic-ideal.md section 8, option A;
 /// docs/automations-desktop-parity.md): a list grouped Needs you / Today / Later / Paused on the
@@ -19,6 +21,8 @@ public struct AutomationsPageView: View {
         /// Sign In beside "Sign in to cmux to see your Cloud automations" (the shared ``SignInButton``);
         /// nil shows the line alone.
         public var signIn: (@MainActor @Sendable () -> Void)?
+        /// What that Sign In signs in to ("Signs in to cmux.com"), the line beside it; nil shows none.
+        public var signInBackend: String?
         /// Opens a prompt run's agent chat (its session name, a title for it); nil hides Open chat.
         public var openChat: (@MainActor @Sendable (_ session: String, _ title: String) -> Void)?
 
@@ -26,13 +30,14 @@ public struct AutomationsPageView: View {
                     runNow: (@MainActor @Sendable (AutomationRow) -> Void)? = nil,
                     setEnabled: (@MainActor @Sendable (AutomationRow, Bool) -> Void)? = nil,
                     edit: (@MainActor @Sendable (AutomationRow) -> Void)? = nil,
-                    signIn: (@MainActor @Sendable () -> Void)? = nil,
+                    signIn: (@MainActor @Sendable () -> Void)? = nil, signInBackend: String? = nil,
                     openChat: (@MainActor @Sendable (_ session: String, _ title: String) -> Void)? = nil) {
             self.new = new
             self.runNow = runNow
             self.setEnabled = setEnabled
             self.edit = edit
             self.signIn = signIn
+            self.signInBackend = signInBackend
             self.openChat = openChat
         }
     }
@@ -60,6 +65,7 @@ public struct AutomationsPageView: View {
     private var canAct: Bool { page.cli != nil }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider().overlay(palette.separator)
@@ -104,10 +110,10 @@ public struct AutomationsPageView: View {
             AutomationChip(text: strings.active(page.rows.filter(\.enabled).count), palette: palette)
             Spacer()
             if let new = actions.new {
-                Button(strings.new) { new() }.buttonStyle(.borderedProminent).controlSize(.small)
+                Button(strings.new) { new() }.buttonStyle(.cmuxPrimary).controlSize(.small)
             } else if canAct, page.draft == nil {
                 Button(strings.new) { page.draft = AutomationDraft() }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .buttonStyle(.cmuxPrimary).controlSize(.small)
             }
         }
         .padding(.horizontal, 16).frame(height: 44)
@@ -142,6 +148,10 @@ public struct AutomationsPageView: View {
                     Text(strings.problem(target, code: code)).font(palette.caption).foregroundStyle(palette.attention)
                     if let signIn = Self.signIn(for: target, code: code, actions: actions) {
                         SignInButtonView { signIn() }.fixedSize()
+                        if let line = actions.signInBackend {
+                            Text(line).font(palette.caption).foregroundStyle(palette.secondary).lineLimit(1)
+                                .truncationMode(.middle).accessibilityIdentifier(SignInButton.backendLineIdentifier.rawValue)
+                        }
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
@@ -213,9 +223,9 @@ public struct AutomationsPageView: View {
         } else if actions.runNow != nil || actions.setEnabled != nil || actions.edit != nil || canAct {
             HStack(spacing: 6) {
                 if let runNow = actions.runNow {
-                    Button(strings.runNow) { runNow(row) }.buttonStyle(.borderedProminent)
+                    Button(strings.runNow) { runNow(row) }.buttonStyle(.cmuxPrimary)
                 } else if canAct {
-                    Button(strings.runNow) { Task { await page.runNow(row) } }.buttonStyle(.borderedProminent)
+                    Button(strings.runNow) { Task { await page.runNow(row) } }.buttonStyle(.cmuxPrimary)
                 }
                 if let setEnabled = actions.setEnabled {
                     Button(row.enabled ? strings.pause : strings.resume) { setEnabled(row, !row.enabled) }
@@ -250,7 +260,7 @@ public struct AutomationsPageView: View {
                 if let reason = run.reason {
                     Text(strings.reason(reason)).font(palette.caption)
                         .foregroundStyle(run.result == .failed || run.result == .needsYou ? palette.danger : palette.secondary)
-                        .lineLimit(1).themedHelp(reason)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if let session = run.session, let openChat = actions.openChat {
@@ -279,4 +289,30 @@ public struct AutomationsPageView: View {
             : .dateTime.weekday(.abbreviated).hour().minute()
         return date.formatted(style)
     }
+}
+
+/// A surface's one primary action in SwiftUI, as the design system decided it (D2): an ink fill with surface text,
+/// semibold, never `.borderedProminent`'s system accent (blue on most Macs, whatever the theme). Leo 2026-12-10: "this
+/// one is a bit unthemed". `--ds-color-accent` on the web is the same ink by default (`ui/controls.css` `solid`).
+/// `scripts/cmux-next/check-themed-controls.py` refuses `.borderedProminent`; Automations is the one SwiftUI user.
+struct CmuxPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let ink = Palette.textPrimary
+        let fill = configuration.isPressed ? ink.blended(withFraction: 0.12, of: Palette.windowBackground) ?? ink : ink
+        configuration.label
+            .font(.system(size: TypeScale.body, weight: .semibold))
+            .foregroundStyle(Color(nsColor: Palette.windowBackground.withAlphaComponent(1)))
+            .padding(.horizontal, Metrics.space3)
+            .padding(.vertical, Metrics.space1)
+            .background(RoundedRectangle(cornerRadius: Metrics.itemCornerRadius, style: .continuous)
+                .fill(Color(nsColor: fill)))
+            .opacity(isEnabled ? 1 : 0.45)
+    }
+}
+
+extension ButtonStyle where Self == CmuxPrimaryButtonStyle {
+    /// ``CmuxPrimaryButtonStyle``: the theme's ink fill for a surface's one primary action.
+    static var cmuxPrimary: CmuxPrimaryButtonStyle { CmuxPrimaryButtonStyle() }
 }

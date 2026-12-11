@@ -404,3 +404,20 @@ fn a_session_on_another_machine_than_on_names_is_refused() {
     );
     assert_eq!(send_to("x", Some("studio"), Some(account())), Ok(Place::Acp("studio/x".into())));
 }
+
+/// A chat wait ends on SIGTERM: the handler that only sets a flag is gone once the wait begins.
+#[cfg(unix)]
+#[test]
+fn a_wait_gives_sigterm_its_default_action() {
+    extern "C" fn flag_only(_: libc::c_int) {}
+    // SAFETY: a handler that does nothing, then a read of the disposition; no signal is sent.
+    let disposition = || unsafe {
+        let mut old = std::mem::zeroed::<libc::sigaction>();
+        assert_eq!(libc::sigaction(libc::SIGTERM, std::ptr::null(), &mut old), 0);
+        old.sa_sigaction
+    };
+    unsafe { libc::signal(libc::SIGTERM, flag_only as *const () as libc::sighandler_t) };
+    assert_ne!(disposition(), libc::SIG_DFL);
+    assert_eq!(super::ends_on_signal(), None);
+    assert_eq!(disposition(), libc::SIG_DFL);
+}

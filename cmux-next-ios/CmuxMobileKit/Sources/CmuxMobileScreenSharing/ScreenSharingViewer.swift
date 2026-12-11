@@ -73,6 +73,8 @@ public final class ScreenSharingViewer: Identifiable {
     /// Every session this viewer ended or left on the hub (the service ignores later tickets for them).
     @ObservationIgnored var sessionLeft: @MainActor (String) -> Void = { _ in }
     @ObservationIgnored private var pendingSignaling: (any ScreenSignaling)?
+    /// The stream's start, fps, drops and freezes for the latency surfaces (OBSERVABILITY.md).
+    @ObservationIgnored private let streamLatency = ScreenStreamLatency()
     @ObservationIgnored private var requestTask: Task<Void, Never>?
     @ObservationIgnored private var reattachTask: Task<Void, Never>?
     /// A denial or end the hub pushed before the request's HTTP answer named its session.
@@ -256,6 +258,7 @@ public final class ScreenSharingViewer: Identifiable {
         reattachTask?.cancel()
         reattachTask = nil
         if let screen {
+            streamLatency.connecting()
             screen.reconnect()
             watch(screen, sessionID: ticket.sessionId)
             return
@@ -263,6 +266,7 @@ public final class ScreenSharingViewer: Identifiable {
         let session = ScreenSession(title: hostName, preferences: preferences.screen(for: hostID),
                                     signaling: { [weak self] in self?.takeSignaling() })
         session.reconnectLimit = 0
+        session.vncRules = ScreenSharingVNCRules.rules
         // A drop goes straight to the reattach (no failed card first, over the last frame).
         session.onDropped = { [weak self, weak session] in
             // Taken only while this viewer streams this screen's session: then it reattaches.
@@ -273,7 +277,9 @@ public final class ScreenSharingViewer: Identifiable {
         }
         stopStream()
         screen = session
+        session.onStreamStats = { [streamLatency] stats in streamLatency.stats(stats) }
         watch(session, sessionID: ticket.sessionId)
+        streamLatency.connecting()
         startStream(session)
     }
 
@@ -409,6 +415,7 @@ public final class ScreenSharingViewer: Identifiable {
     private func stopStream() {
         guard let screen else { return }
         preferences.save(screen.preferences, for: hostID)
+        streamLatency.flush()
         screen.close()
         self.screen = nil
     }

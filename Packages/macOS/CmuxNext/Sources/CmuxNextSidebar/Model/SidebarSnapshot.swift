@@ -9,6 +9,10 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
     package var sections: [Section]
     package var profiles: [Profile]
     package var activeProfileID: String?
+    /// The window drew the sidebar document's blocks in its list (`SidebarModel.docDrag` set). Nil (false) in a
+    /// snapshot saved before this field: the next launch keeps the apps after the list out of the band below
+    /// until the document is back, so they appear once in the list instead of moving there (c-9197de7242).
+    package var drawsDocument: Bool?
 
     package struct Section: Codable, Hashable, Sendable {
         /// Nil for the pinned section.
@@ -44,14 +48,16 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
         package var icon: String?
     }
 
-    package init(sections: [Section], profiles: [Profile], activeProfileID: String?) {
+    package init(sections: [Section], profiles: [Profile], activeProfileID: String?, drawsDocument: Bool = false) {
         self.sections = sections
         self.profiles = profiles
         self.activeProfileID = activeProfileID
+        self.drawsDocument = drawsDocument ? true : nil
     }
 
     /// Captures what the sidebar shows now. Placeholder rows are not saved.
-    package init(sections: [SidebarSection], profiles: [SidebarProfile], activeProfileID: ProfileKey?) {
+    package init(sections: [SidebarSection], profiles: [SidebarProfile], activeProfileID: ProfileKey?, drawsDocument: Bool = false) {
+        self.drawsDocument = drawsDocument ? true : nil
         self.sections = sections.filter { !$0.isDocSection }.map { section in // document sections come back with the document
             Section(machineID: section.machine?.id.rawValue, machineName: section.machine?.name,
                     machineKind: section.machine.map { Self.kindName($0.kind) }, isCollapsed: section.isCollapsed,
@@ -59,6 +65,65 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
         }
         self.profiles = profiles.map { Profile(id: $0.id.rawValue, name: $0.name, color: $0.color?.rawValue, icon: $0.icon) }
         self.activeProfileID = activeProfileID?.rawValue
+        let rows = self.sections.reduce(0) { $0 + $1.nodes.reduce(0) { $0 + ($1.group?.workspaces.count ?? 1) } }
+        SidebarPerfCounters.add(.snapshotRows, rows)
+        if Thread.isMainThread { SidebarPerfCounters.add(.snapshotRowsMain, rows) }
+    }
+
+    /// What a snapshot of one window is made from, as plain values: the model's sections as they are (the array, no
+    /// row read or copied), its space bar and whether the document drew. Taken on the main actor in constant time
+    /// and converted off it (`snapshot`, read by the store's actor): the conversion reads
+    /// every listed row, and only the next launch reads its result.
+    package struct Inputs: Sendable {
+        package var sections: [SidebarSection]
+        package var profiles: [SidebarProfile]
+        package var activeProfileID: ProfileKey?
+        package var drawsDocument: Bool
+
+        @MainActor package init(_ model: SidebarModel) {
+            (sections, profiles, activeProfileID, drawsDocument) = (model.sections, model.profiles, model.activeProfileID, model.docDrag != nil)
+        }
+
+        /// The snapshot `SidebarSnapshot.init(_:)` makes of the same model: every listed row converted here.
+        package var snapshot: SidebarSnapshot {
+            SidebarSnapshot(sections: sections, profiles: profiles, activeProfileID: activeProfileID, drawsDocument: drawsDocument)
+        }
+    }
+
+    /// On unless the app's environment says `CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=0` (read once, at launch): the
+    /// store's actor converts the rows, not the main actor.
+    package static let defersConversion = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] != "0"
+
+    /// One window's snapshot on its way to the store that saves it: the list handed over as it is, for the store's
+    /// actor to convert (`deferred`, the default), or converted already on the main actor (with the switch at 0).
+    package enum Source: Sendable {
+        case converted(SidebarSnapshot)
+        case handedOver(Inputs)
+
+        @MainActor package init(_ model: SidebarModel, deferred: Bool = SidebarSnapshot.defersConversion) {
+            self = deferred ? .handedOver(Inputs(model)) : .converted(SidebarSnapshot(model))
+        }
+
+        /// The snapshot: the converted one, or every listed row converted now, on the caller's thread.
+        package var snapshot: SidebarSnapshot {
+            switch self {
+            case let .converted(snapshot): snapshot
+            case let .handedOver(inputs): inputs.snapshot
+            }
+        }
+    }
+
+    /// What `model` shows, as the next launch reads it: its rows, space bar and whether the document drew.
+    @MainActor package init(_ model: SidebarModel) {
+        self.init(sections: model.sections, profiles: model.profiles, activeProfileID: model.activeProfileID, drawsDocument: model.docDrag != nil)
+    }
+
+    /// What a save of `model` depends on: a pass that changed none of it builds no snapshot of every row.
+    package struct SaveKey: Equatable {
+        let revision: UInt64, profiles: [SidebarProfile], active: ProfileKey?, drawsDocument: Bool
+        @MainActor package init(_ model: SidebarModel) {
+            (revision, profiles, active, drawsDocument) = (model.contentRevision, model.profiles, model.activeProfileID, model.docDrag != nil)
+        }
     }
 
     /// The saved sections as sidebar sections: every row `.stale`, every

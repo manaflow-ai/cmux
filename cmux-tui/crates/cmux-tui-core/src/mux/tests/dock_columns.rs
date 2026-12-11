@@ -48,8 +48,7 @@ fn dock_column_persists_across_restart() {
     });
     let outcome = mux.set_column_dock(pane, Some(expected), None).unwrap();
     assert_eq!(outcome.dock, Some(expected));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     {
         let registry = WorkspaceRegistry::open(&root, session).unwrap();
@@ -71,8 +70,7 @@ fn dock_column_persists_across_restart() {
         assert_eq!(screen.layout_columns[1].dock, Some(expected));
         assert!(screen.layout_columns[1].root.contains(pane));
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -145,8 +143,7 @@ fn dock_column_flags_cleared_by_a_close_stay_cleared_after_restart() {
         assert_eq!(columns.len(), 2);
         assert!(columns.iter().all(|column| column.dock.is_none()));
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     {
         let registry = WorkspaceRegistry::open(&root, session).unwrap();
@@ -165,8 +162,7 @@ fn dock_column_flags_cleared_by_a_close_stay_cleared_after_restart() {
         assert!(screen.layout_column_projection_is_consistent());
         assert!(screen.layout_columns.iter().all(|column| column.dock.is_none()));
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -199,8 +195,7 @@ fn edge_dock_persists_across_restart_outside_the_viewport_record() {
         state.workspaces[0].screens[0].layout_columns[1].root.first_visible_pane()
     });
     assert_eq!(mux.set_column_dock(pane, Some(bottom), None).unwrap().dock, Some(bottom));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     {
         let registry = WorkspaceRegistry::open(&root, session).unwrap();
@@ -223,14 +218,12 @@ fn edge_dock_persists_across_restart_outside_the_viewport_record() {
     });
     // Unpinning removes the row: the next restart reads an ordinary column.
     mux.set_column_dock(pane, None, None).unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let mux = open_restart_mux(&root, session);
     mux.with_state(|state| {
         assert_eq!(state.workspaces[0].screens[0].layout_columns[1].dock, None);
     });
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -264,8 +257,7 @@ fn an_older_side_pin_wins_over_a_dock_that_would_leave_no_column_scrolling() {
         state.workspaces[0].screens[0].layout_columns[0].root.first_visible_pane()
     });
     mux.set_column_dock(pane, Some(top), None).unwrap();
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     // The older build pins column 1 left in viewport_json and keeps the
     // dock row it does not know about.

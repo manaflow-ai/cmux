@@ -30,6 +30,9 @@ pub enum RowsError {
     StaleRows { column: SplitId },
     /// `fit` heights that do not sum to 1000.
     FitSum { sum: u32 },
+    /// The screen's `layout_revision` moved past the request's
+    /// `expected_layout_revision`.
+    StaleLayoutRevision { expected: u64, current: u64 },
     /// The durable commit failed; details are reported as a status event.
     CommitFailed,
 }
@@ -46,6 +49,7 @@ impl RowsError {
             Self::ColumnNotFound { .. } => Some(Self::COLUMN_MISSING_CODE),
             Self::StaleRows { .. } => Some(Self::STALE_ROWS_CODE),
             Self::FitSum { .. } => Some(Self::FIT_SUM_CODE),
+            Self::StaleLayoutRevision { .. } => Some(crate::STALE_LAYOUT_REVISION_CODE),
             Self::CommitFailed => None,
         }
     }
@@ -71,6 +75,9 @@ impl fmt::Display for RowsError {
                 write!(formatter, "the heights do not name exactly the rows of column {column}")
             }
             Self::FitSum { sum } => write!(formatter, "fitted heights sum to {sum}, not 1000"),
+            Self::StaleLayoutRevision { expected, current } => {
+                write!(formatter, "stale layout revision: expected {expected}, current {current}")
+            }
             Self::CommitFailed => formatter.write_str("could not persist the row heights"),
         }
     }
@@ -204,6 +211,20 @@ impl Mux {
         fit: bool,
         transaction: Option<(u64, u64)>,
     ) -> Result<RowHeightsOutcome, RowsError> {
+        self.set_row_heights_fenced_as(actor, column, heights, fit, transaction, None)
+    }
+
+    /// [`Self::set_row_heights_as`] with an optional `expected_layout_revision`
+    /// fence.
+    pub fn set_row_heights_fenced_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        column: SplitId,
+        heights: &[(SplitId, u64)],
+        fit: bool,
+        transaction: Option<(u64, u64)>,
+        expected_layout_revision: Option<u64>,
+    ) -> Result<RowHeightsOutcome, RowsError> {
         let heights = heights
             .iter()
             .map(|(row, height)| Ok((*row, checked_height(*height)?)))
@@ -215,9 +236,24 @@ impl Mux {
         let unchanged = self.with_state(|state| {
             let (workspace, screen, index) =
                 column_location(state, column).ok_or(RowsError::ColumnNotFound { column })?;
-            cmux_layout_reducer::apply(&layout_invariants::project(state), &op)
-                .map_err(|reject| RowsError::from_reject(reject, column))?;
-            let screen = &state.workspaces[workspace].screens[screen];
+            let screen = state
+                .workspaces
+                .get(workspace)
+                .and_then(|w| w.screens.get(screen))
+                .ok_or(RowsError::ColumnNotFound { column })?;
+            if let Some(expected) = expected_layout_revision
+                && screen.layout_revision != expected
+            {
+                return Err(RowsError::StaleLayoutRevision {
+                    expected,
+                    current: screen.layout_revision,
+                });
+            }
+            cmux_layout_reducer::apply_mut(
+                &mut layout_invariants::project_for(state, &op.kind),
+                &op,
+            )
+            .map_err(|reject| RowsError::from_reject(reject, column))?;
             let rows = &screen.layout_columns[index].rows;
             let unchanged = rows.iter().all(|row| heights.contains(&(row.id, row.height)));
             Ok::<_, RowsError>(unchanged.then_some(screen.id))
@@ -229,12 +265,20 @@ impl Mux {
             owner: LayoutResizeOwner::ControlClient(client),
             transaction,
         });
-        let fingerprint = serde_json::json!({
+        let mut fingerprint = serde_json::json!({
             "operation": ROW_HEIGHTS_OPERATION,
             "column": column,
             "heights": heights,
             "fit": fit,
         });
+        if let Some(expected) = expected_layout_revision
+            && let Some(object) = fingerprint.as_object_mut()
+        {
+            object.insert(
+                crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD.into(),
+                Value::from(expected),
+            );
+        }
         let mut committed = None;
         let commit = self
             .commit_resource_mutation_plan(
@@ -246,6 +290,23 @@ impl Mux {
                 |state, registry| {
                     let (workspace, screen, index) = column_location(state, column)
                         .ok_or(RowsError::ColumnNotFound { column })?;
+                    let current_rev = state
+                        .workspaces
+                        .get(workspace)
+                        .and_then(|w| w.screens.get(screen))
+                        .ok_or(RowsError::ColumnNotFound { column })?
+                        .layout_revision;
+                    if let Some(expected) = expected_layout_revision
+                        && current_rev != expected
+                    {
+                        return Err(anyhow::Error::new(RowsError::StaleLayoutRevision {
+                            expected,
+                            current: current_rev,
+                        }));
+                    }
+                    cmux_layout_reducer::apply(&layout_invariants::project(state), &op).map_err(
+                        |reject| anyhow::Error::new(RowsError::from_reject(reject, column)),
+                    )?;
                     let mut projected = state.clone();
                     let target = &mut projected.workspaces[workspace].screens[screen];
                     let before = target.layout_snapshot_for_coalescing_change(coalesce);

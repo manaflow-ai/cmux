@@ -1,11 +1,20 @@
+import { isCloneFolder } from "../githubRepos";
 import type { AcpmuxSnapshot } from "../model";
 
 /// A page with no session yet, after a folder pick (`projectDraft`): its composer names that folder.
 /// A pick already made on the page (a switch holds its harness, model and options) stays: a
 /// folder pick never puts the chips back on a default (Leo 2026-10-18). With no pick, the summary
 /// names only the folder, so the chips name what a chat there starts on.
+///
+/// A chat whose session already opened keeps its own folder, but for a repository picked for its Cloud start
+/// (githubRepos.ts `isCloneFolder`; App.tsx `chooseProject` keeps one only for an empty chat on Cloud): the chip
+/// names the repository the start checks out, and everything else of the chat stays as it is.
 export function withDraftFolder(snapshot: AcpmuxSnapshot, projectDraft: string | undefined): AcpmuxSnapshot {
-  if (!projectDraft || snapshot.sessionId) return snapshot;
+  if (projectDraft === undefined) return snapshot;
+  if (snapshot.sessionId) {
+    if (!isCloneFolder(projectDraft) || !snapshot.summary) return snapshot;
+    return { ...snapshot, summary: { ...snapshot.summary, cwd: projectDraft } };
+  }
   const picked = heldPick(snapshot).harness !== undefined;
   return {
     ...snapshot,
@@ -37,6 +46,7 @@ export function withCloudStartPick(snapshot: AcpmuxSnapshot, pick: CloudStartPic
 /// the start's pick covered it).
 export type CloudStartPick = { harness: string; model?: string; over?: { harness?: string; model?: string } };
 
+/// retry-prompt-ok: a Cloud start's Retry sends the prompt again (a paid model request on a Cloud machine).
 /// The pick a Cloud start shows on the composer, so the chip names it and a Retry sends it again. While the start
 /// runs, always. Once it failed, until the person picks again: a New Tab's pick lives only in the start (the chat
 /// under it names no agent), so dropping it on failure retried as the first installed agent, and a pick made since

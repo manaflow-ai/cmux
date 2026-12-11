@@ -65,7 +65,7 @@ br_main() {
   [[ "$settle" =~ ^[0-9]+$ && "$settle" -ge 1 && "$settle" -le 120 ]] || { echo "settle= takes 1 to 120 seconds" >&2; exit 2; }
   [[ -z "$headsha" || ( "$dmg" == build && "$headsha" =~ ^[0-9a-f]{40}$ ) ]] || { echo "head= takes a 40-hex commit, with dmg=build" >&2; exit 2; }
   local list=() seen=" "
-  IFS=, read -r -a list <<<"$arms"
+  IFS=, read -r -a list < <(printf '%s\n' "$arms")
   [[ ${#list[@]} -gt 0 ]] || { echo "arms= names at least one of cold, hide, close, quit" >&2; exit 2; }
   for arm in ${list[@]+"${list[@]}"}; do
     case "$arm" in cold|hide|close|quit) ;; *) echo "arms= takes cold, hide, close, quit: not $arm" >&2; exit 2 ;; esac
@@ -88,6 +88,7 @@ br_main() {
   cp scripts/perf-bench/procs.py "$out/procs.py"
   cp scripts/measure/launch-ready-defaults.py "$out/defaults.py"
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
+  cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
   br_get_dmg "$out" "$dmg" "$headsha" || exit 3
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3

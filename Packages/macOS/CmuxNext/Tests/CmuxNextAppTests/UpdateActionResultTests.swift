@@ -25,10 +25,10 @@ import Testing
     """
 
     /// A DEV build's updater (the read-only probe; no Sparkle, no defaults of the user's).
-    static func updater(_ xml: String?) -> UpdaterService {
+    static func updater(_ xml: String?, feedURL: String = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml") -> UpdaterService {
         let identity = UpdateBuildIdentity(bundleIdentifier: "com.cmuxterm.app.debug.update-action-result", shortVersion: "1.0.0",
                                            build: "100", minimumSystemVersion: nil,
-                                           infoFeedURL: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", hasPublicKey: false)
+                                           infoFeedURL: feedURL, hasPublicKey: false)
         let defaults = UserDefaults(testSuiteName: "UpdateActionResultTests.\(UUID().uuidString)")!
         let updater = UpdaterService(identity: identity, policy: ManagedUpdatePolicy { false },
                                      prober: UpdateProber(fetcher: Feed(xml: xml), architecture: .arm64),
@@ -61,6 +61,40 @@ import Testing
         #expect(fields["current_build"] == .string("100"))
         #expect(fields["newest_build"] == .string("300"))
         #expect(fields["newest_version"] == .string("1.1.0"))
+    }
+
+    // test-category: guard why=nightly display versions do not name GitHub release tags
+    @Test(arguments: [
+        ["nightly-next/appcast-arm64.xml", "2.0.0-nightly.4865018259901", "tag/nightly-next", "tag/nightly-next"],
+        ["rc/appcast-arm64.xml", "0.65.2-rc.3849553622001", "tag/rc", "tag/rc"],
+        ["nightly-next/stable/appcast-arm64.xml", "1.0.0-nightly.4295007228301", "tag/nightly-next", "tag/nightly-next"],
+        ["latest/download/appcast.xml", "0.65.2", "tag/v0.65.2.2", ""],
+    ])
+    func releaseNotesButtonUsesTheAppcast(_ channel: [String]) async throws {
+        let releases = "https://github.com/manaflow-ai/cmux/releases"
+        let feedURL = "\(releases)/\(channel[0])"
+        let published = "\(releases)/\(channel[2])"
+        let fallback = channel[3].isEmpty ? releases : "\(releases)/\(channel[3])"
+        for link in [published, nil, "file:///tmp/notes.html"] {
+            let notes = link.map { "<sparkle:fullReleaseNotesLink>\($0)</sparkle:fullReleaseNotesLink>" } ?? ""
+            let xml = """
+            <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+            <item><title>Update</title><sparkle:version>300</sparkle:version>
+            <sparkle:shortVersionString>\(channel[1])</sparkle:shortVersionString>\(notes)</item>
+            </channel></rss>
+            """
+            let updater = Self.updater(xml, feedURL: feedURL)
+            _ = try await Self.run("palette.checkForUpdates", updater).get()
+            _ = updater.settledFlowMoves()
+            try #require(updater.cardPresentation?.actions.contains(.releaseNotes) == true)
+
+            let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
+            var opened: [String] = []
+            UpdateHandlers.bindNoticeRows(into: registry, updater: updater, openLink: { opened.append($0.absoluteString) })
+            SidebarCardFeed.noticeAction(SidebarCardFeed.updateCardID, "release_notes", updater: updater,
+                                         registry: registry, open: { opened.append($0.absoluteString) })
+            #expect(opened == [link == published ? published : fallback])
+        }
     }
 
     @Test func aCheckThatFailsIsTheRunsError() async throws {
@@ -190,6 +224,24 @@ import Testing
         }
         #expect(failure.refusal == .unavailable)
         #expect(updater.lastProbe == nil, "the check read the feed")
+    }
+
+    /// An install that a command asks for (CLI, MCP, a script, another client) never starts a download whose
+    /// install needs an administrator's password. Sparkle asks for the password on the main thread, and on a Mac
+    /// nobody is at the app then answers nothing, a logout's quit included (cmux25, 2026-11-28: loginwindow
+    /// stopped the logout with "Unresponsive Application"). The command answers why; a person's click installs it.
+    @Test func aCommandsInstallThatNeedsAPasswordIsRefused() throws {
+        let updater = Self.updater(Self.newer)
+        updater.installNeedsPassword = { true }
+        #expect(throws: UpdaterUnavailable(text: UpdaterStrings.installNeedsPasswordForCommand)) {
+            try updater.installAvailableUpdate(byPerson: false)
+        }
+        // A person's click goes on (this DEV build then answers that it installs nothing), and so does a command
+        // when no password is needed.
+        let devBuild = UpdaterUnavailable(reason: updater.disabledReason)
+        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: true) }
+        updater.installNeedsPassword = { false }
+        #expect(throws: devBuild) { try updater.installAvailableUpdate(byPerson: false) }
     }
 
     @Test func aDownloadingStateCarriesItsProgress() {

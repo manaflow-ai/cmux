@@ -10,6 +10,7 @@ struct Fake {
     reads: usize,
     replies: Vec<(usize, Option<String>)>,
     invalidations: std::cell::Cell<usize>,
+    page_ins: std::cell::Cell<usize>,
     /// `carrier_changed` answers, in order (then `false`).
     carrier: VecDeque<bool>,
     exits: VecDeque<Exit>,
@@ -32,6 +33,9 @@ struct Fake {
 impl Platform for Fake {
     fn invalidate_remote_authority(&self) {
         self.invalidations.set(self.invalidations.get() + 1);
+    }
+    fn page_in_harnesses(&self) {
+        self.page_ins.set(self.page_ins.get() + 1);
     }
     fn wait(&mut self) -> io::Result<Vec<Wake>> {
         self.clock_ms += self.advance_ms.pop_front().unwrap_or(0);
@@ -137,6 +141,12 @@ fn identity_queries_observe_again_and_refuse_failed_metadata_or_clone_transition
 /// Runs `wakes` on a bound machine and returns its action log and how
 /// often remote authority was ended.
 fn run_wakes(wakes: &[Wake]) -> (String, usize) {
+    let (log, invalidations, _) = run_wakes_paging(wakes);
+    (log, invalidations)
+}
+
+/// [`run_wakes`], with how many times the harnesses were paged in.
+fn run_wakes_paging(wakes: &[Wake]) -> (String, usize, usize) {
     let fake = Fake {
         observations: std::iter::repeat_n(Some("a"), wakes.len() + 1).collect(),
         wakes: wakes.iter().copied().chain([Wake::Terminate]).collect(),
@@ -161,7 +171,19 @@ fn run_wakes(wakes: &[Wake]) -> (String, usize) {
     let _ = std::fs::remove_file(&path);
     // Every clock wake still reads the metadata again (the clone check).
     assert_eq!(agent.platform.reads, wakes.len() + 1);
-    (log, agent.platform.invalidations.get())
+    (log, agent.platform.invalidations.get(), agent.platform.page_ins.get())
+}
+
+#[test]
+fn a_resume_pages_the_harnesses_in_and_a_clock_sync_does_not() {
+    let (log, _, page_ins) = run_wakes_paging(&[Wake::ClockAdjusted, Wake::ClockAdjusted]);
+    assert_eq!(page_ins, 0, "a clock sync paged the harnesses in: {log}");
+    let (log, _, page_ins) = run_wakes_paging(&[Wake::ClockSet]);
+    assert_eq!(page_ins, 1, "a resume clock jump paged nothing in: {log}");
+    let (log, _, page_ins) = run_wakes_paging(&[Wake::ClockAdjusted, Wake::Paused]);
+    assert_eq!(page_ins, 1, "a pause watch gap paged nothing in: {log}");
+    let (log, _, page_ins) = run_wakes_paging(&[Wake::DriverFile]);
+    assert_eq!(page_ins, 0, "a driver file change paged the harnesses in: {log}");
 }
 
 #[test]
@@ -210,10 +232,205 @@ fn only_a_sleep_far_past_its_tick_is_a_pause() {
     assert_eq!(paused_for(base, base + tick + 1_500_000_000), None);
     assert_eq!(paused_for(base, base + tick + gap), None);
     // A claim that resumed a spare paused for five minutes.
-    assert_eq!(paused_for(base, base + tick + gap + 1), Some(Duration::from_nanos(20_000_000_001)));
-    assert_eq!(paused_for(base, base + 300_000_000_000), Some(Duration::from_secs(290)));
+    assert_eq!(paused_for(base, base + tick + gap + 1), Some(Duration::from_nanos(3_000_000_001)));
+    assert_eq!(paused_for(base, base + 300_000_000_000), Some(Duration::from_secs(299)));
     // A boot clock that went backwards is no pause.
     assert_eq!(paused_for(base, base - 60_000_000_000), None);
+}
+
+/// wake-echo run 46000366770 (2026-11-27): Freestyle pauses of 5.6 s and
+/// 7.9 s, boot clock running through, were never counted, so the updater
+/// took no resume hold; the session host was replaced at the wake, most
+/// likely by a flip (inferred, not logged). Runs 46179135080 and 46183663043
+/// (2026-11-28): such pauses reached no role either, so no wake was timed.
+/// A stop that short is counted for the updater, and is a resume.
+#[test]
+fn a_short_pause_is_a_stop_and_a_resume() {
+    let tick = i128::try_from(PAUSE_TICK.as_nanos()).unwrap();
+    let second = 1_000_000_000_i128;
+    let base = 2_000_000_000_000_i128;
+    for pause in [5_600_000_000_i128, 7_900_000_000] {
+        assert!(stopped_for(base, base + tick + pause).is_some(), "{pause}");
+        assert!(paused_for(base, base + tick + pause).is_some(), "{pause}");
+    }
+    // A scheduling delay is neither, and one that only holds an update is no resume.
+    assert_eq!(stopped_for(base, base + tick + second), None);
+    assert_eq!(stopped_for(base, base + tick + 2 * second), None);
+    assert!(stopped_for(base, base + tick + 2 * second + second / 2).is_some());
+    assert_eq!(paused_for(base, base + tick + 2 * second + second / 2), None);
+
+    // The watch counts it, and is waking from it until it looks again.
+    let watch = PauseWatch::new();
+    watch.looked(base, false);
+    assert!(!watch.waking(base + 2 * second));
+    assert!(watch.waking(base + 6 * second), "a 5 s stop in progress was not waking");
+    let seq = watch.pause_seq();
+    watch.looked(
+        base + tick + 5_600_000_000,
+        stopped_for(base, base + tick + 5_600_000_000).is_some(),
+    );
+    assert_eq!(watch.pause_seq(), seq + 1);
+}
+
+/// The record file is written at once on a count, otherwise at most every
+/// [`RECORD_EVERY`]; another process's copy takes the watch as waking only
+/// past a record write and a pause, so the throttle never makes it hold.
+#[test]
+fn the_record_is_written_on_a_count_or_every_ten_seconds() {
+    let second = 1_000_000_000_i128;
+    let base = 2_000_000_000_000_i128;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pauses.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    let watch = PauseWatch::new();
+    watch.persist_to(file.clone());
+    watch.looked(base, false);
+    assert_eq!(read()["last_look_ns"], i64::try_from(base).unwrap());
+    // Plain looks inside RECORD_EVERY: not written.
+    for s in 1..10 {
+        watch.looked(base + s * second, false);
+    }
+    assert_eq!(read()["last_look_ns"], i64::try_from(base).unwrap());
+    let copy = PauseWatch::load(&file);
+    assert!(!copy.waking(base + 9 * second), "the copy held on the throttle");
+    assert!(copy.waking(base + 40 * second));
+    // Ten seconds on: written.
+    watch.looked(base + 10 * second, false);
+    assert_eq!(read()["last_look_ns"], i64::try_from(base + 10 * second).unwrap());
+    // A count: written at once.
+    watch.looked(base + 16 * second, true);
+    assert_eq!(read()["pauses"], 1);
+    assert_eq!(copy.pause_seq(), 1);
+}
+
+/// The updater reads the published target while the pause-watch thread writes
+/// the next record. A temporary record stays beside the old complete target
+/// until rename publishes the new one, and repeated publications stay within
+/// the local metadata-write budget.
+#[test]
+fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let base = 2_000_000_000_000_i128;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pauses.json");
+    let part = file.with_extension("json.part");
+    let watch = Arc::new(PauseWatch::new());
+    watch.persist_to(file.clone());
+
+    fn valid_pause_record(bytes: &[u8], base: i128) -> bool {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
+        let Some(object) = value.as_object() else { return false };
+        if object.len() != 3 {
+            return false;
+        }
+        let Some(last_look) = object.get("last_look_ns").and_then(serde_json::Value::as_i64) else {
+            return false;
+        };
+        let Some(pauses) = object.get("pauses").and_then(serde_json::Value::as_u64) else {
+            return false;
+        };
+        let Some(pause_from) = object.get("pause_from_ns").and_then(serde_json::Value::as_i64)
+        else {
+            return false;
+        };
+        (last_look == 0 && pauses == 0 && pause_from == PAUSE_FROM_NONE)
+            || (last_look >= i64::try_from(base).unwrap()
+                && pauses > 0
+                && (pause_from == PAUSE_FROM_NONE || pause_from < last_look))
+    }
+
+    let stop_reader = Arc::new(AtomicBool::new(false));
+    let invalid_reads = Arc::new(AtomicUsize::new(0));
+    let observed_reads = Arc::new(AtomicUsize::new(0));
+    let reader_stop = Arc::clone(&stop_reader);
+    let reader_invalid = Arc::clone(&invalid_reads);
+    let reader_observed = Arc::clone(&observed_reads);
+    let reader_file = file.clone();
+    let reader = thread::Builder::new()
+        .name("cmux-host-updater".to_owned())
+        .spawn(move || {
+            while !reader_stop.load(Ordering::Acquire) {
+                if let Ok(bytes) = std::fs::read(&reader_file) {
+                    reader_observed.fetch_add(1, Ordering::Relaxed);
+                    if !valid_pause_record(&bytes, base) {
+                        reader_invalid.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                thread::yield_now();
+            }
+        })
+        .unwrap();
+
+    let (part_ready_tx, part_ready_rx) = mpsc::channel();
+    let allow_rename = Arc::new(AtomicBool::new(false));
+    let writer_allow = Arc::clone(&allow_rename);
+    let writer_watch = Arc::clone(&watch);
+    let (latency_tx, latency_rx) = mpsc::channel();
+    let writer = thread::Builder::new()
+        .name("cmux-host-pause-watch".to_owned())
+        .spawn(move || {
+            BEFORE_RENAME.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    part_ready_tx.send(()).unwrap();
+                    while !writer_allow.load(Ordering::Acquire) {
+                        thread::yield_now();
+                    }
+                }));
+            });
+            writer_watch.looked(base, true);
+
+            let mut latencies = Vec::with_capacity(128);
+            for step in 1..=128_i128 {
+                let started = Instant::now();
+                writer_watch.looked(base + step, true);
+                latencies.push(started.elapsed().as_nanos());
+                thread::yield_now();
+            }
+            latency_tx.send(latencies).unwrap();
+        })
+        .unwrap();
+
+    let reached_part = part_ready_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+    let mut target_stayed_complete = reached_part && part.exists();
+    if reached_part {
+        for _ in 0..256 {
+            let bytes = std::fs::read(&file).unwrap();
+            target_stayed_complete &= valid_pause_record(&bytes, base);
+            let seen = PauseWatch::load(&file).seen();
+            target_stayed_complete &= (seen.pauses, seen.last_look_ns) == (0, 0) && part.exists();
+            thread::yield_now();
+        }
+    }
+    allow_rename.store(true, Ordering::Release);
+    let latencies = latency_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    writer.join().unwrap();
+    stop_reader.store(true, Ordering::Release);
+    reader.join().unwrap();
+
+    assert!(reached_part, "the pause-watch writer did not reach the pre-rename hook");
+    assert!(target_stayed_complete, "the updater observed a target change before rename");
+    assert!(!part.exists(), "the temporary pause record remained after publication");
+    assert_eq!(invalid_reads.load(Ordering::Acquire), 0, "the updater read partial JSON");
+    assert!(observed_reads.load(Ordering::Acquire) > 0, "the updater reader made no observations");
+
+    let mut ordered = latencies;
+    ordered.sort_unstable();
+    let p95 = ordered[ordered.len() * 95 / 100];
+    let max = *ordered.last().unwrap();
+    println!(
+        r#"{{"name":"cmux-host.pause-record-publish","p95_ns":{p95},"max_ns":{max},"samples":{}}}"#,
+        ordered.len()
+    );
+    assert!(
+        p95 < Duration::from_millis(250).as_nanos(),
+        "pause record publication p95 was {p95} ns"
+    );
 }
 
 #[test]

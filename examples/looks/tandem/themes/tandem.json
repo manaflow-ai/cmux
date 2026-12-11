@@ -7,7 +7,7 @@
 // (darkened here to read at 3:1 as a control), the near-black #171717 of the composer's buttons.
 {
   "name": "Tandem",
-  "description": "An agent workspace, Light: a gray workspace card, a frosted sidebar of chats and tabs, white sheets, an orange policy accent.",
+  "description": "Light gray, orange accent.",
 
   // The terminal follows the workspace; the window, sidebar and pages take this theme.
   "appearance.theme": "Builtin Light",
@@ -57,7 +57,7 @@
   // Layout: the workspace sits in one rounded card beside the sidebar with a thin gutter (6 pt at
   // the right and bottom, sampled), no line where the sidebar meets it; the toolbar in the
   // workspace's own tone; the focused pane marked on its tab, as an underlined tab.
-  "appearance.chromeStyle": "card",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "tabs",
@@ -88,7 +88,7 @@
   // The sidebar: a light gray, mostly opaque, frosted over the desktop, no edge line; quiet gray
   // section headings ("Pinned", "Chats", "Tabs") over hairline breaks.
   "appearance.sidebarSurface": "separate",
-  "appearance.surfaces.sidebar.color": "#e4e4e4",
+  "appearance.surfaces.sidebar.color": "#f3f3f3",
   "appearance.surfaces.sidebar.opacity": 0.9,
   "sidebar.style": "standard",
   "sidebar.border": false,

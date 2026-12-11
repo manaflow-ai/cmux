@@ -13,72 +13,34 @@
 // another, and the page around the grid is never blanked: a render error in one tile draws only that
 // tile's "unavailable" card, and one in the grid itself draws no grid, so the composer, the other
 // tiles and an extension's room over the composer (`tabs.newTabApp`) stay (error boundaries below).
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { appPanelsDevClient } from "../../../apps/scene/panelsClient";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SceneRenderer } from "../../../apps/scene/SceneRenderer";
 import { observeTileVisibility } from "../../../apps/scene/widgetVisibility";
 import {
   AppWidgetsClient,
   type WidgetInfo,
   type WidgetMeter,
-  type WidgetsView,
   type WidgetTileMount,
   type WidgetTilePlacement,
 } from "../../../apps/scene/widgetsClient";
 import type { PageClient } from "../../../pages/shared/pageClient";
 import { AttachmentPreviewBoundary } from "../composer/AttachmentPreviewBoundary";
 import { Icon } from "../icons/Icon";
-import { pageHostClient } from "../pageHost";
 import { AddWidgetGallery, type AddWidgetLook } from "./AddWidgetGallery";
 import { useNt } from "./strings";
 import { GridWidgetFrame, type WidgetEditLook } from "./WidgetEditing";
 import { moveEdit, useWidgetEditing } from "./widgetEditingModel";
+import { useNewTabWidgets } from "./newTabWidgetsHost";
 import "./widgets.css";
+import { WithFacts } from "../chips/FactsHoverCard";
 
 /// The tile card: translucent material over the page (glass, macOS Sonoma's desktop widgets), an
 /// opaque card (solid, the iPad Home Screen), or the accent-tinted material (tinted, Sonoma's widgets
 /// behind a window).
 export type WidgetTileLook = "glass" | "solid" | "tinted";
 
-const NOOP_SUBSCRIBE = () => () => undefined;
-const EMPTY: WidgetsView = { supported: false, listed: false, widgets: [], tiles: [] };
-const EMPTY_READ = () => EMPTY;
 /// While edit mode shows the meter, it reads the daemon's counts this often.
 const METER_MS = 5000;
-
-/// The widget host for every grid under it, when the page's own host is not the one to use: the
-/// gallery and tests draw the whole New Tab page (NewTabScreen) on an in-memory host.
-const WidgetsHostContext = createContext<PageClient | null | undefined>(undefined);
-export const NewTabWidgetsHost = WidgetsHostContext.Provider;
-
-/** The page's widgets in the New Tab place. `injected` is the gallery's or a test's host. */
-export function useNewTabWidgets(injected?: PageClient | null) {
-  const provided = useContext(WidgetsHostContext);
-  const host = injected === undefined ? provided : injected;
-  const client = host === undefined ? (pageHostClient() ?? appPanelsDevClient()) : host;
-  const owner = useMemo(() => (client ? new AppWidgetsClient(client, "newtab") : undefined), [client]);
-  const view = useSyncExternalStore(
-    owner?.subscribe ?? NOOP_SUBSCRIBE,
-    owner?.getView ?? EMPTY_READ,
-    owner?.getView ?? EMPTY_READ,
-  );
-  useEffect(() => {
-    if (!owner) return;
-    owner.start();
-    // Native pane retirement can discard the document without unmounting React first. A page that
-    // goes into the back/forward cache keeps its mounts (a hidden page's tiles get no ticks), so a
-    // restore needs no new list or mount.
-    const stop = (event: Event) => {
-      if (!(event as PageTransitionEvent).persisted) owner.stop();
-    };
-    globalThis.addEventListener?.("pagehide", stop);
-    return () => {
-      globalThis.removeEventListener?.("pagehide", stop);
-      owner.stop();
-    };
-  }, [owner]);
-  return { client, owner, view };
-}
 
 type NewTabWidgetsProps = {
   client?: PageClient | null;
@@ -255,7 +217,7 @@ function TileBody({ tile, label }: { tile: WidgetTileMount; label: string }) {
   const stale = health.stale || status.state === "disconnected";
   return (
     <section
-      className="nt-widget-card"
+      className="nt-widget-card ui-glass"
       data-size={tile.placement.size}
       data-status={status.state}
       data-stale={stale || undefined}
@@ -268,9 +230,13 @@ function TileBody({ tile, label }: { tile: WidgetTileMount; label: string }) {
         <SceneRenderer store={store} dispatch={tile.mount.dispatch} resolveAsset={tile.mount.resolveAsset} />
       )}
       {stale && !failed && (
-        <output className="nt-widget-stale" title={health.reason}>
-          {nt("widgets.updating")}
-        </output>
+        <WithFacts facts={[{ value: health.reason ?? "" }]}>
+          {(facts) => (
+            <output {...facts} className="nt-widget-stale">
+              {nt("widgets.updating")}
+            </output>
+          )}
+        </WithFacts>
       )}
     </section>
   );
@@ -289,7 +255,7 @@ function UnavailableNotice({ label }: { label: string }) {
 /** A tile that threw while it drew: its card, saying so, in the tile's own place. */
 function UnavailableCard({ size, label }: { size: WidgetTilePlacement["size"]; label: string }) {
   return (
-    <section className="nt-widget-card" data-size={size} data-status="failed" aria-label={label}>
+    <section className="nt-widget-card ui-glass" data-size={size} data-status="failed" aria-label={label}>
       <UnavailableNotice label={label} />
     </section>
   );

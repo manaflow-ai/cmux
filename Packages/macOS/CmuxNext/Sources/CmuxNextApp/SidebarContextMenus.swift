@@ -21,7 +21,7 @@ enum SidebarContextMenus {
                 return registry.makeContextMenu(for: .sshMachine, target: ActionTargetRef(kind: .machine, id: machine)).themeRows(in: scope)
             }
             // A placeholder row is no workspace yet: no menu, not one that does nothing.
-            guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) || CloudCreationRows.isRow($0, services) }) else { return nil }
+            guard let first = ids.first, !ids.contains(where: { model.isPlaceholder($0) }) else { return nil }
             // Dismiss Highlight shows only while the row's workspace draws an attention ring (cx-epgo).
             let owner = (workspaceMachineID ?? model.workspace(first)?.machineID.rawValue).flatMap { services.machines.daemon(machine: $0) }
             let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false
@@ -29,13 +29,18 @@ enum SidebarContextMenus {
             // The one-row menu is the person's arrangement (Settings > Menus); the selection menu is not arranged.
             let selection = ids.count > 1
             let all = selection ? ContextMenuCatalog.shared.selectionEntries(for: .workspaceRow) : registry.contextMenuEntries(for: .workspaceRow)
-            let entries = highlighted ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
+            // It acts on the right-clicked workspace only, so several selected rows' menu (whose More is this one's) has none.
+            let entries = highlighted && !selection ? all : ContextMenuCatalog.removing(["notifications.dismissHighlight"], from: all)
             let target = ActionTargetRef(kind: .workspace, id: first.rawValue)
             let menu = registry.makeContextMenu(for: .workspaceRow, target: target, entries: entries, customize: false)
             if let owner { registry.scopeMenuAction(menu, action: "notifications.dismissHighlight", toMachine: owner.machineID) }
             // The name field renames the clicked row only, so a multi-row selection gets just the swatches.
-            // A pinned workspace's tile has no row in the list model; its name comes from the workspace.
-            let title = model.workspace(first)?.title ?? owner?.store.workspace(id: first.rawValue)?.displayName ?? ""
+            // The field starts from the name the row shows (Lawrence 2026-11-27: "name is blank, it should be prefilled"):
+            // the list row's title, else (a pinned tile has no list row) the shown name every rename prompt starts from,
+            // never the daemon's blank or default `displayName`. Trimmed, as the field compares a trimmed name on close.
+            let shown = (model.workspace(first)?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = !shown.isEmpty ? shown : owner?.store.workspace(id: first.rawValue)
+                .map { services.shownWorkspaceName($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
             MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: selection ? nil : title,
                                        rename: "renameWorkspace")
             if !trailing.isEmpty {
@@ -43,7 +48,7 @@ enum SidebarContextMenus {
                 for item in trailing { menu.addItem(item) }
             }
             // Customize Menu… ends the menu, after a pinned tile's own rows.
-            if !selection { registry.appendCustomizeItem(to: menu, for: .workspaceRow) }
+            if !selection { registry.appendCustomizeItem(to: menu, for: .workspaceRow, target: target) }
             if selection { nameSelection(menu, ids, services) }
             menu.themeRows(in: scope)
             return menu
@@ -73,6 +78,7 @@ enum SidebarContextMenus {
             return machineMenu(machine.rawValue, header: model.sections.first { $0.machine?.id == machine }?.machine, services: services).themeRows(in: scope)
         case .section, .background:
             return registry.makeContextMenu(for: .sidebarBackground).themeRows(in: scope)
+        case .newButton: return registry.makeContextMenu(for: .sidebarNew).themeRows(in: scope) // the + button's short list
         case .footer:
             // Show for each piece hidden from the band (cx-wab7m); with none hidden, the sidebar's menu.
             let band = registry.makeContextMenu(for: .sidebarFooter, customize: false)

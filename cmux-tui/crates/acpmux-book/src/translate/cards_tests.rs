@@ -210,35 +210,6 @@ fn a_memory_offer_settles_each_fact_once_and_is_decided_when_none_is_left() {
 }
 
 #[test]
-fn a_coach_offer_opens_its_card_and_the_rewrite_patches_it() {
-    let mut state = State::default();
-    let ops = run(&mut state, &[line(1, "coach_offer", r#"{"coachId":"k1","corrections":2}"#)]);
-    let card = last(&ops);
-    assert_eq!(card.fields["card"], "\"promptCoach\"");
-    assert!(!card.fields.contains_key("corrections"), "offered: no rewrite yet");
-    let coach = r#"{"coachId":"k1","firstPrompt":"fix it","rewrite":"\nFix the build.\n","corrections":2.7}"#;
-    let ops = run(&mut state, &[line(2, "coach", coach)]);
-    let (patch, row) = cards(&ops).pop().unwrap();
-    assert!(patch && row.id == card.id);
-    assert_eq!(row.fields["corrections"], "2");
-    assert_eq!(records(&ops, card.id), [100, 200]);
-    assert!(state.cards.is_empty());
-    // A rewrite whose offer is not held writes its card whole; a blank rewrite is refused.
-    let ops = run(
-        &mut state,
-        &[
-            line(3, "coach", &coach.replace("k1", "k2")),
-            line(4, "coach", r#"{"coachId":"k3","rewrite":"  "}"#),
-        ],
-    );
-    let rows = cards(&ops);
-    assert_eq!(rows.len(), 1);
-    assert!(!rows[0].0);
-    assert_eq!(state.counters().refused_records, 1);
-    assert!(state.cards.is_empty());
-}
-
-#[test]
 fn preset_requests_join_one_card_until_a_decision_and_the_next_opens_another() {
     let mut state = State::default();
     let ask = r#"{"preset":"nightly","digest":"d1","harness":"claude","model":null,"effort":null,"policy":{"allow":["x"]},"host":"h","description":null}"#;
@@ -370,8 +341,8 @@ fn past_its_cap_the_oldest_card_of_a_kind_leaves_and_every_card_fits_the_budget(
     assert_eq!(notices(&ops), ["\"agent_pair_resumed\""]);
     // Every kind at its caps, each pair at its list: within the budget, and the checkpoint takes it.
     let mut state = full_cards();
-    // 4 pairs, 16 memory offers, 16 presets, 8 coaches, 8 offer groups, 4 builds: none pushed out.
-    assert_eq!(state.cards.len(), 56);
+    // 4 pairs, 16 memory offers, 16 presets, 8 offer groups, 4 builds: none pushed out.
+    assert_eq!(state.cards.len(), 48);
     assert!(state.card_bytes() <= cards::MAX_CARD_BYTES, "{}", state.card_bytes());
     let saved = state.checkpoint().unwrap();
     assert_eq!(saved.restore().unwrap().cards, state.cards);
@@ -408,15 +379,14 @@ pub(super) fn full_card_lines(from: u64) -> Vec<(u64, String)> {
             format!(r#"{{"preset":"p{offer}","digest":"d","harness":"claude","policy":"x"}}"#);
         lines.push(line(next(), "preset_approval_request", &ask));
     }
-    for coach in 0..8 {
-        lines.push(line(next(), "coach_offer", &format!(r#"{{"coachId":"k{coach}"}}"#)));
+    for group in 0..8 {
         for offer in 0..6 {
             let msg = format!(
-                r#"{{"offerId":"g{coach}-{offer}","title":"T","prompt":"P","cwd":"/w","groupId":"g{coach}"}}"#
+                r#"{{"offerId":"g{group}-{offer}","title":"T","prompt":"P","cwd":"/w","groupId":"g{group}"}}"#
             );
             lines.push(line(next(), "session_offer", &msg));
             let decision = format!(
-                r#"{{"offerId":"g{coach}-{offer}","outcome":"accepted","childSessionId":"c"}}"#
+                r#"{{"offerId":"g{group}-{offer}","outcome":"accepted","childSessionId":"c"}}"#
             );
             lines.push(line(next(), "session_offer_decision", &decision));
         }

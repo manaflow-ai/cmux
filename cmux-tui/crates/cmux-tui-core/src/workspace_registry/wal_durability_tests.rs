@@ -96,7 +96,7 @@ fn the_syncer_checkpoints_a_large_wal_and_commits_never_do() {
     let (dir, connection) = database("checkpoint");
     let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
     let blob = vec![7u8; 64 * 1024];
-    for _ in 0..100 {
+    for _ in 0..CHECKPOINT_BYTES / blob.len() as u64 + 8 {
         connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
     }
     // A reply is out: the syncer looks at the WAL and checkpoints it.
@@ -128,18 +128,19 @@ fn a_wal_file_that_kept_its_size_is_not_checkpointed_after_every_request() {
     let (dir, connection) = database("kept-size");
     let path = dir.join("r.sqlite");
     let durability = WalDurability::attach(&connection, &path, None, false);
-    // 8 MiB of commits: the WAL passes the checkpoint size once.
+    // Commits of twice the checkpoint size: the WAL passes it once.
     let blob = vec![7u8; 64 * 1024];
-    for _ in 0..128 {
+    let fill = 2 * CHECKPOINT_BYTES / blob.len() as u64;
+    for _ in 0..fill {
         connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
     }
     let large = durability.checkpoints_after_flush();
-    assert!(large >= 1, "a WAL of 8 MiB was not checkpointed");
+    assert!(large >= 1, "a WAL of twice the checkpoint size was not checkpointed");
     // The next commit restarts the WAL from its first frame; the file keeps its size.
     connection.execute("INSERT INTO t VALUES (0)", []).unwrap();
     let file = std::fs::metadata(dir.join("r.sqlite-wal")).unwrap().len();
     assert!(file > CHECKPOINT_BYTES, "the restarted WAL file is {file} bytes");
-    // 100 answered requests of one small commit each: well under 4 MiB of frames.
+    // 100 answered requests of one small commit each: far under the checkpoint size, and no quiet period.
     for value in 1..=100 {
         connection.execute("INSERT INTO t VALUES (?1)", [value]).unwrap();
         durability.checkpoints_after_flush();
@@ -147,11 +148,11 @@ fn a_wal_file_that_kept_its_size_is_not_checkpointed_after_every_request() {
     let ran = durability.checkpoints_after_flush() - large;
     assert!(
         ran <= 1,
-        "100 one-row requests ran {ran} checkpoints of a WAL that held under 4 MiB of \
+        "100 one-row requests ran {ran} checkpoints of a WAL that held under 1 MiB of \
              frames (its file kept {file} bytes)"
     );
     // A WAL that fills again is still checkpointed.
-    for _ in 0..128 {
+    for _ in 0..fill {
         connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
     }
     let again = durability.checkpoints_after_flush() - large - ran;
@@ -246,4 +247,247 @@ fn a_transaction_that_reads_then_writes_never_gets_busy_while_the_syncer_checkpo
     }
     drop(connection);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Commits that never pause (a run of tab opens and closes) outrun every
+/// ungated PASSIVE checkpoint: each ends a few commits behind, so the WAL
+/// never restarts and its file grows past the limit with no reader pinning
+/// it. With the writer gate held for a checkpoint of a WAL past
+/// [`GATED_CHECKPOINT_BYTES`], the file stays at the limit.
+#[test]
+fn commits_that_never_pause_cannot_grow_the_wal_past_its_limit() {
+    let (dir, connection) = database("never-pause");
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    let connection = Arc::new(parking_lot::Mutex::new(connection));
+    let gate = Arc::downgrade(&connection);
+    durability.set_writer_gate(move |wait| {
+        let connection = gate.upgrade()?;
+        let held = connection.try_lock_arc_for(wait)?;
+        Some(Box::new(held) as Box<dyn std::any::Any>)
+    });
+    let wal = dir.join("r.sqlite-wal");
+    let blob = vec![7u8; 16 * 1024];
+    let commits = (WAL_SIZE_LIMIT_BYTES * 3) / blob.len() as u64;
+    let mut largest = 0;
+    for _ in 0..commits {
+        connection.lock().execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
+        durability.request_flush();
+        largest = largest.max(std::fs::metadata(&wal).map_or(0, |meta| meta.len()));
+    }
+    assert!(durability.gated_checkpoints() > 0, "no checkpoint held the writer gate");
+    assert!(
+        largest <= WAL_SIZE_LIMIT_BYTES + GATED_CHECKPOINT_BYTES,
+        "the WAL grew to {largest} bytes while commits never paused"
+    );
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A database of the registry's shape for the journal: a journal row with a
+/// payload and eight subject rows for each commit, the subject rows in a
+/// table and an index keyed by a random id, over `rows` commits written
+/// before the measure. The subjects of a commit are eight of
+/// [`LIVE_SUBJECTS`], as the records of a session name its workspaces, tabs
+/// and agents again and again.
+fn journal_like(
+    name: &str,
+    policy: CheckpointPolicy,
+    rows: u64,
+) -> (PathBuf, Connection, WalDurability) {
+    let (dir, connection) = database(name);
+    connection
+        .execute_batch(
+            "CREATE TABLE journal(sequence INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+             CREATE TABLE subject(sequence INTEGER NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL,
+               PRIMARY KEY(sequence, kind, id)) WITHOUT ROWID;
+             CREATE INDEX subject_by_id ON subject(kind, id, sequence);",
+        )
+        .unwrap();
+    connection.execute_batch("BEGIN").unwrap();
+    for sequence in 1..=rows {
+        journal_commit(&connection, sequence, 64);
+    }
+    connection.execute_batch("COMMIT; PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+    set_checkpoint_policy_for_test(policy);
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    set_checkpoint_policy_for_test(CheckpointPolicy::DEFAULT);
+    (dir, connection, durability)
+}
+
+/// Subjects the commits name: a session of about 1,500 workspaces
+/// (2026-12-06).
+const LIVE_SUBJECTS: u64 = 1_500;
+
+/// A value that looks random and is the same in each run.
+fn scattered(seed: u64) -> u64 {
+    let mut value = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    value ^ (value >> 31)
+}
+
+/// One journal row of `payload` bytes and its eight subject rows.
+fn journal_commit(connection: &Connection, sequence: u64, payload: usize) {
+    connection
+        .execute(
+            "INSERT INTO journal VALUES (?1, ?2)",
+            rusqlite::params![sequence as i64, "p".repeat(payload)],
+        )
+        .unwrap();
+    for subject in 0..8 {
+        let live = scattered(sequence * 8 + subject) % LIVE_SUBJECTS;
+        let id = format!("tab_{:032x}", u128::from(scattered(live)) << 64);
+        connection
+            .execute(
+                "INSERT OR IGNORE INTO subject VALUES (?1, 'tab', ?2)",
+                rusqlite::params![sequence as i64, id],
+            )
+            .unwrap();
+    }
+}
+
+/// What `mutations` answered requests of one journal commit each wrote to
+/// the disk under `policy`: (checkpoints, WAL frame bytes, bytes the
+/// checkpoints copied or still have to copy).
+fn storm(name: &str, policy: CheckpointPolicy, mutations: u64) -> (u64, u64, CopiedBytes) {
+    const ROWS_BEFORE: u64 = 40_000;
+    let (dir, connection, durability) = journal_like(name, policy, ROWS_BEFORE);
+    // The first counted commit also counts the frames the WAL held: none, after the TRUNCATE.
+    for mutation in 1..=mutations {
+        journal_commit(&connection, ROWS_BEFORE + mutation, 2048);
+        durability.checkpoints_after_flush();
+    }
+    let counts = durability.checkpoint_counts();
+    let frame_bytes = durability.wal_frame_bytes();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+    let copied = CopiedBytes {
+        page_bytes: counts.copied.page_bytes + counts.pending.page_bytes,
+        host_page_bytes: counts.copied.host_page_bytes + counts.pending.host_page_bytes,
+    };
+    (counts.checkpoints, frame_bytes, copied)
+}
+
+/// REGISTRY WAL, the checkpoint: a daemon under a steady load restarted its
+/// registry log every 2 s (2026-12-06: 10 restarts in 20 s for 12,487
+/// frames) and each restart's checkpoint wrote almost one page for each
+/// frame. The same commits under the rule before and the rule now: bytes on
+/// the disk for each commit, counted, not timed.
+#[test]
+fn a_commit_storm_is_checkpointed_by_size_and_writes_fewer_bytes_a_commit() {
+    const MUTATIONS: u64 = 3_000;
+    let (before_checkpoints, before_frames, before_copied) =
+        storm("storm-before", CheckpointPolicy::BEFORE, MUTATIONS);
+    let (checkpoints, frames, copied) = storm("storm-now", CheckpointPolicy::DEFAULT, MUTATIONS);
+    let each = |bytes: u64| bytes / MUTATIONS;
+    println!(
+        "registry_checkpoint_policy: mutations={MUTATIONS} \
+         before: checkpoints={before_checkpoints} wal_bytes_per_mutation={} \
+         copied_bytes_per_mutation={} copied_host_page_bytes_per_mutation={} \
+         now: checkpoints={checkpoints} wal_bytes_per_mutation={} \
+         copied_bytes_per_mutation={} copied_host_page_bytes_per_mutation={}",
+        each(before_frames),
+        each(before_copied.page_bytes),
+        each(before_copied.host_page_bytes),
+        each(frames),
+        each(copied.page_bytes),
+        each(copied.host_page_bytes),
+    );
+    // Control: both runs wrote the same commits.
+    assert_eq!(before_frames, frames, "the two runs appended different frames");
+    let size_each = |policy: CheckpointPolicy| frames / policy.size_bytes;
+    assert!(
+        before_checkpoints + 1 >= size_each(CheckpointPolicy::BEFORE).max(4),
+        "control: the rule before ran {before_checkpoints} checkpoints for {frames} bytes of frames"
+    );
+    assert!(
+        checkpoints <= size_each(CheckpointPolicy::DEFAULT) + 1,
+        "{checkpoints} checkpoints for {frames} bytes of frames: more than one for each \
+         {CHECKPOINT_BYTES} bytes"
+    );
+    assert!(
+        copied.page_bytes * 4 <= before_copied.page_bytes * 3,
+        "the checkpoints copy {} bytes a commit, {} before: not a quarter less",
+        each(copied.page_bytes),
+        each(before_copied.page_bytes)
+    );
+}
+
+fn quiet_policy() -> CheckpointPolicy {
+    CheckpointPolicy {
+        size_bytes: CHECKPOINT_BYTES,
+        idle_bytes: 256 * 1024,
+        idle_after: Duration::from_millis(200),
+    }
+}
+
+/// A database that stops writing with frames in its WAL is checkpointed one
+/// time once it was quiet, and then the syncer sleeps with no deadline.
+#[test]
+fn a_quiet_database_is_checkpointed_one_time_and_then_nothing_wakes() {
+    let (dir, connection) = database("quiet");
+    set_checkpoint_policy_for_test(quiet_policy());
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    set_checkpoint_policy_for_test(CheckpointPolicy::DEFAULT);
+    let blob = vec![7u8; 64 * 1024];
+    for _ in 0..16 {
+        connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
+    }
+    // The answered request checkpoints nothing: 1 MiB is far under the size rule.
+    assert_eq!(durability.checkpoints_after_flush(), 0, "a 1 MiB WAL was checkpointed at once");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while durability.checkpoint_counts().idle_checkpoints == 0
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let after_quiet = durability.checkpoint_counts();
+    assert_eq!(
+        after_quiet.idle_checkpoints, 1,
+        "the quiet WAL was not checkpointed: {after_quiet:?}"
+    );
+    assert_eq!(after_quiet.pending, CopiedBytes::default(), "frames were left to copy");
+    assert_eq!(durability.counts(), (16, 16), "the quiet checkpoint synced the commits");
+    // Ten quiet periods on: no further checkpoint and no further wait with a deadline.
+    std::thread::sleep(quiet_policy().idle_after * 10);
+    let later = durability.checkpoint_counts();
+    assert_eq!(
+        (later.checkpoints, later.timed_waits),
+        (after_quiet.checkpoints, after_quiet.timed_waits),
+        "a quiet database kept waking its syncer"
+    );
+    // The next commit restarts the WAL: one small commit is far under the quiet rule's size.
+    connection.execute("INSERT INTO t VALUES (0)", []).unwrap();
+    durability.checkpoints_after_flush();
+    std::thread::sleep(quiet_policy().idle_after * 3);
+    let small = durability.checkpoint_counts();
+    assert_eq!(
+        (small.checkpoints, small.timed_waits),
+        (after_quiet.checkpoints, after_quiet.timed_waits),
+        "a WAL of one small commit made the syncer wait with a deadline"
+    );
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// While commits keep landing, the quiet rule runs no checkpoint: a burst is
+/// one WAL.
+#[test]
+fn commits_closer_than_the_quiet_period_are_not_checkpointed_by_the_quiet_rule() {
+    let (dir, connection) = database("busy");
+    set_checkpoint_policy_for_test(quiet_policy());
+    let durability = WalDurability::attach(&connection, &dir.join("r.sqlite"), None, false);
+    set_checkpoint_policy_for_test(CheckpointPolicy::DEFAULT);
+    let blob = vec![7u8; 64 * 1024];
+    let pause = quiet_policy().idle_after / 8;
+    // Four quiet periods of commits, each an eighth of a period after the last.
+    for _ in 0..32 {
+        connection.execute("INSERT INTO t VALUES (?1)", [&blob]).unwrap();
+        durability.request_flush();
+        std::thread::sleep(pause);
+    }
+    let counts = durability.checkpoint_counts();
+    drop(connection);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(counts.checkpoints, 0, "a WAL of 2 MiB under steady commits was checkpointed");
 }

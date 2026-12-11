@@ -17,6 +17,13 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 CHECKER = ROOT / "scripts" / "ci" / "check_reusable_workflow_permissions.py"
@@ -24,11 +31,8 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
 CI_GUARDS_WORKFLOW = WORKFLOWS_DIR / "ci-guards.yml"
 
-spec = importlib.util.spec_from_file_location("check_reusable_workflow_permissions", CHECKER)
-assert spec and spec.loader
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+sys.path.insert(0, str(CHECKER.parent))
+import check_reusable_workflow_permissions as module  # noqa: E402
 
 # The manaflow-ai/cmux Actions setting "Workflow permissions" is "Read and write" (verified via
 # `gh api repos/manaflow-ai/cmux/actions/permissions/workflow` on 2026-09-08). It only matters for
@@ -495,7 +499,7 @@ def test_shared_manual_ref_resolver_normalizes_to_full_sha() -> None:
 
     assert "workflow_call:" in resolver
     assert "contents: read" in resolver
-    assert "blacksmith-4vcpu-ubuntu-2404" in resolver
+    assert "'cmux-linux'" in resolver
     assert "REQUESTED_REF: ${{ inputs.ref }}" in resolver
     assert "DEFAULT_SHA: ${{ github.sha }}" in resolver
     assert 'urllib.parse.quote(requested_ref, safe="")' in resolver
@@ -546,8 +550,173 @@ def test_ci_runs_this_guard_in_workflow_guard_tests() -> None:
     assert "python3 tests/test_ci_reusable_workflow_permissions.py" in reached, job
 
 
+def test_issue_55503_a_second_caller_of_the_same_callee_without_its_grant_fails() -> None:
+    # #55503's shape: base-coalesce.yml's coalesce job asks for actions: read (skipped by an `if:` on the
+    # mark_failed call); cmux-tui-artifacts.yml's coalesce job granted it, its new coalesce-failed job, under the
+    # workflow's `permissions: {}`, did not. GitHub failed every run of the caller at startup, with no check posted.
+    callee = """\
+        on:
+          workflow_call:
+            inputs:
+              mark_failed:
+                type: boolean
+                default: false
+        permissions: {}
+        jobs:
+          coalesce:
+            if: ${{ !inputs.mark_failed }}
+            permissions:
+              actions: read
+            runs-on: ubuntu-latest
+            steps:
+              - run: echo decide
+          mark:
+            if: ${{ inputs.mark_failed }}
+            runs-on: ubuntu-latest
+            steps:
+              - run: echo mark
+        """
+    caller = textwrap.dedent("""\
+        on: push
+        permissions: {}
+        jobs:
+          coalesce:
+            permissions:
+              actions: read
+            uses: ./.github/workflows/base-coalesce.yml
+          coalesce-failed:
+            needs: [coalesce]
+            uses: ./.github/workflows/base-coalesce.yml
+            with:
+              mark_failed: true
+        """)
+    failures = failures_for({"artifacts.yml": caller, "base-coalesce.yml": callee})
+    assert len(failures) == 1, failures
+    assert "job 'coalesce-failed'" in failures[0] and "requests 'actions: read'" in failures[0], failures
+    fixed = caller.replace("    needs: [coalesce]\n", "    needs: [coalesce]\n    permissions:\n      actions: read\n")
+    assert failures_for({"artifacts.yml": fixed, "base-coalesce.yml": callee}) == []
+
+
+def test_every_pull_request_head_runs_the_check_over_every_workflow() -> None:
+    # A PR's own CI often runs none of the workflows it changes, so the check runs in the pr router's route job
+    # (every head into feat-cmux-next), over the merge commit's whole .github/workflows.
+    router = (WORKFLOWS_DIR / "pr-router.yml").read_text(encoding="utf-8")
+    route = router.split("\n  route:\n", 1)[1].split("\n  size-budget:\n", 1)[0]
+    assert "            .github/workflows/\n" in route, "the route job's sparse checkout lacks .github/workflows/"
+    assert "python3 -I scripts/ci/check_reusable_workflow_permissions.py --workflows-dir .github/workflows" in route
+    assert route.index("check_reusable_workflow_permissions.py --workflows-dir") < route.index("pr_router.py route")
+
+
+
+
+GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
+
+
+def _gate():
+    gate_spec = importlib.util.spec_from_file_location("cmux_prepush_gate_for_perms", GATE)
+    assert gate_spec and gate_spec.loader
+    gate = importlib.util.module_from_spec(gate_spec)
+    sys.modules[gate_spec.name] = gate
+    gate_spec.loader.exec_module(gate)
+    return gate
+
+
+def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
+    """2026-11-25 #55503: base-coalesce's coalesce job gained `actions: read` (if-gated) and two callers granted none;
+    every feat-cmux-next run of both ended startup_failure. This detector then ran only in ci.yml's guard group, which a
+    feat-cmux-next pull request without full-ci never starts; the pre-push gate (REUSABLE_PERMS_CHECK) runs it locally
+    and names only what the push adds."""
+    gate = _gate()
+    tmp = tempfile.TemporaryDirectory()
+    _keepalive.append(tmp)
+    repo = Path(tmp.name)
+    env_git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    workflows = repo / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    callee = textwrap.dedent("""\
+        on:
+          workflow_call: {}
+        permissions: {}
+        jobs:
+          gated:
+            if: ${{ false }}
+            runs-on: ubuntu-latest
+            permissions:
+              actions: %s
+            steps:
+              - run: "true"
+        """)
+    caller = textwrap.dedent("""\
+        on: push
+        permissions: {}
+        jobs:
+          call:
+            uses: ./.github/workflows/callee.yml
+        """)
+
+    def commit(callee_scope: str) -> str:
+        (workflows / "callee.yml").write_text(callee % callee_scope)
+        (workflows / "caller.yml").write_text(caller)
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", callee_scope], check=True)
+        return subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    base = commit("none")
+    broken = commit("read")
+    found = gate.reusable_perms_drift(repo, base, broken)
+    assert len(found) == 1 and "caller.yml: job 'call'" in found[0] and "actions: read" in found[0], found
+    # A failure the base already had is the base's, not this push's: another workflow edit pushes through.
+    (workflows / "other.yml").write_text("on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: \"true\"\n")
+    subprocess.run([*env_git, "add", "-A"], check=True)
+    subprocess.run([*env_git, "commit", "-qm", "other"], check=True)
+    again = subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assert gate.reusable_perms_drift(repo, broken, again) == []
+    # A push that changes no workflow reads nothing.
+    (repo / "README").write_text("x")
+    subprocess.run([*env_git, "add", "-A"], check=True)
+    subprocess.run([*env_git, "commit", "-qm", "readme"], check=True)
+    assert gate.reusable_perms_drift(repo, again, "HEAD") == []
+
+
+def test_prepush_gate_does_not_follow_workflow_symlinks() -> None:
+    """The permission verdict depends on committed blobs, never on a host file."""
+    gate = _gate()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        env_git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ordinary.yml").write_text("on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "base"], check=True)
+        base = subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        outside = Path(tmp) / "outside.yml"
+        outside.write_text("on: push\njobs: {}\n")
+        (workflows / "linked.yml").symlink_to(outside)
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "link"], check=True)
+        found = gate.reusable_perms_drift(repo, base, "HEAD")
+        assert any("linked.yml: workflow is not a regular file" in f for f in found), found
+        outside.write_text("not valid workflow YAML: [")
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == found
+        (workflows / "linked.yml").unlink()
+        (workflows / "linked.yml").write_text("on: push\njobs: {}\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "replace link"], check=True)
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == []
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    for name, value in sorted(globals().items()):
-        if name.startswith("test_") and callable(value):
-            value()
-    print("PASS: reusable workflow permission guard")
+    import unittest
+
+    unittest.main()

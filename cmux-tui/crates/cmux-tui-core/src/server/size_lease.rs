@@ -53,9 +53,9 @@ const SIZE_LEASE_ENV: &str = "CMUX_TUI_TEST_SIZE_LEASE_MS";
 
 /// The lease `client` opted into, if any.
 fn lease_of(mux: &Mux, client: u64) -> Option<Duration> {
-    if mux.control_clients.supports_capability(client, SIZE_LEASE_V2_CAPABILITY) {
+    if mux.control_clients().supports_capability(client, SIZE_LEASE_V2_CAPABILITY) {
         Some(size_lease(SIZE_LEASE_V2))
-    } else if mux.control_clients.supports_capability(client, SIZE_LEASE_CAPABILITY) {
+    } else if mux.control_clients().supports_capability(client, SIZE_LEASE_CAPABILITY) {
         Some(size_lease(SIZE_LEASE_V1))
     } else {
         None
@@ -196,19 +196,19 @@ impl SizeLeases {
 pub(super) fn renew_size_lease(mux: &Arc<Mux>, client: u64, surface: SurfaceId) {
     let Some(lease) = lease_of(mux, client) else { return };
     let until = Instant::now() + lease;
-    if !mux.control_clients.size_leases.renew(client, surface, until, lease) {
+    if !mux.control_clients().size_leases.renew(client, surface, until, lease) {
         return; // The worker is running and reads the new deadline.
     }
     // The worker holds the leases, never the Mux, while it waits: a daemon
     // that is going away is not kept alive by a lease (as exit_settle's worker).
     let weak = Arc::downgrade(mux);
-    let leases = Arc::clone(&mux.control_clients.size_leases);
+    let leases = Arc::clone(&mux.control_clients().size_leases);
     let spawned = std::thread::Builder::new()
         .name("terminal-size-lease".into())
         .spawn(move || run_worker(&leases, &weak));
     if spawned.is_err() {
         // No timer can run: no leases (sizes stay until their views leave).
-        mux.control_clients.size_leases.stop_worker();
+        mux.control_clients().size_leases.stop_worker();
     }
 }
 
@@ -234,10 +234,10 @@ fn expire(mux: &Arc<Mux>) {
         // Expire and release in one step: a report waits for this lock to
         // apply, and renewed its lease before (renew_size_lease).
         let _lifecycle = mux.lock_client_sizing_lifecycle();
-        for expired in mux.control_clients.size_leases.take_expired(Instant::now()) {
+        for expired in mux.control_clients().size_leases.take_expired(Instant::now()) {
             match expired {
                 Expired::Release(client, surface, length) => {
-                    if !mux.control_clients.contains(client) {
+                    if !mux.control_clients().contains(client) {
                         continue;
                     }
                     eprintln!(

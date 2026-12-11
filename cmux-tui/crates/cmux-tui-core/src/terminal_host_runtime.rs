@@ -31,15 +31,19 @@ use crate::terminal_host_protocol::{
     CLEAR_HISTORY_ACK_AMBIGUOUS, CLEAR_HISTORY_ACK_FALLBACK_UNREPRESENTABLE,
     CLEAR_HISTORY_ACK_FALLBACK_WRITE_TIMEOUT, CLEAR_HISTORY_ACK_KNOWN_NOT_DELIVERED,
     CLEAR_HISTORY_ACK_OK, CLEAR_HISTORY_ACK_PRESERVATION_FAILED, CLEAR_HISTORY_ACK_STREAM_TIMEOUT,
-    FLAG_COLORS_FOLLOW, FLAG_LAUNCH_ACTIVATION_REQUIRED, FLAG_PROGRAM_STATUS, FLAG_PTY_CUSTODY,
-    FLAG_SHELL_ACTIVITY, FLAG_SMART_RENDERER, FLAG_TERMINAL_METADATA, FLAG_VIEWER_SIZE_ACKS,
-    FLAG_VIEWER_SIZE_PRIORITY, Frame, HostLaunchFailure, HostLaunchFailureKind,
+    CLIPBOARD_READ_PROTOCOL_VERSION, FLAG_COLORS_FOLLOW, FLAG_LAUNCH_ACTIVATION_REQUIRED,
+    FLAG_PROGRAM_STATUS, FLAG_PTY_CUSTODY, FLAG_SHELL_ACTIVITY, FLAG_SMART_RENDERER,
+    FLAG_TERMINAL_METADATA, FLAG_VIEWER_SIZE_ACKS, FLAG_VIEWER_SIZE_PRIORITY, Frame,
+    HostLaunchFailure, HostLaunchFailureKind, INPUT_ACK_PROTOCOL_VERSION,
     KITTY_IMAGE_ALIAS_COUNT_LEN, KITTY_IMAGE_ALIAS_ENCODED_LEN, LAUNCH_ACTIVATION_PROTOCOL_VERSION,
     MAX_BATCH_BYTES, MAX_BATCH_FRAMES, MAX_FRAME_PAYLOAD, MAX_KITTY_IMAGE_ALIASES, MessageKind,
-    PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, TerminalExit, decode_host_launch_failure,
+    PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, SPAWN_CWD_MARKER_PROTOCOL_VERSION,
+    TERMINAL_METADATA_PROTOCOL_VERSION, TerminalExit, decode_host_launch_failure,
     decode_terminal_exit, encode_host_launch_failure, encode_terminal_exit, read_frame,
-    wait_for_native_child_status_with_reap_result, write_frame, write_frames,
+    wait_for_native_child_status_with_reap_result, write_frame, write_frames_at_version,
 };
+#[cfg(unix)]
+use crate::terminal_host_protocol::{PTY_CUSTODY_PROTOCOL_VERSION, pty_custody_versions};
 
 mod grant_failure;
 // Neutral code compiles on every platform; until the Windows host uses it,
@@ -533,7 +537,9 @@ mod unix {
     pub(crate) use adopt_launch::launch_terminal_host_adopting_with_program_status;
     pub use adopt_launch::{TerminalHostAdoption, launch_terminal_host_adopting};
     pub use host_session::enter_terminal_host_process;
-    pub(crate) use host_session::{OWNER_FLAG, host_malloc_env, host_owner_args, host_session_env};
+    pub(crate) use host_session::{
+        OWNER_FLAG, holder_owner_args, host_malloc_env, host_owner_args, host_session_env,
+    };
     pub(crate) use host_start::HostChild;
     pub(crate) use pty_custody::serve as serve_pty_custody;
     pub use pty_custody::{PtyCustody, request_terminal_host_pty_custody};
@@ -698,6 +704,10 @@ pub use shared::unadoptable::*;
 // name the function `sys::barrier_sync`, and they see each name of this file.
 #[cfg(unix)]
 pub(crate) use sys::barrier_sync as sync_before_rename;
+// The shared directory of this user's host sockets (`/tmp/cmux-th-<uid>`),
+// for the process census's look for sockets no record names.
+#[cfg(unix)]
+pub(crate) use sys::endpoint_dir as terminal_host_endpoint_dir;
 #[cfg(windows)]
 pub(crate) use sys::{HostProcessStartFailed, kill_process_group};
 #[cfg(any(unix, windows))]
@@ -712,8 +722,11 @@ pub(crate) use unix::launch_terminal_host_adopting_with_program_status;
 pub(crate) use unix::sweep_released_pty_locks;
 #[cfg(all(unix, test))]
 pub(crate) use unix::{input_ack_surface_fixture, record_fixture};
-// The holder launch marks the holder with the same owner (holder_runtime).
+// The holder launch marks the holder with the app and tag (holder_runtime).
 #[cfg(unix)]
+pub(crate) use unix::holder_owner_args;
+// A test compares the holder's mark with the hosts' (holder_runtime).
+#[cfg(all(unix, test))]
 pub(crate) use unix::host_owner_args;
 #[cfg(unix)]
 pub use unix::{
