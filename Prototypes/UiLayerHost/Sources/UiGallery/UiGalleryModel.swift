@@ -72,6 +72,8 @@ final class UiGalleryModel {
     @ObservationIgnored private let themes: URL
     @ObservationIgnored private var scenes: [String: (group: UiGalleryGroup, scene: UiShellScene)] = [:]
     @ObservationIgnored private var opened: [NSWindow] = []
+    /// The windows the selected state opened, for --tour.
+    var openedWindows: [NSWindow] { opened }
     @ObservationIgnored weak var galleryWindow: NSWindow?
     @ObservationIgnored private let defaults = UserDefaults.standard
 

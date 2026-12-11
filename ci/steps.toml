@@ -667,7 +667,6 @@ title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
 about = "every owned-pool workflow is one the persistent-pool rescue watches or names why not, each main twin keeps its twin's runs-on and token floor, and stalled CI paths take the runner set"
 inputs = [
   ".github/workflows/*",
-  "scripts/ci/owned_pool_rescue.py",
   "scripts/ci/owned_pool_sources.py",
   "scripts/ci/check_runs_on_pools.py",
   "tests/test_ci_owned_pool_sources.py",
