@@ -46,15 +46,18 @@ REGISTERED = frozenset({
     "presence.yml", "reload-build.yml", "repair-nightly-appcast-content-types.yml",
     "resume-nightly-notarization.yml", "screen-stream-eval.yml", "sdk-publish-crates.yml", "sdk-publish-go.yml",
     "sdk-publish-java.yml", "sdk-publish-npm.yml", "sdk-publish-python.yml", "stable-next-rollback.yml",
-    "swift-acpmux-protocol.yml", "test-feed-reply-providers.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
+    "swift-acpmux-protocol.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
 })
 
 UNREGISTERED = frozenset({
     "cmux-next-fast-tier-batch.yml",
     "cmux-next-pr-pipeline-ios-batch.yml", "cmux-next-pr-pipeline-linux-batch.yml",
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
+    "cmux-tui-linux-bench.yml",
     "cmux-web-layer-fork.yml", 
     "ios-asc-subscription-records.yml", "ios-testflight.yml",
+    # #74735 one-shot key handoff; test_ci_signing_owned_mac.py requires workflow_dispatch only.
+    "signer-key-handoff.yml",
 })
 
 
