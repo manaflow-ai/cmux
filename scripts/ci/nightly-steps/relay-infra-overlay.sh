@@ -17,22 +17,37 @@ if [ -z "${CI_INFRA_SHA:-}" ]; then
   echo "infra overlay: this job laid none (CI_INFRA_SHA unset); nothing to re-lay after the warm checkout"
   exit 0
 fi
-lost() { echo "::warning title=infra overlay lost::the warm checkout put the build sha's pinned scripts/ci back over cmux-infra ${CI_INFRA_SHA:0:12} and it could not be laid again ($1): later steps run stale CI scripts"; exit 0; }
+lost() { echo "::error title=infra overlay lost::the warm checkout put the build sha's pinned scripts/ci back over cmux-infra ${CI_INFRA_SHA:0:12} and it could not be laid again ($1): refusing to run stale CI scripts"; exit 1; }
 [ -d "$tool/scripts/ci" ] || lost "no .publish-tooling/scripts/ci"
 [ -d "$ws/scripts/ci" ] || lost "no workspace scripts/ci"
 list=$(mktemp "${RUNNER_TEMP:-/tmp}/relay-infra.XXXXXXXX")
 trap 'rm -f "$list"' EXIT
-git -c safe.directory="$tool" -C "$tool" status --porcelain=v1 -z --untracked-files=all -- scripts/ci > "$list" 2>/dev/null \
-  || lost ".publish-tooling is not a git checkout"
+provenance="$tool/.cmux-infra-scripts.list"
+if [ -s "$provenance" ]; then
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    printf '  %s\0' "$rel"
+  done < "$provenance" > "$list"
+else
+  git -c safe.directory="$tool" -C "$tool" status --porcelain=v1 -z --untracked-files=all -- scripts/ci > "$list" 2>/dev/null \
+    || lost ".publish-tooling is neither a git checkout nor a trusted provenance list"
+fi
 n=0
 while IFS= read -r -d '' entry; do
-  code=${entry:0:2} rel=${entry:3}
-  case $code in *D*) continue ;; esac
+  if [[ "$entry" == '  '* ]]; then
+    rel=${entry:2}
+  else
+    code=${entry:0:2} rel=${entry:3}
+    case $code in *D*) continue ;; esac
+  fi
   case $rel in *__pycache__*|*.pyc) continue ;; esac
-  [ -f "$tool/$rel" ] && [ ! -L "$tool/$rel" ] || continue
+  case $rel in scripts/ci/*) ;; *) lost "invalid trusted script path in provenance list: $rel" ;; esac
+  if [ ! -f "$tool/$rel" ] || [ -L "$tool/$rel" ]; then
+    lost "trusted script provenance list names missing files: $rel"
+  fi
   mkdir -p "$ws/$(dirname "$rel")"
   cp -p "$tool/$rel" "$ws/$rel"
   n=$((n + 1))
 done < "$list"
-if [ "$n" -eq 0 ]; then lost "cmux-infra's tree differs from the workflow commit's in no file"; fi
+if [ "$n" -eq 0 ]; then lost "cmux-infra script list is empty"; fi
 echo "infra overlay re-laid after the warm checkout: $n file(s) of cmux-infra ${CI_INFRA_SHA:0:12} scripts/ci over the workspace"
