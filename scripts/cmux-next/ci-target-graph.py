@@ -30,6 +30,7 @@ Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --pa
   --reach     report potential reverse dependency reach as JSON, without writing the graph
   --matrix    simulate every local target edit, including affected test targets, without compiling
   --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
+  --history BASE..TIP  derive the partition's edit sets from first-parent Git history
 """
 
 from __future__ import annotations
@@ -505,6 +506,67 @@ def partition_report(graph: dict, tracked_paths: list[str], plan: dict) -> dict:
             "cases": rows}
 
 
+def history_edit_sets(graph: dict, tracked_paths: list[str], revision_range: str,
+                      root: Path, package_path: str) -> tuple[list[dict], dict]:
+    """Replay first-parent commit edit sets projected onto today's owned Swift files.
+
+    Git emits NUL-separated paths, preserving spaces and other filename characters.
+    Renames are reported as old/new paths; old paths absent today are counted as
+    omissions, never silently treated as current source. Non-Swift changes are
+    outside this model, so mixed commits are reported separately.
+    """
+    ends = revision_range.split("..")
+    if len(ends) != 2 or not all(ends) or "..." in revision_range:
+        raise ValueError("history requires an explicit BASE..TIP revision range")
+    roots = tuple(entry["path"].rstrip("/") + "/" for entry in graph["targets"].values() if entry["path"])
+    eligible = {path for path in tracked_paths if path.endswith(".swift") and path.startswith(roots)}
+    output = subprocess.run(
+        ["git", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--no-color",
+         "--no-notes", "--no-show-signature", "--format=format:%x00%H%x00", "--name-only", "-z",
+         "--end-of-options", revision_range, "--", package_path],
+        cwd=root, capture_output=True, check=True, timeout=120,
+    ).stdout
+    groups: dict[tuple[str, ...], int] = {}
+    scanned = retained = partial = omitted_swift = omitted_other = 0
+    paths: set[str] = set()
+
+    def finish():
+        nonlocal scanned, retained, partial, omitted_swift, omitted_other
+        scanned += 1
+        included = tuple(sorted(paths & eligible))
+        omitted = paths - eligible
+        omitted_swift += sum(path.endswith(".swift") for path in omitted)
+        omitted_other += sum(not path.endswith(".swift") for path in omitted)
+        if included:
+            groups[included] = groups.get(included, 0) + 1
+            retained += 1
+            partial += bool(omitted)
+
+    seen_commit = False
+    for field in output.split(b"\0"):
+        if not field:
+            continue
+        if re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", field):
+            if seen_commit:
+                finish()
+            paths.clear()
+            seen_commit = True
+            continue
+        # The separator before the first filename is a newline; the package
+        # prefix itself cannot start with one.
+        path = os.fsdecode(field.removeprefix(b"\n"))
+        if not seen_commit or not path.startswith(package_path.rstrip("/") + "/"):
+            raise ValueError("unexpected git history record")
+        paths.add(path)
+    if seen_commit:
+        finish()
+    edits = [{"paths": list(paths), "weight": weight} for paths, weight in sorted(groups.items())]
+    return edits, {"range": revision_range, "package_commits": scanned, "retained_commits": retained,
+                   "partially_projected_commits": partial, "omitted_swift_path_occurrences": omitted_swift,
+                   "omitted_non_swift_path_occurrences": omitted_other,
+                   "scope": "first-parent package commits projected onto current owned Swift paths; other build inputs excluded"}
+
+
 def tracked_swift_inventory() -> list[str]:
     result = subprocess.run(
         ["git", "ls-files", "-z", "--", str(PACKAGE.relative_to(ROOT))],
@@ -520,8 +582,11 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--reach", action="store_true", help="report potential local target invalidation without writing the graph")
     mode.add_argument("--matrix", action="store_true", help="simulate every local target edit without compiling or writing the graph")
     mode.add_argument("--partition", type=Path, metavar="PLAN", help="compare a hypothetical extraction against weighted edit sets in PLAN JSON")
+    parser.add_argument("--history", metavar="BASE..TIP", help="derive partition edit weights from first-parent Git history")
     parser.add_argument("--dump", type=Path, help="dump-package JSON to read instead of running swift")
     args = parser.parse_args(argv)
+    if args.history and not args.partition:
+        parser.error("--history requires --partition")
 
     graph = build_graph(dump_package(args.dump))
     missing = missing_declared(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
@@ -538,11 +603,21 @@ def main(argv: list[str]) -> int:
             paths = tracked_swift_inventory()
             if args.partition:
                 plan = json.loads(args.partition.read_text(encoding="utf-8"))
+                history_stats = None
+                if args.history:
+                    if "edits" in plan:
+                        raise ValueError("--history supplies edits; remove the explicit edits from the plan")
+                    plan["edits"], history_stats = history_edit_sets(
+                        graph, paths, args.history, ROOT, str(PACKAGE.relative_to(ROOT)))
+                    if not plan["edits"]:
+                        raise ValueError("history contains no current owned Swift edits")
                 report = partition_report(graph, paths, plan)
+                if history_stats is not None:
+                    report["history"] = history_stats
             else:
                 report_fn = change_matrix if args.matrix else source_reach
                 report = report_fn(graph, paths)
-        except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
             print(f"refused: {error}", file=sys.stderr)
             return REFUSED
         print(json.dumps(report, indent=2))
