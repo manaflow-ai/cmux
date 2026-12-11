@@ -165,6 +165,7 @@ public final class SidebarDocStore {
     @ObservationIgnored var lastLiveProjection: SidebarDocProjection? // paired with `lastLive` for presentation-only `reshow`
     @ObservationIgnored var requestedIconURLs: [String: String] = [:] // page icon URL last sent per url item
     @ObservationIgnored var projectionCache: SidebarDocProjectionCache?
+    @ObservationIgnored var projectionInFlight: (version: UInt64, live: [SidebarDocWorkspaceRef], task: Task<SidebarDocProjection?, Never>)? // being made off main (`cacheOffMain`)
     @ObservationIgnored private var unanswered: Set<String> = [] // pending changes settled by next document load (cx-ml98q)
     var unansweredCount: Int { unanswered.count }
     @ObservationIgnored private var failedLoads = 0 // consecutive failed loads while unanswered changes wait
