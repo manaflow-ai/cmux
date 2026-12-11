@@ -204,7 +204,7 @@ extension SidebarListViewComponents {
         suppressHoverEffects = true
         defer { suppressHoverEffects = previousHoverSuppression }
         defer { updateHover() }
-        defer { reportGooeySelection() } // after the rows took their frames: the flare follows the selected row
+        let drawnBefore = Set(rowViews.keys); defer { reportGooeySelection(); showOwnRowsWhole(newSince: drawnBefore) } // after the rows took their frames: the flare follows the selected row; the person's own new row shows whole
         let old = displayed
         // Read before the loop below shows the new blocks: what this change pins and unpins (`SidebarPinMove`).
         let pins = pinMove(animated: animated && !old.rows.isEmpty)
@@ -639,7 +639,7 @@ extension SidebarListViewComponents {
     /// view of its kind instead of a new one (no animation runs here).
     func realizeVisibleRows() {
         guard !isShiftingViewport else { return }
-        withRowGeometry { realizeVisibleRowsNow() }
+        withRowGeometry { let drawn = Set(rowViews.keys); realizeVisibleRowsNow(); showOwnRowsWhole(newSince: drawn) } // a row still opening scrolls in whole if it is the person's
     }
     private func realizeVisibleRowsNow() {
         SidebarPerfCounters.add(.scrollRealizes)
