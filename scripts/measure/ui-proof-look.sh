@@ -268,10 +268,10 @@ if [[ -n "$rec_script" ]]; then
   for pass in before:upl-base after:upl-head; do
     stage="${pass%%:*}" name="${pass#*:}"
     mkdir -p "$out/rec/$stage"
-    if "$side" launch "$name" --parked >"$out/rec/$stage.launch.log" 2>&1; then
+    if "$side" launch "$name" --parked -- --skip-onboarding >"$out/rec/$stage.launch.log" 2>&1; then
       sock="$("$side" socket "$name")" cli="$("$side" path "$name")/Contents/Resources/bin/cmux"
       ( eval "$("$side" cli-env "$name")"
-        exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
+        perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
           ${extra[@]+"${extra[@]}"} ) >"$out/rec/$stage.log" 2>&1 \
         || echo "UPL recording $stage exited $? ($(tail -c 300 "$out/rec/$stage.log" | tr '\n' ' '))"
     else

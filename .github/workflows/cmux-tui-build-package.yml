@@ -140,6 +140,11 @@ on:
         required: false
         default: false
         type: boolean
+      cold_linux_x64_reroute:
+        description: "Retry a cold owned x86_64 Linux leg on the configured warm runner"
+        required: false
+        default: false
+        type: boolean
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -1139,6 +1144,15 @@ jobs:
           key: machine-channel-warm-v1-lanes-aarch64
           path: /home/runner/machine-channel-warm
           commit: on-change
+
+      # COLD_LINUX_X64_REROUTE: linux-retry-plan retries a pre-compile failure. Only the primary caller
+      # enables this, so the retry builds normally even if its warm disk cannot be mounted.
+      - name: Hand a cold owned Linux x86_64 leg to the warm route
+        if: ${{ inputs.cold_linux_x64_reroute && github.run_attempt == 1 && matrix.own_vm && matrix.cross && !matrix.darwin_on_linux && matrix.target == 'x86_64-unknown-linux-musl' && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && inputs.lto != 'thin' && steps.stored.outputs.hit != 'true' && steps.r2-cargo-target.outcome == 'success' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        shell: bash
+        run: |
+          echo "::notice title=Cold Linux x86_64 leg sent to the warm route::no exact artifact or R2 cargo target on the owned runner; build-linux-retry can reuse the configured runner's warm target"
+          exit 1
 
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
