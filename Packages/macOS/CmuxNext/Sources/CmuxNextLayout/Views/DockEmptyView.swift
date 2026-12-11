@@ -24,8 +24,8 @@ public final class DockEmptyView: NSView {
     private let subtitleLabel = NSTextField(wrappingLabelWithString: LayoutStrings.dockEmptyExplainer)
     private let hintLabel = NSTextField(labelWithString: "")
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
-    private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChatNew, action: #selector(newChat), target: self)
-    private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .terminalNew, action: #selector(newTerminal), target: self)
+    private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
+    private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
 
     public init(onNew: ((_ terminal: Bool) -> Void)? = nil) {
         self.onNew = onNew
@@ -42,7 +42,7 @@ public final class DockEmptyView: NSView {
     override public var acceptsFirstResponder: Bool { true }
 
     private func build() {
-        iconView.image = .icon(.panelRight, size: 32) // cmux's own icons, as the sidebar's New rows use
+        iconView.image = .icon(.panelRight, size: 32) // cmux's own icons; the buttons show the icon of the tab each opens
         titleLabel.font = Typography.bodyEmphasized
         titleLabel.alignment = .center
         subtitleLabel.font = Typography.body
