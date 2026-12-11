@@ -2,6 +2,7 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeModel
 import SwiftUI
+import CmuxNextCompat
 
 /// The group info sheet (styled as the Home page's other sheets: the sheet's glass, a
 /// title, the content, a status line, then the buttons). A group shows its name (editable),
@@ -14,6 +15,7 @@ struct HomeGroupInfoView: View {
     private static let width: CGFloat = 420
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: Metrics.space3) {
             Text(model.info.isGroup ? HomeConversationStrings.infoGroupTitle : HomeConversationStrings.infoDirectTitle)
                 .font(Font(Typography.title))
@@ -45,8 +47,7 @@ struct HomeGroupInfoView: View {
                     .accessibilityIdentifier("cmux.home.groupInfo.status")
             }
             if model.offersInvite {
-                Button(HomeConversationStrings.inviteByEmail) { model.inviteByEmail() }
-                    .glassButtonStyle()
+                CmuxDialogActionButton(HomeConversationStrings.inviteByEmail, hint: nil) { model.inviteByEmail() }
                     .accessibilityIdentifier("cmux.home.groupInfo.invite")
             }
             buttons
@@ -60,8 +61,7 @@ struct HomeGroupInfoView: View {
         HStack(spacing: Metrics.space3) {
             ThemedField(text: $model.nameDraft, placeholder: HomeConversationStrings.infoName,
                         identifier: "cmux.home.groupInfo.name", onSubmit: { model.rename() })
-            Button(HomeConversationStrings.infoRename) { model.rename() }
-                .glassButtonStyle()
+            CmuxDialogActionButton(HomeConversationStrings.infoRename, hint: nil) { model.rename() }
                 .disabled(!model.canRename)
                 .accessibilityIdentifier("cmux.home.groupInfo.rename")
         }
@@ -145,17 +145,14 @@ struct HomeGroupInfoView: View {
                 }
                 HStack {
                     Spacer()
-                    Button(HomeConversationStrings.cancel) { model.isAdding = false }
-                        .glassButtonStyle()
-                    Button(HomeConversationStrings.infoAdd) { model.addChosen() }
-                        .glassButtonStyle()
+                    CmuxDialogActionButton(HomeConversationStrings.cancel, hint: nil) { model.isAdding = false }
+                    CmuxDialogActionButton(HomeConversationStrings.infoAdd, hint: nil) { model.addChosen() }
                         .disabled(chosen.isEmpty || model.isRunning)
                         .accessibilityIdentifier("cmux.home.groupInfo.addChosen")
                 }
             }
         } else {
-            Button(HomeConversationStrings.infoAddPeople) { model.isAdding = true }
-                .glassButtonStyle()
+            CmuxDialogActionButton(HomeConversationStrings.infoAddPeople, hint: nil) { model.isAdding = true }
                 .disabled(model.isRunning)
                 .accessibilityIdentifier("cmux.home.groupInfo.addPeople")
         }
@@ -172,14 +169,11 @@ struct HomeGroupInfoView: View {
     private var buttons: some View {
         HStack(spacing: Metrics.space3) {
             if model.info.isGroup {
-                Button(HomeConversationStrings.infoLeave, role: .destructive) { model.leave() }
-                    .glassButtonStyle()
-                    .foregroundStyle(colors.danger)
+                CmuxDialogActionButton(HomeConversationStrings.infoLeave, hint: nil, role: .destructive) { model.leave() }
                     .accessibilityIdentifier("cmux.home.groupInfo.leave")
             }
             Spacer()
             CmuxDialogActionButton(HomeConversationStrings.infoDone, hint: .escape) { model.close() }
-                .glassButtonStyle()
                 .accessibilityIdentifier("cmux.home.groupInfo.done")
         }
     }

@@ -5,8 +5,9 @@
 //! `turn` indexes `_acpmux/chat_transcript`'s `turns` (the newest 200 of a chat are searched);
 //! `role` is `prompt` or `answer`.
 //!
-//! Each chat's turns are read now from its harness's store, never kept or indexed. The scan stops
-//! at `limit` hits (default 50, at most 200) or after `budgetMs` (default 2000, 50 to 10000), so
+//! A chat whose text the chats page holds at its current stamp is answered from that text in
+//! memory (`chats/text_held.rs`), the same cost at 10k transcript lines as at 100k; any other
+//! chat's turns are read now from its harness's store. The scan stops at `limit` hits (default 50, at most 200) or after `budgetMs` (default 2000, 50 to 10000), so
 //! one search never runs unbounded on a large history. The budget is checked between chats, and
 //! one chat's read is itself bounded (the newest 64 MiB of a JSONL store, 8 MiB of a JSON one, the
 //! newest 2000 rows of a SQLite one), so a search ends at most one chat's read past it: `partial`
@@ -23,10 +24,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cmux_chat_index::ChatEntry;
 use serde_json::{Value, json};
 
-use crate::chats::search::{Needle, find};
-use crate::chats::{ChatCursor, ChatQuery, ChatService, chat_value};
+use crate::chats::search::{MAX_QUERY, Needle, find};
+use crate::chats::{ChatCursor, ChatQuery, ChatService, chat_value, key_text};
 use crate::hub::Hub;
 use crate::rpc::RpcError;
 
@@ -44,10 +46,16 @@ pub(super) async fn handle(
         .get("query")
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid_params("query must be a string"))?;
-    let needle = Needle::parse(query).map_err(RpcError::invalid_params)?;
+    if query.chars().count() > MAX_QUERY {
+        return Err(RpcError::invalid_params(format!(
+            "query is longer than {MAX_QUERY} characters"
+        )));
+    }
     let mut filter = ChatQuery::from_params(params).map_err(RpcError::invalid_params)?;
-    // The words are searched in the turns, not the filter's title and folder text.
-    filter.text = None;
+    // The words are searched in the turns, not the filter's title and folder text; its operators
+    // (`since:7d`, `harness:codex`, `in:cmux`, `-word`; `chats/terms.rs`) still narrow the chats.
+    let words = std::mem::take(&mut filter.terms.words);
+    let needle = Needle::of_words(words).map_err(RpcError::invalid_params)?;
     let limit = match params.get("limit") {
         None | Some(Value::Null) => DEFAULT_LIMIT,
         Some(_) => filter.limit.min(MAX_LIMIT),
@@ -68,6 +76,8 @@ pub(super) async fn handle(
         let Some(chats) = service.listed_from(&filter) else {
             return Ok(json!({"ready": true, "enabled": false, "hits": [], "nextCursor": null}));
         };
+        let entries: Vec<&ChatEntry> = chats.iter().map(|chat| &chat.entry).collect();
+        let mut held = service.text().find_current(&entries, &needle);
         let mut hits = Vec::new();
         let (mut scanned, mut unreadable, mut partial) = (0_usize, 0_usize, false);
         for chat in &chats {
@@ -79,11 +89,17 @@ pub(super) async fn handle(
                 break;
             }
             scanned = scanned.saturating_add(1);
-            let Ok(turns) = super::transcript_turns(&chat.entry) else {
-                unreadable = unreadable.saturating_add(1);
-                continue;
+            let found = match held.remove(&key_text(&chat.entry.key())) {
+                Some(found) => found,
+                None => match super::transcript_turns(&chat.entry) {
+                    Ok(turns) => find(&needle, &turns),
+                    Err(_) => {
+                        unreadable = unreadable.saturating_add(1);
+                        continue;
+                    }
+                },
             };
-            if let Some(hit) = find(&needle, &turns) {
+            if let Some(hit) = found {
                 let mut value = chat_value(chat);
                 activity.decorate(&mut value);
                 hits.push(hit.to_value(value));

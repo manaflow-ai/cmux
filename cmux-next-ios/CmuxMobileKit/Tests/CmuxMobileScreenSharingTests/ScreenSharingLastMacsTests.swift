@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileScreenSharing
 
-/// conn-quiet (Leo, 2026-11-14: connectivity should "shut the f*** up and load faster"): the
+/// conn-quiet (Leo, 2026-11-14: connectivity should "be quiet and load faster"): the
 /// Screen Sharing page draws the Macs the last read list held in its first frame, instead of
 /// "Finding your Macs…" until the hub registers this phone, connects and reads the list again.
 @MainActor

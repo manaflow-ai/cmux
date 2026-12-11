@@ -29,7 +29,7 @@ fn revs(history: &Value) -> Vec<u64> {
 
 #[test]
 fn every_change_is_a_revision_the_person_can_undo() {
-    let server = HeadlessServer::start("chief-history");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-history");
     let mut home = Conn::open(&server.socket);
     let made = ok(&v2(
         &mut home,
@@ -141,7 +141,7 @@ fn every_change_is_a_revision_the_person_can_undo() {
 
 #[test]
 fn a_chief_undoes_only_what_it_may_change_and_never_on_a_locked_chief() {
-    let server = HeadlessServer::start("chief-undo-rules");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-undo-rules");
     let mut home = Conn::open(&server.socket);
     let make = |home: &mut Conn, key: &str, fields: Value| {
         ok(&v2(home, "chief.profile.create", fields, Some(key)))["value"].clone()
@@ -264,7 +264,7 @@ fn a_chief_undoes_only_what_it_may_change_and_never_on_a_locked_chief() {
 
 #[test]
 fn the_cli_shows_history_undoes_and_locks() {
-    let server = HeadlessServer::start("chief-history-cli");
+    let server = HeadlessServer::start_with_multiple_chiefs("chief-history-cli");
     let made = stdout_json(&chief_cli(
         &server,
         &["new", "--name", "Ops", "--role", "Release captain", "--json"],

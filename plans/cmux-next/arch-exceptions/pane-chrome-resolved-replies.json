@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-01",
+  "row": "global_mutable_statics",
+  "allow": 1,
+  "why": "PaneChromeMetrics.resolved keeps tokens.chrome_pane's replies in one private static Mutex dictionary keyed by the op's whole request (the metrics and the scale). The op is pure on that request, so a kept reply never goes stale and nothing needs dropping; it is bounded at 4096 entries like DesignCore.Cache. Its readers are the public nonisolated pillTop/tabGap/pillLeading/resolvedStripHeight (TopRowLine and about 15 callers in five modules), and TabStripMetrics.tabTop and WindowTitlebar.topRowMetrics build fresh metrics per call, so the main-actor TokenMemos owner is out of reach without a resolver parameter on those methods across the modules. Asking the core on every read was about 8% of a window resize step's main thread.",
+  "author": "step-cost lane (claude opus 5.5)",
+  "owner": "step-cost lane: move the dictionary into TokenMemos (a nonisolated let, like designCore) when PaneChromeMetrics' readers take an injected resolver or DesignSettings.shared gets a nonisolated path",
+  "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at c1ba04eedb4c8ac8228213e0a32ce89516e46561",
+  "expiry": "2027-03-01",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

@@ -67,6 +67,9 @@ pub enum MuxEvent {
     /// The latest agent state for one surface changed.
     AgentChanged {
         surface: SurfaceId,
+        /// The terminal's public id (`term_…`): a client finds every tab that shows the terminal by
+        /// it, whatever surface a restore or a reopen gave the tab. `None` from an older daemon.
+        terminal_id: Option<Arc<str>>,
         state: Arc<str>,
         source: Arc<str>,
         session: Option<Arc<str>>,
@@ -152,11 +155,21 @@ pub enum MuxEvent {
     GitHubChanged {
         live: Option<bool>,
     },
+    /// An app window's record (`window_record.put|delete`, state/window_records.rs) changed: what it
+    /// shows, its selected tab per pane, its focused pane, its order. Apps hear it as
+    /// `window_record.changed`; no subscribe event carries it (the app wrote it).
+    WindowRecordsChanged,
     /// The settings file or a managed layer changed (`settings-v1`;
     /// mux/settings.rs).
     SettingsChanged(cmux_config::Change),
     /// keybindings.json changed (`keybindings-v1`; mux/keybindings.rs).
     KeybindingsChanged(cmux_config::KeybindingsChange),
+    /// The link shares of acpmux session `session`'s chat changed
+    /// (`agent-session-share-events-v1`; server/agent_session_shares.rs): the
+    /// owner's Invite People sheet reads `agent-session-share-list` again.
+    AgentSessionShareChanged {
+        session: String,
+    },
     Conversation(Arc<crate::conversation_store::ConversationEvent>),
     /// An event of the cloud conversations proxy (`cloud-conversations-v1`).
     CloudConversation(Arc<crate::cloud_conversations::CloudEvent>),
@@ -233,6 +246,29 @@ pub enum MuxEvent {
     /// ended: the `tasks-changed` payload (tasks_link.rs). `subscribe` sends
     /// it only to a page relay whose page hears it (page-router.json `events`).
     TasksChanged(Arc<Value>),
+    /// What cmux Remote's Computer Use worker says its agent sessions do now
+    /// (`computer-use-activity`, remote_host/unix.rs): the host's
+    /// `workers["computer-use"].activity` each time it changes, as
+    /// `{event, sessions: [{session, label, app?, last_action_ms}]}`. macOS only;
+    /// `subscribe` sends it to the person's own local connections, never a page
+    /// relay or a remote device.
+    ComputerUseActivity(Arc<Value>),
+    /// One change of Computer Use's live preview (`computer-use-preview`,
+    /// computer_use_lifecycle.rs): `{event, session, surface: {terminal} |
+    /// {chat}, card: {...} | null}`, the card of the window an agent drives
+    /// for the surface the agent runs in. Delivered like
+    /// [`MuxEvent::ComputerUseActivity`]: the person's own local connections
+    /// only.
+    ComputerUsePreview(Arc<Value>),
+    /// One save `cmux live auto` routed (live_auto.rs): `{event: "swap.done",
+    /// worktree, layer, ms, trigger_ms, state_kept, paths, error?, reason?,
+    /// daemons?, outcome?}`. Delivered like [`MuxEvent::ComputerUseActivity`]:
+    /// the person's own local connections only.
+    SwapDone(Arc<Value>),
+    /// A known agent CLI without cmux's hooks started in a terminal
+    /// (`agent-resume-offer`; mux/agent_resume_offer.rs): the app offers to
+    /// turn its hooks on. Local Unix connections only.
+    AgentResumeOffer(Arc<Value>),
     /// The chats `chat.list` answers changed (`chat_index.rs`): the index's
     /// new revision. Apps hear it as `chat.changed` (apps/routing.rs); raw
     /// `subscribe` clients do not get it.

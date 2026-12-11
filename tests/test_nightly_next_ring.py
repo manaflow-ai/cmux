@@ -24,6 +24,7 @@ import nightly_next_ring as ring  # noqa: E402
 
 GUARD = ROOT / "scripts/ci/nightly-next-guard.py"
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
+REPUBLISH_DELTAS = ROOT / "scripts" / "ci" / "nightly-steps" / "republish-deltas-and-appcasts.sh"
 VERDICT_YML = ROOT / ".github/workflows/nightly-next-verdict.yml"
 BASE = "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/"
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
@@ -133,7 +134,7 @@ class RetagTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "appcast-arm64.xml"
             path.write_text(text)
-            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -206,7 +207,7 @@ class LegacyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "appcast-arm64.xml"
             path.write_text(out)
-            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(GUARD), "appcast", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_refuses_a_new_appcast_with_no_items(self):
@@ -237,7 +238,7 @@ printf {live_code}
             new.write_text(feed(item("400", "cmux-next-dev")))
             env = {"PATH": f"{root}:/usr/bin:/bin", "DEV_RING": ring, "CHANNEL_FEED_BASE": "https://example.invalid/next",
                    "NIGHTLY_NEXT_VERDICTS_BASE": str(root), "RUNNER_TEMP": str(root), "GITHUB_RUN_ID": "1"}
-            result = subprocess.run(["bash", str(self.SCRIPT), str(new)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(self.SCRIPT), str(new)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return result, new.read_text()
 
     def test_the_live_nightly_item_is_kept(self):
@@ -329,7 +330,7 @@ cp "${url#file://}" "$out"
                    "GITHUB_STEP_SUMMARY": str(summary), "NIGHTLY_BUILD": build, "LEGACY_ACTION": action,
                    "LEGACY_APPCAST": "appcast-arm64.xml", "NIGHTLY_NEXT_LEGACY_FEED_BASE": f"file://{root}/old",
                    "NIGHTLY_NEXT_FEED_BASE": f"file://{root}/next"}
-            result = subprocess.run(["bash", str(self.SCRIPT)], cwd=ROOT, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(self.SCRIPT)], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return result, output.read_text() if output.exists() else ""
 
     def test_a_build_newer_than_both_feeds_is_signed(self):
@@ -383,14 +384,14 @@ class LegacyTargetTests(unittest.TestCase):
             old_feed.write_text(feed(item("200")))
             result = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/ci/nightly-next-legacy-target.py"), str(next_feed), str(old_feed),
-                 "cmux-nightly-next-macos-arm64-"], capture_output=True, text=True)
+                 "cmux-nightly-next-macos-arm64-"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("action=new\nbuild=300\n", result.stdout)
 
 
 class CliTests(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_retag_reads_verdict_documents_and_counts_a_bad_one_as_none(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -430,13 +431,14 @@ class WorkflowTests(unittest.TestCase):
         text = nightly_text()
         ring_expr = "vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next'"
         tags = re.findall(r"^\s+SPARKLE_CHANNEL: (.*)$", text, re.MULTILINE)
-        # First publication, its deltas and a recovered build follow the switch.
-        self.assertEqual(sum(ring_expr in tag for tag in tags), 3, tags)
+        # First publication, its deltas, a recovered build and nightly-next-one's after-feed deltas (#49094)
+        # follow the switch.
+        self.assertEqual(sum(ring_expr in tag for tag in tags), 4, tags)
         self.assertEqual(tags.count("cmux-next"), 0, tags)
 
     def test_the_delta_feed_is_retagged_from_verdicts_before_it_is_published(self):
         text = nightly_text()
-        job = text[text.index("\n  republish-nightly-deltas:"):text.index("\n  published-in:")]
+        job = REPUBLISH_DELTAS.read_text(encoding="utf-8")
         retag = job.index("nightly_next_ring.py retag")
         self.assertLess(retag, job.index('python3 "$publisher"'))
 
@@ -447,7 +449,7 @@ class WorkflowTests(unittest.TestCase):
         job = text[text.index("\n  publish-nightly:"):text.index("\n  publish-nightly-next-github:")]
         keep = job.index("- name: Keep the live feed's newest Nightly item beside the new build")
         step = job[keep:job.index("\n      - ", keep + 1)]
-        self.assertIn('read -r -a feeds <<<"$NIGHTLY_FEEDS"', step)
+        self.assertIn('read -r -a feeds < <(printf \'%s\\n\' "$NIGHTLY_FEEDS")', step)
         self.assertIn('publish-next-feed-keep-nightly.sh "${feeds[@]/#/nightly-out/}"', step)
         self.assertIn("DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}", step)
         # Before the live-ring retag, the hand-off, the guard and the live write.
@@ -456,10 +458,13 @@ class WorkflowTests(unittest.TestCase):
                       "- name: Upload nightly-next appcasts to R2"):
             self.assertLess(keep, job.index(later), later)
         # The delta republish keeps it too, before its retag and its same-build write.
+        # Its run block lives in scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh.
         deltas = text[text.index("\n  republish-nightly-deltas:"):text.index("\n  published-in:")]
-        merge = deltas.index("publish-next-feed-keep-nightly.sh nightly-deltas/appcast*.xml")
-        self.assertLess(merge, deltas.index("nightly_next_ring.py retag --feed \"$feed\""))
+        script = REPUBLISH_DELTAS.read_text(encoding="utf-8")
+        merge = script.index("publish-next-feed-keep-nightly.sh nightly-deltas/appcast*.xml")
+        self.assertLess(merge, script.index("nightly_next_ring.py retag --feed \"$feed\""))
         self.assertIn("scripts/ci/nightly-steps/publish-next-feed-keep-nightly.sh\n", deltas)
+        self.assertIn("scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh\n", deltas)
 
     def test_a_new_dev_build_leaves_the_nightly_ring_its_newest_item(self):
         # What the step above publishes: the new Dev build beside the live feed's Nightly item,
@@ -509,7 +514,7 @@ class WorkflowTests(unittest.TestCase):
             guard = ROOT / "scripts/ci/nightly-next-guard.py"
             run = lambda base: subprocess.run(["python3", str(guard), "appcast", str(appcast)],  # noqa: E731
                                               env={"PATH": "/usr/bin:/bin", "NIGHTLY_NEXT_FEED_BASE": base},
-                                              capture_output=True, text=True)
+                                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(run(bare).returncode, 0, run(bare).stderr)
             self.assertNotEqual(run(f"{bare}/next").returncode, 0)
 

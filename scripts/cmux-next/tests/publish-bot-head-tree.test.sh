@@ -34,7 +34,7 @@ fail() { printf '%s (exit %s):\n%s\ndispatched: %s\n' "$1" "$status" "$out" "$di
 case_ bot "$sha github-actions[bot]" 0
 [[ "$status" == 0 && "$dispatched" == "workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next" ]] \
   || fail "a bot head with no run gets one dispatch"
-grep -q "Dispatched cmux-tui-artifacts.yml on feat-cmux-next" <<<"$out" || fail "the dispatch is reported"
+grep -q "Dispatched cmux-tui-artifacts.yml on feat-cmux-next" < <(printf '%s\n' "$out") || fail "the dispatch is reported"
 
 case_ person "$sha leo" 0
 [[ "$status" == 0 && -z "$dispatched" ]] || fail "a person's head (its push has a run) dispatches nothing"
@@ -44,13 +44,13 @@ case_ has-run "$sha github-actions[bot]" 1
 
 case_ no-api - -
 [[ "$status" == 0 && -z "$dispatched" ]] || fail "an unreadable head dispatches nothing and does not fail"
-grep -q "^warning: cannot read the feat-cmux-next head" <<<"$out" || fail "an unreadable head is a warning"
+grep -q "^warning: cannot read the feat-cmux-next head" < <(printf '%s\n' "$out") || fail "an unreadable head is a warning"
 
 case_ no-runs "$sha github-actions[bot]" -
 [[ "$status" == 0 && -z "$dispatched" ]] || fail "unreadable runs dispatch nothing and do not fail"
 
 case_ refused "$sha github-actions[bot]" 0 refuse
 [[ "$status" == 0 && -n "$dispatched" ]] || fail "a refused dispatch does not fail the caller"
-grep -q "needs actions: write" <<<"$out" || fail "a refused dispatch names the permission"
+grep -q "needs actions: write" < <(printf '%s\n' "$out") || fail "a refused dispatch names the permission"
 
 echo "publish-bot-head-tree: ok"

@@ -1,11 +1,13 @@
 import CmuxNextSettings
 import Foundation
 
-/// The browser an agent drives when it names none (#26648): the one nearest
-/// its caller (`caller`, ControlCaller), never the person's focused tab in
-/// another window. Nearest is, in order: a browser in the caller's own
-/// workspace, then one in a workspace of its sidebar group, then one in
-/// another workspace of its window, each nearest in the sidebar first. In a
+/// The browser an agent drives when it names none (#26648): one in its
+/// caller's (`caller`, ControlCaller) own workspace, never the person's
+/// focused tab in another workspace. Another workspace is another task's, even
+/// one in the same sidebar group or Home beside the Chief, so its browser is
+/// never the caller's: with none in its own workspace the caller opens its own
+/// there (`cmux browser right navigate URL`, a split right of its chat)
+/// (https://github.com/manaflow-ai/cmux/issues/74419). In its
 /// workspace, the person's focused tab wins when it is a browser there, then
 /// a browser a pane shows (the column right of the caller's chat first, then
 /// by column distance), then any browser tab, the newest in its pane.
@@ -32,17 +34,10 @@ struct BrowserCallerTarget: Sendable, Equatable {
         }
     }
 
-    /// The browser nearest `location`, nil when none is in its workspace, group or window. It keeps
-    /// to the caller's own session (the daemon the CLI and MCP address), so page verbs, actions and
+    /// The browser in `location`'s own workspace, nil when it has none. Page verbs, actions and
     /// `identify` always pick the same browser.
     static func resolve(near location: ControlCallerLocation, in topology: ControlTopology) -> Self? {
-        for workspace in nearbyWorkspaces(of: location.workspace, in: topology)
-        where workspace.sessionID == location.workspace.sessionID {
-            if let found = browser(in: workspace, near: workspace.id == location.workspace.id ? location : nil, topology: topology) {
-                return found
-            }
-        }
-        return nil
+        browser(in: location.workspace, near: location, topology: topology)
     }
 
     /// The caller's exact live location, or nil when no caller was provided.
@@ -77,7 +72,7 @@ struct BrowserCallerTarget: Sendable, Equatable {
     static func notFound(near location: ControlCallerLocation) -> ControlError {
         ControlError(code: "not_found",
                      message: ControlStrings.format("control.error.noBrowserNearCaller",
-                                                    "No browser in workspace %@ or its window; list every tab with `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)",
+                                                    "No browser in workspace %@; open your own there (`cmux browser right navigate URL`) or name one from `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)",
                                                     location.workspace.publicID),
                      data: ["workspace": .string(location.workspace.publicID)])
     }
@@ -86,24 +81,6 @@ struct BrowserCallerTarget: Sendable, Equatable {
     var json: JSONValue {
         ["tab": .string(tab.id), "pane": .string(pane.id), "screen": .string(screen.id), "workspace": .string(workspace.publicID),
          "session": .optional(workspace.sessionID), "url": .optional(tab.url)]
-    }
-
-    /// `own` first, then the workspaces of its sidebar group, then the rest of its window, each by
-    /// sidebar distance from `own` (above before below on a tie). A group outside any window keeps
-    /// to its own members; no other window's workspace is ever near.
-    static func nearbyWorkspaces(of own: ControlWorkspaceInfo, in topology: ControlTopology) -> [ControlWorkspaceInfo] {
-        let order = topology.windows.first { $0.workspaceIDs.contains(own.id) }?.workspaceIDs
-        let others = topology.workspaces.filter { $0.id != own.id }
-        guard let order, let at = order.firstIndex(of: own.id) else {
-            return [own] + (own.groupID.map { group in others.filter { $0.groupID == group } } ?? [])
-        }
-        let position = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        let windowed = others.compactMap { workspace in position[workspace.id].map { (workspace, $0) } }
-        func nearest(_ rows: [(ControlWorkspaceInfo, Int)]) -> [ControlWorkspaceInfo] {
-            rows.sorted { (abs($0.1 - at), $0.1) < (abs($1.1 - at), $1.1) }.map(\.0)
-        }
-        let sameGroup = { (workspace: ControlWorkspaceInfo) in own.groupID != nil && workspace.groupID == own.groupID }
-        return [own] + nearest(windowed.filter { sameGroup($0.0) }) + nearest(windowed.filter { !sameGroup($0.0) })
     }
 
     /// The browser of `workspace` to drive; `location` orders its panes from the caller's chat.
@@ -188,7 +165,7 @@ extension ControlRouter {
         guard request.target == nil, browserAction,
               request.callerAgentSession != nil || request.callerTerminal != nil || request.callerHomeChat else { return }
         let caller = ControlCaller(agentSession: request.callerAgentSession, terminalID: request.callerTerminal,
-                                   homeChat: request.callerHomeChat)
+                                   homeChat: request.callerHomeChat, workspaceKey: request.callerWorkspace)
         guard let location = ControlCallerLocation.resolve(caller, in: topology) else {
             throw BrowserCallerTarget.missingCaller(caller)
         }

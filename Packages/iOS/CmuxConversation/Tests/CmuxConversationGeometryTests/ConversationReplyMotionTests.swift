@@ -132,4 +132,18 @@ import Testing
         // Full size and drifted 12 pt left at the threshold.
         #expect(ConversationReplyMotion.indicatorFrame(restingCenter: center, isOutgoing: true, offset: 40) == CGRect(x: 188, y: 5, width: 26, height: 26))
     }
+
+    /// A bubble that takes no reply (not sent yet) still answers a reply swipe (I27: "it refuses to
+    /// swipe right"): a resistive pull that never uncovers the arrow, so it never reads as a reply.
+    @Test func aRowThatTakesNoReplyRubberBandsShortOfTheArrow() {
+        #expect(ConversationReplyMotion.rubberBandOffset(forTranslation: -10) == 0)
+        var previous: CGFloat = 0
+        for step in 1...400 {
+            let offset = ConversationReplyMotion.rubberBandOffset(forTranslation: CGFloat(step))
+            #expect(offset > previous, "the pull keeps answering the finger at \(step) pt")
+            #expect(offset < ConversationReplyMotion.showIndicatorThreshold, "no arrow at \(step) pt")
+            previous = offset
+        }
+        #expect(ConversationReplyMotion.rubberBandOffset(forTranslation: 40) > 5, "visible within a short swipe")
+    }
 }

@@ -98,7 +98,7 @@ class SignerParityCompareTests(unittest.TestCase):
     def run_compare(self, a: Path, b: Path):
         out = Path(self.tmp.name) / "out.json"
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out),
-                               "--labels", "codesign,rcodesign"], capture_output=True, text=True)
+                               "--labels", "codesign,rcodesign"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return proc, json.loads(out.read_text())
 
     def setUp(self):
@@ -197,7 +197,7 @@ class ReviewFindingTests(unittest.TestCase):
     def compare(self, a: Path, b: Path) -> tuple[int, list]:
         out = self.root / "out.json"
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return proc.returncode, json.loads(out.read_text())["payload_failures"]
 
     def test_manifest_whitespace_is_payload(self):
@@ -277,7 +277,7 @@ class ReviewFindingTests(unittest.TestCase):
         b = make_app(self.root / "b", tool=macho(b"T" * 32, b"c"))
         (a / "Contents/_CodeSignature/CodeResources").unlink()
         out = self.root / "out.json"
-        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out)], capture_output=True, text=True)
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(out.read_text())["code_resources_differences"],
                          {"Contents/_CodeSignature/CodeResources": ["only in B"]})
@@ -320,14 +320,14 @@ class ReviewFindingTests(unittest.TestCase):
         self.assertEqual(self.compare(a, b)[0], 1)
         out = self.root / "out.json"
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out), "--input", str(u)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("input-signature residue (A): Contents/MacOS/Demo: 16 bytes", proc.stdout)
         other = bytearray(old_tail)
         other[-16:] = b"SOMETHINGELSE!!!"
         v = make_app(self.root / "v", tool=bytes(other))
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out), "--input", str(v)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(proc.returncode, 1)
 
     def test_setuid_bit_is_payload(self):
@@ -484,7 +484,7 @@ class StrictFixture(unittest.TestCase):
         out = self.root / "out.json"
         out.unlink(missing_ok=True)
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out), "--strict"],
-                              capture_output=True, text=True, env=env)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         return proc, json.loads(out.read_text()) if out.exists() else {}
 
     def signer_cms_of(self, body: bytes) -> bytes:
@@ -513,7 +513,7 @@ class StrictModeTests(StrictFixture):
         self.assertRegex(proc.stdout, r"strict parity: FAIL \(\d+ differences\)")
         out = self.root / "default.json"
         self.assertEqual(subprocess.run([sys.executable, "-I", str(SCRIPT), str(a), str(b), str(out)],
-                                        capture_output=True).returncode, 0)
+                                        capture_output=True, stdin=subprocess.DEVNULL).returncode, 0)
 
     def test_unsigned_attributes_other_than_the_timestamp_fail(self):
         stamp = attribute(spc.TIMESTAMP_TOKEN, seq())
@@ -680,7 +680,7 @@ class StrictReviewFindingTests(StrictFixture):
 
     def test_missing_roots_fail(self):
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.root / "nope-a"), str(self.root / "nope-b"),
-                               str(self.root / "out.json"), "--strict"], capture_output=True, text=True)
+                               str(self.root / "out.json"), "--strict"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("strict parity: FAIL (not a directory", proc.stdout)
 

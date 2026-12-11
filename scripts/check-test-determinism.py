@@ -4057,8 +4057,11 @@ def _is_private_ipv4(text: str) -> bool:
     return False
 
 
-def detect_fixed_port_bind(line: str) -> bool:
+def detect_fixed_port_bind(line: str, suffix: str) -> bool:
     if not _BIND_VERB.search(line):
+        return False
+    executable = _executable_code_positions(line, suffix)
+    if not any(executable[verb.start()] for verb in _BIND_VERB.finditer(line)):
         return False
     for match in _HOST_PORT_TUPLE.finditer(line):
         try:
@@ -4108,6 +4111,20 @@ def _sleep_in_loop(lines: list[str], idx: int) -> bool:
     return False
 
 
+# A one-line JS/TS helper definition (`const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));`)
+# declares a sleep; it runs nothing where it is written, so the lines after it are not gated by it. A call of the
+# helper followed by an assertion is a different line, and is not judged here.
+_JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+_JS_HELPER_DEFINITION = re.compile(r"^\s*(?:export\s+)?(?:const|let|var)\s+\w+\s*(?::[^=]+)?=\s*(?:async\s*)?\([^)]*\)\s*(?::[^=]+)?=>")
+
+
+def _sleep_in_one_line_helper(line: str, path_suffix: str) -> bool:
+    if path_suffix not in _JS_SUFFIXES or not _JS_HELPER_DEFINITION.search(line):
+        return False
+    code = line.split("//", 1)[0]
+    return code.count("(") == code.count(")") and code.count("{") == code.count("}")
+
+
 def detect_sleep_then_assert(lines: list[str], idx: int, path_suffix: str) -> bool:
     """Sleep on lines[idx] followed by an assertion within 3 non-blank lines."""
     line = lines[idx]
@@ -4117,6 +4134,8 @@ def detect_sleep_then_assert(lines: list[str], idx: int, path_suffix: str) -> bo
     if not is_sleep:
         return False
     if _sleep_in_loop(lines, idx):
+        return False
+    if _sleep_in_one_line_helper(line, path_suffix):
         return False
     seen = 0
     for j in range(idx + 1, len(lines)):
@@ -6047,7 +6066,7 @@ def scan_text(rel_posix: str, text: str) -> list[Finding]:
             findings.append(Finding(rel_posix, line_no, RULE_ASSERT_ON_DURATION, snippet))
         if line_no in live_network_lines:
             findings.append(Finding(rel_posix, line_no, RULE_LIVE_NETWORK_HOST, snippet))
-        if detect_fixed_port_bind(code):
+        if detect_fixed_port_bind(code, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_FIXED_PORT_BIND, snippet))
         if detect_sleep_then_assert(code_lines, i, suffix):
             findings.append(Finding(rel_posix, line_no, RULE_SLEEP_THEN_ASSERT, snippet))
@@ -6859,6 +6878,12 @@ def _self_test() -> int:
             "web/tests/c.ts",
             "const res = await fetch('https://api.openai.com/v1/items')\n",
             {RULE_LIVE_NETWORK_HOST},
+        ),
+        # A sleep statement in the test's own flow, then an assertion, still counts in TS.
+        (
+            "webviews/test/p31.test.ts",
+            "await new Promise((resolve) => setTimeout(resolve, 50));\nexpect(seen).toBe(1);\n",
+            {RULE_SLEEP_THEN_ASSERT},
         ),
         (
             "web/tests/c2.ts",
@@ -7789,6 +7814,11 @@ def _self_test() -> int:
             "tests/port.py",
             "server.bind(('127.0.0.1', 8080))\n",
             {RULE_FIXED_PORT_BIND},
+        ),
+        (
+            "webviews/test/port.test.ts",
+            'labelExposure("machine-chip.connect-800ms", timeline("connecting", 800));\n',
+            set(),
         ),
         (
             "tests/e.py",
@@ -8879,6 +8909,17 @@ def _self_test() -> int:
         (
             "tests/n29.py",
             'assert span < 5, "the duration was off"\n',
+        ),
+        # A one-line helper that declares a settle sleep runs nothing where it is written.
+        (
+            "webviews/test/n31.test.tsx",
+            (
+                "const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));\n"
+                "\n"
+                "test(\"fits\", () => {\n"
+                "  expect(layout(400)).toEqual({ card: 0 });\n"
+                "});\n"
+            ),
         ),
         # Rust: a test clock moved past the expiry, not waited for.
         (

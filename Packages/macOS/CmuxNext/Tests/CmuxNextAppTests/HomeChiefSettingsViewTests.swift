@@ -22,6 +22,11 @@ import Testing
         #expect(titles.defaultModel == Self.named("Opus 5.5"))
         #expect(titles.models.map(\.value) == ["claude-opus-5-5"])
         #expect(titles.defaultEffort == Self.named(HomeEngineStrings.effortTitle("high")))
+        // The pickers select these rows in place of a Default item (HomeChiefSettingsStandingTests).
+        if titles.standingModel != nil {
+            #expect(titles.standingModel == "claude-opus-5-5")
+            #expect(titles.standingEffort == "high")
+        }
     }
 
     /// The effective engine includes the owner's choice, so a chosen field's
@@ -77,10 +82,10 @@ import Testing
         view.frame.size = view.fittingSize
         view.layoutSubtreeIfNeeded()
         #expect(view.fittingSize.width == HomeChiefSettingsView.width)
-        // The name field runs from beside the avatar to the card's trailing inset.
+        // The name field runs from beside the avatar to its group's trailing padding (``HomeChiefFormGroup``).
         let box = try #require(fields.first?.superview)
         let trailing = view.convert(box.bounds, from: box).maxX
-        #expect(abs(trailing - (HomeChiefSettingsView.width - HomeChiefSettingsView.inset)) < 1)
+        #expect(abs(trailing - (HomeChiefSettingsView.width - HomeChiefSettingsView.inset - HomeChiefFormGroup.padding)) < 1)
     }
 
     @Test func leavingAnUnchangedNameRenamesNothing() async {

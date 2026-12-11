@@ -15,17 +15,31 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         /// True when `model` is what the default resolves to; nil from an
         /// older Mac, which does not say.
         public var modelIsDefault: Bool?
+        /// The harness Chief compacts its memory, describes images and judges
+        /// reactions on, when the owner set one (engine.json's
+        /// `compactor_harness`); nil: the brain's Claude route
+        /// (optchat-chief `host::compactor_harness_for`). Read for the AI consent
+        /// (``ChiefAIProviders``).
+        public var compactorHarness: String?
+        /// The reaction classifier's harness when the owner set one (engine.json
+        /// or cmux.json); nil: the compactor's.
+        public var classifierHarness: String?
 
-        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil) {
+        public init(harness: String? = nil, model: String? = nil, effort: String? = nil, modelIsDefault: Bool? = nil,
+                    compactorHarness: String? = nil, classifierHarness: String? = nil) {
             self.harness = harness
             self.model = model
             self.effort = effort
             self.modelIsDefault = modelIsDefault
+            self.compactorHarness = compactorHarness
+            self.classifierHarness = classifierHarness
         }
 
         enum CodingKeys: String, CodingKey {
             case harness, model, effort
             case modelIsDefault = "model_is_default"
+            case compactorHarness = "compactor_harness"
+            case classifierHarness = "classifier_harness"
         }
     }
 
@@ -174,6 +188,23 @@ public struct ChiefEngineReport: Codable, Sendable, Equatable {
         return nil
     }
 
+    /// The model the default runs, when the Mac resolves it and offers it to pick: the Model picker
+    /// selects that row while no model is chosen, in place of a "Default" item (Lucas 2026-12-08).
+    /// nil from an older Mac, which keeps the "Default" item.
+    public var standingModelID: String? {
+        let resolved = offered.defaultModel?.id ?? defaultEntry?.resolvesTo.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (engine.modelIsDefault == true ? engine.model : nil)
+        guard let resolved, resolved != "default", pickableModels.contains(where: { $0.id == resolved }) else { return nil }
+        return resolved
+    }
+
+    /// The effort that runs while none is chosen, when the Mac offers it: the Effort picker selects it
+    /// in place of a "Default" item.
+    public var standingEffort: String? {
+        guard let effort = engine.effort, offered.efforts.contains(effort) else { return nil }
+        return effort
+    }
+
     /// The models to pick, without acpmux's "default" entry.
     public var pickableModels: [Model] { offered.models.filter { $0.id != "default" } }
 
@@ -198,9 +229,11 @@ public struct ChiefControlError: Error, Sendable, Equatable, CustomStringConvert
     public var reason: String?
     public var message: String
 
+    /// The Mac's own words for anything but the states the phone names itself; an
+    /// `origin.forbidden` is the Mac's refusal, never a phone rule (T45, Aziz: "Everything
+    /// should be allowed by default.").
     public var description: String {
         switch (code, reason) {
-        case ("origin.forbidden", _): return String(localized: "This Mac does not let a phone change Chief.")
         case (_, "not_configured"?): return String(localized: "Chief isn't running on this Mac. Open Home in cmux on the Mac to start it.")
         case (_, "unavailable"?): return String(localized: "Chief isn't answering on this Mac.")
         default: return message.isEmpty ? code : message

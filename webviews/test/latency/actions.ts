@@ -222,10 +222,17 @@ const diffActions: LatencyAction[] = [
       await helpers(page);
       const values = (await page.evaluate("window.__lh.overflows()")) as string[];
       const target = values[0] === "wrap" ? "scroll" : "wrap";
+      // Word wrap lives inside the "..." menu's Display submenu (toolbar-model.ts displayMenuItems).
+      if (!(await page.$('[data-option="word-wrap"]'))) {
+        if (!(await page.$('[data-option="display"]'))) await page.click("#options-button");
+        await page.waitForSelector('[data-option="display"]');
+        await page.click('[data-option="display"]');
+      }
+      await page.waitForSelector('[data-option="word-wrap"]');
       return `(() => { const t = window.__lh.overflows(); return t.length > 0 && t.every((x) => x === ${js(target)}); })()`;
     },
     async input(page) {
-      await page.click("#wrap-toggle");
+      await page.click('[data-option="word-wrap"]');
     },
     settle: quiet,
   },
@@ -236,6 +243,11 @@ const diffActions: LatencyAction[] = [
       await page.keyboard.press("Escape");
       const atTop = (await page.evaluate(`window.__lh.headerAtTop("file150.ts")`)) as boolean;
       const target = atTop ? "file030.ts" : "file150.ts";
+      // Jump to file shows while the files list is hidden (toolbar-model.ts jumpToFileShown).
+      if ((await attr(page, "body", "data-files-hidden")) !== "true") {
+        await page.click("#files-toggle");
+        await page.waitForFunction(() => !document.querySelector<HTMLElement>("#files-sidebar")?.dataset.filesMotion);
+      }
       await page.click("#jump-to-file-button");
       await page.waitForSelector(".jump-palette-input");
       await page.fill(".jump-palette-input", target.replace(".ts", ""));
@@ -596,7 +608,7 @@ const agentPaneActions: LatencyAction[] = [
         w.__pasteShot = new File([blob], "image.png", { type: "image/png" });
       });
       await page.focus(editor);
-      return `document.querySelector(".acpmux-attachments .acpmux-attachment") !== null`;
+      return `document.querySelector(".acpmux-md-inline-chip, .acpmux-attachments .acpmux-attachment") !== null`;
     },
     async input(page) {
       await page.evaluate(() => {
@@ -609,10 +621,10 @@ const agentPaneActions: LatencyAction[] = [
       });
     },
     async settle(page) {
-      // The read chip, then none: the next run starts from an empty strip.
+      // The read chip, then none: the next run starts from an empty prompt.
       await page.waitForFunction(
         () =>
-          !document.querySelector(".acpmux-attachment[aria-busy='true']") &&
+          !document.querySelector(".acpmux-attachment[aria-busy='true'], .acpmux-md-inline-chip[aria-busy='true']") &&
           !!document.querySelector(".acpmux-attachment-remove"),
         undefined,
         { timeout: 15_000 },
@@ -620,7 +632,7 @@ const agentPaneActions: LatencyAction[] = [
       await page.evaluate(() => {
         for (const remove of document.querySelectorAll<HTMLButtonElement>(".acpmux-attachment-remove")) remove.click();
       });
-      await page.waitForFunction(() => document.querySelector(".acpmux-attachment") === null);
+      await page.waitForFunction(() => document.querySelector(".acpmux-attachment, .acpmux-md-inline-chip") === null);
       await quiet(page);
     },
   },
@@ -759,7 +771,8 @@ async function seedDraft(page: Page, chars: number): Promise<void> {
     composerEditor,
   );
   if (length < chars * 0.9) throw new Error(`draft fixture laid ${length} of ${chars} characters inline`);
-  if (await page.$(".acpmux-attachments .acpmux-attachment")) throw new Error("draft fixture became a paste chip");
+  if (await page.$(".acpmux-attachments .acpmux-attachment, .acpmux-md-inline-chip"))
+    throw new Error("draft fixture became a paste chip");
   await page.evaluate((chars) => ((window as unknown as { __latencyDraft?: number }).__latencyDraft = chars), chars);
 }
 
@@ -1350,6 +1363,105 @@ function liveScroll(style: string): LatencyPageSpec {
 
 export const LIVE_BACKGROUND_PAGES: LatencyPageSpec[] = ["none", "aurora", "grain"].map(liveScroll);
 
+// The sidebar's chat history (test/latency/sidebar-chats.html): Earlier with 500 chats, host delay
+// 40 ms. Each action starts from Earlier open and scrolled to its top.
+const SC_ROWS = `window.__latencySidebarChats.mounted()`;
+
+async function sidebarChatsOpen(page: Page): Promise<void> {
+  if ((await attr(page, ".sc-header-foldable", "aria-expanded")) === "false") {
+    await page.click(".sc-header-foldable");
+    await page.waitForFunction(`${SC_ROWS} > 0`);
+  }
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await quiet(page);
+}
+
+function sidebarChatsActions(windowed: boolean): LatencyAction[] {
+  const id = (name: string) => `sidebar-chats${windowed ? ".windowed" : ""}.${name}`;
+  return [
+    {
+      id: id("open"),
+      name: "open to content",
+      async prepare(page) {
+        await sidebarChatsOpen(page);
+        const opens = Number((await attr(page, "html", "data-opens")) ?? 0) + 1;
+        // The page booted again and drew its first chat row.
+        return `document.documentElement.dataset.opens === "${opens}" && document.querySelector(".sc-row[data-chat]") !== null`;
+      },
+      async input(page) {
+        await page.evaluate("window.__latency.markInput('open'); window.__latencySidebarChats.reopen()");
+      },
+      settle: quiet,
+    },
+    {
+      id: id("rename"),
+      name: "rename to paint",
+      async prepare(page) {
+        await sidebarChatsOpen(page);
+        const next = Number(await page.evaluate("window.__latencySidebarChats.renames()")) + 1;
+        return `document.querySelector('.sc-row[data-chat="chat-3"] .sc-title')?.textContent === "Renamed chat ${next}"`;
+      },
+      async input(page) {
+        await page.evaluate("window.__latency.markInput('rename'); window.__latencySidebarChats.rename(3)");
+      },
+      settle: quiet,
+    },
+    {
+      id: id("fold"),
+      name: "fold Earlier",
+      async prepare(page) {
+        await sidebarChatsOpen(page);
+        return `document.querySelector(".sc-header-foldable")?.getAttribute("aria-expanded") === "false" && ${SC_ROWS} === 0`;
+      },
+      async input(page) {
+        await page.click(".sc-header-foldable");
+      },
+      settle: quiet,
+    },
+    {
+      id: id("unfold"),
+      name: "unfold Earlier",
+      async prepare(page) {
+        await sidebarChatsOpen(page);
+        await page.click(".sc-header-foldable");
+        await page.waitForFunction(`${SC_ROWS} === 0`);
+        await quiet(page);
+        return `document.querySelector(".sc-header-foldable")?.getAttribute("aria-expanded") === "true" && ${SC_ROWS} > 0`;
+      },
+      async input(page) {
+        await page.click(".sc-header-foldable");
+      },
+      settle: quiet,
+    },
+    {
+      id: id("more"),
+      name: "show more",
+      async prepare(page) {
+        await sidebarChatsOpen(page);
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await page.waitForSelector('.sc-tail[data-tail="more"]');
+        await quiet(page);
+        // The tail answers the click: Loading, or the next chat under the last.
+        const next = Number(await page.evaluate("window.__latencySidebarChats.loaded()"));
+        return `document.querySelector(".sc-tail")?.getAttribute("data-tail") !== "more" ||
+          document.querySelector('.sc-row[data-chat="chat-${next}"]') !== null`;
+      },
+      async input(page) {
+        await page.click('.sc-tail[data-tail="more"]');
+      },
+      settle: quiet,
+    },
+  ];
+}
+
+/** Earlier at 500 chats: against a host without the slice stream (every row mounts) and with it. */
+export const SIDEBAR_CHATS_PAGES: LatencyPageSpec[] = [false, true].map((windowed) => ({
+  name: windowed ? "sidebar chats windowed" : "sidebar chats",
+  path: `/test/latency/sidebar-chats.html?n=500${windowed ? "&slice" : ""}`,
+  ready: `document.querySelector(".sc-row[data-chat]") !== null`,
+  actions: sidebarChatsActions(windowed),
+}));
+
 export const PAGES: LatencyPageSpec[] = [
   DIFF_PAGE,
   MARKDOWN_PAGE,
@@ -1369,4 +1481,6 @@ export const PAGES: LatencyPageSpec[] = [
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? CHAT_SWITCH_PAGES : []),
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? GLASS_PAGES : []),
   ...(process.env.CMUX_LATENCY_EXPERIMENTS === "1" ? LIVE_BACKGROUND_PAGES : []),
+  // The sidebar's chat history at 500 chats: run on demand with CMUX_LATENCY_SIDEBAR=1.
+  ...(process.env.CMUX_LATENCY_SIDEBAR === "1" ? SIDEBAR_CHATS_PAGES : []),
 ];

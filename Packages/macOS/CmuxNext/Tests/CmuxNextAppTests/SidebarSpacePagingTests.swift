@@ -35,4 +35,21 @@ struct SidebarSpacePagingTests {
         sidebar.spacePaging.page(by: -1)
         #expect(model.activeProfileID == ProfileKey("space1"))
     }
+
+    /// A dot click while the fingers still hold the pages: the pages showed the old space, so they go and the next
+    /// event of the swipe starts again from the space the click chose.
+    @Test func aSelectionMidSwipeEndsTheHeldPages() {
+        let (model, sidebar) = sidebar()
+        Motion.reduceMotionOverride = true
+        defer { Motion.reduceMotionOverride = nil }
+
+        sidebar.spacePaging.scroll(.began, deltaX: -60, time: 0)
+        #expect(sidebar.spacePaging.neighbor?.index == 1)
+        model.apply(.switchProfile(ProfileKey("space2")))
+        sidebar.spacePaging.modelDidSwitch()
+        #expect(sidebar.spacePaging.neighbor == nil)
+
+        sidebar.spacePaging.scroll(.changed, deltaX: 60, time: 0.05)
+        #expect(sidebar.spacePaging.neighbor?.index == 1, "the swipe goes on from space 2, toward space 1")
+    }
 }

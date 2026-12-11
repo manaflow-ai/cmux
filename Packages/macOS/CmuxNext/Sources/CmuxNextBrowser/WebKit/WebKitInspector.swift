@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import WebKit
 
 /// Drives Safari's Web Inspector for any `WKWebView` in the app: a WebKit
@@ -27,14 +28,13 @@ public struct WebKitInspector {
 
     /// Lets the inspector open for this web view (all builds).
     public func prepare() {
-        if !webView.isInspectable { webView.isInspectable = true }
+        if !webView.isInspectable, !webView.cmuxIsSuspended { webView.isInspectable = true }
     }
 
     /// Whether the inspector is shown.
     public var isVisible: Bool {
-        guard let inspector, inspector.responds(to: Selector(("isVisible"))) else { return false }
-        // crash-allow: guarded by responds(to: isVisible) above; KVC's "visible" getter search finds -isVisible, so no undefined-key exception
-        return inspector.value(forKey: "visible") as? Bool ?? false
+        guard let inspector else { return false }
+        return CheckedKVC.get("visible", of: inspector) as? Bool ?? false
     }
 
     /// Shows the inspector; with `panel`, on that tab when WebKit can
@@ -52,11 +52,7 @@ public struct WebKitInspector {
     /// (Safari's Develop > Start Element Selection).
     public func inspectElement() {
         call("show")
-        let active = inspector.flatMap { inspector in
-            inspector.responds(to: Selector(("isElementSelectionActive")))
-                // crash-allow: guarded by responds(to: isElementSelectionActive) above; KVC's getter search finds it, so no undefined-key exception
-                ? inspector.value(forKey: "elementSelectionActive") as? Bool : nil
-        } ?? false
+        let active = inspector.flatMap { CheckedKVC.get("elementSelectionActive", of: $0) as? Bool } ?? false
         if !active { call("toggleElementSelection") }
     }
 

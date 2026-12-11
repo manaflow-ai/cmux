@@ -14,10 +14,11 @@ import { useEffect, useRef, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
 
-type Curve = "standard" | "linear" | "ease-out" | "slow" | "before";
+type Curve = "standard" | "linear" | "ease-out" | "slow" | "before" | "queued-90" | "queued-120" | "queued-150";
 type DwellDemoProps = { curve: Curve };
 
 const LANES = [
+  // motion-allow: a pointer pass length under test, not a motion
   { label: "80 ms pass", stay: 80 },
   { label: "200 ms pass", stay: 200 },
   { label: "stays", stay: Infinity },
@@ -38,6 +39,7 @@ function HoverDwellDemo({ curve }: DwellDemoProps) {
         rows.current.forEach((row, index) => {
           row?.setAttribute("data-dwell-hover", "");
           const stay = LANES[index]!.stay;
+          // gallery-capture: every arm's play `ran` waits for the dwell to end (data-dwell-done).
           if (Number.isFinite(stay))
             timers.push(window.setTimeout(() => row?.removeAttribute("data-dwell-hover"), stay));
         });
@@ -103,6 +105,7 @@ export default componentEntry<DwellDemoProps>({
     Promise.all([import("../../pages/shared/desktop.css"), import("./motion.css"), import("./motion.gallery.css")]),
   variants: {
     standard: {
+      // motion-allow: the hover reveal's own out token (--cmux-hover-reveal-out), not a scale step
       note: "Picked: 400 ms cubic-bezier(0.4, 0, 0.2, 1) in, 180 ms ease-in out. A pass stays faint; a look reads.",
       props: { curve: "standard" },
       play: ran,
@@ -118,7 +121,26 @@ export default componentEntry<DwellDemoProps>({
       props: { curve: "slow" },
       play: ran,
     },
+    // Queued prompt row's actions (ask-0b971a8f69, Leo 2026-11-27: "this animation for this coming out
+    // is a bit slow"): the standard ramp is 400 ms in, so Steer, trash and the menu took most of half a
+    // second to arrive. Arms: in 90, 120 or 150 ms on the scale's ease-out, out on the quick step.
+    "queued-90": {
+      note: "Queued row actions: 90 ms ease-out in, quick step out. Snappiest; Steer's glyph barely reads as a fade.",
+      props: { curve: "queued-90" },
+      play: ran,
+    },
+    "queued-120": {
+      note: "Picked for the queued row's actions: the scale's micro step, ease-out, in; the quick step out. Full by the time the eye lands.",
+      props: { curve: "queued-120" },
+      play: ran,
+    },
+    "queued-150": {
+      note: "Queued row actions: 150 ms ease-out in, quick step out. Still reads as a fade, a touch behind the pointer.",
+      props: { curve: "queued-150" },
+      play: ran,
+    },
     before: {
+      // motion-allow: the historical before values
       note: "Before: 100 ms delay, then 120 ms. A pass shows nothing; a 200 ms look flashes to full.",
       props: { curve: "before" },
       play: ran,

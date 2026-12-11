@@ -131,9 +131,7 @@ fn holder(lock: &Path) -> Option<i32> {
 
 /// Whether process `pid` still runs.
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks that the process exists.
-    let found = unsafe { libc::kill(pid, 0) } == 0;
-    found || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 fn timeout(pid: i32, limit: Duration) -> String {
@@ -163,6 +161,7 @@ fn stop_daemon(global: &GlobalArgs, home: &ChiefHome) -> i32 {
             force: false,
             end_terminals: true,
             restore_wait: crate::local_owner::RESTORE_DEADLINE,
+            if_idle: false,
         },
         session: None,
     };

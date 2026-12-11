@@ -53,33 +53,44 @@ struct AgentPaneTransportContextTests {
         let sessions: [Any] = ["foreign", NSNull(), 7]
         for session in sessions {
             let frame = try Self.text(method, ["sessionId": session])
-            guard case .refuse(.refuse(.sessionNotInPane, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
+            guard case .refuse(.refuse(.sessionNotInPane, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
                 Issue.record("Context request escaped the pane's session scope")
                 continue
             }
         }
         let frame = try Self.text(method, [:])
-        guard case .refuse(.refuse(.sessionNotInPane, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
+        guard case .refuse(.refuse(.sessionNotInPane, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
             Issue.record("Context request accepted a missing session")
             return
         }
     }
 
     @Test(arguments: ["_acpmux/context", "_acpmux/context_override"])
-    func forgedParamsAndMetadataAreRefused(method: String) throws {
-        for key in ["cwd", "host", "unknown", "_meta"] {
+    func forgedParamsAreDroppedAndForgedMetadataIsRefused(method: String) throws {
+        // The relay drops a key the method does not take instead of refusing the chat (#49717,
+        // cc99177d8ed): the forged folder never reaches the daemon.
+        for key in ["cwd", "host", "unknown"] {
             let frame = try Self.text(method, ["sessionId": "own", key: "/other/project"])
-            guard case .refuse(.refuse(.intentInvalid, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
-                Issue.record("Context request accepted \(key)")
+            guard case .frame(_, let box) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
+                Issue.record("Context request with a forged \(key) was refused, not stripped")
                 continue
             }
+            let encoded = try #require(box.encoded(id: nil))
+            let object = try #require(JSONSerialization.jsonObject(with: Data(encoded.utf8)) as? [String: Any])
+            let sent = try #require(object["params"] as? [String: Any])
+            #expect(NSDictionary(dictionary: sent).isEqual(to: ["sessionId": "own"]), "\(key) reached the wire")
+        }
+        let frame = try Self.text(method, ["sessionId": "own", "_meta": "/other/project"])
+        guard case .refuse(.refuse(.intentInvalid, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot()) else {
+            Issue.record("Context request accepted a forged _meta")
+            return
         }
     }
 
     @Test(arguments: ["_acpmux/context", "_acpmux/context_override"])
     func contextCannotReplaceTheHandshake(method: String) throws {
         let frame = try Self.text(method, ["sessionId": "own"])
-        guard case .refuse(.refuse(.firstFrameNotInitialize, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot(first: true)) else {
+        guard case .refuse(.refuse(.firstFrameNotInitialize, _, _, _), _) = AgentPaneTransport.checkOne(frame, Self.snapshot(first: true)) else {
             Issue.record("Context bypassed the initialize handshake")
             return
         }

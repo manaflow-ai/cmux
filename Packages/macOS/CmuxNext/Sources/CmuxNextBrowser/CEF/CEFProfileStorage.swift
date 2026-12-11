@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Chromium storage paths, keyed by the daemon's profile id
@@ -9,6 +10,17 @@ public import Foundation
 /// data dir, and it keeps extensions and cookies per profile. Chrome style
 /// requires each profile directory to be a direct child of the root; any
 /// other path silently becomes an off-the-record profile.
+///
+/// `Resources/Info.plist` sets `CrProductDirName` to
+/// `$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium` (and channel identity scripts keep
+/// it synced when rewriting `CFBundleIdentifier`) so Chromium 159+'s
+/// `GetDefaultUserDataDirectory()` matches `root` for canonical launches (`v10`
+/// Keychain encryption) while isolating any foreign `--user-data-dir` (`v11`).
+/// For all shipped channels and standard tagged DEV builds,
+/// `BuildIdentity.stateFolderName(for:)` equals the bundle ID; DEV-only copies
+/// whose `CMUX_TAG` differs from their bundle ID suffix use `<bundleID>--<tag>`
+/// and already pass `--use-mock-keychain`. Keep `root` and `CrProductDirName`
+/// in sync (see `plans/cmux-next/browser.md`).
 public nonisolated struct CEFProfileStorage: Hashable, Sendable {
     public var root: URL
 
@@ -16,14 +28,16 @@ public nonisolated struct CEFProfileStorage: Hashable, Sendable {
         self.root = root
     }
 
-    /// Storage for the running app. Tagged DEV builds have distinct bundle
-    /// ids, so their data never mixes with release data.
+    /// Storage for the running app: `<Application Support>/<folder>/Chromium`, the folder the bundle id's
+    /// (``BuildIdentity/stateFolderName(for:)`` of `build`, this process's by default), so a DEV build's
+    /// cookies and logins never mix with release data or another copy's.
     public static func forApplication(
         bundleIdentifier: String?,
+        build: BuildIdentity = BuildStatePaths.current.build,
         applicationSupport: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     ) -> CEFProfileStorage {
         let support = applicationSupport ?? URL(filePath: NSTemporaryDirectory())
-        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
+        let bundle = build.stateFolderName(for: bundleIdentifier) ?? "com.cmuxterm.app.next"
         return CEFProfileStorage(root: support.appending(path: bundle).appending(path: "Chromium"))
     }
 

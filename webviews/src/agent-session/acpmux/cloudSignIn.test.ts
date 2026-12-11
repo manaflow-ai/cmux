@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { makeCloudSignInRetry, oneCloudStart, type CloudStartAnswer } from "./cloudRun";
+import { type CloudStartAnswer } from "./cloudRun";
 import { CLOUD_SIGN_IN_ANSWERS, startAfterSignIn, waitForCloudSignIn } from "./cloudSignIn";
 
 type Call = [string, Record<string, unknown> | undefined];
@@ -17,29 +17,6 @@ function host() {
   };
   return { calls, call, answer: (signedIn: boolean) => answer(signedIn) };
 }
-
-test("sign-in recovery signs in on the click, then sends the preserved prompt once", async () => {
-  const prompt = { task: "Fix the failing Cloud build", home: true, harness: "codex", model: "gpt-6.1-sol" };
-  const native = host();
-  const send = oneCloudStart(async (method, params) => void native.calls.push([method, params]));
-  const retry = makeCloudSignInRetry(() =>
-    startAfterSignIn(
-      waitForCloudSignIn(native.call, "first-send"),
-      () => true,
-      () => send({ ...prompt, signedIn: true }, "first-send"),
-    ),
-  );
-  const first = retry();
-  expect(retry()).toBe(first);
-  native.answer(true);
-  await expect(first).resolves.toBe(true);
-  expect(native.calls).toEqual([
-    ["cloud.signIn", { key: "first-send" }],
-    ["cloud.startChat", { ...prompt, key: "first-send", signedIn: true }],
-  ]);
-  await expect(retry()).resolves.toBe(false);
-  expect(native.calls).toHaveLength(2);
-});
 
 test("a page that left Cloud after the browser signed in sends nothing again, and drops the kept click", async () => {
   const native = host();

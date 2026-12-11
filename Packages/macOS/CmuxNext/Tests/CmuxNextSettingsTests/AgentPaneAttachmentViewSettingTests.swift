@@ -2,9 +2,8 @@ import CmuxNextSettings
 import Testing
 
 /// `agentPane.attachmentView`: how the composer and sent messages show attachments, inline by
-/// default (Leo: "the actual input, as a default, I don't think it's gonna be worse to put the
-/// things inline, like how iMessage on Mac does it"). It reaches the page on the `composer` event
-/// (webviews composerSettings.ts).
+/// default (one place for an attachment: inline in the text where it was added, as Messages does).
+/// It reaches the page on the `composer` event (webviews composerSettings.ts).
 struct AgentPaneAttachmentViewSettingTests {
     @Test func inlineByDefaultAndOnThePage() {
         let snapshot = CmuxConfigSnapshot.parse(.object([:]), validDensities: [], validMetrics: [])

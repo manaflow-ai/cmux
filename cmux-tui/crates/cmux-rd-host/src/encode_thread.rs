@@ -11,6 +11,7 @@
 use crate::clock::now_ns;
 use crate::desktop::FrameSource;
 use crate::Res;
+use cmux_rd_core::profile::EncodeProfile;
 use cmux_rd_engine::EncodeRequest;
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -21,6 +22,8 @@ use std::thread::JoinHandle;
 /// One request for the encode thread.
 struct Job {
     req: EncodeRequest,
+    /// When the engine's gate released the request (protocol clock, µs).
+    released_us: u64,
     /// Halve the encoder's bitrate before this frame's target is set (the engine dropped a
     /// frame too large to send).
     halve_first: bool,
@@ -36,15 +39,29 @@ pub struct Done {
 pub struct Frame {
     pub access_unit: Vec<u8>,
     pub idr: bool,
+    /// When the capture started, on the protocol clock in µs: from here to `t_capture_us` is
+    /// the frame's capture cost (Linux: the XShm readback and the I420 conversion; macOS:
+    /// taking ScreenCaptureKit's newest frame).
+    pub capture_start_us: u64,
+    /// Why the encoder made this IDR on its own (`None` when asked for, or a delta frame).
+    pub idr_cause: Option<&'static str>,
     /// When the capture ended, on the protocol clock in µs (the frame's timestamp).
     pub t_capture_us: u64,
-    /// When the encode ended, on the protocol clock in µs.
+    /// When the engine's gate released this frame's request, on the protocol clock in µs.
+    pub released_us: u64,
+    /// When the encoder was handed the picture, on the protocol clock in µs.
+    pub encode_start_us: u64,
+    /// When the encode ended (the bitstream was ready), on the protocol clock in µs.
     pub encoded_us: u64,
     /// The source's display and arrival times of the picture (measurement only).
     pub picked_times: Option<(u64, u64)>,
     pub encode_ms: f64,
     /// The encoder's bitrate after this frame.
     pub kbps: u32,
+    pub ltr_token: Option<u64>,
+    /// The profile this frame was encoded with, when the encoder applies one (None when it has
+    /// no ultra mode and kept its settings).
+    pub profile: Option<EncodeProfile>,
 }
 
 /// A nonblocking pipe: the encode thread writes a byte after each finished frame, so the loop
@@ -95,7 +112,7 @@ pub struct EncodeThread {
     /// The thread has a job.
     busy: bool,
     /// Requests the engine released while the thread was busy, oldest first.
-    queue: VecDeque<EncodeRequest>,
+    queue: VecDeque<(EncodeRequest, u64)>,
     halve_next: bool,
     name: String,
     kbps: u32,
@@ -153,7 +170,7 @@ impl EncodeThread {
 
     /// Encodes `req` after the frames already handed over; never waits.
     pub fn submit(&mut self, req: EncodeRequest) {
-        self.queue.push_back(req);
+        self.queue.push_back((req, now_ns() / 1000));
         self.start_next();
     }
 
@@ -183,8 +200,8 @@ impl EncodeThread {
         if self.busy {
             return;
         }
-        let Some(req) = self.queue.pop_front() else { return };
-        let job = Job { req, halve_first: std::mem::take(&mut self.halve_next) };
+        let Some((req, released_us)) = self.queue.pop_front() else { return };
+        let job = Job { req, released_us, halve_first: std::mem::take(&mut self.halve_next) };
         // The thread has no job (busy is false), so the one slot is free: this never waits.
         // A send error means the thread ended; take_done reports it.
         if let Some(jobs) = &self.jobs {
@@ -206,14 +223,28 @@ impl Drop for EncodeThread {
     }
 }
 
+/// The bitrate this frame encodes at: the engine's target, at most half the encoder's
+/// current rate after the engine dropped a frame too large to send (the halve used to be
+/// set and then overwritten by the target on the next line, so the retry was as large).
+fn frame_kbps(job: &Job, current_kbps: u32) -> u32 {
+    if job.halve_first {
+        job.req.target_kbps.min(current_kbps / 2)
+    } else {
+        job.req.target_kbps
+    }
+}
+
 fn encode_one(source: &mut dyn FrameSource, job: &Job) -> Res<Frame> {
     let req = &job.req;
+    source.set_picture(req.picture);
+    let capture_start_us = now_ns() / 1000;
     source.capture(req.damage)?;
+    source.set_acknowledged_ltr_tokens(&req.acknowledged_ltr_tokens);
+    source.set_force_ltr_refresh(req.force_ltr_refresh);
     let t_capture_us = now_ns() / 1000;
-    if job.halve_first {
-        source.set_bitrate(source.kbps() / 2);
-    }
-    source.set_bitrate(req.target_kbps);
+    source.set_profile(req.profile, req.refine);
+    source.set_changed_pixels(u64::from(req.damage.width) * u64::from(req.damage.height));
+    source.set_bitrate(frame_kbps(job, source.kbps()));
     let t0 = now_ns();
     let mut access_unit = Vec::new();
     let idr = source.encode(req.force_idr, t_capture_us as i64, &mut access_unit)?;
@@ -221,10 +252,20 @@ fn encode_one(source: &mut dyn FrameSource, job: &Job) -> Res<Frame> {
     Ok(Frame {
         access_unit,
         idr,
+        capture_start_us,
+        idr_cause: if idr { source.idr_cause() } else { None },
         t_capture_us,
+        released_us: job.released_us,
+        encode_start_us: t0 / 1000,
         encoded_us: t1 / 1000,
         picked_times: source.picked_times(),
         encode_ms: (t1 - t0) as f64 / 1e6,
         kbps: source.kbps(),
+        ltr_token: source.ltr_token(),
+        profile: source.applies_profile().then_some(req.profile),
     })
 }
+
+#[cfg(test)]
+#[path = "encode_thread_tests.rs"]
+mod tests;

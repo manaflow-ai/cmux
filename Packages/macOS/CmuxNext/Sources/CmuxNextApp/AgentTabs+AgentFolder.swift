@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextTabs
 import CmuxNextDaemon
 import Foundation
@@ -37,21 +38,25 @@ extension AgentTabStore {
     /// Agent chat tab `key`'s exact folder for a terminal opened from it
     /// (``AgentPaneModel/terminalFolder``). Only a chat this Mac's acpmux runs, on this Mac's
     /// daemon, in a folder that exists here: a Cloud, SSH or peer chat's folder is another
-    /// machine's path, even where the same path exists here: only a shell on that machine's `daemon` gets it (Lawrence, 2026-11-08).
+    /// machine's path, even where the same path exists here: only a shell on that machine's `daemon` gets it (Lawrence, 2026-11-08). Exists: the last off-main read (``FolderPresence``, #79960).
     func terminalFolder(of key: String, machine: String? = nil, on daemon: DaemonService? = nil) -> String? {
         let scoped = resolvedKey(tabKey(key, machine: machine ?? daemon?.machineID))
         if let daemon, !daemon.isLocal { return daemonForTabScoped(scoped) === daemon && remoteMachineID(of: scoped.key, machine: scoped.machine) == daemon.machineID ? views[scoped]?.model.terminalFolder : nil }
-        guard let folder = views[scoped]?.model.terminalFolder, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, WorkingURL.isDirectory(folder) else { return nil }
+        let candidate = views[scoped].map(\.model.terminalFolder) ?? NewTerminalFolderPolicy.localPageFolder(newTabPages[scoped]?.page.cwd, agentHomes: Self.agentHomes)
+        guard let folder = candidate, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, folderPresence.lastKnownDirectory(folder) else { return nil }
         return folder
     }
 
-    /// The workspace that holds agent tab `key`, on its local store.
+    /// Whether the user explicitly picked an agent-home folder on tab `key`.
+    func pickedAgentHome(of key: String, machine: String? = nil) -> Bool { views[resolvedKey(tabKey(key, machine: machine))]?.model.pickedAgentHome == true }
+
+    /// The workspace that holds agent tab `key`, on its local store; before a pane lists it (a chat starting first: path.no_start_folder), its opening pane's. Never the home folder.
     func workspace(holding key: String, machine: String? = nil) -> WorkspaceModel? {
         let scoped = tabKey(key, machine: machine)
         guard let store = tabStores[scoped] else { return nil }
         return store.workspaces.first { workspace in
             workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == scoped.key } } }
-        }
+        } ?? openedInPane[scoped].flatMap { store.workspace(containing: $0) }
     }
 
     /// The local folders of the workspace that holds agent tab `key`: its agent folder first, then
@@ -85,7 +90,7 @@ extension AgentTabStore {
         return workspace(holding: scoped.key, machine: scoped.machine)?.key?.rawValue
     }
 
-    /// `~/Library/Application Support/cmux/agent-home`, read once.
+    /// `~/Library/Application Support/cmux-next/agent-home`, read once.
     static let agentHomes = AgentHome.standard
 
     /// "Choose Folder…": the native folder sheet on the tab's pane, then the pick saved as the
