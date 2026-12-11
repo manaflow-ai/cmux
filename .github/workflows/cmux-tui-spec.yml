@@ -1152,6 +1152,43 @@ jobs:
             -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
             --test v2_gate_home --test v2_chat_recorded_stream --test permission_matrix
             --test daemon_list_order_start --test durable_watch_lifecycle --test transfer_cli --no-fail-fast)
+          # Probe commits can predate a workspace split (for example, acpmux-sandbox was added after several
+          # historical batch reds).  Cargo rejects an absent -p selector before it runs any tests, so retain the
+          # current package coverage while dropping only selectors that are not members of this checked-out tree.
+          metadata="$RUNNER_TEMP/acpmux-workspace-metadata.json"
+          cargo metadata --locked --no-deps --format-version 1 > "$metadata"
+          declare -A workspace_packages=()
+          while IFS= read -r package; do
+            [[ -n "$package" ]] && workspace_packages["$package"]=1
+          done < <(python3 - "$metadata" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              metadata = json.load(stream)
+          for package in metadata["packages"]:
+              print(package["name"])
+          PY
+          )
+          filtered_suites=(--locked) omitted_packages=()
+          for ((i = 1; i < ${#suites[@]}; i++)); do
+            if [[ "${suites[i]}" == -p ]]; then
+              package="${suites[i + 1]}"
+              if [[ -n "${workspace_packages[$package]+present}" ]]; then
+                filtered_suites+=(-p "$package")
+              else
+                omitted_packages+=("$package")
+              fi
+              i=$((i + 1))
+            else
+              filtered_suites+=("${suites[i]}")
+            fi
+          done
+          suites=("${filtered_suites[@]}")
+          if (( ${#omitted_packages[@]} )); then
+            echo "acpmux tests: omitted package selectors absent from this probe workspace: ${omitted_packages[*]}" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
           # transfer_cli holds the session-move matrix (RFD 0138): cmux#53758 merged three of its rows red, seen
           # only by the 3-hourly probe after merge (cmuxterm-hq session-move-matrix-probe.yml), because no pull
           # request job ran the suite.
