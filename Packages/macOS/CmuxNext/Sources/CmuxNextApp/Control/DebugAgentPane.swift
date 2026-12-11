@@ -246,7 +246,10 @@ enum DebugAgentPane {
         for controller in services.windows.controllers {
             guard let content = controller.content else { continue }
             if let requestedTab {
-                if let target = shown(content.panes.values.first(where: { $0.currentTabKey == requestedTab })) { return .success(target) } else { continue }
+                // The tab's own page (never the pane's previous one), also in a window behind another that has not drawn the selection.
+                guard let pane = content.panes.values.first(where: { $0.currentTabKey == requestedTab || $0.selectedTab?.id == requestedTab }),
+                      let view = services.agentTabs.existingView(requestedTab) else { continue }
+                return .success((pane.paneKey, view))
             }
             if let requested {
                 if let target = shown(content.paneController(key: requested) ?? content.panes.values.first(where: { $0.pane.resourceID?.rawValue == requested })) {
