@@ -3408,6 +3408,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let now = lookup.pool(for: id)
             #if DEBUG
             classified[id] = cells.name(now)
+            // A changed row with a cell and no record of the pool it drew from (`forgetRows`): `read` decides blind.
+            if ChatHostedRegistrations.probes > 0, lookup.shownPool[id] == nil, cell(for: id) != nil { ChatPerfSignal.count("chat.poolNoRecord") }
             // The probe's planted differences, each at the Nth changed row on screen whose pool changed.
             var forcedWrong = false
             if Self.plantsPool > 0 || Self.plantsPoolForce > 0, let was = lookup.shownPool[id], was != now, cell(for: id) != nil {
@@ -3417,13 +3419,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     // warm-up draw): it names the pool the row reads now, and the cell is from another.
                     lookup.shownPool[id] = now
                     ChatPerfSignal.count("chat.poolPlanted")
-                    NSLog("%@", "CHATBENCH {\"poolPlanted\":{\"how\":\"record\",\"id\":\"\(id.prefix(48))\",\"was\":\"\(was)\",\"now\":\"\(now)\"}}")
+                    ChatScrollBench.say("{\"poolPlanted\":{\"how\":\"record\",\"id\":\"\(id.prefix(48))\",\"was\":\"\(was)\",\"now\":\"\(now)\"}}")
                 }
                 if poolPlantsSeen == Self.plantsPoolForce {
                     // The decision itself made wrong, whichever way it is made: the probe has to say so.
                     forcedWrong = true
                     ChatPerfSignal.count("chat.poolPlanted")
-                    NSLog("%@", "CHATBENCH {\"poolPlanted\":{\"how\":\"decision\",\"id\":\"\(id.prefix(48))\",\"was\":\"\(was)\",\"now\":\"\(now)\"}}")
+                    ChatScrollBench.say("{\"poolPlanted\":{\"how\":\"decision\",\"id\":\"\(id.prefix(48))\",\"was\":\"\(was)\",\"now\":\"\(now)\"}}")
                 }
             }
             #endif
@@ -4472,7 +4474,7 @@ final class ChatHostedRegistrations {
         let now = name(lookup.pool(for: id))
         guard have != now else { return }
         ChatPerfSignal.count("chat.poolWarmOther")
-        NSLog("%@", "CHATBENCH {\"poolWarm\":{\"id\":\"\(id.prefix(48))\",\"made\":\"\(have)\",\"now\":\"\(now)\"}}")
+        ChatScrollBench.say("{\"poolWarm\":{\"id\":\"\(id.prefix(48))\",\"made\":\"\(have)\",\"now\":\"\(now)\"}}")
     }
 
     /// A cell is about to be drawn again without a dequeue (`via`: in place in a reload, or as it comes
@@ -4490,7 +4492,7 @@ final class ChatHostedRegistrations {
                                    "drew": lookup.shownPool[id] ?? "none", "nth": redrawn]
         if let data = try? JSONSerialization.data(withJSONObject: ["poolRedraw": said], options: [.sortedKeys]),
            let text = String(data: data, encoding: .utf8) {
-            NSLog("%@", "CHATBENCH " + text)
+            ChatScrollBench.say(text)
         }
     }
 
@@ -4498,8 +4500,11 @@ final class ChatHostedRegistrations {
         guard Self.probes > 0, reconfiguring.contains(id) else { return pool }
         probed += 1
         ChatPerfSignal.count("chat.poolProbed")
-        if probed % 200 == 0 { NSLog("%@", "CHATBENCH {\"poolProbe\":{\"probed\":\(probed),\"mismatched\":\(mismatched)}}") }
-        let stamp: String? = view.cellForItem(at: indexPath).flatMap { stamp(of: $0)?.pool }
+        if probed % 200 == 0 { ChatScrollBench.say("{\"poolProbe\":{\"probed\":\(probed),\"mismatched\":\(mismatched)}}") }
+        // The cell the collection view holds at the path, when it was dequeued for this row (inside an
+        // update the path can still be another row's); else the pool the row's last dequeue came from.
+        let held = view.cellForItem(at: indexPath).flatMap { stamp(of: $0) }
+        let stamp: String? = held.flatMap { $0.id == id ? $0.pool : nil }
         guard let have = stamp ?? made[id], have != pool else { return pool }
         mismatched += 1
         ChatPerfSignal.count("chat.poolMismatch")
@@ -4509,11 +4514,11 @@ final class ChatHostedRegistrations {
             "made": made[id] ?? "none", "drew": lookup.shownPool[id] ?? "none", "classified": classified[id] ?? "none",
             "now": name(lookup.pool(for: id)), "pinned": pinned[id] != nil, "apply": applying, "stale": lookup.stale.contains(id),
             "eligible": row.map { lookup.eligible($0) } ?? false, "shownNative": lookup.shownNative[id].map { $0 ? "true" : "false" } ?? "none",
-            "nth": mismatched, "probed": probed,
+            "heldFor": held.map { String($0.id.prefix(48)) } ?? "none", "nth": mismatched, "probed": probed,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: ["poolMismatch": said], options: [.sortedKeys]),
            let text = String(data: data, encoding: .utf8) {
-            NSLog("%@", "CHATBENCH " + text)
+            ChatScrollBench.say(text)
         }
         return Self.probes == 1 ? have : pool
     }

@@ -135,10 +135,27 @@ final class ChatScrollBench: NSObject {
     }
 
     /// An exception no one catches (UIKit's assertions): its reason, as a line of the run's log.
+    /// Also in the run's own log (`Documents/chat-bench.log`), which is what the bench script reads: the
+    /// system log's copy was in no saved run.
     static func logCrashes() {
         NSSetUncaughtExceptionHandler { exception in
-            NSLog("%@", "CHATBENCH {\"crash\":\"\(exception.name.rawValue): \((exception.reason ?? "").prefix(600))\"}")
+            let said = ["crash": exception.name.rawValue + ": " + String((exception.reason ?? "").prefix(900))]
+            let json = (try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            let line = "CHATBENCH " + json
+            NSLog("%@", line)
+            if let path = ChatScrollBench.crashLogPath, let handle = FileHandle(forWritingAtPath: path) {
+                handle.seekToEndOfFile()
+                handle.write(Data((line + "\n").utf8))
+                try? handle.close()
+            }
         }
+    }
+    /// The run's log, for the exception handler (a C function: it captures nothing).
+    nonisolated(unsafe) private static var crashLogPath: String?
+
+    /// A line of the run's log from outside the bench (the list's probes); the system log alone with no run.
+    static func say(_ text: String) {
+        if let current { current.emit(text) } else { NSLog("%@", "CHATBENCH " + text) }
     }
 
     /// The `kinds` pass taps each kind of disclosure this many times (open and shut each count).
@@ -533,7 +550,7 @@ final class ChatScrollBench: NSObject {
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
     private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked",
-                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.snapshots", "chat.foldSpring"]
+                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.poolNoRecord", "chat.snapshots", "chat.foldSpring"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -584,6 +601,7 @@ final class ChatScrollBench: NSObject {
         passes = (environment["CMUX_MOBILE_CHAT_BENCH_PASSES"] ?? "topwait,idle,stream").split(separator: ",").map(String.init)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         logURL = documents?.appending(path: "chat-bench.log")
+        Self.crashLogPath = logURL?.path(percentEncoded: false)
         jsonURL = documents?.appending(path: "chat-bench.json")
         liveLog = environment["CMUX_LIVE_CODE_DIR"].map { $0 + "/live-code.log" }
         super.init()
@@ -2817,7 +2835,8 @@ final class ChatScrollBench: NSObject {
             let probe: [String: Any] = ["probed": num(runCounts["poolProbed"] ?? 0, 0), "mismatched": num(runCounts["poolMismatch"] ?? 0, 0),
                                         "planted": num(runCounts["poolPlanted"] ?? 0, 0), "mode": ChatHostedRegistrations.probes,
                                         "redrawOther": num(runCounts["poolRedrawOther"] ?? 0, 0), "warmOther": num(runCounts["poolWarmOther"] ?? 0, 0),
-                                        "kept": ChatTranscriptList.keepsCellPool]
+                                        "noRecord": num(runCounts["poolNoRecord"] ?? 0, 0), "snapshots": num(runCounts["snapshots"] ?? 0, 0),
+                                        "foldSprings": num(runCounts["foldSpring"] ?? 0, 0), "kept": ChatTranscriptList.keepsCellPool]
             summary["poolProbe"] = probe
         }
         if let error { summary["error"] = error }
