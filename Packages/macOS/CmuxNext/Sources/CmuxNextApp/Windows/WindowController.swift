@@ -280,7 +280,9 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
-        let members = services.windows.registry.members(of: state.id)
+        // Only a member the window's Space shows (the reconcile's own rule): an empty Space waiting for its first workspace
+        // never shows a workspace of another Space, which can be on another computer (remote-spaces-DESIGN.md D3).
+        let members = WindowProfiles.shown(services.windows.registry.members(of: state.id), profile: state.profileID, machines: machines, registry: services.windows.registry)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         // Keep what is shown (it stays until the manager closes or refills this window); a window with nothing yet waits.
         if content == nil { showConnecting() }
