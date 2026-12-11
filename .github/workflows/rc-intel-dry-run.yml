@@ -102,13 +102,21 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
+      - name: Read the cmux-bot budget before the dispatch
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py start rc-intel-dry-run/dispatch --floor pass
       # No ref moves (see the header): the dry run is a dispatch on feat-cmux-next with rc_dry=intel. A dispatch
       # builds the branch's tip, so a sha input other than the tip is refused; push rc-dry/<name> to it by hand.
       - name: Check the tip and its workflows know rc_dry
         id: move
         env:
           JOB_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+          # Below the floor the App token is not spent: the job token reads.
+          APP_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || '' }}
           SHA_INPUT: ${{ inputs.sha }}
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
@@ -136,13 +144,6 @@ jobs:
             exit 1
           fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: Read the cmux-bot budget before the dispatch
-        id: app-spend
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
-        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py start rc-intel-dry-run/dispatch --floor pass
       - name: Dispatch the commit's cmux-tui tree (cmux-tui artifacts on feat-cmux-next, rc_dry=intel)
         env:
           # Below the floor the App token is not spent: the job token dispatches.
