@@ -96,7 +96,9 @@ public struct MobileWorkspaceShellLayoutPolicy {
     /// The workspace a phone carries into the stack when the split layout
     /// gives way to it (folding an iPhone Duo).
     ///
-    /// Only a split detail the user has seen carries over.
+    /// Only a split detail the user has seen carries over. While the detail
+    /// waits for the launch's first pick the store may already hold its own
+    /// selection, which the user never opened, so the stack stays on the list.
     /// - Parameters:
     ///   - hasPresentedSplitDetail: Whether the split layout was shown this launch.
     ///   - splitDetailAwaitsWorkspacePick: Whether the split detail still waits for the launch's first pick.
@@ -107,7 +109,7 @@ public struct MobileWorkspaceShellLayoutPolicy {
         splitDetailAwaitsWorkspacePick: Bool,
         selectedWorkspaceID: ID?
     ) -> ID? {
-        guard hasPresentedSplitDetail else { return nil }
+        guard hasPresentedSplitDetail, !splitDetailAwaitsWorkspacePick else { return nil }
         return selectedWorkspaceID
     }
 
