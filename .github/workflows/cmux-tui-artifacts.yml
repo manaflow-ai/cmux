@@ -1745,7 +1745,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -1934,7 +1934,7 @@ jobs:
       CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
       package_pypi: false
@@ -2048,7 +2048,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2179,7 +2179,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -2599,7 +2599,7 @@ jobs:
       CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
     with:
       # plan-build and package on the nightly's reserved Linux label (attempt 1 of a nightly-path run).
-      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') }}
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') }}
       # Our own servers first, then Namespace, then Blacksmith (Leo: "DO NOT ... PUT NAMESPACE ABOVE OUR OWN DEDICATED SERVERS
       # EVERY TIME"): while the pool writer's linux_32 names our fleet, the fat legs take the owned build label ahead of
       # vars.CMUX_TUI_FAT_RUNNER, which names Blacksmith (tests/test_ci_tui_fat_legs_never_one_shot.py).
@@ -7158,6 +7158,16 @@ jobs:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
+
+      # try-upload, `payload --machine-path` and the try-file keep in cmux-machine-channel-point.sh live in
+      # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
+      # failed `invalid choice: 'try-upload'` (run 48798944253). tree-preflight needs ci-infra-overlay.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh

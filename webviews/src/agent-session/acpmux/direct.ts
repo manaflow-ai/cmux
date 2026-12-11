@@ -130,6 +130,7 @@ import { usageLimitsOf } from "./usageLimits";
 import { clampRunning, subsessionLimits } from "./subsessionLimits";
 import { forkHistoryTail, sameForkHistory } from "./forkTail";
 import { FORK_OP, servesOperation } from "./operations";
+import { accountPickOrder } from "./accountPickOrder";
 import { postNative } from "./native";
 import {
   COMMANDS_KIND,
@@ -16907,6 +16908,25 @@ export class AcpmuxDirectClient {
     });
     this.emit();
   }
+  /// A click to fork during an account pick must not use the old route. Capture the
+  /// source and connection before waiting, so cancellation or reconnect cannot send
+  /// a delayed fork to a different chat or daemon.
+  private requestFork(
+    params: Record<string, unknown> & { sessionId: string },
+    mayContinue?: () => boolean,
+  ): Promise<any> {
+    const socket = this.socket;
+    const canSend = () => this.socket === socket && (mayContinue?.() ?? true);
+    return accountPickOrder.afterPending(
+      `s:${params.sessionId}`,
+      () => {
+        if (!canSend()) throw staleContinuation();
+        return this.request(FORK_OP, params, undefined, canSend);
+      },
+      () => new Error(translate("picker.accountSwitchFailed")),
+    );
+  }
+
   /// Forks the open session (or `from`, its source chat) through the turn whose summary is
   /// `throughSeq`, and opens the fork. One at a time; a second click mid-fork does nothing. Failure
   /// is said in the transcript; a reader who opened another session stays there. `stay` keeps this
@@ -16928,7 +16948,7 @@ export class AcpmuxDirectClient {
     try {
       const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
       const params = { ...boundary, ...this.forkRequestId(), ...(cancelToken ? { cancelToken } : {}) };
-      const result = await this.request(FORK_OP, params);
+      const result = await this.requestFork(params, () => !this.forkCancelled && (stay || generation === this.selectionGeneration));
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         return undefined;
@@ -17008,7 +17028,7 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     try {
       const boundary = throughSeq === "live" ? { sessionId, live: true } : { sessionId, throughSeq };
-      const result = await this.request(FORK_OP, { ...boundary, ...this.forkRequestId() });
+      const result = await this.requestFork({ ...boundary, ...this.forkRequestId() }, () => generation === this.selectionGeneration);
       if (!result?.sessionId) return undefined;
       if (generation !== this.selectionGeneration) {
         this.takeBackFork(String(result.sessionId));
@@ -17043,14 +17063,14 @@ export class AcpmuxDirectClient {
     this.forkCancelToken = cancelToken;
     this.emit();
     try {
-      const result = await this.request(FORK_OP, {
+      const result = await this.requestFork({
         sessionId,
         live: true,
         harness: target.harness,
         ...(target.model ? { model: target.model } : {}),
         ...this.forkRequestId(),
         cancelToken,
-      });
+      }, () => !this.forkCancelled && generation === this.selectionGeneration);
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         // l10n-allow: composer's promise only; never shown.
@@ -17099,7 +17119,7 @@ export class AcpmuxDirectClient {
     if (this.forking) throw new Error("a fork is already running");
     this.forking = true;
     try {
-      const result = await this.request(FORK_OP, {
+      const result = await this.requestFork({
         sessionId,
         subagentId: target.subagentId,
         live: true,

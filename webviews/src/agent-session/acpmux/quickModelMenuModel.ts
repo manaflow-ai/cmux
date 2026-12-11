@@ -6,7 +6,7 @@ import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
 import { agentKey } from "../shared/agentKey";
 import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
-import { AccountPickOrder } from "./accountPickOrder";
+import { accountPickOrder } from "./accountPickOrder";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
@@ -588,18 +588,17 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
   const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
-  const order = useRef(new AccountPickOrder());
   const scopeEpoch = useRef(0);
   const pickFor = useRef(scopeKey);
   useEffect(() => {
     if (!open || !accounts || !scopeKey) return;
     let live = true;
-    const revision = order.current.revision;
-    const fresh = () => live && order.current.revision === revision;
+    const revision = accountPickOrder.revision(scopeKey);
+    const fresh = () => live && accountPickOrder.revision(scopeKey) === revision;
     setFailed(false);
     void (async () => {
       // Reopening the menu while a pick is pending must read after that mutation.
-      await order.current.settled(scopeKey);
+      await accountPickOrder.settled(scopeKey);
       if (!fresh()) return;
       try {
         const next = sessionId ? await accounts.list(sessionId) : family ? await accounts.listFamily?.(family) : undefined;
@@ -626,7 +625,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     const forScope = scopeKey;
     const epoch = scopeEpoch.current;
     const stillCurrent = (revision: number) =>
-      pickFor.current === forScope && scopeEpoch.current === epoch && order.current.revision === revision;
+      pickFor.current === forScope && scopeEpoch.current === epoch && accountPickOrder.revision(forScope) === revision;
     const finish = (ok: boolean, revision: number): boolean => {
       // A superseded outcome is consumed, so it cannot reopen the account menu.
       if (!stillCurrent(revision)) return true;
@@ -650,7 +649,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const pending = order.current.enqueue(forScope, () =>
+      const pending = accountPickOrder.enqueue(forScope, () =>
         applySessionAccountPick(accounts, sessionId, routeId, targetFamily),
       );
       return finish(await pending.result, pending.revision);
@@ -667,7 +666,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const pending = order.current.enqueue(forScope, () => applyFamilyAccountPick(accounts, targetFamily, routeId));
+    const pending = accountPickOrder.enqueue(forScope, () => applyFamilyAccountPick(accounts, targetFamily, routeId));
     return finish(await pending.result, pending.revision);
   };
   return { list, failed, switchFailed, picked, pick, reload };

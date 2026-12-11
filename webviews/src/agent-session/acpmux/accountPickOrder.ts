@@ -1,29 +1,50 @@
-/// Serialize mutations of one picker scope; unrelated chats can proceed independently.
-/// The revision also fences account-list replies started before a person's newer pick.
+/// Serialize account mutations per scope; a fork can wait for the last pending pick.
+type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean };
+
 export class AccountPickOrder {
   private next = 0;
-  private readonly tails = new Map<string, Promise<void>>();
+  private readonly latest = new Map<string, AccountPick>();
 
-  get revision(): number {
-    return this.next;
+  revision(scope: string): number {
+    return this.latest.get(scope)?.revision ?? 0;
   }
 
   settled(scope: string): Promise<void> | undefined {
-    return this.tails.get(scope);
+    const pick = this.latest.get(scope);
+    if (pick?.pending) return pick.result.then(() => undefined, () => undefined);
+    return undefined;
   }
 
-  enqueue<T>(scope: string, run: () => Promise<T>): { revision: number; result: Promise<T> } {
-    const revision = ++this.next;
-    const previous = this.tails.get(scope);
-    const result = previous ? previous.then(run) : Promise.resolve().then(run);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.tails.set(scope, tail);
-    void tail.then(() => {
-      if (this.tails.get(scope) === tail) this.tails.delete(scope);
-    });
-    return { revision, result };
+  enqueue(scope: string, run: () => Promise<boolean>): { revision: number; result: Promise<boolean> } {
+    const previous = this.latest.get(scope);
+    const result = previous?.pending ? previous.result.then(run, run) : Promise.resolve().then(run);
+    const pick = { revision: ++this.next, result, pending: true };
+    this.latest.set(scope, pick);
+    const settle = () => {
+      pick.pending = false;
+    };
+    void result.then(settle, settle);
+    return pick;
+  }
+
+  /// A fork requested during a pick waits for its outcome (and any newer pending pick
+  /// of the same chat). A refused pick cannot silently fork on the old account.
+  /// An already settled failure does not block a later, deliberate fork.
+  async afterPending<T>(scope: string, run: () => Promise<T>, refused: () => Error): Promise<T> {
+    let pick = this.latest.get(scope);
+    if (!pick?.pending) return run();
+    for (;;) {
+      const accepted = await pick.result.catch(() => false);
+      const latest = this.latest.get(scope);
+      if (latest && latest !== pick) {
+        pick = latest;
+        continue;
+      }
+      if (!accepted) throw refused();
+      return run();
+    }
   }
 }
+
+/// Shared by picker and fork commands in this webview, including across picker remounts.
+export const accountPickOrder = new AccountPickOrder();
