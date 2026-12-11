@@ -57,7 +57,7 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*(?:fromJSON\(vars\.
 
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
-    "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
+    "cmux-next-fast-gates.yml": ("compile-route", "static-checks", "settings-schema"),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),
