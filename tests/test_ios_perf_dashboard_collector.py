@@ -137,6 +137,53 @@ class PerfDashboardCollector(unittest.TestCase):
         self.assertEqual(json.loads(self.get(f"/samples?since={got['next']}"))["samples"], [])
         self.assertIn("112.5", self.get("/export.csv"))
 
+    def test_a_second_sent_twice_is_kept_once(self):
+        # The app posts again what it had no answer for within 3 s; the first post may have arrived all the same.
+        now = time.time()
+        device = {"model": "iPhone17,4", "session": "abcd1234"}
+        first = {"v": 1, "device": device, "samples": [self.sample(now - 2), self.sample(now - 1)]}
+        again = {"v": 1, "device": device, "samples": [self.sample(now - 2), self.sample(now - 1), self.sample(now)]}
+        self.assertEqual((self.post("/ingest", first), self.post("/ingest", again)), (200, 200))
+        self.assertEqual(len(json.loads(self.get("/samples?since=0"))["samples"]), 3)
+        with open(os.path.join(self.directory, os.listdir(self.directory)[0])) as handle:
+            self.assertEqual(len(handle.read().splitlines()), 3, "the file has each second once")
+        # Another launch's second at the same instant is its own.
+        other = {"v": 1, "device": {"model": "iPhone17,4", "session": "ffff0000"}, "samples": [self.sample(now)]}
+        self.assertEqual(self.post("/ingest", other), 200)
+        self.assertEqual(len(json.loads(self.get("/samples?since=0"))["samples"]), 4)
+
+    def test_what_held_the_main_thread_is_kept_within_bounds(self):
+        # A second with a stall, as PerfDashboardCore.sample() writes it since the stall sampler posts too.
+        now = time.time()
+        second = self.sample(now)
+        second.update({
+            "screen": "chat",
+            "ledger": {"frames": 58, "moving": 40, "cpuP50": 3.1, "cpuP99": 41.5, "cpuMax": 118.2, "over16": 2, "late": 1, "lateMs": 103.4, "slow": 0},
+            "holds": {"n": 3, "ms": 160.5, "cpuMs": 139.0, "maxMs": 120.3, "n25": 1, "n100": 1},
+            "causes": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "cpu": 80.1, "n": 1}, {"c": 7, "ms": 1}, "no"],
+            "roots": [{"c": "FrameClock.tick(_:)", "ms": 120.3}],
+            "stalls": [{"t": now, "ms": 120.3, "cpuMs": 118.0, "stacks": 28, "gapMs": 4.6, "tracking": True, "screen": "chat",
+                        "parts": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "stack": "f ← g ← " + "x" * 5000, "more": {"no": 1}}],
+                        "roots": [{"c": "FrameClock.tick(_:)", "ms": 120.3}], "title": "not a field"},
+                       {"ms": "long"}],
+        })
+        self.assertEqual(self.post("/ingest", {"v": 1, "device": {"model": "iPhone17,4"}, "samples": [second, dict(self.sample(now + 1), screen="A chat's title")]}), 200)
+        first, after = json.loads(self.get("/samples?since=0"))["samples"]
+        self.assertEqual((first["screen"], first["ledger"]["lateMs"], first["holds"]["maxMs"]), ("chat", 103.4, 120.3))
+        self.assertEqual(first["causes"], [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "n": 1, "cpu": 80.1}])
+        self.assertEqual(len(first["stalls"]), 1, "a stall with no length is dropped")
+        stall = first["stalls"][0]
+        self.assertEqual((stall["ms"], stall["cpuMs"], stall["stacks"], stall["tracking"], stall["screen"]), (120.3, 118.0, 28, True, "chat"))
+        self.assertEqual(sorted(stall), ["cpuMs", "gapMs", "ms", "parts", "roots", "screen", "stacks", "t", "tracking"], "only the known fields")
+        self.assertEqual(sorted(stall["parts"][0]), ["c", "ms", "stack"])
+        self.assertEqual(len(stall["parts"][0]["stack"]), 2400, "a stack is cut to its bound")
+        self.assertNotIn("screen", after, "a screen is one of the app's fixed words, never free text")
+        # The file a script reads later has them too, and the page's export still works.
+        with open(os.path.join(self.directory, os.listdir(self.directory)[0]), encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle]
+        self.assertEqual(rows[0]["sample"]["stalls"][0]["parts"][0]["c"], "ChatTranscriptList.reload()")
+        self.assertIn("112.5", self.get("/export.csv"))
+
     def test_the_pages_script_names_each_function_once(self):
         names = re.findall(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(", self.page_script(), re.M)
         twice = sorted({name for name in names if names.count(name) > 1})

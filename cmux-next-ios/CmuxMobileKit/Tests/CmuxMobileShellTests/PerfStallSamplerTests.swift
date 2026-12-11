@@ -52,9 +52,24 @@ import Testing
         #expect(PerfStallSampler.line([system("_sigtramp", "libsystem_platform.dylib")]) == "no stack")
     }
 
+    /// A hold longer than the buffer keeps every other stack it has (and is sampled half as often
+    /// from there), so its stacks are of all of it.
+    @Test func aFullBufferKeepsEveryOtherStack() {
+        #expect(PerfStallSampler.thinned(Array(0..<8)) == [0, 2, 4, 6])
+        #expect(PerfStallSampler.thinned(Array(0..<7)) == [0, 2, 4, 6])
+        #expect(PerfStallSampler.thinned(PerfStallSampler.thinned(Array(0..<64))).count == 16)
+        #expect(PerfStallSampler.thinned([Int]()) == [])
+    }
+
     @Test func aNameIsCutToAReadableLength() {
         #expect(PerfStallSampler.short("protocol witness for Foo.bar() in conformance Baz") == "Foo.bar() in conformance Baz")
         #expect(PerfStallSampler.short(String(repeating: "x", count: 400)).count == 140)
+        // An optimized build's copies of a function are the function.
+        #expect(PerfStallSampler.short("function signature specialization <Arg[1] = Dead> of static Foo.bar(ms: Swift.Double) -> ()")
+            == "static Foo.bar(ms: Swift.Double) -> ()")
+        #expect(PerfStallSampler.short("function signature specialization <Arg[0] = Owned To Guaranteed> of generic specialization <Swift.Array<Swift.Int>> of Foo.baz<A>(A) -> ()")
+            == "Foo.baz<A>(A) -> ()")
+        #expect(PerfStallSampler.short("generic specialization Foo.bar()") == "Foo.bar()")
         #expect(PerfStallSampler.demangle("$s4main3fooyyF") == "main.foo() -> ()")
         #expect(PerfStallSampler.demangle("objc_msgSend") == "objc_msgSend")
     }
