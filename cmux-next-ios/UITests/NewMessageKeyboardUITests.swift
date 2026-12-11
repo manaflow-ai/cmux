@@ -128,7 +128,11 @@ final class NewMessageKeyboardUITests: XCTestCase {
                 XCTAssertTrue(existing.waitForExistence(timeout: 10), "\(look): the Chief's conversation under To:")
                 pause(1.2)
                 attach("\(look)-7-existing-conversation")
-                if !keyboard.exists { to.tap() }
+                // The pick moved focus to the conversation's box and folded To: into its names: a tap
+                // on the To: capsule opens it for typing again.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19)).tap()
+                let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: to)
+                XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed, "\(look): To: takes the keyboard again\n\(app.debugDescription)")
                 to.typeText("Chief")
                 pause(1.2)
                 attach("\(look)-8-existing-then-typed")
