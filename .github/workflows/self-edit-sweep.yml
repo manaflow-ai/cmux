@@ -48,6 +48,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/self_edit_sweep.py
             scripts/ci/workflow_paths_cover_inputs.py
+            scripts/ci/pr_merge_diff.py
             scripts/ci/gh_expressions.py
             ${{ inputs.workflow }}
             .gitmodules
