@@ -4,7 +4,7 @@ use super::*;
 /// answered by `answer` instead of the small model.
 async fn chat(answer: Option<&'static str>) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -858,7 +858,7 @@ async fn a_cold_chat_brought_back_for_the_subscriber_read_stalls_no_runtime() {
     let root =
         Root(std::env::temp_dir().join(format!("acpmux-surge-cold-{}", uuid::Uuid::now_v7())));
     let old = format!("old-{}", uuid::Uuid::now_v7());
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Local;
