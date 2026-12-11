@@ -173,7 +173,7 @@ mod tests {
         let mut pair = joined("p", "studio", false);
         pair.hostname = Some("studio".into());
         let ssh = HostRow { id: "ssh-1".into(), name: "linux-box".into(), ..HostRow::default() };
-        // A Linux box joined by a line under its own host name.
+        // A manually added host joined by a line under its own host name.
         let mut line = joined("l", "ubuntu", false);
         line.hostname = Some("ubuntu".into());
         let request =
@@ -207,8 +207,8 @@ mod tests {
             (shown.title.as_str(), shown.tooltip.as_deref()),
             ("nat", Some("lucass-macbook-pro-nat"))
         );
-        let other = title("huge-blue", None, Some("Lucass-MacBook-Pro.local"));
-        assert_eq!((other.title.as_str(), other.tooltip), ("huge-blue", None));
+        let other = title("remote-tag", None, Some("Lucass-MacBook-Pro.local"));
+        assert_eq!((other.title.as_str(), other.tooltip), ("remote-tag", None));
     }
 
     #[test]
