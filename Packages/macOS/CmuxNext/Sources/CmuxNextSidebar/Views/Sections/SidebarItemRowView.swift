@@ -72,6 +72,8 @@ class SidebarItemRowView: NSView {
     /// The row's fill (internal so tests can read its frame and radius).
     let pill = CALayer()
     let chip = CALayer()
+    /// A colored workspace's look as its list row draws it (`SidebarItemRowView+Color`): the glass and the rail's bar.
+    let colorPainter = WorkspaceColorPainter(), colorRail = CALayer()
     let icon = DecorativeImageView() // the row's label names the item
     /// The item's favicon as the sidebar's favicon style draws it (the one favicon path, `SidebarFaviconRenditions`).
     private let faviconRenditions = SidebarFaviconRenditions()
@@ -228,7 +230,8 @@ class SidebarItemRowView: NSView {
 
     override func updateLayer() {
         performWithTheme {
-            ChromeHover.paint(pill, fill, animated: fadesNextFill)
+            let painted = paintColor() // a workspace's color, as its list row draws it
+            ChromeHover.paint(pill, style == .favorite ? fill : painted ?? fill, animated: fadesNextFill)
             fadesNextFill = false
             // Increase Contrast adds a ring to the tint, in the theme's focus color.
             pill.borderColor = Palette.focusRing.cgColor
@@ -240,7 +243,8 @@ class SidebarItemRowView: NSView {
             let rest = style == .favorite ? Palette.elevatedBackground : Palette.hoverFill
             // A favicon draws in its own colors: on the resting well, not the workspace color.
             chip.backgroundColor = showsSwatchDot ? info.color.map(SidebarStyle.color)?.cgColor
-                : wells ? ((info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor : nil
+                : wells ? ((style == .favorite ? painted : nil) ?? (info.favicon == nil ? info.color.map(SidebarStyle.color) : nil) ?? rest).cgColor
+                : nil
             title.textColor = SidebarStyle.titleInk
             titleMarquee.syncInk(from: title)
             icon.alphaValue = SidebarStyle.glyphOpacity
@@ -258,8 +262,9 @@ class SidebarItemRowView: NSView {
             }
             icon.contentTintColor = fallbackAgentTint
                 ?? (wells && info.color != nil ? Palette.textOnPrimary
-                : style == .favorite ? Palette.textPrimary
-                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary)
+                // A workspace's tinted symbol inks in its tint, as on its list row (a pinned workspace's star stays purple).
+                : info.symbolTint.map(SidebarStyle.color) ?? (style == .favorite ? Palette.textPrimary
+                : info.isActive || isRailButton || strong ? Palette.textPrimary : Palette.textSecondary))
             // A theme change can change a favicon's drawing (a mono icon tints on dark, not on light); a tinted one
             // takes the label colour.
             if let favicon = info.favicon, let side = shownGlyph?.side {
@@ -320,14 +325,15 @@ class SidebarItemRowView: NSView {
         needsDisplay = true
     }
 
-    /// A text-only workspace item with a color (a pinned workspace with no icon): it draws the
-    /// color as a dot before its title, as the workspace's list row does.
+    /// A text-only workspace item with a color in the dot style: it draws the color as a dot before its title, as the
+    /// workspace's list row does. The glass, rail and fill styles draw it over the item (`colorLook`) and take the color off.
     var showsSwatchDot: Bool { info.textOnly && info.color != nil && !style.isIconOnly && style != .favorite }
 
     override func layout() {
         super.layout()
         activity.dotDiameter = SidebarStyle.statusDotSize // one diameter for every status dot (Lawrence msg 19696)
         let b = bounds
+        defer { layoutColor() } // after the fill's frame, on every look
         layoutEditing()
         // Runs last of all, after the hover controls and the activity mark took their room from the title.
         defer { titleMarquee.sync(to: title, fadeStart: titleFadeStart, enabled: style != .favorite) }

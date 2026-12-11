@@ -52,6 +52,9 @@ public nonisolated struct SidebarItemInfo: Hashable, Sendable {
     /// workspace row opens the list's workspace hover card from it, the card a list row shows. Nil for
     /// every other item.
     public var workspaceRow: SidebarWorkspace?
+    /// How the workspace's color draws on the item (the glass, rail or fill its list row draws): set from `workspaceRow`
+    /// by ``showingColor(showsColors:style:)``; nil for every other item, an uncolored workspace or the dot style.
+    public var colorLook: WorkspaceColorLook?
     /// The blue unread dot instead of a count, in every look (Home's unread conversations): a row
     /// draws a workspace row's dot on the trailing column, an icon look dots its glyph in the same blue.
     public var unreadDot = false
