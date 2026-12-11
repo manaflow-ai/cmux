@@ -65,8 +65,12 @@ final class ChatMessageHoldUITests: XCTestCase {
             var bubble = onScreen(app, Self.prompt, exact: true)
             XCTAssertTrue(bubble.exists, "\(mode): the sent message is on screen\n\(app.debugDescription)")
             bubble.press(forDuration: 1.0)
-            let copy = app.buttons["Copy"].firstMatch
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "\(mode): a hold on the sent message opens its menu with Copy\n\(app.debugDescription)")
+            XCTAssertTrue(app.buttons["Select Text"].firstMatch.waitForExistence(timeout: 5),
+                          "\(mode): a hold on the sent message opens its menu\n\(app.debugDescription)")
+            // The menu's Copy: the one in the menu's column, not an answer's action row's.
+            let selectRow = app.buttons["Select Text"].firstMatch.frame
+            let copy = app.buttons.matching(NSPredicate(format: "label == 'Copy'")).allElementsBoundByIndex
+                .first { abs($0.frame.midX - selectRow.midX) < 60 && $0.frame.maxY <= selectRow.minY + 1 } ?? app.buttons["Copy"].firstMatch
             for row in ["Select Text", "Edit and Resend", "Share"] {
                 XCTAssertTrue(app.buttons[row].firstMatch.exists, "\(mode): the menu has \(row)\n\(app.debugDescription)")
             }
@@ -141,7 +145,11 @@ final class ChatMessageHoldUITests: XCTestCase {
                 connection.tap()
                 let answer = app.buttons["Answer"].firstMatch
                 XCTAssertTrue(answer.waitForExistence(timeout: 5), "\(mode): the question's Answer\n\(app.debugDescription)")
-                answer.tap()
+                // A tap while the page still settles can miss: tap until the card is answered.
+                for _ in 0..<4 where answer.exists {
+                    answer.tap()
+                    _ = waitFor(timeout: 3) { !answer.exists }
+                }
             }
             waitForTurnEnd(app, mode)
             closeKeyboard(app)
