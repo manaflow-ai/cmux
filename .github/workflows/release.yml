@@ -272,9 +272,17 @@ jobs:
       # guarantees node/npm regardless of which runner picks up the job.
       - name: Set up Node
         if: steps.guard_release_assets.outputs.skip_all != 'true'
+        # Why: setup-node fails when the GitHub manifest is rate limited and the nodejs.org
+        # fallback drops (nightly run 48681600703); the next step installs node then.
+        continue-on-error: true
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20"
+          node-version: "20.20.2"
+
+      - name: Check node is on PATH
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        timeout-minutes: 12
+        run: bash scripts/ci/ensure-setup-node.sh 20.20.2
 
       - name: Setup Bun
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -292,8 +300,19 @@ jobs:
           ./scripts/install-rust-ci.sh
           CMUX_NODE_BIN="$(command -v node)"
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+          # Why: node-gyp compiles create-dmg's fs-xattr and, without nodedir, downloads node's
+          # headers from nodejs.org; that fetch failing turned nightly run 48704193059 red. The
+          # node install already ships include/node, so point node-gyp at it, and retry npm.
+          npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          export npm_config_nodedir
+          for attempt in 1 2 3; do
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
           cat > "$wrapper_dir/create-dmg" <<EOF

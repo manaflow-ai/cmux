@@ -239,7 +239,8 @@
     "community": "Zajednica",
     "jobs": "Poslovi",
     "github": "GitHub",
-    "classicDocs": "klasična dokumentacija"
+    "classicDocs": "klasična dokumentacija",
+    "tryV2": "Isprobajte cmux NEXT<description>, sljedeću generaciju cmux-a</description>"
   },
   "footer": {
     "product": "Proizvod",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "agente za kodiranje",
     "typingMultitasking": "multitasking",
     "subtitle": "Besplatan i otvorenog koda nativni macOS terminal izgrađen na Ghostty. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i <cliLink>CLI</cliLink> za programabilnost.",
-    "nextCallout": "Novo: isprobajte <link>cmux NEXT</link>, pregled sljedeće verzije cmux-a.",
+    "nextCallout": "Novo: isprobajte <link>cmux NEXT</link>, sljedeću generaciju cmux-a.",
+    "tryV2Callout": "Isprobajte <link>cmux v2</link>",
     "features": "Funkcionalnosti",
     "faq": "Česta pitanja",
     "communitySection": "Zajednica",
@@ -3560,7 +3562,7 @@
     "download": "Preuzmi NEXT NIGHTLY za Mac",
     "warning": "NEXT NIGHTLY verzije mogu sadržavati greške ili nedovršene funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHub</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i vratite se na stabilnu verziju.",
     "landing": {
-      "classicCallout": "Isprobajte <link>cmux classic</link>",
+      "classicCallout": "Staro: <link>cmux classic</link>",
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
       "requirements": "Apple silicon · macOS 14 ili noviji",
