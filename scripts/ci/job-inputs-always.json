@@ -756,6 +756,21 @@
       }
     },
     ".github/workflows/cmux-tui-spec.yml": {
+      "clippy-route": {
+        "why": "a router: on a pull request into feat-cmux-next, where `changes` is skipped, it reads the diff to decide whether clippy runs, so it runs on every such pull request",
+        "suggested_inputs": [
+          ".github/scripts/cmux-tui-spec-changed.py",
+          ".github/workflows/cmux-tui-spec.yml"
+        ]
+      },
+      "clippy": {
+        "why": "routed by its workflow's own jobs (needs.changes.outputs.run, or needs.clippy-route.outputs.run where `changes` is skipped: the workflow's push paths), which no input map declares yet; it counts as runs-always until its inputs are declared",
+        "suggested_inputs": [
+          ".github/scripts/cmux-tui-clippy-changed.py",
+          ".github/workflows/cmux-tui-spec.yml",
+          "cmux-tui/"
+        ]
+      },
       "changes": {
         "why": "a router: it reads the diff (or the pull request) to decide which other jobs run, so it runs on every pull request",
         "suggested_inputs": [

@@ -19,7 +19,7 @@ area() { # key, path regex
   local on=false gate
   gate="AUTOFIX_GATE_$(tr '[:lower:]' '[:upper:]' < <(printf '%s\n' "$1"))"
   # A caller's AUTOFIX_GATE_<KEY>=false turns the repair off whatever changed: the pull request job sets
-  # AUTOFIX_GATE_CLIPPY to the clippy check's own skip clause (affected-jobs.json pull_request_skip.follows).
+  # AUTOFIX_GATE_CLIPPY to the full-ci clause the clippy check had before it ran on every routed head.
   if [[ "${!gate:-}" == false ]]; then echo "$1=false"; return; fi
   if (( all )) || grep -qE "^($2|$bot)" < <(printf '%s\n' "$changed"); then on=true; fi
   echo "$1=$on"

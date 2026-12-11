@@ -18,7 +18,9 @@ There are about 270 files in `workflows/`. Most work lands on `feat-cmux-next`; 
 - `cmux-next-fast-gates.yml`: four push-time checks in fail mode, on the PR merged with its base; a pr-router
   callee (checks `cmux-next fast gates / <job>`), so a head the router starts nothing for runs none of it.
 - Required on the branch: `clippy (changed cmux-tui packages)` (`cmux-tui-spec.yml`) and
-  `React Doctor (changed React projects)` (`cmux-next-react-doctor.yml`). Both fail only on errors, not lints.
+  `React Doctor (changed React projects)` (`cmux-next-react-doctor.yml`). Both fail on errors. The clippy check
+  runs on every ready head into feat-cmux-next that changes cmux-tui, and there also fails on a lint the change
+  writes or causes (dead code its deletions leave); other lints are warnings.
 - Advisory, never red: `pr-checks.yml`; description lints: `pr-body-checks.yml`.
 - After merge, `cmux-next-post-merge.yml` runs the deferred suites in batches (`post-merge-batch.json`).
 

@@ -135,6 +135,9 @@ case "${CLIPPY_JSON:-}" in
     exit 101 ;;
   ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  # The lints the checked-out tree has: one JSON message per line of ../lints.jsonl (outside cmux-tui/, so no member
+  # owns it), so the base and the head can lint differently.
+  tree) [[ -f ../lints.jsonl ]] && cat ../lints.jsonl; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   orphan)
     printf '{"reason":"compiler-message","message":{"level":"warning","code":{"code":"unused_imports"},"message":"unused import: `inner::in_dev_bundle`","rendered":"warning: unused import: `inner::in_dev_bundle`\\\\n  --> crates/a/src/lib.rs:1:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":1,"column_start":9}]}}\\n'
     echo '{"reason":"build-finished","success":true}'; exit 0 ;;
@@ -752,6 +755,74 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual([call[1:3] for call in self.calls()][:1], [["--locked", "--keep-going"]],
                          "the clippy command is the one the check always runs (the warm target's fingerprints)")
 
+    @staticmethod
+    def tree_lint(code: str, path: str, line: int, message: str) -> str:
+        return json.dumps({"reason": "compiler-message", "message": {
+            "level": "warning", "code": {"code": code}, "message": message, "rendered": f"warning: {message}\n",
+            "spans": [{"is_primary": True, "file_name": path, "line_start": line, "column_start": 1}]}}) + "\n"
+
+    def tree_base(self, lints: str = "", files: dict[str, str] | None = None) -> str:
+        for path, text in (files or {}).items():
+            self.write(path, text)
+        self.write("lints.jsonl", lints)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base lints")
+        return self.head()
+
+    def test_new_lints_vs_base_fails_on_dead_code_a_change_leaves_on_a_line_it_does_not_touch(self) -> None:
+        # #76577 deleted Cloud v1's callers; the dead callees' lints sat in files it never edited.
+        base = self.tree_base(files={"cmux-tui/crates/a/src/lib.rs": "pub fn a() {}\n\nfn helper() {}\n"})
+        self.write("lints.jsonl", self.tree_lint("dead_code", "crates/a/src/lib.rs", 3, "function `helper` is never used"))
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n\nfn helper() {}\n")
+        head = self.head()
+        result = self.run_check("--base", base, "--lints-on-changed-lines", "--new-lints-vs-base",
+                                env_extra={"CLIPPY_JSON": "tree"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=3,col=1,"
+                      "title=clippy dead_code (new%3A the base does not have it)::", result.stdout)
+        self.assertEqual(len(self.calls()), 2, "the base is linted once, with the same command")
+        self.assertEqual(self.calls()[0], self.calls()[1])
+        self.assertEqual(self.head(), head, "HEAD is checked out again after the base run")
+
+    def test_new_lints_vs_base_passes_a_lint_the_base_already_has_on_a_moved_line(self) -> None:
+        lint = "function `helper` is never used"
+        base = self.tree_base(self.tree_lint("dead_code", "crates/a/src/lib.rs", 3, lint),
+                              {"cmux-tui/crates/a/src/lib.rs": "pub fn a() {}\n\nfn helper() {}\n"})
+        self.write("lints.jsonl", self.tree_lint("dead_code", "crates/a/src/lib.rs", 4, lint))
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\npub fn b() {}\n\nfn helper() {}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", "--new-lints-vs-base",
+                                env_extra={"CLIPPY_JSON": "tree"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("the base has every lint outside this change's lines (1, warnings)", result.stdout)
+
+    def test_new_lints_vs_base_counts_a_second_copy_of_a_base_lint_as_new(self) -> None:
+        message = "this `if` statement can be collapsed"
+        one = self.tree_lint("clippy::collapsible_if", "crates/a/src/lib.rs", 3, message)
+        base = self.tree_base(one, {"cmux-tui/crates/a/src/lib.rs": "pub fn a() {}\n\nx\n\ny\n"})
+        self.write("lints.jsonl", one + self.tree_lint("clippy::collapsible_if", "crates/a/src/lib.rs", 5, message))
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n\nx\n\ny\n")
+        result = self.run_check("--base", base, "--new-lints-vs-base", env_extra={"CLIPPY_JSON": "tree"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("1 lint(s) this change causes on lines it does not touch", result.stdout)
+
+    def test_new_lints_vs_base_follows_a_rename(self) -> None:
+        lint = "function `helper` is never used"
+        base = self.tree_base(self.tree_lint("dead_code", "crates/a/src/old.rs", 3, lint),
+                              {"cmux-tui/crates/a/src/old.rs": "// one\n// two\nfn helper() {}\n// four\n// five\n"})
+        self.git("mv", "cmux-tui/crates/a/src/old.rs", "cmux-tui/crates/a/src/new.rs")
+        self.write("lints.jsonl", self.tree_lint("dead_code", "crates/a/src/new.rs", 3, lint))
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n")
+        result = self.run_check("--base", base, "--new-lints-vs-base", env_extra={"CLIPPY_JSON": "tree"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_new_lints_vs_base_lints_no_base_when_every_lint_is_on_a_changed_line_or_none(self) -> None:
+        base = self.tree_base()
+        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", "--new-lints-vs-base",
+                                env_extra={"CLIPPY_JSON": "tree"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls()), 1, "a head with no lint outside its lines costs no base run")
+
     def test_lints_on_changed_lines_passes_a_lint_on_a_line_the_change_does_not_touch(self) -> None:
         # The base's own lints never block: the change edits line 1, the lint is on line 3.
         self.write("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
@@ -793,6 +864,16 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=1,col=9,"
                       "title=clippy unused_imports (this change deletes its last use)::", result.stdout)
+
+    def test_new_lints_vs_base_leaves_an_orphaned_lint_to_the_changed_lines_rule(self) -> None:
+        # Both gates on (the clippy job's LINT_GATES): the orphan is reported once, and it is no reason to lint the base.
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/caller.rs", "pub fn c() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", "--new-lints-vs-base",
+                                env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("::error file=cmux-tui/crates/a/src/lib.rs,line=1,"), 1, result.stdout)
+        self.assertNotIn("linting the base", result.stdout)
 
     def test_lints_on_changed_lines_passes_an_unused_import_the_change_does_not_orphan(self) -> None:
         # The base's own unused import: the change never mentions the name, so it stays a warning.

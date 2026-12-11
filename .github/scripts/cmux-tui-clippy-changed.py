@@ -87,8 +87,9 @@ changed" and passed, and every `--locked` cmux-tui build on feat-cmux-next then 
 Such a change is resolved with `cargo metadata --locked` (no build, seconds) before that early pass
 (lock_reached_by_path), and a stale lock is red with the same error.
 
-Lints never fail the check (Leo, 2026-11-20, after two base clippy lints turned this required check red on
-every feat-cmux-next pull request: "Why is lint even stopping stuff instead of just being oops"). Clippy runs
+Lints never fail the check, except under --lints-on-changed-lines and --new-lints-vs-base below (Leo, 2026-11-20,
+after two base clippy lints turned this required check red on every feat-cmux-next pull request: "Why is lint even
+stopping stuff instead of just being oops"; the base's own lints still never block). Clippy runs
 with `--cap-lints warn`, so every lint, even one a crate denies with `#![deny]` or a Cargo `[lints]` table,
 is a warning; each one is printed as a `::warning file=...` annotation and listed in the step summary, and
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
@@ -114,6 +115,15 @@ item itself unused on an untouched line, so the changed-lines rule passed it and
 cmux-tui-lib --lib -- -D warnings` (acpmux with hub-carrier) failed on feat-cmux-next for every lane after it (run
 48047652942, fixed by #77258). The judgement reads only the diff and the lints the run already printed: no build.
 
+--new-lints-vs-base (with a base; the clippy job on pull requests into feat-cmux-next) also fails on a lint the
+change causes on a line it does not touch: one the base does not have, matched by lint, file and message (renames
+followed) and counted, so a second copy of a lint the base has once is new. Dead code is the common case: a change
+that deletes the last caller leaves the lint on the callee's line. #76577 (2026-12-08) removed Cloud v1's callers and
+left 10 dead-code lints in files it never edited, and `cargo clippy -D warnings` went red on feat-cmux-next. Only a
+head with a lint outside its changed lines lints the base (the same command, the base checked out, then HEAD again),
+so a head on a clean base costs no second run. A base that does not lint cleanly (it does not compile, or its
+lockfile is stale) judges nothing: such lints stay warnings.
+
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
 step reads the newest one (CMUX_CLIPPY_BASE_VERDICT, scripts/ci/clippy-base-seed.sh verdict) and neither lints nor
@@ -138,7 +148,7 @@ lint even stopping stuff instead of just being oops".
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 import fnmatch
 import importlib.util
 import json
@@ -795,6 +805,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lints-on-changed-lines", action="store_true",
                         help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
                              "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
+    parser.add_argument("--new-lints-vs-base", action="store_true",
+                        help="also fail on a lint outside the changed lines that the base does not have (lint, file, "
+                             "message, counted); the base is linted only when HEAD has such a lint")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -933,6 +946,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
                                                               scope):
             return 1
+        if args.new_lints_vs_base and paths is not None and new_lints_vs_base(
+                repo, base, command, touched_members, hidden, result.lints, scope):
+            return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -963,7 +979,10 @@ def main(argv: list[str] | None = None) -> int:
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
-    return 1 if own_lints else 0
+    new_lints = 0
+    if args.new_lints_vs_base and paths is not None:
+        new_lints = new_lints_vs_base(repo, base, command, touched_members, hidden, result.lints, scope)
+    return 1 if own_lints or new_lints else 0
 
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -1086,6 +1105,86 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
     else:
         print(f"cmux-tui-clippy-changed: no lint on a line this change adds or edits ({len(lints)} elsewhere, warnings)")
     return len(own)
+
+
+def renamed_files(repo: Path, base: str) -> dict[str, str]:
+    """The files under cmux-tui/ that BASE..HEAD renames: base path to head path, relative to cmux-tui/."""
+    out = fmt_changed.git(repo, "diff", "--name-status", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--", ROOT)
+    moved: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].startswith("R"):
+            moved[parts[1].removeprefix(f"{ROOT}/")] = parts[2].removeprefix(f"{ROOT}/")
+    return moved
+
+
+def lints_not_at_base(head: list[dict], base: list[dict], moved: dict[str, str]) -> list[dict]:
+    """HEAD's lints the base does not have, by (lint, file, message): line numbers move with every edit above a lint,
+    so they are not matched. Counted, so a second copy of a lint the base has once is new. MOVED maps a base path to
+    the path HEAD renamed it to."""
+    budget = Counter((lint["code"], moved.get(lint["file"], lint["file"]), lint["message"]) for lint in base)
+    new = []
+    for lint in head:
+        key = (lint["code"], lint["file"], lint["message"])
+        if budget[key]:
+            budget[key] -= 1
+        else:
+            new.append(lint)
+    return new
+
+
+def new_lints_vs_base(repo: Path, base: str, command: list[str], touched_members: set[str], hidden: frozenset[str],
+                      lints: list[dict], scope: str) -> int:
+    """Fail-level report of the lints this change causes on lines it does not touch; return how many.
+
+    A lint on a line the change edits, or one it orphans, is changed_line_lints()'s. The rest are the base's own unless the base does not
+    have them: the base is linted with the same command only when HEAD has such a lint, then HEAD is checked out
+    again."""
+    if not base or set(base) == {"0"}:
+        return 0
+    try:
+        touched = changed_lines(repo, base)
+    except subprocess.CalledProcessError:
+        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints outside it stay warnings")
+        return 0
+    # A lint the change orphans is changed_line_lints()'s already (orphan_names()): not reported twice, and not a
+    # reason to lint the base.
+    try:
+        orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
+    except subprocess.CalledProcessError:
+        orphans = {}
+    outside = [lint for lint in lints
+               if not lint["file"].startswith("/") and lint["line"] not in touched.get(lint["file"], ())
+               and not orphaned(lint, orphans)]
+    if not outside:
+        return 0
+    head = fmt_changed.git(repo, "rev-parse", "HEAD").strip()
+    print(f"cmux-tui-clippy-changed: {len(outside)} lint(s) on lines this change does not touch; linting the base "
+          f"{base[:12]} to tell the base's own from the ones this change causes", flush=True)
+    try:
+        fmt_changed.git(repo, "checkout", "--quiet", "--detach", base)
+        at_base = run_split(command, touched_members, repo / ROOT, repo, None, hidden)
+    finally:
+        fmt_changed.git(repo, "checkout", "--quiet", "--detach", head)
+    if at_base.lock or at_base.compile_errors:
+        print(f"::warning title=cmux-tui clippy::the base {base[:12]} does not lint cleanly (it does not compile, or "
+              f"its lockfile is stale), so lints on lines this change does not touch stay warnings")
+        return 0
+    try:
+        moved = renamed_files(repo, base)
+    except subprocess.CalledProcessError:
+        moved = {}
+    new = lints_not_at_base(outside, at_base.lints, moved)
+    for lint in new[:MAX_ANNOTATIONS]:
+        print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
+              f"title={escape_property('clippy ' + lint['code'] + ' (new: the base does not have it)')}::"
+              f"{escape_data(lint['message'])}")
+    if new:
+        print(f"::error title=cmux-tui clippy::{len(new)} lint(s) this change causes on lines it does not touch in "
+              f"{scope} (the base {base[:12]} does not have them); a deleted caller leaves dead code: delete it too")
+    else:
+        print(f"cmux-tui-clippy-changed: the base has every lint outside this change's lines ({len(outside)}, warnings)")
+    return len(new)
 
 
 def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents: dict[str, set[str]],
