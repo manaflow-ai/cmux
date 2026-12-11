@@ -152,7 +152,7 @@ extension MachineSectionRow {
         MachineSectionRow(id: "fixture-cloud-3", name: "night-batch", isConnected: false, isLocal: false, kind: .cloud, serverState: .paused),
         MachineSectionRow(id: "fixture-ssh-1", name: "linux-box", isConnected: true, isLocal: false, kind: .ssh, health: .warning, healthStep: .update),
         MachineSectionRow(id: "fixture-ssh-2", name: "build-host", isConnected: false, isLocal: false, kind: .ssh),
-        MachineSectionRow(id: "fixture-server-1", name: "studio", isConnected: true, isLocal: false, kind: .server),
+        MachineSectionRow(id: "fixture-server-1", name: "dev-server", isConnected: true, isLocal: false, kind: .server),
     ]
 
     /// This Mac's host name (`gethostname`, the name acpmux gives a sign-in join), read once.

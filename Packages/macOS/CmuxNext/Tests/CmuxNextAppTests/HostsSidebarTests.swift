@@ -241,13 +241,13 @@ struct HostsSidebarTests {
         #expect(hosts.rows().isEmpty)
     }
 
-    /// Leo, 2026-12-11, about a teammate's sidebar listing 98 `<host>-<tag>` rows: "what is this thing on lucas's sidebar?".
+    /// A teammate's sidebar listed 98 `<host>-<tag>` rows before offline joins were folded.
     /// Each signed-in DEV build joins as its own machine; the offline ones fold into one row, a build is titled by its tag
     /// with the full name in its tooltip, and the header counts the live machines.
     @Test func offlineDevBuildJoinsFoldAndShowTheirTag() throws {
         let local = Self.machine("local", "This Mac", kind: .local)
         let ssh = Self.machine("ssh", "linux-box", connected: false)
-        let builds = MachineSectionRow.devBuildFixtures(shown: true, host: "Lucass-MacBook-Pro.local")
+        let builds = MachineSectionRow.devBuildFixtures(shown: true, host: "dev-machine.local")
         let machines = [local, ssh] + builds
         let hosts = HostsSidebar()
         hosts.bind(host: .init(rows: { machines }, add: {}, openConnected: { _ in }, openJoined: { _ in }))
@@ -255,12 +255,12 @@ struct HostsSidebarTests {
         let folded = hosts.rows()
         #expect(folded[0].info.badge == 3)
         #expect(folded.map(\.info.title) == ["Hosts", "Add Host…", "This Mac", "linux-box", "nat", "onboarding", "98 Offline Builds"])
-        #expect(folded[4].info.tooltip == "lucass-macbook-pro-nat")
+        #expect(folded[4].info.tooltip == "dev-machine-nat")
         let fold = try #require(folded.last)
         #expect(hosts.activate(fold.item.id))
         let shown = hosts.rows()
         #expect(shown.count == 2 + 2 + 100 + 1)
         #expect(shown.last?.info.title == "Hide Offline Builds")
-        #expect(shown.contains { $0.info.title == "sum" && $0.info.tooltip == "lucass-macbook-pro-sum" })
+        #expect(shown.contains { $0.info.title == "sum" && $0.info.tooltip == "dev-machine-sum" })
     }
 }

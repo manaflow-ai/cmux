@@ -4,8 +4,7 @@
 //! Every tagged DEV build that signs in joins the hub as a machine of its own, named
 //! `<host name>-<build tag>` (acpmux `cloud_join::enroll::enroll_name`), and the hub keeps that row
 //! after the build is gone. One Mac that ran many DEV builds therefore listed dozens of
-//! `<host>-<tag>` rows, nearly all offline (Leo, 2026-12-11, about such a sidebar: "what is this
-//! thing on lucas's sidebar? ... i dont think we want to show this potentially"). The plan:
+//! `<host>-<tag>` rows, nearly all offline. The plan:
 //! - an offline build row folds into one "N offline builds" row (shown again on a click);
 //! - a row named `<host>-<tag>` is titled by its tag, the full name in its tooltip;
 //! - the header counts the live rows only.
@@ -131,7 +130,7 @@ mod tests {
             name: name.into(),
             mesh_only: true,
             live,
-            hostname: Some("Lucass-MacBook-Pro.local".into()),
+            hostname: Some("dev-machine.local".into()),
             ..HostRow::default()
         }
     }
@@ -150,11 +149,11 @@ mod tests {
     fn a_hundred_dev_build_joins_fold_to_the_live_ones() {
         let mut rows = vec![this_mac()];
         for i in 0..100 {
-            rows.push(joined(&i.to_string(), &format!("lucass-macbook-pro-task{i}"), i < 2));
+            rows.push(joined(&i.to_string(), &format!("dev-machine-task{i}"), i < 2));
         }
         let request = HostsRequest {
             rows,
-            local_host: Some("Lucass-MacBook-Pro.local".into()),
+            local_host: Some("dev-machine.local".into()),
             ..Default::default()
         };
         let plan = plan(&request);
@@ -162,7 +161,7 @@ mod tests {
         assert_eq!(plan.offline_builds, 98);
         let titles: Vec<_> = plan.rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["This Mac", "task0", "task1"]);
-        assert_eq!(plan.rows[1].tooltip.as_deref(), Some("lucass-macbook-pro-task0"));
+        assert_eq!(plan.rows[1].tooltip.as_deref(), Some("dev-machine-task0"));
         let shown = super::plan(&HostsRequest { show_offline_builds: true, ..request });
         assert_eq!(shown.rows.len(), 101);
         assert_eq!(shown.offline_builds, 98);
@@ -170,29 +169,29 @@ mod tests {
 
     #[test]
     fn hand_added_machines_stay_offline_or_not() {
-        let mut pair = joined("p", "studio", false);
-        pair.hostname = Some("studio".into());
-        let ssh = HostRow { id: "ssh-1".into(), name: "linux-box".into(), ..HostRow::default() };
+        let mut pair = joined("p", "dev-server", false);
+        pair.hostname = Some("dev-server".into());
+        let ssh = HostRow { id: "ssh-1".into(), name: "ssh-host".into(), ..HostRow::default() };
         // A manually added host retains its own hostname.
-        let mut line = joined("l", "ubuntu", false);
-        line.hostname = Some("ubuntu".into());
+        let mut line = joined("l", "linux-host", false);
+        line.hostname = Some("linux-host".into());
         let request =
             HostsRequest { rows: vec![this_mac(), pair, ssh, line], ..Default::default() };
         let plan = plan(&request);
         assert_eq!(plan.offline_builds, 0);
         assert_eq!(plan.live, 1);
         let titles: Vec<_> = plan.rows.iter().map(|r| r.title.as_str()).collect();
-        assert_eq!(titles, ["This Mac", "studio", "linux-box", "ubuntu"]);
+        assert_eq!(titles, ["This Mac", "dev-server", "ssh-host", "linux-host"]);
         assert!(plan.rows.iter().all(|r| r.tooltip.is_none()));
     }
 
     #[test]
     fn another_macs_builds_title_by_their_own_host_name() {
-        let mut other = joined("o", "leos-mini-review", false);
-        other.hostname = Some("Leos-Mini".into());
+        let mut other = joined("o", "peer-mini-review", false);
+        other.hostname = Some("peer-mini".into());
         let request = HostsRequest {
             rows: vec![other],
-            local_host: Some("lucass-macbook-pro".into()),
+            local_host: Some("dev-machine".into()),
             ..Default::default()
         };
         let plan = plan(&request);
@@ -202,22 +201,19 @@ mod tests {
 
     #[test]
     fn a_peer_title_is_its_tag() {
-        let shown = title("lucass-macbook-pro-nat", None, Some("Lucass-MacBook-Pro.local"));
+        let shown = title("dev-machine-nat", None, Some("Dev-Machine.local"));
         assert_eq!(
             (shown.title.as_str(), shown.tooltip.as_deref()),
-            ("nat", Some("lucass-macbook-pro-nat"))
+            ("nat", Some("dev-machine-nat"))
         );
-        let other = title("remote-tag", None, Some("Lucass-MacBook-Pro.local"));
+        let other = title("remote-tag", None, Some("Dev-Machine.local"));
         assert_eq!((other.title.as_str(), other.tooltip), ("remote-tag", None));
     }
 
     #[test]
     fn a_bare_host_name_is_not_a_build() {
-        assert_eq!(build_tag("lucass-macbook-pro", &["lucass-macbook-pro".into()]), None);
-        assert_eq!(build_tag("lucass-macbook-pro-", &["lucass-macbook-pro".into()]), None);
-        assert_eq!(
-            build_tag("Lucass-MacBook-Pro-Nat", &["lucass-macbook-pro".into()]),
-            Some("Nat")
-        );
+        assert_eq!(build_tag("dev-machine", &["dev-machine".into()]), None);
+        assert_eq!(build_tag("dev-machine-", &["dev-machine".into()]), None);
+        assert_eq!(build_tag("Dev-Machine-Nat", &["dev-machine".into()]), Some("Nat"));
     }
 }

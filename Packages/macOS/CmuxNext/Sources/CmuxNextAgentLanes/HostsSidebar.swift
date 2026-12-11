@@ -227,7 +227,7 @@ public final class HostsSidebar {
     /// The plan the rows follow (cmux-home-rules `dock.hosts_sidebar_plan`): every tagged DEV build that signs
     /// in joins the hub as its own machine, `<host name>-<build tag>`, and its row stays after the build is gone,
     /// so one Mac that ran many builds listed dozens of offline `<host>-<tag>` rows (Leo, 2026-12-11, about such a
-    /// sidebar: "what is this thing on lucas's sidebar? ... i dont think we want to show this potentially").
+    /// sidebar clutter where every offline DEV-build join was shown as its own row.
     /// Offline build rows fold into one row, a build row is titled by its tag with the full name in its tooltip,
     /// and the header counts the live machines. This Mac and machines added by hand are always listed.
     nonisolated struct HostsPlan: Decodable, Equatable {

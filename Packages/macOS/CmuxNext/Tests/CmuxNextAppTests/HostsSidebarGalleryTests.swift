@@ -33,7 +33,7 @@ import Testing
         Fixture(name: "connected", rows: [
             machine("local", "This Mac", kind: .local),
             machine("build", "Build VM", kind: .cloud),
-            machine("studio", "Studio SSH", kind: .ssh),
+            machine("dev-server", "Dev Server SSH", kind: .ssh),
         ], labsEnabled: true),
         Fixture(name: "connecting", rows: [
             machine("local", "This Mac", kind: .local),
@@ -47,7 +47,7 @@ import Testing
         ], labsEnabled: true),
         // 100 signed-in DEV builds of one Mac, two online: the offline 98 fold into one row.
         Fixture(name: "dev-builds", rows: [machine("local", "This Mac", kind: .local)]
-                    + MachineSectionRow.devBuildFixtures(shown: true, host: "lucass-macbook-pro"), labsEnabled: true),
+                    + MachineSectionRow.devBuildFixtures(shown: true, host: "dev-machine"), labsEnabled: true),
         Fixture(name: "labs-off", rows: [
             machine("local", "This Mac", kind: .local),
             machine("build", "Build VM", kind: .cloud),
