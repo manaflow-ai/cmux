@@ -1,0 +1,23 @@
+name: routing fixture
+
+on:
+  push:
+
+runs-on: ${{ github.event_name == 'push' && 'workflow-label' || 'wrong-workflow-label' }}
+
+jobs:
+  workflow-expression:
+    steps: []
+
+  controller-key-fallback:
+    runs-on: ${{ inputs.route_label }}
+    steps: []
+
+  too-small-vcpu:
+    runs-on: blacksmith-8vcpu-linux
+    vcpu: 8
+    steps: []
+
+  missing-served-label:
+    runs-on: missing-label
+    steps: []
