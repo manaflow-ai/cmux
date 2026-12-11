@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import SwiftUI
 
 /// How tall the composer's slash-command list may be: what the composer's room leaves above
@@ -71,12 +72,62 @@ struct ComposerSuggestionsLayout: Layout {
         }, subviews: subviews)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        measure(proposal, subviews: subviews).size
+    /// `devswitch.chat.composerLayout` = `once`, read once a launch. Off (`twice`, today's): the
+    /// column is worked out when it is sized and again when it is placed, and each time the card
+    /// is asked its size twice (for the list's cap, then for the column). On: placing uses the
+    /// column the sizing made (the cache SwiftUI throws away when a subview changes), and a
+    /// composer with no list, which is every composer but one with "/" typed, asks its card once.
+    static let measuresOnce = DevSwitch.chatComposerLayout.current() == "once"
+
+    /// The column the last sizing made, and the proposal it was made for.
+    struct Cache {
+        var proposal: ProposedViewSize?
+        var column: VerticalColumn?
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        measure(ProposedViewSize(width: bounds.width, height: proposal.height), subviews: subviews).place(subviews, in: bounds)
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    private func ideal(_ width: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: width.flatMap { $0.isFinite ? $0 : nil }, height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        traced("composer.fit") {
+            guard Self.measuresOnce else { return measure(proposal, subviews: subviews).size }
+            // The card alone: its ideal height at the width, whatever height is offered.
+            if subviews.count == 1, let card = subviews.last { return card.sizeThatFits(ideal(proposal.width)) }
+            let column = measure(proposal, subviews: subviews)
+            cache.proposal = proposal
+            cache.column = column
+            return column.size
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        traced("composer.place") {
+            let wanted = ProposedViewSize(width: bounds.width, height: proposal.height)
+            guard Self.measuresOnce else {
+                measure(wanted, subviews: subviews).place(subviews, in: bounds)
+                return
+            }
+            if subviews.count == 1, let card = subviews.last {
+                card.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top, proposal: ideal(bounds.width))
+                return
+            }
+            let column = (cache.proposal == wanted ? cache.column : nil) ?? measure(wanted, subviews: subviews)
+            column.place(subviews, in: bounds)
+        }
+    }
+
+    /// The open bench's span around a pass (DEBUG and Demo builds; nothing in Release).
+    @inline(__always)
+    private func traced<T>(_ name: String, _ work: () -> T) -> T {
+        #if DEBUG && os(iOS)
+        guard pthread_main_np() != 0 else { return work() }
+        let mark = MainActor.assumeIsolated { ChatOpenTrace.mark() }
+        defer { MainActor.assumeIsolated { ChatOpenTrace.end(name, mark) } }
+        #endif
+        return work()
     }
 }
 

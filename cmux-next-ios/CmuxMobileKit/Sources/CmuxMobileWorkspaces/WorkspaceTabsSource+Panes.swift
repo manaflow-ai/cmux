@@ -12,17 +12,22 @@ extension WorkspaceTabsSource {
 
     /// Panes can be changed on this workspace's Mac now.
     public var canEditPanes: Bool {
-        guard let workspace, let paneBackend else { return false }
+        guard let workspace = titledWorkspace, let paneBackend else { return false }
         return paneBackend.canEditPanes(on: workspace.macID)
     }
 
     /// The workspace's panes as its Mac listed them last (nil: not listed yet).
-    public var layout: WorkspaceLayout? { workspace?.layout }
+    /// With `devswitch.workspaces.pageReads` at `listed`, the panes as the tabs screen lists them
+    /// (`listedLayoutNow`): the strip reads this in the tabs screen's body, and read from the store's
+    /// workspaces it re-ran that body, the strip's and the page's on every row any Mac changed
+    /// (2026-12-11: a row of another workspace changed under a chat at rest ran `TabsScreen.body`,
+    /// `PagedTabStrip.body` and the chat's transcript body, 10 to 15 ms of the main thread).
+    public var layout: WorkspaceLayout? { Self.readsListed ? listedLayoutNow : workspace?.layout }
 
     /// The workspace's Mac has not sent its live list yet (dialing, or last-known rows while the
     /// link comes up): a list it has not shown is still on its way, not empty, and its page loads.
     public var awaitsMacList: Bool {
-        guard let macID = workspace?.macID else { return false }
+        guard let macID = titledWorkspace?.macID else { return false }
         switch store.macDataPhase(macID) {
         case .loading, .cached: return true
         case .live, .empty, .failed, .offline, .idle: return false

@@ -113,9 +113,27 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    /// `CMUX_MOBILE_STRESS_RICH`: `1` or `hosted` (see `StressRichMarkdown`); unset: the recorded turns alone.
+    private static let richMode: String? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_RICH"].flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
+    /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
+    /// it (a second `user_message` under another prompt id, the row a phone's first-show check
+    /// measured 4 to 40 times too tall, 2026-12-07 to 12-10). 0: none, as the recorded turns have none.
+    private static let steerEvery = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0)
+    /// `CMUX_MOBILE_STRESS_STEER_TWICE=1`: a turn with a steered message has a second one, after
+    /// its fourth record (a phone's chats: one cell in six is a SwiftUI row).
+    private static let steersTwice = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER_TWICE"] == "1"
+    private static let steerTexts = [
+        "Also keep the terminal's scroll position.",
+        "Before you change the dialer, check whether the retry timer already backs off, and say which file owns it.",
+        "One more thing: the reconnect banner should not flash when the link comes back in under a second. Keep the old copy.",
+        "Start the backoff at 250 ms.",
+    ]
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
+    /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
+    /// late, as a Mac far away answers it. The chat's opening read is not.
+    private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -239,7 +257,16 @@ public actor StressCodexMac {
             // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
-            reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
+            let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
+            if pageDelayMs > 0, params["beforeSeq"]?.numberValue != nil {
+                let wait = pageDelayMs
+                Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    await self?.reply(id, result)
+                }
+            } else {
+                reply(id, result)
+            }
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
@@ -721,9 +748,40 @@ public actor StressCodexMac {
             let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
             append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            // `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn has a message steered into it after its second record.
+            let steers = Self.steerEvery > 0 && index % Self.steerEvery == Self.steerEvery - 1
+            for (place, record) in turn.records.enumerated() {
                 at += 400
                 append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                if steers, place == min(1, turn.records.count - 1) {
+                    at += 200
+                    append(sessionID, "mux", "user_message", .object([
+                        "turnId": .string(turnID), "promptId": .string(turnID + "-s"), "steer": .bool(true),
+                        "text": .string(Self.steerTexts[(index / Self.steerEvery) % Self.steerTexts.count]),
+                    ]), at: at, notify: false)
+                }
+                if steers, Self.steersTwice, turn.records.count > 4, place == 3 {
+                    at += 200
+                    append(sessionID, "mux", "user_message", .object([
+                        "turnId": .string(turnID), "promptId": .string(turnID + "-s2"), "steer": .bool(true),
+                        "text": .string(Self.steerTexts[(index / Self.steerEvery + 1) % Self.steerTexts.count]),
+                    ]), at: at, notify: false)
+                }
+            }
+            // `CMUX_MOBILE_STRESS_RICH` (`1`, or `hosted` for display math too): one more answer with the
+            // markdown a real chat holds (`StressRichMarkdown`), so the list has the rows a real chat has.
+            if let rich = Self.richMode {
+                at += 400
+                let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index, hosted: rich == "hosted")
+                let update: JSONValue = .object([
+                    "content": .object(["text": .string(message), "type": .string("text")]),
+                    "messageId": .string("\(tag)-rich-\(sessionID)"), "sessionUpdate": .string("agent_message_chunk"),
+                ])
+                let msg: JSONValue = .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": update]),
+                ])
+                append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000

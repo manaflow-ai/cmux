@@ -97,6 +97,40 @@ public final class AcpmuxHub {
     /// Whether a chat of `sessionID` is open now (one of its sources has a reader).
     func isOpen(_ sessionID: String) -> Bool { (sources[sessionID] ?? []).contains { $0.source?.hasReaders == true } }
 
+    /// The chats open now, as the Mac was last told (nil: not on this link yet), and whether a
+    /// telling is on its way.
+    @ObservationIgnored private var openTold: Set<String>?
+    @ObservationIgnored private var tellingOpen = false
+    /// The chats with a reader now: the ones on screen, and any kept running behind them.
+    var openChats: Set<String> { Set(sources.keys.filter(isOpen)) }
+
+    /// Tells the Mac which chats are open (`_cmux/open_chats`): it sends every row of those as
+    /// it comes and the rows of the others at most once every few seconds (cmux-mobile-host
+    /// `acpmux_row_pace.rs`), and a chat named here gets its held row at once. Runs when a chat
+    /// gains its first reader or loses its last, and when the link comes up with a chat on it
+    /// (`again`: its chats attach again). A Mac
+    /// from before this answers "Method not found", which changes nothing: it treats every chat
+    /// this phone attached as open.
+    func openChatsChanged(again: Bool = false) {
+        // A new link with no chat on it yet has nothing to say: the Mac treats a chat as open
+        // only once this phone attaches or names it, and none is attached on a new channel.
+        if again { openTold = liveSources.isEmpty ? [] : nil }
+        guard !tellingOpen, isReady, connection != nil, openChats != openTold else { return }
+        tellingOpen = true
+        Task { [weak self] in
+            // The newest set last: a change during a telling is told after it, in order.
+            while let self, self.isReady, let connection = self.connection {
+                let open = self.openChats
+                if open == self.openTold { break }
+                self.openTold = open
+                _ = try? await connection.request(Self.openChatsMethod, .object(["sessionIds": .array(open.sorted().map(JSONValue.string))]))
+            }
+            self?.tellingOpen = false
+        }
+    }
+
+    static let openChatsMethod = "_cmux/open_chats"
+
     /// Sessions whose first message this phone is sending (New Task), until that send ends
     /// (its turn finished, or it failed). Observed: the chat leaves its starting state with it.
     private(set) var firstPromptsInFlight: [String] = []
@@ -323,6 +357,7 @@ public final class AcpmuxHub {
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
             for source in liveSources { source.linkUp() }
+            openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
                 readingRest = true
@@ -892,6 +927,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         earlierBefore = entry.earlier ? entry.records.first(where: Self.isPrompt)?["seq"]?.numberValue.map { Int($0) } : nil
         earlierCarry = []
         heldEarlier = nil
+        dropFirstPage()
         keptEarlier = entry.earlier
         keptRestored = true
         applyingKept = true
@@ -934,6 +970,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         earlierBefore = nil
         earlierCarry = []
         stopEarlier()
+        dropFirstPage()
         seenPermissions = []
         listedPermissions = []
         questions = [:]
@@ -1013,6 +1050,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let id = UUID()
         continuations[id] = continuation
         readers += 1
+        if readers == 1 { hub?.openChatsChanged() }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.continuations.removeValue(forKey: id)
@@ -1032,6 +1070,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard readers <= 0 else { return }
         readers = 0
         stopEarlier()
+        hub?.openChatsChanged()
     }
 
     public func send(_ intent: AgentClientIntent) {
@@ -2593,6 +2632,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             earlierBefore = pages.earlier ? page.first(where: Self.isPrompt)?["seq"]?.numberValue.map { Int($0) } : nil
             earlierCarry = []
             heldEarlier = nil
+            dropFirstPage()
         }
         // The reply's session state is as of its `lastSeq` (read with it, before its page),
         // and a catch-up may read records written after it: a turn that ended in a later page
@@ -2920,6 +2960,193 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         flushOpenChunk()
         replay.append([.earlierHistory(hasEarlier)])
         for continuation in continuations.values { continuation.yield(.earlierPage(events, hasEarlier: hasEarlier)) }
+    }
+
+    // MARK: The chat's first page (Jump to top)
+
+    /// The chat's first turns, read from the start of the log while older history is still on
+    /// the Mac: `events` are whole turns, `cursor` the last record read, `carry` the records of
+    /// the turn after them (from its prompt on), read but not shown.
+    private struct FirstPage {
+        var events: [AgentSessionEvent]
+        var cursor: Int
+        var carry: [JSONValue]
+    }
+
+    /// What one forward read returned: `records` whole turns (with `done`, every record up to
+    /// `end`), `carry` the turn cut at the read's end.
+    private struct ForwardRead: Sendable {
+        var records: [JSONValue] = []
+        var carry: [JSONValue] = []
+        var cursor: Int
+        var done = false
+        var failed = false
+    }
+
+    /// The first page's byte cap: a screen or two of turns, read once per open.
+    static let firstPageBytes = 96 * 1024
+
+    private var firstPage: FirstPage?
+    /// Where the reader who went to the first page has read down to (nil: no further than it).
+    private var forwardFrom: (cursor: Int, carry: [JSONValue])?
+    private var firstPageTask: Task<Void, Never>?
+    private var forwardTask: Task<Void, Never>?
+
+    /// The first page and the reads after it go (another attach, the kept copy dropped).
+    private func dropFirstPage() {
+        firstPageTask?.cancel()
+        firstPageTask = nil
+        forwardTask?.cancel()
+        forwardTask = nil
+        firstPage = nil
+        forwardFrom = nil
+    }
+
+    /// Reads the chat's first page once, while older history is still on the Mac, so a jump to
+    /// the top has it. One bounded read from the start of the log (`afterSeq`), at low priority;
+    /// when it reaches the oldest record this phone holds, it is the rest of the history and
+    /// goes in as an older page.
+    public var readsFirstPage: Bool { true }
+
+    public func loadFirstPage() {
+        if let firstPage, let end = earlierBefore, firstPage.cursor < end - 1 {
+            for continuation in continuations.values { continuation.yield(.firstPage(firstPage.events)) }
+            return
+        }
+        // None kept, or the older pages read since reach into it: it is read against where they end now.
+        firstPage = nil
+        forwardFrom = nil
+        guard firstPageTask == nil, let end = earlierBefore, let hub, hub.isReady else { return }
+        let sessionID = sessionID
+        let mapper = records
+        let generation = generation
+        firstPageTask = Task(priority: .utility) { [weak self] in
+            let read = await Self.fetchForward(hub, sessionID: sessionID, after: 0, end: end, carry: [], bytes: Self.firstPageBytes)
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            // The reader may have paged up meanwhile: what counts is where older history ends now.
+            guard !read.failed, let before = self.earlierBefore else {
+                self.firstPageTask = nil
+                return
+            }
+            let joins = read.done || read.cursor >= before - 1
+            let fresh = joins
+                ? (read.records + read.carry).filter { (Self.firstSeq($0) ?? 0) < Double(before) } + self.earlierCarry
+                : read.records
+            let events = await Task.detached(priority: .utility) { fresh.flatMap(mapper.map) }.value
+            guard !Task.isCancelled, self.generation == generation else { return }
+            self.firstPageTask = nil
+            guard self.earlierBefore == before else {
+                // Older pages went in while it was mapped: read again against where they end now.
+                self.loadFirstPage()
+                return
+            }
+            if joins {
+                // The first page reaches the oldest turn held: it is the last older page.
+                self.stopEarlier()
+                self.earlierBefore = nil
+                self.earlierCarry = []
+                self.flushOpenChunk()
+                if !events.isEmpty { self.replay.prepend(events) }
+                log.info("first page \(sessionID, privacy: .public): reaches the turns held, \(fresh.count, privacy: .public) records")
+                self.yieldEarlier(events, hasEarlier: false)
+                return
+            }
+            guard !events.isEmpty else { return }
+            self.firstPage = FirstPage(events: events, cursor: read.cursor, carry: read.carry)
+            log.info("first page \(sessionID, privacy: .public): \(read.records.count, privacy: .public) records, through \(read.cursor, privacy: .public)")
+            for continuation in self.continuations.values { continuation.yield(.firstPage(events)) }
+        }
+    }
+
+    /// The reader is on the first page and nears its end: the turns after it, read forward from
+    /// the Mac up to the oldest turn this phone holds.
+    public func loadAfterFirstPage() {
+        guard forwardTask == nil else { return }
+        guard let firstPage, let end = earlierBefore, let hub, hub.isReady else {
+            // Nothing to read (older history reached the start, or the link is down).
+            for continuation in continuations.values { continuation.yield(.forwardPage([], done: earlierBefore == nil, failed: earlierBefore != nil)) }
+            return
+        }
+        let from = forwardFrom ?? (firstPage.cursor, firstPage.carry)
+        let sessionID = sessionID
+        let mapper = records
+        let generation = generation
+        forwardTask = Task { [weak self] in
+            let read = await Self.fetchForward(hub, sessionID: sessionID, after: from.cursor, end: end, carry: from.carry, bytes: Self.olderBytes)
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            guard !read.failed, let before = self.earlierBefore else {
+                self.forwardTask = nil
+                for continuation in self.continuations.values {
+                    continuation.yield(.forwardPage([], done: self.earlierBefore == nil, failed: self.earlierBefore != nil))
+                }
+                return
+            }
+            let done = read.done || read.cursor >= before - 1
+            let held = self.earlierCarry
+            let shown = (done ? read.records + read.carry : read.records).filter { (Self.firstSeq($0) ?? 0) < Double(before) } + (done ? held : [])
+            let events = await Task.detached(priority: .userInitiated) { shown.flatMap(mapper.map) }.value
+            guard !Task.isCancelled, self.generation == generation else { return }
+            self.forwardTask = nil
+            self.forwardFrom = done ? nil : (read.cursor, read.carry)
+            log.info("forward \(sessionID, privacy: .public) after \(from.cursor, privacy: .public): \(shown.count, privacy: .public) records, done \(done, privacy: .public)")
+            for continuation in self.continuations.values { continuation.yield(.forwardPage(events, done: done, failed: false)) }
+        }
+    }
+
+    /// The reader left the first page before the turns after it met the ones held: the next
+    /// visit reads on from the first page again.
+    public func leaveFirstPage() {
+        forwardTask?.cancel()
+        forwardTask = nil
+        forwardFrom = nil
+    }
+
+    /// Reads forward from `after` in byte-capped pages until whole turns are in hand: the
+    /// records up to the last prompt read are `records`, those from it on `carry`. A read that
+    /// reaches `end` (the oldest record held) or the end of the log is `done`.
+    private static func fetchForward(_ hub: AcpmuxHub, sessionID: String, after: Int, end: Int,
+                                     carry: [JSONValue], bytes: Int) async -> ForwardRead {
+        var read = ForwardRead(cursor: after)
+        var all = carry
+        do {
+            while true {
+                let reply = try await hub.request("_acpmux/events", .object([
+                    "sessionId": .string(sessionID), "afterSeq": .number(Double(read.cursor)),
+                    "limit": .number(Double(pageSize)), "maxBytes": .number(Double(bytes)),
+                    "toolOutputMaxBytes": .number(Double(toolOutputMaxBytes)), "kinds": kinds(hub),
+                    "joinChunks": .bool(true),
+                ]), timeout: pageTimeout)
+                let events = reply["events"]?.arrayValue ?? []
+                let from = read.cursor
+                for record in events {
+                    guard let number = record["seq"]?.numberValue else { continue }
+                    let seq = Int(number)
+                    if seq >= end || Int(firstSeq(record) ?? number) >= end {
+                        read.done = true
+                        break
+                    }
+                    guard seq > read.cursor else { continue }
+                    all.append(record)
+                    read.cursor = seq
+                }
+                if events.isEmpty || reply["hasMore"] != .bool(true) { read.done = true }
+                if read.done { break }
+                // A page that moves nothing on while promising more would be read forever.
+                guard read.cursor > from else {
+                    read.failed = true
+                    break
+                }
+                if let last = all.lastIndex(where: isPrompt), last > 0 {
+                    read.carry = Array(all[last...])
+                    all = Array(all[..<last])
+                    break
+                }
+            }
+        } catch {
+            read.failed = true
+        }
+        read.records = all
+        return read
     }
 
     func receive(record: JSONValue) {

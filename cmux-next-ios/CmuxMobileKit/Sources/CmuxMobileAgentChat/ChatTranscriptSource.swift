@@ -34,7 +34,7 @@ struct ChatTranscriptSource {
 
     /// An agent chat: the store's turns.
     static func chat(_ store: AgentChatStore) -> ChatTranscriptSource {
-        ChatTranscriptSource(turns: { [unowned store] in store.newerOnDisk > 0 ? Array(store.shownTurns) : store.turns },
+        ChatTranscriptSource(turns: { [unowned store] in store.hasNewerHistory ? Array(store.shownTurns) : store.turns },
                              runningTurn: { [unowned store] in store.isRunning ? store.turns.last?.id : nil },
                              pagesHistory: true, mode: .chat)
     }

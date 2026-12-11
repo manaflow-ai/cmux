@@ -112,7 +112,8 @@ final class ChatNativeRowCell: UICollectionViewCell {
         selection.end()
     }
 
-    func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions) {
+    /// `pictures`: the row's text drawn ahead (`chat.rowText` = picture), for the labels that show it.
+    func apply(_ layout: ChatNativeLayout, actions: ChatNativeActions, pictures: ChatRowPictures.Ref? = nil) {
         // Another row, or this row's text changed or moved: a live selection would be of text not drawn.
         let text: [String] = switch layout.content {
         case .drawn(let drawn): drawn.texts.map(\.text.string)
@@ -160,7 +161,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 let view = usedScrollers < scrollers.count ? scrollers[usedScrollers] : newScroller()
                 usedScrollers += 1
                 view.frame = scroller.frame.offsetBy(dx: margin, dy: 0)
-                view.apply(scroller)
+                view.apply(scroller, pictures: pictures, index: drawn.texts.count + usedScrollers - 1)
                 view.isHidden = false
             }
             headerLabels = []
@@ -169,6 +170,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 if text.isHeader { headerLabels.insert(usedLabels) }
                 usedLabels += 1
                 label.attributedText = text.text
+                (label as? ChatPictureLabel)?.take(pictures, usedLabels - 1)
                 label.frame = text.frame.offsetBy(dx: margin, dy: 0)
                 label.isHidden = false
             }
@@ -226,7 +228,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
                 return card
             }()
             card.frame = CGRect(x: margin, y: 0, width: contentView.bounds.width - margin * 2, height: code.cardHeight)
-            card.apply(code) { [weak self] in self?.actions.showAll() }
+            card.apply(code, pictures: pictures) { [weak self] in self?.actions.showAll() }
             card.isHidden = false
             accessibilityElements = [card]
         case .table(let layout):
@@ -239,7 +241,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
             // Bleeds to the screen edges; the content keeps 8 pt at each end.
             view.frame = CGRect(x: 0, y: 0, width: contentView.bounds.width, height: layout.contentSize.height)
             let openLink = actions.openLink
-            view.apply(layout, inset: margin - 8, openLink: openLink)
+            view.apply(layout, inset: margin - 8, openLink: openLink, pictures: pictures)
             view.isHidden = false
             accessibilityElements = [view]
         }
@@ -272,12 +274,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
     }
 
     private func newLabel() -> UILabel {
-        let label = UILabel()
+        // Drawn as `chat.rowText` says (`ChatRowText`): by UIKit at commit, or from a picture made ahead.
+        let label = ChatRowText.makeLabel()
         label.numberOfLines = 0
         label.lineBreakMode = .byWordWrapping
         label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        // Text is drawn on a background thread at commit, as the Feed's rows do.
-        label.layer.drawsAsynchronously = true
         contentView.addSubview(label)
         labels.append(label)
         return label
@@ -562,7 +563,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     /// The copy button's glyph, its own view so it can morph to a checkmark and back.
     private let copyGlyph = UIImageView()
     private let scroll = UIScrollView()
-    private let body = UILabel()
+    private let body = ChatRowText.makeLabel()
     private let fade = CAGradientLayer()
     private let capFade = CAGradientLayer()
     private let capView = UIView()
@@ -599,7 +600,6 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         scroll.delegate = self
         body.numberOfLines = 0
         body.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        body.layer.drawsAsynchronously = true
         scroll.addSubview(body)
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
@@ -615,7 +615,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func apply(_ layout: ChatNativeLayout.Code, showAll action: @escaping () -> Void) {
+    func apply(_ layout: ChatNativeLayout.Code, pictures: ChatRowPictures.Ref? = nil, showAll action: @escaping () -> Void) {
         code = layout.code
         capped = layout.capped
         showAllAction = action
@@ -623,6 +623,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         title.attributedText = layout.title
         setCopied(false)
         body.attributedText = layout.body
+        (body as? ChatPictureLabel)?.take(pictures, 0)
         body.frame = CGRect(x: 16, y: 4, width: layout.bodySize.width, height: layout.bodySize.height)
         scroll.contentSize = CGSize(width: layout.bodySize.width + 32, height: 4 + layout.bodySize.height + 16)
         scroll.contentOffset = .zero
@@ -749,20 +750,20 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
         return nil
     }
 
-    func apply(_ table: ChatNativeLayout.Table, inset: CGFloat, openLink: @escaping (URL) -> Void) {
+    func apply(_ table: ChatNativeLayout.Table, inset: CGFloat, openLink: @escaping (URL) -> Void, pictures: ChatRowPictures.Ref? = nil) {
         for (index, cell) in table.cells.enumerated() {
             let label: UILabel
             if index < labels.count {
                 label = labels[index]
             } else {
-                label = UILabel()
+                label = ChatRowText.makeLabel()
                 label.numberOfLines = 0
                 label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-                label.layer.drawsAsynchronously = true
                 addSubview(label)
                 labels.append(label)
             }
             label.attributedText = cell.text
+            (label as? ChatPictureLabel)?.take(pictures, index)
             label.accessibilityLabel = cell.text.string
             label.accessibilityCustomActions = ChatNativeRowCell.linkActions(label, open: openLink)
             label.accessibilityTraits = label.accessibilityCustomActions == nil ? .staticText : [.staticText, .link]
@@ -814,7 +815,7 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
 /// Diff lines that scroll sideways under a card's header, with `trailingOverflowFade`.
 @MainActor
 final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
-    private let label = UILabel()
+    private let label = ChatRowText.makeLabel()
     private let fade = CAGradientLayer()
 
     override init(frame: CGRect) {
@@ -825,7 +826,6 @@ final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
         delegate = self
         label.numberOfLines = 0
         label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
-        label.layer.drawsAsynchronously = true
         addSubview(label)
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
@@ -853,8 +853,9 @@ final class ChatLineScroller: UIScrollView, UIScrollViewDelegate {
         }.joined(separator: "\n")
     }
 
-    func apply(_ scroller: ChatNativeLayout.Scroller) {
+    func apply(_ scroller: ChatNativeLayout.Scroller, pictures: ChatRowPictures.Ref? = nil, index: Int = 0) {
         label.attributedText = scroller.text.text
+        (label as? ChatPictureLabel)?.take(pictures, index)
         label.frame = scroller.text.frame
         contentSize = CGSize(width: max(scroller.contentWidth, bounds.width), height: scroller.frame.height)
         contentOffset = .zero

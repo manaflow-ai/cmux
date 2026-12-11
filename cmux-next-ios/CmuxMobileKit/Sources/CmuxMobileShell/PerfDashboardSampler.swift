@@ -738,7 +738,10 @@ final class PerfDashboardCore: Sendable {
             }
             sample["stalls"] = stalls
         }
-        if !window.gauges.isEmpty { sample["gauges"] = window.gauges.mapValues(round2) }
+        // Trial build only: which arm this second ran in (the chat-zero fixes that were on, a bit each).
+        var gauges = window.gauges.mapValues(round2)
+        gauges["zero.fixes"] = Double(ZeroTrial.fixesOn())
+        sample["gauges"] = gauges
         if !window.counts.isEmpty { sample["counts"] = window.counts.mapValues(round2) }
         if !window.events.isEmpty {
             sample["events"] = window.events.map { event -> [String: Any] in

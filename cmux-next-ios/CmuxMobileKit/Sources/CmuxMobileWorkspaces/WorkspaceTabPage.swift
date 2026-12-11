@@ -24,6 +24,8 @@ struct WorkspaceTabPage: View {
 
     var body: some View {
         let _ = chatToggleOn
+        let _ = ChatOpenTrace.count("body.tabPage")
+        let _ = Self.traceInputs(context)
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -48,6 +50,15 @@ struct WorkspaceTabPage: View {
         }
     }
 
+    /// The open bench: which of the page's inputs each run of its body saw (DEBUG and Demo builds).
+    private static func traceInputs(_ context: TabsKitContentContext) {
+        #if DEBUG
+        guard ChatOpenTrace.isOn else { return }
+        let insets = context.safeAreaInsets
+        ChatOpenTrace.count("tabPage.in top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
+        #endif
+    }
+
     @ViewBuilder
     private func page(_ tab: WorkspaceTab, _ workspace: Workspace) -> some View {
         let insets = context.safeAreaInsets
@@ -67,6 +78,11 @@ struct WorkspaceTabPage: View {
             // motion (I57: never a snap; nothing moves when it is there).
             .onChange(of: context.isInteractive) { _, interactive in
                 if interactive, surface.following { surface.scrollToBottom() }
+            }
+            // Beside the tab on screen with nothing sliding it in: its list stops following the
+            // stream change by change (`AgentChatSurface.pageOffScreen`).
+            .onChange(of: context.isOffScreen, initial: true) { _, offScreen in
+                if surface.pageOffScreen != offScreen { surface.pageOffScreen = offScreen }
             }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;

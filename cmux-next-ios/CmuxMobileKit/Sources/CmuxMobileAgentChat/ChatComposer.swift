@@ -82,8 +82,11 @@ struct ChatComposer: View {
     private var collapsed: Bool { shownCollapsed ?? collapsedTarget }
     /// `collapsible` as last placed: it flips when the chat's first turns come.
     @State private var placedCollapsible: Bool?
+    /// `chat.openLand=resting`: the composer is collapsed for a chat with no turns, its history on its way.
+    @State private var restedForLoad = false
 
     var body: some View {
+        let _ = ChatOpenTrace.count("body.composer")
         // The list over the card, sized from the height the composer is offered (the bottom
         // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
         // height alone (`ComposerSuggestionsLayout`). "@" is plain text: no list.
@@ -188,10 +191,14 @@ struct ChatComposer: View {
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
             let opened = store.lastChangeWasReplay && placedCollapsible == false && collapsible
+            // It rested collapsed while the history loaded and the chat has no turns after all: the empty chat's
+            // composer is drawn in place, as it would have been, not sprung open (`chat.openLand=resting`).
+            let emptied = restedForLoad && !target && !store.hasTurns && !focus.wrappedValue
+            restedForLoad = target && !store.hasTurns
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
-            if shownCollapsed == nil || opened {
-                if opened { store.placeBottomStackInstantly = true }
+            if shownCollapsed == nil || opened || emptied {
+                if opened || emptied { store.placeBottomStackInstantly = true }
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { shownCollapsed = target }

@@ -53,8 +53,31 @@ public final class MinuteClock {
                 let next = Self.mark(Date()).addingTimeInterval(60)
                 try? await Task.sleep(for: .seconds(max(0.05, next.timeIntervalSinceNow)))
                 guard let self, !Task.isCancelled else { return }
+                if Self.ticksAtRest { self.tickAtRest() } else { self.now = Date() }
+            }
+        }
+    }
+
+    /// `devswitch.clock.tick` at `idle`: the tick waits for the main run loop's default mode. A
+    /// tick redraws every relative time that reads `now` in one SwiftUI transaction; at the minute
+    /// mark that lands inside a scroll (a finger down or the glide after it, which run the loop in
+    /// its tracking mode) as often as outside one.
+    static let ticksAtRest = RestFix.on(.clockTick, "idle", forced: "clock")
+
+    #if DEBUG
+    /// A tick now, as the minute mark's (the rest bench measures what one costs).
+    public func tickForBench() {
+        if Self.ticksAtRest { tickAtRest() } else { now = Date() }
+    }
+    #endif
+
+    private func tickAtRest() {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.ticker != nil else { return }
                 self.now = Date()
             }
         }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }
