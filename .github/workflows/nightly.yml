@@ -8112,7 +8112,7 @@ jobs:
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
       - *ci-infra-scripts
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas

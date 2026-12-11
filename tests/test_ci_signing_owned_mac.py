@@ -532,7 +532,7 @@ OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
 NOT_A_CLAIM: dict[tuple[str, str], str] = {
     ("nightly.yml", "nightly-next-one"):
         'if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n'
-        'else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs '
+        'else echo "Signing runner: no checkout yet; the claim gate holds the signing slot, the publication-tooling claim runs '
         'the script"; fi',
 }
 def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:
