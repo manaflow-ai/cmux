@@ -336,16 +336,16 @@ function OverviewTiles({
     },
     particleOn &&
       meter("ai_models") && {
-      key: "models",
-      label: strings.t("usage.meter.aiModels"),
-      value: figure(meter("ai_models")!, strings),
-    },
+        key: "models",
+        label: strings.t("usage.meter.aiModels"),
+        value: figure(meter("ai_models")!, strings),
+      },
     cloudOn &&
       meter("machine_hours") && {
-      key: "cloud",
-      label: strings.t("usage.meter.machineHours"),
-      value: figure(meter("machine_hours")!, strings),
-    },
+        key: "cloud",
+        label: strings.t("usage.meter.machineHours"),
+        value: figure(meter("machine_hours")!, strings),
+      },
   ].filter(Boolean) as { key: string; label: string; value: string }[];
   return (
     <section className="cu-tiles ub-tiles">
