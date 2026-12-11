@@ -201,7 +201,9 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
 /// `cmux app perf ...`: `compare`, `ab` and `sim` here; anything else is the doctor's.
 pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
     match rest.get(1).map(String::as_str) {
-        Some("compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
+        Some("compare" | "ab" | "sim") => {
+            Ok(AppCommand::Perf(parse(rest.get(1..).unwrap_or_default())?))
+        }
         _ => perf_doctor::parse(rest),
     }
 }

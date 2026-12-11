@@ -111,7 +111,9 @@ impl Default for Shape {
 pub(super) fn builtin_profiles() -> Vec<String> {
     serde_json::from_str::<Value>(BUILTIN)
         .ok()
-        .and_then(|v| v["profiles"].as_object().map(|p| p.keys().cloned().collect()))
+        .and_then(|v| {
+            v.get("profiles").and_then(Value::as_object).map(|p| p.keys().cloned().collect())
+        })
         .unwrap_or_default()
 }
 
@@ -261,7 +263,7 @@ fn builtin_capture(name: &str) -> Option<Capture> {
 /// A capture takes the built-in `profile` (else baseline) for its timings and commands.
 pub(super) fn parse_shape(text: &str, profile: &str) -> Option<Shape> {
     let value: Value = serde_json::from_str(text).ok()?;
-    if value["schema"] == CAPTURE_SCHEMA {
+    if value.get("schema").and_then(Value::as_str) == Some(CAPTURE_SCHEMA) {
         let capture: Capture = serde_json::from_value(value).ok()?;
         let mut base =
             parse_shape(BUILTIN, profile).or_else(|| parse_shape(BUILTIN, DEFAULT_PROFILE))?;
@@ -448,15 +450,17 @@ impl Sim<'_> {
     fn action(&mut self, name: &str, args: Value, target: Option<String>, focus: bool) -> bool {
         let mut params =
             json!({ "action": name, "args": args, "focus": focus, "origin": "script" });
-        if let Some(target) = target {
-            params["target"] = json!(target);
+        if let Some(target) = target
+            && let Some(fields) = params.as_object_mut()
+        {
+            fields.insert("target".into(), json!(target));
         }
         self.actions += 1;
         match super::super::exchange(&mut self.stream, "action.run", params, TIMEOUT) {
             Ok(Ok(_)) => true,
             Ok(Err(error)) => {
-                self.refusals
-                    .push(format!("{name}: {}", error["message"].as_str().unwrap_or("refused")));
+                let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
+                self.refusals.push(format!("{name}: {message}"));
                 false
             }
             Err(error) => {
@@ -468,7 +472,7 @@ impl Sim<'_> {
 
     fn topology(&mut self) -> Value {
         super::call(&mut self.stream, "snapshot.get", json!({}))
-            .map(|s| s["topology"].clone())
+            .and_then(|s| s.get("topology").cloned())
             .unwrap_or(Value::Null)
     }
 
@@ -576,7 +580,7 @@ impl Sim<'_> {
                     return !interrupted();
                 }
                 let verb = if split % 2 == 0 { "splitRight" } else { "splitDown" };
-                let at = ws_panes[ws_panes.len() - 1].clone();
+                let Some(at) = ws_panes.last().cloned() else { break };
                 if let Some(pane) = self.split(&workspace, &at, verb) {
                     ws_panes.push(pane);
                 }
@@ -674,14 +678,17 @@ impl Sim<'_> {
                 );
             }
             "workspace" if !workspaces.is_empty() => {
-                let workspace = &workspaces[tick % workspaces.len()];
-                self.action("goToWorkspace", json!({ "workspace": workspace }), None, true);
+                if let Some(workspace) = workspaces.get(tick % workspaces.len()) {
+                    self.action("goToWorkspace", json!({ "workspace": workspace }), None, true);
+                }
             }
             "sidebar" if self.action("toggleSidebar", json!({}), None, true) => {
                 self.sidebar_toggles += 1;
             }
             "split" if !panes_made.is_empty() => {
-                let (workspace, pane) = &panes_made[tick % panes_made.len()];
+                let Some((workspace, pane)) = panes_made.get(tick % panes_made.len()) else {
+                    return;
+                };
                 let count = panes(&self.topology(), workspace).len();
                 let at_cap = self
                     .terminal_cap
@@ -703,9 +710,13 @@ impl Sim<'_> {
                 self.action("equalizeSplits", json!({}), None, true);
             }
             "resize" if !panes_made.is_empty() => {
-                let (_, pane) = &panes_made[tick % panes_made.len()];
+                let Some((_, pane)) = panes_made.get(tick % panes_made.len()) else {
+                    return;
+                };
                 let verb = ["resizePaneRight", "resizePaneLeft", "resizePaneDown", "resizePaneUp"]
-                    [tick % 4];
+                    .get(tick % 4)
+                    .copied()
+                    .unwrap_or("resizePaneRight");
                 self.action(verb, json!({}), Some(format!("pane:{pane}")), false);
             }
             _ => {}
@@ -819,10 +830,10 @@ fn run_in<'scope, 'env>(
         Err(error) => return super::super::super::wire::print_local_error(&error, output, 3),
     };
     let shown = super::call(&mut stream, "snapshot.get", json!({})).and_then(|s| {
-        s["topology"]["windows"]
-            .as_array()
+        s.pointer("/topology/windows")
+            .and_then(Value::as_array)
             .and_then(|w| w.first())
-            .and_then(|w| w["workspace"].as_str())
+            .and_then(|w| w.get("workspace").and_then(Value::as_str))
             .map(str::to_owned)
     });
     eprintln!(
@@ -882,8 +893,9 @@ fn run_in<'scope, 'env>(
     let mut tick = 0usize;
     while phases.running(Instant::now()) && !interrupted() {
         if !shape.churn.is_empty() {
-            let step = shape.churn[tick % shape.churn.len()].clone();
-            sim.churn(&step, tick);
+            if let Some(step) = shape.churn.get(tick % shape.churn.len()).cloned() {
+                sim.churn(&step, tick);
+            }
         }
         tick += 1;
         if shape.burst_every_s > 0
