@@ -16,7 +16,10 @@
 //! A terminal is typed in on the input lane throughout (a key every 100 ms): `keys_idle_*` is its
 //! echo before Chief opens, `keys_open_*` while Chief opens and reads its photos.
 //!
-//! Sizes are flags, not a Mac's: `--list-kb`, `--page-kb`, `--images`, `--image-kb`.
+//! Sizes are flags; the defaults are a test Mac's Chief conversation as its owner sent it
+//! (2026-12-11: a 1 KB list, 56 KB for the newest 50 messages with 5 photos of 347 KB in them, the
+//! page deflating to 0.47 and a photo piece to 0.77): `--list-kb`, `--page-kb`, `--images`,
+//! `--image-kb`, `--ratio`, `--image-ratio`.
 //! The link is shaped as in `link_list_bench` (`--row`, `--relay-rtt`, `--mbit`, `--loss`,
 //! `--chat-kbs`). Prints one JSON line.
 //!
@@ -208,6 +211,8 @@ struct Args {
     images: u64,
     image_kb: u64,
     ratio: f64,
+    /// What a photo piece (base64 text) deflates to: about 0.77 for a JPEG or PNG.
+    image_ratio: f64,
     sends: u64,
 }
 
@@ -221,11 +226,12 @@ fn args() -> Args {
         queue_ms: 60,
         loss: 0.0,
         chat_kbs: 0,
-        list_kb: 6,
-        page_kb: 80,
-        images: 3,
-        image_kb: 350,
-        ratio: 0.25,
+        list_kb: 1,
+        page_kb: 56,
+        images: 5,
+        image_kb: 347,
+        ratio: 0.47,
+        image_ratio: 0.77,
         sends: 5,
     };
     let mut iter = std::env::args().skip(1);
@@ -247,6 +253,7 @@ fn args() -> Args {
             "--images" => parsed.images = number(),
             "--image-kb" => parsed.image_kb = number(),
             "--ratio" => parsed.ratio = real(),
+            "--image-ratio" => parsed.image_ratio = real(),
             "--sends" => parsed.sends = number().max(1),
             other => eprintln!("ignoring unknown flag {other}"),
         }
@@ -401,12 +408,12 @@ impl Chief {
         let _ = self.start(up, down).await;
     }
 
-    /// One attachment read whole, in chunks of `chunk` bytes as base64 text.
-    async fn read(&self, bytes: u64, chunk: u64) {
+    /// One attachment read whole, in chunks of `chunk` bytes as base64 text that goes at `squeeze` of its size.
+    async fn read(&self, bytes: u64, chunk: u64, squeeze: f64) {
         let mut left = bytes;
         while left > 0 {
             let size = left.min(chunk);
-            self.ask(200, size * 4 / 3).await;
+            self.ask(200, ((size * 4 / 3) as f64 * squeeze) as u64).await;
             left -= size;
         }
     }
@@ -529,6 +536,7 @@ async fn main() {
     };
     let (list, page, image) = (squeeze(args.list_kb), squeeze(args.page_kb), args.image_kb * 1024);
     let lanes = policy == "lanes";
+    let image_squeeze = if matches!(policy, "deflate" | "lanes") { args.image_ratio } else { 1.0 };
 
     // A terminal being typed in on the input lane the whole time: a key every 100 ms, its echo timed.
     // `keys_idle`: before Chief opens; `keys_open`: from Chief's open until its photos are in.
@@ -597,12 +605,12 @@ async fn main() {
         tokio::spawn(async move {
             let _ = sync.await;
             for _ in 0..args_again.images {
-                again.read(args_again.image_kb * 1024, 2 * MIB).await;
+                again.read(args_again.image_kb * 1024, 2 * MIB, 1.0).await;
             }
         });
         let _ = store.await;
         for _ in 0..args.images {
-            chief.read(image, 2 * MIB).await;
+            chief.read(image, 2 * MIB, 1.0).await;
         }
         fresh_ms = ms(began);
         images_done = fresh_ms;
@@ -620,7 +628,7 @@ async fn main() {
         connected_ms = ms(began);
         fresh_ms = connected_ms;
         for _ in 0..args.images {
-            bulk.read(image, 256 * 1024).await;
+            bulk.read(image, 256 * 1024, image_squeeze).await;
         }
         images_done = ms(began);
     }
@@ -652,7 +660,7 @@ async fn main() {
     // Sending while an image of an older page is being read (scrolling back, or a new image).
     let reading = {
         let (bulk, chunk) = (bulk.clone(), if before { 2 * MIB } else { 256 * 1024 });
-        tokio::spawn(async move { bulk.read(image, chunk).await })
+        tokio::spawn(async move { bulk.read(image, chunk, image_squeeze).await })
     };
     tokio::time::sleep(Duration::from_millis(args.relay_rtt_ms.max(args.lan_rtt_ms) * 2)).await;
     let asked = Instant::now();
