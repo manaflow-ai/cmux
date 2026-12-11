@@ -5,7 +5,7 @@ import Testing
 /// Lawrence, 2026-12-07: "cmd shift p docs should just take us to cmux.com/docs without weird search
 /// stuff". cmux Documentation took a required `topic` since #15514, so the palette pushed a "Topic"
 /// text page before it opened anything. The topic stays for `cmux settings documentation --topic`,
-/// but it is optional: Return on the row runs the action at once, which opens cmux.com/docs.
+/// but it is optional: Return on the row runs the action at once, which opens cmux.com/next/docs.
 @MainActor
 @Suite
 struct PaletteDocumentationOpensDirectlyTests {

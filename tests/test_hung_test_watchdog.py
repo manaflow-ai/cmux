@@ -266,7 +266,7 @@ class WatchdogProcessTests(unittest.TestCase):
             env=self.env,
             text=True,
             capture_output=True,
-            timeout=deadline,
+            timeout=deadline, stdin=subprocess.DEVNULL
         )
 
     def install_fake_sample(self) -> pathlib.Path:
@@ -567,7 +567,7 @@ class WatchdogProcessTests(unittest.TestCase):
             env=self.env,
             text=True,
             stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
         )
         try:
             # Without a deadline, a watchdog that forwards nothing would block

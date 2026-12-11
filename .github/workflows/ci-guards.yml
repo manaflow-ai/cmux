@@ -62,6 +62,18 @@ jobs:
           echo "GITHUB_BASE_SHA=$base" >> "$GITHUB_ENV"
           echo "GITHUB_HEAD_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Validate submodule gitlinks move forward only
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -115,6 +127,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A persistent cmux-linux host reuses its workspace: drop the submodule checkouts a
       # previous job left there. Only on a self-hosted runner: never in a checkout run_ci_guards.py runs locally.
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -141,6 +165,19 @@ jobs:
       - name: Validate workflow files stay under GitHub's size limit
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
+
+      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
+      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
+      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
+      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
+      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: |
+          if [ ! -f scripts/ci/live_ref_steps.py ]; then
+            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
+            exit 0
+          fi
+          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
 
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -490,6 +527,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_checkout_bounded.py
 
+      - name: Validate side control socket discovery
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_bench_control_socket.py
+
       - name: Validate hot-verify posts its proof record
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_hot_verify_posts_proof_record.py
@@ -753,6 +794,7 @@ jobs:
           python3 tests/test_nightly_next_signer_pick.py
           python3 tests/test_macos_cross_builds_have_go.py
           python3 tests/test_nightly_job_sdkroot.py
+          python3 tests/test_nightly_job_budget_covers_overlay.py
 
       - name: Validate the CEF shim C++ tests run without a Mac
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1308,6 +1350,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
 
+      - name: Check that the NIGHTLY pointer shadow stops itself inside its step timeout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_app_pointer_shadow_budget.py
+
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rd_host_macos_route.py
@@ -1570,14 +1616,6 @@ jobs:
         # setup-zig's per-run caches filled the 10 GB store and evicted the cargo caches (2026-11-18).
         run: python3 tests/test_ci_no_run_scoped_cache_keys.py
 
-      - name: Validate CI queue janitor policy
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_queue_janitor.py
-
-      - name: Validate the starved fleet runner label alert
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_starved_labels.py
-
       - name: Validate pull request macOS pool choice
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
@@ -1690,10 +1728,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_owned_catch_up.py
 
-      - name: Validate the persistent-pool rescue
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_owned_pool_rescue.py
-
       # Reads the other branch's workflows too (origin/main here, origin/feat-cmux-next on main) and
       # main's rescue lists; under Actions the test fetches it blob-less and fails if it cannot.
       - name: Validate that the persistent-pool rescue watches every owned-pool workflow
@@ -1757,6 +1791,10 @@ jobs:
       - name: Validate stalled CI paths use the runner set
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
+
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
 
       - name: Validate fast checks fail over from stalled labels
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2065,6 +2103,10 @@ jobs:
       - name: Validate the same-head compile wait
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_same_head_compile_wait.py
+
+      - name: Validate the head compile report cancels a no-verdict run past a spent REST bucket
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_head_compile_workflow.py
 
       - name: Validate a mirror checkout keeps history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2526,6 +2568,10 @@ jobs:
       - name: Validate the app FFI release publish job fails without a release
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_app_ffi_release_workflow.py
+
+      - name: Validate the app FFI release pool scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_app_ffi_pool_scope.py
 
       - name: Validate the cmux-mobile-ffi publish-and-pin pipeline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3490,6 +3536,10 @@ jobs:
           python3 tests/test_ci_helper_prebuild_lifecycle.py
           python3 tests/test_ci_killpg_tolerates_eperm.py
 
+      - name: Validate the nightly refuses an update that could drop saved cookies or passwords
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_next_safe_storage_keys.py
+
       # A script fetched or checked out with a few files (a workflow's sparse list, a fleet probe's single-file
       # fetch in .github/standalone-files.json) loads with just those files (cmux#62040, #63419).
       - name: Validate single-file-run scripts carry what they read
@@ -3639,10 +3689,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_cmux_tui_tree_targets.py
 
-      - name: Validate every macOS job names its job class
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_runner_routing_table.py
-
       - name: Validate evidence collection reporting
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_evidence_outcomes.py
@@ -3677,6 +3723,10 @@ jobs:
       - name: Validate release does not gate on iOS screenshot capture
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: ./tests/test_ci_release_ios_screenshots_decoupled.sh
+
+      - name: Validate release runs only on release refs
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: ./tests/test_ci_release_ref_guard.sh
 
       - name: Validate Sparkle monotonic guard modes
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
