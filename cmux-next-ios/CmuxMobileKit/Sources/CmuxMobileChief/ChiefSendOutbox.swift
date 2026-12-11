@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
 #if canImport(CmuxMobileLinkFFI)
@@ -34,6 +35,10 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
     private var wakeAt: UInt64?
     /// Whether resends can go out now (the last ``linkChanged(up:)``).
     private(set) var isUp = false
+    /// Where unsent messages and their media are kept across a closed app (``UnsentStore``), and
+    /// the Chief they are kept for (the session's target). Nil: memory only, as before.
+    var disk: UnsentStore?
+    var diskKey: String?
 
     init(core: any ChiefSendOutboxCore, waitingText: @escaping @MainActor () -> String,
          now: @escaping @MainActor () -> UInt64 = ChiefSendOutbox.monotonicMillis, schedules: Bool = true) {
@@ -59,6 +64,7 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
     // MARK: ConversationSendOutbox
 
     public func willSend(clientID: String) {
+        keepOnDisk(clientID)
         apply(core.sending(clientID: clientID, nowMs: now()), except: clientID)
     }
 
@@ -69,15 +75,111 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
         // A message the outbox let go (delivered meanwhile, deleted): the store leaves an
         // acknowledged row alone, and a refusal is still a refusal.
         guard let row = core.row(clientID: clientID) else { return .failed(failure.message) }
-        return delivery(row, reason: failure.message)
+        let shown = delivery(row, reason: failure.message)
+        if case let .failed(reason) = shown { disk?.setFailure(clientID, reason) }
+        return shown
     }
 
     public func delivered(clientID: String) {
         core.delivered(clientID: clientID)
+        disk?.remove(clientID)
     }
 
     public func dropped(clientID: String) {
         core.dropped(clientID: clientID)
+        disk?.remove(clientID)
+    }
+
+    // MARK: Kept on disk
+
+    /// Why a kept message whose media was let go for room is Not Delivered: its row says to add
+    /// the attachment again (``ConversationDelivery/attachmentLostReason``).
+    static let lostMediaReason = ConversationDelivery.attachmentLostReason
+
+    /// Writes the message `clientID` and its media to disk, so it outlives the app.
+    private func keepOnDisk(_ clientID: String) {
+        guard let disk, let diskKey,
+              let message = store?.messages.first(where: { $0.clientMessageID == clientID }),
+              message.seq == nil, !message.isScheduled else { return }
+        var bare = message
+        var media: [(name: String, data: Data)] = []
+        for index in bare.attachments.indices {
+            if let data = bare.attachments[index].localData { media.append((bare.attachments[index].id, data)) }
+            bare.attachments[index].localData = nil
+        }
+        guard let payload = try? JSONEncoder().encode(bare) else { return }
+        disk.keep(id: clientID, key: diskKey, payload: payload, at: message.sentAt, media: media)
+    }
+
+    /// The messages kept on disk for this Chief that `store` does not show (a relaunch, or this
+    /// Chief shown again): they show as they were left. One that was waiting goes out again when
+    /// the link is up, under its own client id, so the Mac answers a copy it has with that copy.
+    /// One the Mac refused, or that waited too long, stays Not Delivered with Try Again. One whose
+    /// media was let go for room keeps its text and says to add the attachment again.
+    func restore(into store: ConversationStore) {
+        guard let disk, let diskKey else { return }
+        let shown = Set(store.messages.compactMap(\.clientMessageID))
+        var rows: [ConversationMessage] = []
+        var waiting: [String] = []
+        for entry in disk.entries(for: diskKey) where !shown.contains(entry.id) {
+            guard var message = try? JSONDecoder().decode(ConversationMessage.self, from: entry.payload) else {
+                disk.remove(entry.id)
+                continue
+            }
+            let blobs = Dictionary(entry.blobs.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            var lost = entry.lostMedia
+            message.attachments = message.attachments.compactMap { attachment in
+                guard let data = blobs[attachment.id].flatMap(disk.data(of:)) else {
+                    lost = true
+                    return nil
+                }
+                var attachment = attachment
+                attachment.localData = data
+                return attachment
+            }
+            if lost, message.text.isEmpty, message.attachments.isEmpty {
+                // Nothing of it is left to send or to show.
+                disk.remove(entry.id)
+                continue
+            }
+            if lost {
+                message.delivery = .failed(Self.lostMediaReason)
+                disk.setFailure(entry.id, Self.lostMediaReason)
+            } else if let failure = entry.failure {
+                message.delivery = .failed(failure)
+            } else {
+                message.delivery = .waiting(waitingText())
+                waiting.append(entry.id)
+            }
+            rows.append(message)
+        }
+        guard !rows.isEmpty else { return }
+        store.adoptUnsent(rows, waiting: waitingText())
+        // The outbox holds each waiting one as a send that met a link going down: it goes again
+        // with the others when the link is up, and its 10 minutes start now.
+        let offline = ChiefSendFailure(domain: "link", code: "restored", message: "kept from the last run")
+        var wake: UInt64?
+        for id in waiting where core.row(clientID: id) == nil {
+            _ = core.sending(clientID: id, nowMs: now())
+            wake = core.failed(clientID: id, failure: offline, nowMs: now()).wakeAtMs
+        }
+        if !waiting.isEmpty { schedule(wake) }
+    }
+
+    /// Unsent rows leaving with a store for another Chief. Those kept on disk stay there for
+    /// their own Chief and show again with it; the rest are returned (their text goes back to
+    /// the composer, as before).
+    func release(_ rows: [ConversationMessage]) -> [ConversationMessage] {
+        guard let disk else { return rows }
+        var loose: [ConversationMessage] = []
+        for row in rows {
+            if let id = row.clientMessageID, disk.entry(id) != nil {
+                core.dropped(clientID: id)
+            } else {
+                loose.append(row)
+            }
+        }
+        return loose
     }
 
     // MARK: From the session
@@ -132,7 +234,9 @@ public final class ChiefSendOutbox: ConversationSendOutbox {
                 core.delivered(clientID: id)
             }
             for change in plan.changes where change.clientID != except && !plan.send.contains(change.clientID) {
-                store.setUnsentDelivery(clientID: change.clientID, delivery(change.row, reason: nil))
+                let shown = delivery(change.row, reason: nil)
+                if case let .failed(reason) = shown { disk?.setFailure(change.clientID, reason) }
+                store.setUnsentDelivery(clientID: change.clientID, shown)
             }
         }
         schedule(plan.wakeAtMs)

@@ -282,6 +282,13 @@ public enum ConversationDelivery: Sendable, Hashable, Codable {
         if case .waiting = self { return true }
         return false
     }
+
+    /// The reason of a message kept across a closed app whose media could not be kept with it
+    /// (an outbox past its room): its text is there, and its row says to add the attachment again.
+    public static let attachmentLostReason = "attachment needs re-adding"
+
+    /// Not Delivered because its media was let go (``attachmentLostReason``).
+    public var lostAttachment: Bool { self == .failed(Self.attachmentLostReason) }
 }
 
 public struct ConversationMessage: Sendable, Hashable, Codable, Identifiable {

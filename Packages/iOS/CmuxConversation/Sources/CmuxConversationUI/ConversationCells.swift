@@ -340,6 +340,8 @@ final class MessageCell: UICollectionViewCell {
             footerLabel.font = ConversationTheme.footerFont
             footerLabel.text = message.isScheduled
                 ? String(localized: "conversation.sendLater.failed", defaultValue: "Your scheduled message will not send.", bundle: .module)
+                : message.delivery?.lostAttachment == true
+                ? String(localized: "conversation.status.attachmentLost", defaultValue: "Not Delivered. Add the attachment again.", bundle: .module)
                 : String(localized: "conversation.status.notDelivered", defaultValue: "Not Delivered", bundle: .module)
             footerLabel.textColor = ConversationTheme.notDelivered
         }

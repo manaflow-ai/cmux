@@ -630,6 +630,23 @@
         }
       }
     },
+    "conversation.status.attachmentLost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Delivered. Add the attachment again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未配信。添付ファイルをもう一度追加してください。"
+          }
+        }
+      }
+    },
     "conversation.status.delivered": {
       "extractionState": "manual",
       "localizations": {

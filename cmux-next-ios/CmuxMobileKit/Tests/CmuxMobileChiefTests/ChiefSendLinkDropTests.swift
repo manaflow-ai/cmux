@@ -146,6 +146,19 @@ final class FakeMacChief: @unchecked Sendable { // crash-allow: lock-guarded
     let conversationID = "conv_chief_mac"
 
     var stored: [ConversationMessage] { lock.withLock { _stored } }
+    /// Photo bytes uploaded on any link, by the id the upload answered with, and the bytes each
+    /// stored message named (by its client id).
+    private var _uploads: [String: Data] = [:]
+    private var _media: [String: [Data]] = [:]
+    var media: [String: [Data]] { lock.withLock { _media } }
+
+    func upload(_ data: Data) -> String {
+        lock.withLock {
+            let id = "att:\(_uploads.count + 1)"
+            _uploads[id] = data
+            return id
+        }
+    }
     var attempts: Int { lock.withLock { _attempts } }
     /// Sends that are failing now (their failure not thrown yet).
     var pendingDrops: Int { lock.withLock { _pendingDrops } }
@@ -168,14 +181,22 @@ final class FakeMacChief: @unchecked Sendable { // crash-allow: lock-guarded
                 sentAt: Date(), text: draft.text, delivery: .delivered
             )
             _stored.append(message)
+            _media[draft.clientMessageID] = draft.attachmentIDs.compactMap { _uploads[$0] }
             return message
         }
     }
 
+    /// Every send meets a dropping link until this is cleared (a Mac that stays away).
+    var away: Bool {
+        get { lock.withLock { _away } }
+        set { lock.withLock { _away = newValue } }
+    }
+    private var _away = false
+
     func begin() -> Next {
         lock.withLock {
             _attempts += 1
-            let next = _next
+            let next = _away ? .dropLink(landed: false) : _next
             _next = .deliver
             if case .deliver = next {} else { _pendingDrops += 1 }
             return next
@@ -234,7 +255,9 @@ final class FakeMacLink: ConversationBackend, @unchecked Sendable { // crash-all
     func unsend(messageID: String) async throws -> ConversationMessage { throw unsupported }
     func setTyping(_ isTyping: Bool) async {}
     func markRead(upToSeq: Int) async {}
-    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment { throw unsupported }
+    func uploadImage(_ data: Data, mimeType: String) async throws -> ConversationAttachment {
+        ConversationAttachment(id: mac.upload(data), kind: .image, width: 0, height: 0, url: nil)
+    }
     func close() { lock.withLock { continuation }?.finish() }
     func linkPreview(for url: URL) async throws -> ConversationLinkPreview? { nil }
     func votePoll(messageID: String, optionID: String, selected: Bool) async throws -> ConversationMessage { throw unsupported }
