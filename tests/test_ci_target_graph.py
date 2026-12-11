@@ -347,5 +347,50 @@ class SourceReachCase(unittest.TestCase):
         self.assertEqual(result["targets"][0]["reachable_swift_files"], 2)
 
 
+
+class PluginDependencyCase(unittest.TestCase):
+    def test_plugin_and_its_tool_are_in_the_test_dependency_closure(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", None]}, {"plugin": ["Generator", None]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": [{"byName": ["Helper", None]}]},
+            {"name": "Helper", "type": "executable", "dependencies": []},
+            {"name": "CoreTests", "type": "test", "dependencies": [{"byName": ["Core", None]}]},
+        ]}
+        module = load_graph_module()
+        with mock.patch.object(module, "literal_reads", return_value=[]):
+            targets = module.build_graph(manifest)["targets"]
+        self.assertEqual(targets["Core"]["targets"], ["Generator"])
+        self.assertEqual(targets["Generator"]["targets"], ["Helper"])
+        self.assertEqual(targets["CoreTests"]["targets"], ["Core"])
+
+    def test_explicit_package_plugin_is_not_a_same_named_local_target(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Generator", "External"]},
+                              {"plugin": ["LocalGenerator", "LocalTools"]}]},
+            {"name": "Generator", "type": "plugin", "dependencies": []},
+        ]}
+        module = load_graph_module()
+        with mock.patch.object(module, "local_packages", return_value={"LocalTools": "Packages/LocalTools"}):
+            entry = module.build_graph(manifest)["targets"]["Core"]
+        self.assertEqual(entry["targets"], [])
+        self.assertEqual(entry["packages"], ["LocalTools"])
+
+    def test_missing_local_plugin_refuses_incomplete_dump(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [],
+             "pluginUsages": [{"plugin": ["Missing", None]}]},
+        ]}
+        with self.assertRaisesRegex(SystemExit, "Core: plugin Missing"):
+            load_graph_module().build_graph(manifest)
+
+    def test_null_plugin_usages_are_empty(self):
+        manifest = {"dependencies": [], "targets": [
+            {"name": "Core", "type": "regular", "dependencies": [], "pluginUsages": None},
+        ]}
+        self.assertEqual(load_graph_module().build_graph(manifest)["targets"]["Core"]["targets"], [])
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
