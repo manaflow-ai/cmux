@@ -2,6 +2,7 @@
 
 use super::{Hub, PromptOutcome, Session};
 use crate::rpc::RpcError;
+use crate::store::EventRecord;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use sha2::Digest;
@@ -721,13 +722,24 @@ impl Hub {
         });
         let mut settled = Some(last.clone());
         if last.get("status").and_then(Value::as_str) == Some("failed") {
-            settled = None;
-            let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
-                if record.msg.get("turnId") == last.get("turnId") {
-                    settled = Some(record.msg);
+            let indexed = last
+                .get("turnId")
+                .and_then(Value::as_str)
+                .map(|turn_id| self.prompt_dedupe_stored_turn_result(session, turn_id));
+            settled = match indexed {
+                Some(Some(stored)) => stored,
+                Some(None) => None,
+                None => {
+                    let mut stored = None;
+                    let _ = self.store.scan_kinds(&session.id, &["turn_result"], &mut |record| {
+                        if record.msg.get("turnId") == last.get("turnId") {
+                            stored = Some(record.msg);
+                        }
+                        true
+                    });
+                    stored
                 }
-                true
-            });
+            };
         }
         Some((Ok(result), settled))
     }
