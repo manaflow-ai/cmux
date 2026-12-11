@@ -27,6 +27,8 @@ public struct TelemetryRecord: Sendable, Equatable, Codable {
         case linkEvent = "link_event"
         /// One read of a Mac's whole Workspaces list: its time to first and last row, bytes and capabilities.
         case workspaceListFetch = "workspace_list_fetch"
+        /// One step of the verbose session timeline (``SessionTimeline``): verified manaflow.ai accounts only.
+        case timelineEvent = "timeline_event"
     }
 
     /// A field value: a fixed word, a number, a flag or a histogram. No free text.

@@ -211,8 +211,15 @@ floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under
 # no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
 # existence is checked, which a non-root user can see.
 member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
-member_host() { [[ -n "$member_dir" && -d "$member_dir" ]]; }
-member_refuse() { echo "ios-live: $(hostname -s): signing_only: a build controller member holds its secrets here; $1"; exit 3; }
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
