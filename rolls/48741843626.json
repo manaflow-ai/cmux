@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48741843626",
+  "recorded_at": "2026-12-11T08:21:13Z",
+  "reason": "cmux-tui c9a354f40765 changes the image's cmux-tui (pinned 3e62ec4d56d8)",
+  "dry_run": false,
+  "cmux_tui": "c9a354f4076595c6b7efae9342e9921f9bd1d292",
+  "fixes": [
+    {
+      "sha": "c9a354f4076595c6b7efae9342e9921f9bd1d292",
+      "mergedAt": "2026-12-10T23:45:59-08:00",
+      "subject": "cmux next: settings > models shows plan usage and reset times, faster account switch in the picker (#80307)"
+    },
+    {
+      "sha": "db99cbea2730950b3eaa5b52fdae2b96eb08c253",
+      "mergedAt": "2026-12-11T07:31:50+00:00",
+      "subject": "Cloud move matrix: --force reaches the bridge; codex gets its own state db; idle-pause failures say why (#80198)"
+    },
+    {
+      "sha": "d6dc5389ea67cc26d7d1a9362cf5699a86feac69",
+      "mergedAt": "2026-12-10T23:17:44-08:00",
+      "subject": "Cache acpmux prompt configuration and trust reads (#80276)"
+    },
+    {
+      "sha": "0db8e71c631c49f0c15f0f64e79929342c9c4154",
+      "mergedAt": "2026-12-10T23:17:33-08:00",
+      "subject": "acpmux: cold-archive chats only when store pressure rises (#80275)"
+    },
+    {
+      "sha": "3595d29c70ed91c8f7a15b8fbb57e124dfea274f",
+      "mergedAt": "2026-12-10T22:58:07-08:00",
+      "subject": "cmux NEXT: point docs, share and pricing links at cmux NEXT's pages (#80046)"
+    },
+    {
+      "sha": "a14c733616164205ca01d6b991e2785bf5a515f0",
+      "mergedAt": "2026-12-11T06:50:10+00:00",
+      "subject": "cloud_config FFI test: the credentials decision carries session (null) since #70871 (#71962)"
+    },
+    {
+      "sha": "f88854eb9a8fc6c2305c27b34be7e9b13ee87f66",
+      "mergedAt": "2026-12-11T06:36:10+00:00",
+      "subject": "acpmux: session restart --cwd keeps the named folder; info names where a moved copy runs (#80036)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T08:21:13Z",
+    "snapshot_id": "sh-66906d2e6ff142439be1ad0c92f26b2a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48741843626): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "00fcc14ab97728d7313d955a004ec83a7f741148",
+    "image": "cloud-native-auto-c9a354f4-48741843626-1",
+    "revision": "ci-48741843626-1",
+    "at": "2026-12-11T08:21:13Z"
+  },
+  "rolled_back": false
+}
