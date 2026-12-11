@@ -16,8 +16,8 @@
 //! 1. compacts every closed chat's log as the retention pass does (raw harness lines and long
 //!    tool output go; every message stays, `store/compact.rs`), with the same holds: an agent,
 //!    a client, a turn, a queue, a move or an import keep a chat whole;
-//! 2. while still under pressure, cold-archives closed chats oldest first (`store/cold.rs`: one
-//!    zstd file, rehydrated byte for byte on the next read), with the cold archive's own holds.
+//! 2. when pressure rises, cold-archives closed chats oldest first (`store/cold.rs`: one zstd
+//!    file, rehydrated byte for byte on the next read), with a cooldown between attempts.
 //!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
@@ -25,6 +25,7 @@
 //! to take. One log line per pass, with the bytes before and after.
 
 use super::*;
+use std::time::{Duration, Instant};
 
 /// How often the worker measures the store when nothing woke it.
 pub(super) const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(5 * 60);
@@ -38,6 +39,10 @@ const MARGIN_PERCENT: u64 = 5;
 const MEASURE_EVERY_CHATS: u64 = 16;
 /// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
 pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+/// Ignore small disk and store fluctuations between cold archive passes.
+const ARCHIVE_RISE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// A losing or failed archive can already have scanned the whole log for its preview.
+const ARCHIVE_RETRY_GAP: Duration = Duration::from_secs(15 * 60);
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +87,45 @@ impl Pressure {
     fn json(&self) -> Value {
         json!({"freeBytes": self.free, "totalBytes": self.total, "storeBytes": self.store_bytes,
                "capBytes": self.cap, "minFreePercent": self.floor_percent})
+    }
+}
+
+/// The pressure left by the last cold archive pass and the chats it recently tried.
+#[derive(Default)]
+pub(super) struct ArchivePressure {
+    last: Option<Pressure>,
+    attempts: std::collections::HashMap<String, Instant>,
+}
+
+impl ArchivePressure {
+    fn rose(&self, now: Pressure) -> bool {
+        let Some(last) = self.last else { return now.over() };
+        let over_cap = |p: Pressure| {
+            p.store_bytes.zip(p.cap).map_or(0, |(bytes, cap)| bytes.saturating_sub(cap))
+        };
+        let under_floor = |p: Pressure| p.floor_bytes(0).unwrap_or(0).saturating_sub(p.free);
+        let rose = |current: u64, previous: u64, limit: u64| {
+            let step = (limit / 100).clamp(1, ARCHIVE_RISE_MAX_BYTES);
+            current > previous && (previous == 0 || current - previous >= step)
+        };
+        rose(over_cap(now), over_cap(last), now.cap.unwrap_or(0))
+            || rose(under_floor(now), under_floor(last), now.floor_bytes(0).unwrap_or(0))
+    }
+
+    fn expire_attempts(&mut self, now: Instant) {
+        self.attempts.retain(|_, at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP);
+    }
+
+    fn start_attempt(&mut self, id: &str, now: Instant) -> bool {
+        if self
+            .attempts
+            .get(id)
+            .is_some_and(|at| now.saturating_duration_since(*at) < ARCHIVE_RETRY_GAP)
+        {
+            return false;
+        }
+        self.attempts.insert(id.to_owned(), now);
+        true
     }
 }
 
@@ -218,18 +262,22 @@ impl Hub {
     pub(super) fn relieve_store_pressure(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
+        archive: &mut ArchivePressure,
     ) -> Option<Value> {
         let before = self.store_pressure(store)?;
+        archive.expire_attempts(Instant::now());
         if !before.over() {
+            archive.last = None;
             return None;
         }
-        Some(self.store_pressure_pass(store, before))
+        Some(self.store_pressure_pass(store, before, archive))
     }
 
     fn store_pressure_pass(
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
         before: Pressure,
+        archive: &mut ArchivePressure,
     ) -> Value {
         let started = std::time::Instant::now();
         // 1. Compact every closed chat, any age (one pass at a time with `_acpmux/retention`).
@@ -242,11 +290,12 @@ impl Hub {
                 Err(e) => json!({"error": e.message}),
             }
         };
-        // 2. Cold-archive closed chats, oldest first, while still under pressure.
+        // 2. Cold-archive closed chats, oldest first, when pressure has risen.
         let mut now = self.store_pressure(store).unwrap_or(before);
         let mut archived = 0u64;
         let mut archived_freed = 0u64;
-        if !now.relieved() {
+        let archive_due = !now.relieved() && archive.rose(before);
+        if archive_due {
             let hosted = Self::live_host_sessions();
             let mut sessions: Vec<_> = self
                 .sessions()
@@ -268,6 +317,9 @@ impl Hub {
                 if self.rehydrated_lately(&session) {
                     continue;
                 }
+                if !archive.start_attempt(&session.id, Instant::now()) {
+                    continue;
+                }
                 let Ok(preview) = self.cold_archive_chat(&session, None, &hosted) else {
                     continue;
                 };
@@ -287,21 +339,26 @@ impl Hub {
             }
         }
         let after = self.store_pressure(store).unwrap_or(now);
+        if !after.over() || archive_due {
+            archive.last = after.over().then_some(after);
+        }
         tracing::warn!(
             free_before = before.free,
             free_after = after.free,
             store_before = ?before.store_bytes,
             store_after = ?after.store_bytes,
             cap = ?before.cap,
+            archive_due,
             archived,
             "store pressure: compacted closed chats and cold-archived {archived} in {} ms{}",
             started.elapsed().as_millis(),
-            if after.over() { "; still over: nothing more acpmux may take" } else { "" }
+            if after.over() { "; still over" } else { "" }
         );
         json!({
             "before": before.json(),
             "after": after.json(),
             "compacted": compacted,
+            "coldArchiveRan": archive_due,
             "coldArchived": archived,
             "coldArchivedFreedBytes": archived_freed,
             "stillOver": after.over(),
