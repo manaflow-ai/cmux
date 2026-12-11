@@ -1509,7 +1509,7 @@ async fn acpmux(
     }
     let _ = ws_sink.close().await;
     let paced = rows.stats();
-    if paced.replaced > 0 {
+    if paced.replaced > 0 || paced.told > 0 {
         tracing::info!(
             phone = %peer.device_id,
             every_ms = rows.every().as_millis() as u64,
@@ -1517,7 +1517,9 @@ async fn acpmux(
             rows_sent_bytes = paced.sent_bytes,
             rows_replaced = paced.replaced,
             rows_replaced_bytes = paced.replaced_bytes,
-            "acpmux channel closed: the other chats' rows went at a low rate"
+            open_told = paced.told,
+            open_last = paced.open,
+            "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
         );
     }
     if restarting {

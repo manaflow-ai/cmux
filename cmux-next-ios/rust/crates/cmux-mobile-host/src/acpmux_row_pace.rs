@@ -112,6 +112,9 @@ pub struct Stats {
     /// Rows a newer row of the same chat replaced, and their bytes: what the phone was spared.
     pub replaced: u64,
     pub replaced_bytes: u64,
+    /// How often the phone said which chats are open, and how many it named last.
+    pub told: u64,
+    pub open: u64,
 }
 
 struct Held {
@@ -232,6 +235,8 @@ impl RowPace {
         for held in self.held.iter_mut().filter(|(chat, _)| open.contains(*chat)).map(|(_, held)| held) {
             held.due = now;
         }
+        self.stats.told += 1;
+        self.stats.open = open.len() as u64;
         self.open = Some(open);
         Some(
             value
@@ -575,6 +580,7 @@ mod tests {
             Some(None)
         );
         assert!(open(&mut pace, &["a"], now).is_some_and(|reply| reply.is_some()));
+        assert_eq!((pace.stats().told, pace.stats().open), (2, 1));
         // Anything else passes on, also a prompt that quotes the method's name.
         assert_eq!(
             pace.note_hint(
