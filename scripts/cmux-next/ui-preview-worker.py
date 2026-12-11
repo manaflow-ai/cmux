@@ -125,6 +125,7 @@ UI_PREFIXES = (*WEB_PREFIXES, "Packages/macOS/CmuxNext/")
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources/"
 SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
+SWIFT_APPEARANCES = ("light", "dark")
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
 # the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
@@ -582,7 +583,14 @@ class SwiftRun:
                     before, _ = self._side(worker, req["base_sha"], scenes)
                 with stages("swift_after"):
                     after, after_errors = self._side(worker, req["head_sha"], scenes, req.get("branch"))
-            self.pairs = [("swift", s, before.get(s), after.get(s)) for s in scenes]
+            self.pairs = []
+            for scene in scenes:
+                before_shots = worker.appearance_shots(before.get(scene))
+                after_shots = worker.appearance_shots(after.get(scene))
+                appearances = list(dict.fromkeys((*SWIFT_APPEARANCES, *before_shots, *after_shots)))
+                for appearance in appearances:
+                    self.pairs.append(("swift", scene, appearance, before_shots.get(appearance),
+                                       after_shots.get(appearance)))
             if after_errors:
                 self.error = "; ".join(after_errors)
         except LookError as err:
@@ -1355,21 +1363,26 @@ class Worker:
             except LookError as err:
                 errors.append(str(err))
                 continue
-            for scene, name in got.items():
-                os.replace(part / name, out / name)
-                shots[scene] = name
+            for scene, names in got.items():
+                moved = {}
+                for appearance, name in self.appearance_shots(names).items():
+                    os.replace(part / name, out / name)
+                    moved[appearance] = name
+                if moved:
+                    shots[scene] = moved
             shutil.rmtree(part, ignore_errors=True)
         if not shots and errors:
             raise LookError("; ".join(errors))
         return shots
 
     def shoot_product(self, product: str, scenes: list[str], out: Path) -> dict:
-        """PRODUCT's --shoot of SCENES into OUT; {scene: file} for each scene that wrote a PNG."""
+        """PRODUCT's --shoot of SCENES into OUT; {scene: {appearance: file}} for each PNG."""
         out.mkdir(parents=True)
         pkg = self.swift_tree / SHELL_PACKAGE
         binary = self.shell_binary(product)
         try:
-            done = subprocess.run([str(binary), "--shoot", str(out), "--scene", ",".join(scenes)], cwd=pkg,
+            done = subprocess.run([str(binary), "--shoot", str(out), "--scene", ",".join(scenes),
+                                   "--appearance", ",".join(SWIFT_APPEARANCES)], cwd=pkg,
                                   capture_output=True, text=True, timeout=SHOOT_SECONDS)
         except subprocess.TimeoutExpired:
             raise LookError(f"{product}'s shoot ran past {SHOOT_SECONDS} s") from None
@@ -1380,16 +1393,18 @@ class Worker:
         shots = {}
         for shot in json.loads(receipt_file.read_text()).get("shots") or []:
             files = shot.get("files") or []
+            appearance = shot.get("appearance") or "system"
             if files and (out / files[0]).is_file():
-                shots[shot["scene"]] = files[0]
+                shots.setdefault(shot["scene"], {})[appearance] = files[0]
         return shots
 
     def swift_side(self, sha: str, scenes: list[str], branch: str | None = None) -> dict:
         """SHA's shell shots of SCENES, from the shot cache when this worker already took them, else checkout,
         incremental build and shoot (here, or on the --swift-peer Mac). {scene: path}."""
         cache = self.state / "shots" / "swift" / sha
-        have = {s: cache / f for s, f in (self._cached(cache)).items() if s in scenes}
-        want = [s for s in scenes if s not in have]
+        have = {s: {appearance: cache / name for appearance, name in names.items()}
+                for s, names in self._swift_cached(cache).items() if s in scenes}
+        want = [s for s in scenes if not self.appearances_complete(have.get(s, {}))]
         if want:
             fresh = cache.with_name(f".{sha}.{os.getpid()}.{threading.get_ident()}")
             if self.swift_peer and not self.swift_on:
@@ -1399,13 +1414,15 @@ class Worker:
                 if any(s in SHELL_SCENES for s in want):
                     self.build_shell()
                 shots = self.shoot_shell(want, fresh)
-            merged = {**self._cached(cache), **shots}
+            merged = self._merge_appearance_shots(self._swift_cached(cache), shots)
             cache.mkdir(parents=True, exist_ok=True)
-            for scene, name in shots.items():
-                os.replace(fresh / name, cache / name)
+            for scene, names in shots.items():
+                for name in self.appearance_shots(names).values():
+                    os.replace(fresh / name, cache / name)
             (cache / "index.json").write_text(json.dumps(merged))
             shutil.rmtree(fresh, ignore_errors=True)
-            have.update({s: cache / shots[s] for s in want if s in shots})
+            have = {s: {appearance: cache / name for appearance, name in names.items()}
+                    for s, names in merged.items() if s in scenes}
         return have
 
     def peer_shoot(self, sha: str, scenes: list[str], out: Path, branch: str | None = None) -> dict:
@@ -1460,9 +1477,18 @@ class Worker:
     def _peer_shots(doc: dict, scenes: list[str], out: Path) -> dict:
         shots = {}
         for scene, data in (doc.get("shots") or {}).items():
-            if scene in scenes and isinstance(data, str):
-                (out / f"{scene}.png").write_bytes(base64.b64decode(data))
-                shots[scene] = f"{scene}.png"
+            if scene not in scenes:
+                continue
+            if isinstance(data, str):
+                data = {"system": data}
+            if not isinstance(data, dict):
+                continue
+            for appearance, encoded in data.items():
+                if not isinstance(encoded, str):
+                    continue
+                name = f"{scene}-{appearance}.png"
+                (out / name).write_bytes(base64.b64decode(encoded))
+                shots.setdefault(scene, {})[appearance] = name
         if not shots and doc.get("error"):
             raise LookError(f"the Swift peer: {doc['error']}")
         return shots
@@ -1483,8 +1509,9 @@ class Worker:
         self.fetch(ask["sha"], branches=(branch,))
         with self.swift_lock:
             shots = self.swift_side(ask["sha"], scenes)
-        return {"sha": ask["sha"], "shots": {s: base64.b64encode(Path(f).read_bytes()).decode()
-                                             for s, f in shots.items()}}
+        return {"sha": ask["sha"], "shots": {s: {appearance: base64.b64encode(Path(f).read_bytes()).decode()
+                                                   for appearance, f in self.appearance_shots(names).items()}
+                                               for s, names in shots.items()}}
 
     def shot_dir(self, kind: str, sha: str) -> Path:
         """SHA's shot cache for KIND (swift, web): web shots live under WEB_SHOTS, so a change to how they are taken
@@ -1503,6 +1530,42 @@ class Worker:
         except (OSError, ValueError):
             return {}
         return {s: f for s, f in index.items() if (cache / f).is_file()}
+
+    @staticmethod
+    def appearance_shots(shots) -> dict:
+        """Normalize an old single PNG or a light/dark map to {appearance: filename/path}."""
+        if isinstance(shots, dict):
+            return {str(appearance): value for appearance, value in shots.items()
+                    if isinstance(value, (str, Path))}
+        if isinstance(shots, (str, Path)):
+            return {"system": shots}
+        return {}
+
+    @classmethod
+    def _swift_cached(cls, cache: Path) -> dict:
+        try:
+            index = json.loads((cache / "index.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        cached = {}
+        for scene, names in index.items():
+            valid = {appearance: name for appearance, name in cls.appearance_shots(names).items()
+                     if isinstance(name, str) and (cache / name).is_file()}
+            if valid:
+                cached[scene] = valid
+        return cached
+
+    @staticmethod
+    def _merge_appearance_shots(*maps) -> dict:
+        merged = {}
+        for shots in maps:
+            for scene, names in shots.items():
+                merged.setdefault(scene, {}).update(Worker.appearance_shots(names))
+        return merged
+
+    @staticmethod
+    def appearances_complete(shots: dict) -> bool:
+        return "system" in shots or all(appearance in shots for appearance in SWIFT_APPEARANCES)
 
     # The web gallery.
     def bun(self) -> str:
@@ -1930,7 +1993,10 @@ class Worker:
     def is_cached(self, kind: str, sha: str, scenes) -> bool:
         """Every one of SCENES' KIND shots at SHA is in the shot cache (a look's side that shoots nothing)."""
         scenes = list(scenes)
-        return bool(scenes) and set(scenes) <= set(self._cached(self.shot_dir(kind, sha)))
+        if not scenes:
+            return False
+        cached = self._swift_cached(self.shot_dir(kind, sha)) if kind == "swift" else self._cached(self.shot_dir(kind, sha))
+        return all(scene in cached and (kind != "swift" or self.appearances_complete(cached[scene])) for scene in scenes)
 
     def swift_scenes_here(self) -> tuple[str, ...]:
         return ALL_SWIFT_SCENES if (self.swift_on or self.swift_peer) else ()
