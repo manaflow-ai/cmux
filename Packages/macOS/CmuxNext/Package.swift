@@ -2842,6 +2842,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextSignposts",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
             ],
             resources: [
                 .process("Localizable.xcstrings"),

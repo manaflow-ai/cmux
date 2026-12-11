@@ -34,9 +34,10 @@ private final class TerminalPreviewView: NSView {
         host.autoresizingMask = [.width, .height]
         addSubview(host)
 
-        let grid = TerminalFixtureGridView(frame: .zero)
+        let toolbar = TerminalPreviewToolbar()
+        let grid = TerminalFixtureGridView(topInset: toolbar.intrinsicContentSize.height + 2 * Metrics.panelInset)
         host.installPreviewSurface(grid)
-        host.topOverlay = TerminalPreviewToolbar()
+        host.topOverlay = toolbar
         host.bottomAccessory = TerminalPreviewFooter()
         host.showStatus(.connected)
     }

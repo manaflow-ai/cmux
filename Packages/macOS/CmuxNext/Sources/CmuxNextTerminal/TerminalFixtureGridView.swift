@@ -4,6 +4,7 @@ import CmuxNextDesign
 
 @MainActor
 final class TerminalFixtureGridView: NSView {
+    private let topInset: CGFloat
     private let rows = [
         "~/Projects/cmux  ·  feat-cmux-next",
         "$ git status --short",
@@ -14,6 +15,14 @@ final class TerminalFixtureGridView: NSView {
         "$ ",
     ]
 
+    init(topInset: CGFloat) {
+        self.topInset = topInset
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         let background = NSColor.textBackgroundColor  // glass-opaque-allow: DEBUG terminal grid fixture needs an opaque text surface for deterministic cell contrast
@@ -22,7 +31,7 @@ final class TerminalFixtureGridView: NSView {
         bounds.fill()
 
         let cellHeight: CGFloat = 19
-        let inset = CGPoint(x: 22, y: bounds.height - 30)
+        let inset = CGPoint(x: 22, y: bounds.height - topInset - cellHeight)
         let font = Typography.system(.monospaced, size: TypeScale.detail, weight: TypeScale.regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
         for (row, text) in rows.enumerated() {

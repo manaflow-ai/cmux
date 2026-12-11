@@ -80,9 +80,9 @@ public struct AgentPaneUiScene {
             let narrow = RightPanePlacement.decide(kind: .session, identity: "agent-3", chatWidth: 430,
                                                    rightColumnWidth: 390)
             let view = AgentPanePreviewView(title: "Right pane placement", rows: [
-                ("Document", String(describing: document)),
-                ("First session", String(describing: session)),
-                ("Narrow layout", String(describing: narrow)),
+                ("Document", placementLabel(document)),
+                ("First session", placementLabel(session)),
+                ("Narrow layout", placementLabel(narrow)),
             ], buttons: ["Open changes", "Open session"])
             return [open(view, title: "Placement", size: view.frame.size)]
         case "permission-card":
@@ -98,6 +98,22 @@ public struct AgentPaneUiScene {
         default:
             return show()
         }
+    }
+
+    private static func placementLabel(_ decision: RightPanePlacement.Decision) -> String {
+        switch decision {
+        case .createRightColumn: "Create right column"
+        case let .openTab(kind, anchor): tabLabel(kind, after: anchor)
+        case .splitSessionsBelowDocuments: "Split below documents"
+        case let .selectExisting(id): "Select \(id)"
+        case let .openTabWithoutSplit(kind, anchor): "\(tabLabel(kind, after: anchor)) without splitting"
+        case .openInChat: "Open in chat"
+        }
+    }
+
+    private static func tabLabel(_ kind: RightPanePlacement.Kind, after anchor: String?) -> String {
+        let tab = kind == .documents ? "Document tab" : "Session tab"
+        return anchor.map { "\(tab) after \($0)" } ?? tab
     }
 
     private static func open(_ view: NSView, title: String, size: NSSize) -> NSWindow {
@@ -121,9 +137,6 @@ private final class AgentPanePreviewView: NSView {
         let rowHeight: CGFloat = 28
         let height = 76 + CGFloat(rows.count) * rowHeight + 48
         super.init(frame: NSRect(x: 0, y: 0, width: 460, height: height))
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor  // glass-opaque-allow: DEBUG fixture window background for deterministic scene shots
-
         let titleLabel = NSTextField(labelWithString: title)
         titleLabel.font = Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
