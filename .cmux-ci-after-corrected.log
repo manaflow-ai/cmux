@@ -19,3 +19,6 @@ da754b9b58da1c9db6b67ee4 state=queued worker=unassigned total_seconds=319.59 que
 da754b9b58da1c9db6b67ee4 state=leased worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=321.55 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
 cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T07:47Z: started 2026-12-11T07:22Z + its declared timeout 15m00s + 10m00s
 da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=323.16 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 6m02s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 7m30s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 8m30s; still waiting (deadline 2026-12-11T07:47Z)

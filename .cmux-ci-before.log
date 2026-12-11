@@ -1,3 +1,14 @@
 cmux-ci test: --ref b9a1d074a332e2576d1eecc2236558d63e6f3cd9 is b9a1d074a3, not this checkout's HEAD: testing that commit as committed (its own tree; this checkout, its edits and untracked files are not read or changed)
 cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/c17e6b0817b0473493b2dc00a4146d3c.json
 cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
+cmux-ci test: bundle dafa7f97b0adae6f5a3c446c26240e2e11ba3ff85952886c92159fdb618be3ad (463 bytes, self-contained) for snapshot 127112f5424f6599def6992021e280bb6ea799c7
+cmux-ci test: fleet job 8274f567ffb377bef6cf6ea4 on the Linux pool, an owned Mac when no pool VM takes it; log: cmux-ci log 8274f567ffb377bef6cf6ea4
+cmux-ci: waiting for job 8274f567ffb377bef6cf6ea4 up to 7200 s (deadline 2026-12-11T09:23Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job 8274f567ffb377bef6cf6ea4 deadline 2026-12-11T08:08Z: its placement SLO 2026-12-11T07:53:06Z + its class p90 run time 8m49s
+8274f567ffb377bef6cf6ea4 state=queued worker=unassigned total_seconds=0.29 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+8274f567ffb377bef6cf6ea4 state=leased worker=cmux-linux-pool-1211-071205-8185deb0 total_seconds=15.63 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 8274f567ffb377bef6cf6ea4 deadline 2026-12-11T07:48Z: started 2026-12-11T07:23Z + its declared timeout 15m00s + 10m00s
+8274f567ffb377bef6cf6ea4 state=running worker=cmux-linux-pool-1211-071205-8185deb0 total_seconds=18.18 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 1m00s; still waiting (deadline 2026-12-11T07:48Z)
+cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 2m01s; still waiting (deadline 2026-12-11T07:48Z)
+cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 3m02s; still waiting (deadline 2026-12-11T07:48Z)
