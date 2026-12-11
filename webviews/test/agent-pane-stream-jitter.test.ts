@@ -26,6 +26,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { envelope } from "../src/agent-session/acpmux/incomingFixture";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -527,14 +528,14 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       const id = `received-${turn}`;
       const marker = `Received message stream ${turn}`;
       const message = "The reviewer found one more retry loop in the upload queue.";
-      const row = page.locator(".acpmux-row").filter({ hasText: message });
+      const sender = "acp:0190a000-0000-7000-8000-0000000000e3";
+      const name = "Reviewer";
+      const finalFinding = "The last retry should hand the error back to the caller.";
+      const row = page.locator('.cv-received[data-direction="received"]').filter({ hasText: "Reviewer" });
       const expand = async () => {
         // These controls move as the reply streams. Click the mounted controls without a stability wait.
         await row.locator(".cv-agentmsg__line").evaluate((line: HTMLElement) => line.click());
-        await row
-          .getByRole("button", { name: "Show more", exact: true })
-          .evaluate((button: HTMLElement) => button.click());
-        await row.getByRole("button", { name: "Show less", exact: true }).waitFor({ state: "attached" });
+        await row.getByText(finalFinding, { exact: true }).waitFor({ state: "visible" });
       };
       try {
         await sample(page, marker);
@@ -542,22 +543,33 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         await stream(`p-${turn}`, `Received turn ${turn}`, marker, 120, (index) => {
           if (index !== 40) return;
           emit("mux", "user_message", {
+            client: "acpmux",
             promptId: id,
-            text: [
-              "[cmux agent message] from Reviewer (acp:child-3)",
-              `Message id: ${id}`,
-              "This message was delivered by cmux from another agent or person.",
-              "---",
-              message,
-              ...Array.from(
-                { length: 10 },
-                (_, line) =>
-                  `\nFinding ${line + 1}: the queue resends the same chunk on every failure and can overwhelm the server.`,
-              ),
-              `--- end of message ${id} ---`,
-            ].join("\n"),
+            steer: true,
+            text: envelope({
+              id,
+              thread: id,
+              sender,
+              name,
+              body: [
+                message,
+                ...Array.from(
+                  { length: 10 },
+                  (_, line) =>
+                    `Finding ${line + 1}: the queue resends the same chunk on every failure and can overwhelm the server.`,
+                ),
+                finalFinding,
+              ].join("\n\n"),
+            }),
             _meta: {
-              provenance: { kind: "agent_message", from: "acp:child-3", to: `acp:${SESSION}`, msgId: id, threadId: id },
+              provenance: {
+                kind: "agent_message",
+                from: sender,
+                fromName: name,
+                to: `acp:${SESSION}`,
+                msgId: id,
+                threadId: id,
+              },
             },
           });
           expanded = expand();
