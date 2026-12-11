@@ -147,9 +147,12 @@ import Testing
     @Test func regionReadingAppliesOnlyToTheLayoutItWasMeasuredIn() {
         // The region is published after layout, so a rotation can briefly pair
         // the upright reading (row top 82) with the sideways container (top 0).
+        // Container values as measured on the unfolded iPhone Duo simulator
+        // (iOS 27.2): upright, the detail's global frame already starts below
+        // the 82 pt safe area, so its barTop reads 164.
         let upright = WorkspaceOwnedBarRowSpan(top: 82, minX: 0, maxX: 669)
         let uprightContainer = WorkspaceOwnedBarContainerTop(
-            barTop: 82,
+            barTop: 164,
             topInset: 82,
             topTrailingCorner: CGSize(width: 144, height: 82)
         )
