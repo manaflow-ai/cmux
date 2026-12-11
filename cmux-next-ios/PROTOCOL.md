@@ -164,7 +164,11 @@ echoes the token),
 `conflict` (409, 0.14.0: a mailbox item id reused with another blob),
 `build_space.invalid` (400), `build_space.not_allowed` (403) and
 `build_space.device_conflict` (409) ("Build spaces", 0.16.0), `store.schema_outdated` (503, 0.16.0: the
-Worker was deployed before its database migration; the message names it), `membership_unavailable` / `invite_failed` / `hub_unavailable` (502; `hub_unavailable` since 0.10.0 when the caller's hub refuses a signaling socket for an internal reason).
+Worker was deployed before its database migration; the message names it), `membership_unavailable` (502: Stack could not say which teams the caller is in after 3 tries within 9 s;
+2026-12-10: each request asks for itself, and with the Worker variable `MEMBERSHIP_STALE_OK_MS` set, unset by
+default, Stack's last "member" answer for the same user and team stands in for that long past its 60 s while
+Stack is unavailable, never for a user or team with no such answer and never when Stack refuses the token) /
+`invite_failed` / `hub_unavailable` (502; `hub_unavailable` since 0.10.0 when the caller's hub refuses a signaling socket for an internal reason).
 
 | Method + path | Body / result |
 | --- | --- |
@@ -482,6 +486,17 @@ without waking, so this costs nothing per ping.
   changes its registration, never per ping. So `quietMs` in a frame is its
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
+- **Offline grace (2026-12-10, backward compatible).** A Mac whose signaling
+  socket closes without a `going_offline` is still listed `online: true`, in
+  frames and in every Mac route, for `OFFLINE_GRACE_MS` (8 s by default, a
+  Worker variable, at most 30 s; 0 turns it off): one that reconnects within
+  it is never announced offline. Only then is the `presence` frame with
+  `online: false` sent, with `lastSeenAt` the time its socket closed. A Mac
+  that said `going_offline` is announced at once. Signals are not held: a
+  signal to a Mac inside its grace is still refused `offline`, so a dial
+  fails fast and the client's retry finds the new socket. Measured on one
+  Mac's host logs (1,780 signaling reconnects, 2026-10-21 to 2026-12-10):
+  half under 1.8 s, 91% under 5 s, 95% under 8 s.
 - The hub's `online` and its rules for closing sockets do not change.
 
 ### Mac liveness (API 0.21.0, `mac-liveness-v1`, backward compatible)
@@ -1367,7 +1382,8 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   256 KiB arrives as several data frames, and the receiver joins frames until
   they parse as one JSON value (at most 32 MiB from the phone).
   A phone that opens it with `{"compression":"deflate"}` (CMUX-563) gets each
-  message of 16 KiB or more from the Mac as one envelope instead of text:
+  message of 1 KiB or more from the Mac (16 KiB before 2026-12-10; a phone
+  reads an envelope of any size) as one envelope instead of text:
   `0x00`, the text length (u32 big-endian), the deflate length (u32 big-endian),
   then the raw deflate (RFC 1951) of the JSON text; smaller messages stay text.
   JSON never starts with `0x00`, and the lengths say where the envelope ends
