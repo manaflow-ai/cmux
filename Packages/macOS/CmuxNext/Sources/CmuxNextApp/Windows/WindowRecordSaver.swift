@@ -19,6 +19,8 @@ struct WindowRecordSaves {
     var tickets: [CommandTicket] = []
     /// The task draining saves, so the quit flush can await it.
     var drain: Task<Void, Never>?
+    /// Drains started (`WindowRecordSaveAfterCommitTests`): each builds every window's records on the main actor.
+    var started = 0
 }
 
 /// Writes the window records in the daemon's `personal` projection (state-ownership.md 3): tab per
@@ -124,7 +126,8 @@ final class WindowRecordSaver {
         scheduleDrain()
     }
 
-    private func requestSave() {
+    /// Asks for a save of every window's records (`stateDidChange`, a settled geometry, the quit flush).
+    func requestSave() {
         launchRecord.schedule(); launchImages.windowsChanged()
         saves.requested = true
         if let ticket = services?.daemon.openTicket() { saves.tickets.append(ticket) }
@@ -151,6 +154,7 @@ final class WindowRecordSaver {
 
     private func drainSaves() async {
         saves.scheduled = false
+        saves.started += 1
         guard !saves.inFlight else { return }
         guard let services else { saves.requested = false; return }
         saves.inFlight = true
