@@ -162,7 +162,8 @@ final class AppLockController {
     private func hide() {
         guard let window, !window.isHidden else { return }
         window.isHidden = true
-        scene?.windows.first { $0 !== window && !$0.isHidden && $0.windowLevel == .normal }?.makeKey()
+        // A folder trust question still up gets the keyboard back, else the app's window.
+        if let scene { ShellKeyWindow.next(in: scene.windows, leaving: window)?.makeKey() }
     }
 
     private func makeWindow(_ scene: UIWindowScene) -> UIWindow {
@@ -194,8 +195,8 @@ struct AppLock: ViewModifier {
     }
 }
 
-/// Reports the window scene its view lands in.
-private struct SceneReader: UIViewRepresentable {
+/// Reports the window scene its view lands in (the app lock's and the folder trust question's windows).
+struct SceneReader: UIViewRepresentable {
     let found: @MainActor (UIWindowScene) -> Void
 
     func makeUIView(context: Context) -> ReaderView {

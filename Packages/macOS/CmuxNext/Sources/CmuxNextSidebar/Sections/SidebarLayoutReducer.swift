@@ -68,6 +68,8 @@ public nonisolated enum SidebarLayoutReducer {
         case regionMove(SidebarRegionDragSubject, shown: [LayoutSection], SidebarLayoutDocument)
         case appSectionMove(LayoutSectionID, SidebarRegion, before: LayoutSectionID?, shown: [LayoutSection], SidebarLayoutDocument)
         case migrate(SidebarLayoutDocument)
+        /// `stray_home_item_ops`: removes the items that name a home workspace (`homeRefs`), once per Mac.
+        case strayHomeItems(SidebarLayoutDocument, homeRefs: [LayoutItemRef])
         /// `pin_ops` (`pinned`) or the unpins, each planned against the document the earlier ones leave.
         case pinAll(SidebarLayoutDocument, [PinRef], pinned: Bool)
         /// `legacy_pin_migration_ops`: like `pinAll`, skipping refs the top region already shows.
@@ -99,6 +101,8 @@ public nonisolated enum SidebarLayoutReducer {
                 try c.encodeIfPresent(before, forKey: Key("before")); try put(shown, "shown"); try put(document, "document")
             case let .migrate(document):
                 try put("migrate", "plan"); try put(document, "document")
+            case let .strayHomeItems(document, homeRefs):
+                try put("stray_home_items", "plan"); try put(document, "document"); try put(homeRefs, "home_refs")
             case let .pinAll(document, pins, pinned):
                 try put("pin_all", "plan"); try put(document, "document"); try put(pins, "pins"); try put(pinned, "pinned")
             case let .legacyPins(document, pins):

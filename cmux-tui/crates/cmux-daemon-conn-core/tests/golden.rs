@@ -4,7 +4,7 @@
 
 use cmux_daemon_conn_core::ffi::*;
 use cmux_daemon_conn_core::heartbeat::{CmuxHeartbeat, CmuxHeartbeatStep};
-use cmux_daemon_conn_core::retry::{CmuxRetryPacer, CmuxRetryPolicy};
+use cmux_daemon_conn_core::retry::{CmuxRetryPacer, CmuxRetryPolicy, WakeCause};
 use serde_json::{Value, json};
 use std::ffi::CString;
 use std::path::Path;
@@ -102,15 +102,15 @@ fn retry_vectors() {
                     }
                     "failed_while_missing" => cmux_retry_pacer_failed_while_missing(p),
                     "refused_busy" => cmux_retry_pacer_refused_busy(p),
-                    "reset" => cmux_retry_pacer_reset(p),
+                    "reset" => (*p).reset(),
                     "woke" => {
                         let cause = match step["cause"].as_str().expect("cause") {
-                            "event" => 0,
-                            "socket" => 1,
-                            "timer" => 2,
-                            _ => 3,
+                            "event" => WakeCause::Event,
+                            "socket" => WakeCause::Socket,
+                            "timer" => WakeCause::Timer,
+                            _ => WakeCause::Cancelled,
                         };
-                        cmux_retry_pacer_woke(p, cause);
+                        (*p).woke(cause);
                     }
                     "check" => {
                         let state = json!({

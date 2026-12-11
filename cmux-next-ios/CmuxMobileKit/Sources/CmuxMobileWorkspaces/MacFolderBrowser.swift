@@ -49,8 +49,10 @@ struct MacFolderPrompts: ViewModifier {
 }
 
 /// The folder browser: a navigation stack of one Mac's folders from its home folder. Folders open
-/// on a tap; files and locked items show but don't open; Open in New Workspace starts a terminal
-/// workspace in the folder on screen, New Agent Chat an agent chat there (any folder, as on the Mac).
+/// on a tap; files and locked items show but don't open; New Terminal starts a terminal workspace in
+/// the folder on screen, New Agent Chat an agent chat workspace there (any folder, as on the Mac).
+/// Go to Folder… (the ⋯ menu, as Finder's ⇧⌘G) goes to a typed path: the compose panel's Open
+/// Folder… row lives here when the Mac's folders can be browsed (Aziz, 2026-12-10).
 struct MacFolderBrowser: View {
     let folders: MacFolderBrowsing
     let session: MacFolderBrowsing.Session
@@ -59,14 +61,17 @@ struct MacFolderBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var showsHidden = false
+    @State private var goingToFolder = false
+    @State private var folderText = ""
+    @State private var folderRefusal: String?
 
     var body: some View {
         NavigationStack(path: $path) {
             MacFolderPage(folders: folders, session: session, path: "~", first: true, showsHidden: $showsHidden,
-                          startsAgents: startsAgents, open: open)
+                          startsAgents: startsAgents, goToFolder: askFolder, open: open)
                 .navigationDestination(for: String.self) { folder in
                     MacFolderPage(folders: folders, session: session, path: folder, first: false, showsHidden: $showsHidden,
-                                  startsAgents: startsAgents, open: open)
+                                  startsAgents: startsAgents, goToFolder: askFolder, open: open)
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -76,6 +81,39 @@ struct MacFolderBrowser: View {
                 }
         }
         .accessibilityIdentifier("folders.sheet")
+        .alert("Go to Folder", isPresented: $goingToFolder) {
+            TextField("~/code/project", text: $folderText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("folders.goTo.path")
+            Button("Cancel", role: .cancel) {}
+            Button("Go") { goToFolder() }
+                .disabled(WorkspaceFolderPath(folderText) == nil)
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("A folder on \(session.macName), starting with / or ~/.")
+        }
+        .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(folderRefusal ?? "")
+        }
+    }
+
+    private func askFolder() {
+        folderText = ""
+        goingToFolder = true
+    }
+
+    /// The typed folder's page, on top of the stack: its New Terminal and New Agent Chat start there,
+    /// and a folder the Mac doesn't have says so on that page.
+    private func goToFolder() {
+        guard let folder = WorkspaceFolderPath(folderText) else { return }
+        if let refusal = folder.refusal(macName: session.macName) {
+            folderRefusal = refusal
+            return
+        }
+        path.append(folder.path)
     }
 }
 
@@ -88,6 +126,8 @@ struct MacFolderPage: View {
     let first: Bool
     @Binding var showsHidden: Bool
     var startsAgents = false
+    /// Go to Folder…: asks for a path (`MacFolderBrowser`).
+    var goToFolder: () -> Void = {}
     let open: (_ path: String, _ agent: Bool) -> Void
 
     enum Load: Equatable {
@@ -119,6 +159,8 @@ struct MacFolderPage: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button("Go to Folder…", systemImage: "folder.badge.questionmark", action: goToFolder)
+                            .accessibilityIdentifier("folders.goTo")
                         Toggle(isOn: $showsHidden) {
                             Label("Show Hidden Items", systemImage: "eye")
                         }
@@ -128,31 +170,8 @@ struct MacFolderPage: View {
                     }
                     .accessibilityIdentifier("folders.more")
                 }
-                if startsAgents {
-                    ToolbarItem(placement: .bottomBar) {
-                        Button {
-                            if let listing { open(listing.path, true) }
-                        } label: {
-                            Text("New Agent Chat")
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(listing == nil)
-                        .accessibilityIdentifier("folders.openAgent")
-                        .accessibilityHint(Text("Starts an agent chat in this folder on \(session.macName)"))
-                    }
-                }
-                ToolbarItem(placement: .bottomBar) {
-                    Button {
-                        if let listing { open(listing.path, false) }
-                    } label: {
-                        Text("Open in New Workspace")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(listing == nil)
-                    .accessibilityIdentifier("folders.open")
-                    .accessibilityHint(Text("Starts a terminal workspace in this folder on \(session.macName)"))
-                }
             }
+            .safeAreaBar(edge: .bottom) { openBar }
             // Reads until it has an answer, again and again with backoff while the page is shown
             // (no Try Again: `MacFolderRetry`); leaving the page cancels it.
             .task(id: showsHidden) { await keepReading() }
@@ -225,6 +244,82 @@ struct MacFolderPage: View {
             Text(lines.joined(separator: "\n\n"))
             .accessibilityIdentifier("folders.footer")
         }
+    }
+
+    /// New Agent Chat and New Terminal, the folder on screen's two ways to start a workspace: two
+    /// glass buttons under the list, each its own glass with its whole title. Side by side, capsules
+    /// of one width, when both titles fit, New Terminal the prominent one at the trailing end; else
+    /// one above the other, rounded rectangles of one height, New Terminal on top (a narrow screen, a
+    /// large text size, a longer language). Not toolbar items: a toolbar never wraps or shrinks its
+    /// items, so there a bordered New Agent Chat drew a second fill inside the item's glass and was
+    /// cut to "…", and at large text sizes New Terminal went into the bar's "…" overflow.
+    /// `safeAreaBar` keeps the scroll edge effect under them.
+    private var openBar: some View {
+        ViewThatFits(in: .horizontal) {
+            EqualButtons(axis: .horizontal, spacing: 12) {
+                if startsAgents { agentChatButton }
+                terminalButton
+            }
+            .buttonBorderShape(.capsule)
+            EqualButtons(axis: .vertical, spacing: 10) {
+                terminalButton
+                if startsAgents { agentChatButton }
+            }
+            .buttonBorderShape(.roundedRectangle)
+        }
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.bottom, 8)
+    }
+
+    private var agentChatButton: some View {
+        Button {
+            if let listing { open(listing.path, true) }
+        } label: {
+            Text(Self.newAgentChatTitle)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.glass)
+        .disabled(listing == nil)
+        .accessibilityIdentifier("folders.openAgent")
+        .accessibilityHint(Text(Self.newAgentChatHint(session.macName)))
+    }
+
+    private var terminalButton: some View {
+        Button {
+            if let listing { open(listing.path, false) }
+        } label: {
+            Text(Self.newTerminalTitle)
+                .multilineTextAlignment(.center)
+                .modifier(OnAccentInk())
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .buttonStyle(.glassProminent)
+        // The accent fill and its ink, a pair: the default accent is white in dark mode, where the
+        // style's own white title vanished on it.
+        .tint(theme.colors.accent.color)
+        .disabled(listing == nil)
+        .accessibilityIdentifier("folders.open")
+        .accessibilityHint(Text(Self.newTerminalHint(session.macName)))
+    }
+
+    static var newAgentChatTitle: String {
+        String(localized: "mobile.folders.newAgentChat", defaultValue: "New Agent Chat", bundle: .module)
+    }
+
+    static var newTerminalTitle: String {
+        String(localized: "mobile.folders.newTerminal", defaultValue: "New Terminal", bundle: .module)
+    }
+
+    static func newAgentChatHint(_ macName: String) -> String {
+        String(localized: "mobile.folders.newAgentChat.hint",
+               defaultValue: "Starts an agent chat in a new workspace in this folder on \(macName)", bundle: .module)
+    }
+
+    static func newTerminalHint(_ macName: String) -> String {
+        String(localized: "mobile.folders.newTerminal.hint",
+               defaultValue: "Starts a terminal in a new workspace in this folder on \(macName)", bundle: .module)
     }
 
     /// Why some items don't open, and what the Mac left out.
@@ -352,6 +447,61 @@ struct MacFolderRow: View {
         case .file: String(localized: "File")
         case .link: String(localized: "Link")
         case .other: String(localized: "Item")
+        }
+    }
+}
+
+/// A prominent button's title in the accent's ink (``CmuxMobileColors/onAccent``), so it reads on
+/// the accent fill in both appearances; disabled, the style's own dimmed title.
+private struct OnAccentInk: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.foregroundStyle(theme.colors.onAccent.color)
+        } else {
+            content
+        }
+    }
+}
+
+/// Buttons of one size, the size the largest one needs: side by side, each as wide as the widest
+/// title needs and together the width offered; or one above the other, the full width, each as tall
+/// as the tallest (HIG, Buttons: "Use the same height for vertical stacks of one- and two-line text
+/// buttons"). Side by side, its ideal width is the widest button's times the count, so
+/// `ViewThatFits` takes it only where no title is cut.
+private struct EqualButtons: Layout {
+    var axis: Axis
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let count = CGFloat(subviews.count), gaps = spacing * (count - 1)
+        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = ideal.map(\.width).max() ?? 0
+        let offered = proposal.width.flatMap { $0.isFinite ? $0 : nil }
+        switch axis {
+        case .horizontal:
+            return CGSize(width: max(widest * count + gaps, offered ?? 0), height: ideal.map(\.height).max() ?? 0)
+        case .vertical:
+            let width = offered ?? widest
+            let tallest = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+            return CGSize(width: width, height: tallest * count + gaps)
+        }
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let count = CGFloat(subviews.count), gaps = spacing * (count - 1)
+        let size = axis == .horizontal
+            ? CGSize(width: (bounds.width - gaps) / count, height: bounds.height)
+            : CGSize(width: bounds.width, height: (bounds.height - gaps) / count)
+        for (index, subview) in subviews.enumerated() {
+            let step = CGFloat(index)
+            let origin = axis == .horizontal
+                ? CGPoint(x: bounds.minX + step * (size.width + spacing), y: bounds.minY)
+                : CGPoint(x: bounds.minX, y: bounds.minY + step * (size.height + spacing))
+            subview.place(at: origin, anchor: .topLeading, proposal: ProposedViewSize(size))
         }
     }
 }
