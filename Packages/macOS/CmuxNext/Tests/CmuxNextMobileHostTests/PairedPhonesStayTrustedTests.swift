@@ -37,8 +37,11 @@ import Testing
     }
 
     /// Yields until `condition` holds (bounded by the suite's limit).
-    static func until(_ condition: () -> Bool) async {
-        while !condition() { await Task.yield() }
+    static func until(_ condition: () -> Bool) async throws {
+        while !condition() {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
     }
 
     /// The user's own launches of 2026-11-03, replayed: allowed once, then a nightly launch whose
@@ -59,7 +62,7 @@ import Testing
             try await firstClock.waitForSleeper()
             firstClock.advance(by: wait)
         }
-        await Self.until { first.current != nil }
+        try await Self.until { first.current != nil }
         #expect(!first.trusts(Self.phone))
         try await first.change(for: "u") { $0.approve(Self.phone, at: Date(timeIntervalSince1970: 7)) }
         #expect(first.trusts(Self.phone))
@@ -71,7 +74,7 @@ import Testing
         seal.answerAgain()
         try await secondClock.waitForSleeper()
         secondClock.advance(by: .seconds(1))
-        await Self.until { second.current != nil }
+        try await Self.until { second.current != nil }
         #expect(second.trusts(Self.phone), "the second launch asked about the phone again")
 
         // The session ends by itself, then the same account signs in again.
@@ -103,7 +106,7 @@ import Testing
         seal.answerAgain()
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(1))
-        await Self.until { store.current != nil }
+        try await Self.until { store.current != nil }
         #expect(store.trusts(Self.phone), "the phone allowed before the update must not be asked about again")
     }
 
@@ -122,7 +125,7 @@ import Testing
             try await clock.waitForSleeper()
             clock.advance(by: wait)
         }
-        await Self.until { refused.current != nil }
+        try await Self.until { refused.current != nil }
         #expect(refused.current?.devices.isEmpty == true)
         try await refused.change(for: "u") { $0.approve(Self.newPhone, at: Date(timeIntervalSince1970: 6)) }
         #expect(refused.trusts(Self.newPhone), "an Allow while the Keychain refuses still admits the phone in this run")
@@ -177,7 +180,7 @@ import Testing
             try await clock.waitForSleeper()
             clock.advance(by: wait)
         }
-        await until { store.current != nil }
+        try await until { store.current != nil }
         return store
     }
 
