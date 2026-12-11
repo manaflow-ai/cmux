@@ -3213,7 +3213,7 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn("What's New highlights", output)
         self.assertIn(f"{self.HIGHLIGHTS}/continue-retry.md: entries[0] (continue-retry): "
                       "needs a tryIt action/deeplink or a docs link", output)
-        self.assertIn("add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
+        self.assertIn("add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
         # The rule stays out of CI and the merge-time gates (the 2026-10-23 no-new-CI rule, since lifted): they run --base/--head
         # (pull requests, fast gates, car guards) or --commits (pushes).
         for args in (["--base", "HEAD~1", "--head", "HEAD"], ["--commits", "HEAD~1..HEAD"]):
