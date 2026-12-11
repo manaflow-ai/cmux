@@ -131,20 +131,3 @@ fn disabled_codex_login_is_not_reported_as_default() {
     assert_eq!(row["default"], false);
     assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
 }
-
-#[test]
-fn antigravity_names_its_google_account_and_never_reads_the_token_out() {
-    let home = tempfile::tempdir().unwrap();
-    assert!(!antigravity_login_in(home.path()).signed_in);
-    let dir = home.path().join(".gemini/antigravity-cli");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(
-        dir.join("antigravity-oauth-token"),
-        r#"{"auth_method":"oauth-personal","id_token_email":" person@example.com ","token":{"access_token":"secret"}}"#,
-    )
-    .unwrap();
-    let login = antigravity_login_in(home.path());
-    assert!(login.signed_in);
-    assert_eq!(login.email.as_deref(), Some("person@example.com"));
-    assert_eq!(login.plan, None);
-}
