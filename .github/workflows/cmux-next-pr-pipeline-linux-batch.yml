@@ -65,7 +65,7 @@ jobs:
       # ci_steps.py --shard: this leg's part of the job's steps.
       CI_RUN_SHARD: ${{ matrix.shard }}
     if: ${{ (inputs.only == '' || inputs.only == 'linux' || startsWith(inputs.only, 'linux-')) && github.repository == 'manaflow-ai/cmux' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # The run step's 140 minutes (below) and checkout and uploads; was pr-pipeline.yml's 2880, which let a hung
     # step hold every later batch (46231028589: 3 h+ past its last step).
     timeout-minutes: 160

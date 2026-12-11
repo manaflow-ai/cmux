@@ -3228,7 +3228,7 @@ jobs:
     # and on cmux-need-xl (attempt 1) it lost its runner 17 min in with no log after all three legs were green
     # (run 47627694623 job 146016165519, 2026-12-06 08:36-08:54Z), while a rerun queued on the starved cmux-linux.
     # RFD 0021: the nightly path takes capacity that starts in seconds.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }} # frozen-label: credentialed job (R2 publish)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: credentialed job (R2 publish)
     # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
     # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
     timeout-minutes: 90
