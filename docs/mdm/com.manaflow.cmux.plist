@@ -14359,7 +14359,7 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Mac Screen tabs connect only through the relay, to test it.</string>
+			<string>Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>macScreen.debug.relayOnly</string>
 			<key>pfm_title</key>
@@ -14515,7 +14515,7 @@
 			<key>pfm_default</key>
 			<string></string>
 			<key>pfm_description</key>
-			<string>The device hub for Mac Screen sharing. Empty uses the built-in one.</string>
+			<string>The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.</string>
 			<key>pfm_name</key>
 			<string>deviceHub.url</string>
 			<key>pfm_title</key>
