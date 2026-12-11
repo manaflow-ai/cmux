@@ -239,7 +239,8 @@
     "community": "Topluluk",
     "jobs": "Kariyer",
     "github": "GitHub",
-    "classicDocs": "klasik belgeler"
+    "classicDocs": "klasik belgeler",
+    "tryV2": "cmux NEXT'i deneyin<description>, cmux'un yeni nesli</description>"
   },
   "footer": {
     "product": "Ürün",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "kodlama ajanları",
     "typingMultitasking": "çoklu görev",
     "subtitle": "Ghostty üzerine kurulu ücretsiz ve açık kaynaklı yerel macOS terminali. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir <cliLink>CLI</cliLink>.",
-    "nextCallout": "Yeni: Bir sonraki cmux'un önizlemesi olan <link>cmux NEXT</link>'i deneyin.",
+    "nextCallout": "Yeni: cmux'un yeni nesli olan <link>cmux NEXT</link>'i deneyin.",
+    "tryV2Callout": "<link>cmux v2</link>'yi deneyin",
     "features": "Özellikler",
     "faq": "SSS",
     "communitySection": "Topluluk",
@@ -3558,7 +3560,7 @@
     "download": "Mac için NEXT NIGHTLY'yi indir",
     "warning": "NEXT NIGHTLY sürümleri hatalar veya tamamlanmamış özellikler içerebilir. Bir sorun olursa <githubLink>GitHub</githubLink> üzerinden veya <discordLink>Discord'daki #nightly-bugs</discordLink> kanalında bildirin ve kararlı sürüme geri dönün.",
     "landing": {
-      "classicCallout": "<link>cmux classic</link>'i deneyin",
+      "classicCallout": "Eski: <link>cmux classic</link>",
       "tagline": "Ajan tabanlı çalışma için açık kaynaklı çoklayıcı.",
       "subtitle": "Ghostty terminalleri, ajan sohbetleri ve Chromium tarayıcıları tek bir uygulamada; hepsini Chief koordine eder. Dikey sekmeler, ajanlar ilgi gerektirdiğinde bildirim halkaları, bölünmüş paneller ve programlanabilirlik için bir CLI.",
       "requirements": "Apple silicon · macOS 14 veya üzeri",

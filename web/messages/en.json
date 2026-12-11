@@ -1709,7 +1709,8 @@
     "jobs": "Jobs",
     "pricing": "Pricing",
     "github": "GitHub",
-    "classicDocs": "classic docs"
+    "classicDocs": "classic docs",
+    "tryV2": "Try cmux NEXT<description>, the next generation of cmux</description>"
   },
   "footer": {
     "product": "Product",
@@ -2207,7 +2208,8 @@
     "typingProgrammability": "programmability",
     "taglineStatic": "The terminal built for multitasking, organization, and programmability.",
     "subtitle": "Free and open source native macOS terminal built on Ghostty. Vertical tabs, notification rings when agents need attention, split panes, and a <cliLink>CLI</cliLink> for programmability.",
-    "nextCallout": "New: try <link>cmux NEXT</link>, a preview of the next cmux.",
+    "nextCallout": "New: try <link>cmux NEXT</link>, the next generation of cmux.",
+    "tryV2Callout": "Try <link>cmux v2</link>",
     "features": "Features",
     "faq": "FAQ",
     "communitySection": "Community",
@@ -5297,7 +5299,7 @@
     "download": "Download NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
-      "classicCallout": "Try <link>cmux classic</link>",
+      "classicCallout": "Old: <link>cmux classic</link>",
       "tagline": "The open-source multiplexer for agentic work.",
       "taglineCycle": {
         "before": "The open-source ",

@@ -87,10 +87,22 @@ describe("cmux NEXT entry points on cmux.com", () => {
     expect(html).toContain("cmux NEXT");
   });
 
-  test("the home page hero links cmux NEXT", () => {
+  test("the edition menus link to their own release and only Classic offers iOS and Browser Nightly", () => {
+    const nextItems = menuItems(render(<DownloadButton edition="next" />));
+    const classicItems = menuItems(render(<DownloadButton edition="classic" />));
+    expect(nextItems[0]).toContain('href="https://github.com/manaflow-ai/cmux/releases/latest"');
+    expect(classicItems[0]).toContain('href="https://github.com/manaflow-ai/cmux/releases/tag/v0.65.2"');
+    for (const href of ["/ios", "/browser"]) {
+      expect(nextItems.some((item) => item.includes(`href="${href}"`))).toBe(false);
+      expect(classicItems.some((item) => item.includes(`href="${href}"`))).toBe(true);
+    }
+  });
+
+  test("the classic home page hero uses the original cmux NEXT invitation and links to the site root", () => {
     const html = render(<NextCallout />);
-    expect(html).toContain('href="/next"');
-    expect(html).toContain(">cmux NEXT</a>");
+    expect(html).toContain('href="/"');
+    expect(html).toContain(">New: try ");
+    expect(html).toContain(">cmux NEXT</a>, the next generation of cmux.");
   });
 
   test("the hero line and menu entry are translated in every locale", () => {
@@ -102,7 +114,7 @@ describe("cmux NEXT entry points on cmux.com", () => {
         expect(callout).not.toBe(enMessages.home.nextCallout);
       }
       const html = render(<NextCallout />, locale);
-      expect(html).toContain('href="/next"');
+      expect(html).toContain(locale === "en" ? 'href="/"' : `href="/${locale}"`);
       const menu = render(<DownloadButton location="hero" />, locale);
       expect(menu).toContain(messagesByLocale[locale].next.title);
     }
