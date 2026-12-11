@@ -239,15 +239,19 @@ def git_clean_blobs(repo: str) -> dict:
             return {}
         # Stat-dirty entries (a touched but unchanged file) are rehashed and kept; changed ones stay dirty.
         subprocess.run(["git", "-C", repo, "update-index", "-q", "--refresh"], capture_output=True, check=False)
-        staged = git("ls-files", "--stage", "-z").split(b"\0")
+        # A skip-worktree or assume-unchanged entry is omitted by diff-files even
+        # when its working-tree bytes differ. Only ordinary tracked entries can
+        # use the index shortcut; flagged files must be hashed from disk.
+        staged = git("ls-files", "-v", "--stage", "-z").split(b"\0")
         dirty = set(git("diff-files", "--name-only", "-z").split(b"\0"))
         blobs = {}
         for entry in staged:
             meta, _, name = entry.partition(b"\t")
             fields = meta.split()
-            if len(fields) != 3 or fields[0] not in (b"100644", b"100755") or fields[2] != b"0" or name in dirty:
+            if (len(fields) != 4 or fields[0] != b"H"
+                    or fields[1] not in (b"100644", b"100755") or fields[3] != b"0" or name in dirty):
                 continue
-            blobs[name] = fields[1].decode()
+            blobs[name] = fields[2].decode()
         if not blobs:
             return {}
         # check-attr -z output: path NUL attribute NUL value NUL, per path and attribute.

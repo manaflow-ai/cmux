@@ -214,6 +214,9 @@ while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash sc
 # wait; one blobless --shallow-since='3 days ago' fetch took 252 s in all and found the commit's parent).
 deepen_since() {
   local tip
+  # Only an already shallow checkout is deepened: --shallow-since in a full clone would write .git/shallow
+  # (tests/test_ci_no_shallow_dev_fetch.py). The loop below checks it too before calling this.
+  [[ "$(git rev-parse --is-shallow-repository)" == true ]] || return 1
   tip="$(git rev-parse "$rev")"
   git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="$1" "$remote" "$tip" 2>/dev/null \
     || git fetch --no-recurse-submodules --no-tags --quiet --shallow-since="$1" "$remote" "$tip" 2>/dev/null
