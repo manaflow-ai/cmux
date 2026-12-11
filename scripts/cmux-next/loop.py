@@ -1077,6 +1077,10 @@ def build_env(p, state) -> dict:
     # own ~420 MB copy into its checkout's cmux-tui/target, which disk hygiene removes, at 7 MB/s from files.cmux.com
     # on the office Macs (cmuxs-mac-mini-6:b 2026-12-11: 530 s of a 734 s one-line Swift push).
     env.setdefault("CMUX_TUI_TREE_STORE", str(TREE_STORE))
+    # The slot builds a detached commit: the branch or PR it stands for names the build (reload.sh CMUXBranch, the DEV
+    # window's DevBuildMark).
+    if state.get("branch"):
+        env["CMUX_BUILD_BRANCH"] = str(state["branch"])
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
     # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
     env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
