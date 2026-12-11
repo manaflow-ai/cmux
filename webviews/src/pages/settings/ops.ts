@@ -3125,6 +3125,12 @@ export type SettingsOps = {
   /** Native: bytes the person's background images take. */
   "cmux.settings.backdrop.image.usage": [Record<string, never>, { bytes: number; folder?: string }];
   "cmux.settings.backdrop.image.folder": [Record<string, never>, { id: string | null }];
+  /** Native: Choose in Finder…, the macOS open panel: a folder shuffles (`folder:<path>`), a picture or
+   * movie is used as a picked file is; id null when the person cancels. */
+  "cmux.settings.backdrop.image.finder": [
+    Record<string, never>,
+    { id: string | null; kind: "folder" | "image" | null },
+  ];
   /** Native: the moving wallpaper that is the macOS screen saver; id null if not an aerial,
    * `pending` until macOS downloads it. Writes nothing. */
   "cmux.settings.backdrop.image.screen_saver": [Record<string, never>, { id: string | null; pending: boolean }];

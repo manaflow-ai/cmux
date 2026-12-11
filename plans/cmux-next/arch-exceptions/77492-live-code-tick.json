@@ -1,10 +1,11 @@
 {
- "date": "2026-12-08",
- "row": "stateful_singletons",
- "allow": 1,
- "why": "A process-wide, Debug-only redraw tick that every SwiftUI body in every module reads (as InjectionIII's @ObserveInjection); an injected @Environment tick would need a stored property in ~66 views plus .environment on every AppKit hosting view, and any one missed silently stops that view redrawing. observe() reads nothing outside live-code builds.",
- "author": "cosmic-gray/ui-hot-reload (Claude)",
- "owner": "cosmic-gray/ui-hot-reload",
- "receipt": "Review (an independent reviewer agent, not this PR's author): SHIP at 1b7fe25114ca0616a05414cec48aa4f612b62750",
- "expiry": "2027-03-08"
+  "date": "2026-12-08",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "A process-wide, Debug-only redraw tick that every SwiftUI body in every module reads (as InjectionIII's @ObserveInjection); an injected @Environment tick would need a stored property in ~66 views plus .environment on every AppKit hosting view, and any one missed silently stops that view redrawing. observe() reads nothing outside live-code builds.",
+  "author": "cosmic-gray/ui-hot-reload (Claude)",
+  "owner": "cosmic-gray/ui-hot-reload",
+  "receipt": "Review (an independent reviewer agent, not this PR's author): SHIP at 1b7fe25114ca0616a05414cec48aa4f612b62750",
+  "expiry": "2027-03-08",
+  "applied_sha": "fab65840b0843f51beadca1cad7e7edd16f0020b"
 }

@@ -1,13 +1,12 @@
 import AppKit
+import CmuxNextPages
 import CmuxNextPalette
 import UniformTypeIdentifiers
 
-/// The cmux picker (R89): cmux's own open and save panel, a palette page
-/// that walks one folder level at a time. Every open and save panel in
-/// cmux-next goes through it (R96, the dialogs lead: no NSOpenPanel or
-/// NSSavePanel). The palette module owns the models (`PickerSession`,
-/// `FolderPickerState`, `FolderListing`, `PickerSaveName`); this is the
-/// app's door to them.
+/// The cmux picker (R89): cmux's own open and save panel, a palette page that walks one folder level at a time, over
+/// the page that asked (`PagePane`). Open and save panels go through it (R96; the background's Choose in Finder… is
+/// the native fallback Leo asked for, BackdropFinderPanel). The palette module owns the models (`PickerSession`,
+/// `FolderPickerState`, `FolderListing`, `PickerSaveName`); this is the app's door to them.
 ///
 /// ```swift
 /// let urls = await services.viewers.picker.open(.init(choose: .files, allowsMultiple: true, types: [.image]))
@@ -81,7 +80,7 @@ final class CmuxPicker {
     func open(_ options: OpenOptions, over window: NSWindow? = nil) async -> [URL]? {
         await withCheckedContinuation { continuation in
             guard let palette = services?.palette else { return continuation.resume(returning: nil) }
-            palette.show(page: openPage(options) { continuation.resume(returning: $0) }, relativeTo: window)
+            palette.show(page: openPage(options) { continuation.resume(returning: $0) }, relativeTo: window, anchor: PagePane.asking(in: window))
         }
     }
 
@@ -89,14 +88,13 @@ final class CmuxPicker {
     func save(_ options: SaveOptions, over window: NSWindow? = nil) async -> URL? {
         await withCheckedContinuation { continuation in
             guard let palette = services?.palette else { return continuation.resume(returning: nil) }
-            palette.show(page: savePage(options) { continuation.resume(returning: $0?.first) }, relativeTo: window)
+            palette.show(page: savePage(options) { continuation.resume(returning: $0?.first) }, relativeTo: window, anchor: PagePane.asking(in: window))
         }
     }
 
     /// The open page, for an action the palette pushes in place.
     func openPage(_ options: OpenOptions, onFinish: @escaping ([URL]?) -> Void) -> PalettePageSpec {
-        let filter = options.filter ?? PickerFilter(types: options.types.map(PickerFilter.FileType.init),
-                                                    allowsAllFiles: options.allowsAllFiles)
+        let filter = options.filter ?? PickerFilter(types: options.types.map(PickerFilter.FileType.init), allowsAllFiles: options.allowsAllFiles)
         let mode = PickerMode(kind: .open(options.choose), allowsMultiple: options.allowsMultiple, filter: filter)
         var environment = environment(recents: recents.pickerPaths(options.recents))
         if options.recents.contains(.diff), let diffRecents = services?.viewers.diffPages.recents {

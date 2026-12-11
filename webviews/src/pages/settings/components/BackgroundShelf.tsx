@@ -22,6 +22,7 @@ import {
   writeRecentWallpapers,
 } from "../recentWallpapers";
 import { BackdropLink } from "./BackdropLink";
+import { FinderFallback } from "./FinderFallback";
 
 const BACKGROUND_KEY = "appearance.background";
 const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
@@ -857,11 +858,20 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
               </>
             ) : (
               <>
-                <strong>Choose an image from Finder</strong> (PNG, JPG, HEIC, AVIF)
+                <strong>Choose an image</strong> (PNG, JPG, HEIC, AVIF)
               </>
             )}
           </span>
         </Button>
+        <div className="bg-pop-folder-actions">
+          <FinderFallback
+            design="link"
+            disabled={disabled || busyAction}
+            onChoose={() => runAction(() => store.chooseBackdropInFinder())}
+          >
+            {null}
+          </FinderFallback>
+        </div>
       </div>
     ) : tab === "link" ? (
       <div className="bg-pop-custom-pane" data-bg-pane="link">
@@ -880,15 +890,20 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
           )}
         </div>
         <div className="bg-pop-folder-actions">
-          <Button
-            type="button"
-            variant="subtle"
-            size="sm"
+          <FinderFallback
             disabled={disabled || busyAction}
-            onClick={() => void runAction(() => store.chooseBackdropFolder())}
+            onChoose={() => runAction(() => store.chooseBackdropInFinder())}
           >
-            {isCustomFolder ? "Change folder…" : "Choose folder…"}
-          </Button>
+            <Button
+              type="button"
+              variant="subtle"
+              size="sm"
+              disabled={disabled || busyAction}
+              onClick={() => void runAction(() => store.chooseBackdropFolder())}
+            >
+              {isCustomFolder ? "Change folder…" : "Choose folder…"}
+            </Button>
+          </FinderFallback>
         </div>
       </div>
     ) : (
