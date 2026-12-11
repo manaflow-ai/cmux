@@ -679,6 +679,35 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
 
 
+def test_prepush_gate_does_not_follow_workflow_symlinks() -> None:
+    """The permission verdict depends on committed blobs, never on a host file."""
+    gate = _gate()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        env_git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ordinary.yml").write_text("on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "base"], check=True)
+        base = subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        outside = Path(tmp) / "outside.yml"
+        outside.write_text("on: push\njobs: {}\n")
+        (workflows / "linked.yml").symlink_to(outside)
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "link"], check=True)
+        found = gate.reusable_perms_drift(repo, base, "HEAD")
+        assert any("linked.yml: workflow is not a regular file" in f for f in found), found
+        outside.write_text("not valid workflow YAML: [")
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == found
+        (workflows / "linked.yml").unlink()
+        (workflows / "linked.yml").write_text("on: push\njobs: {}\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "replace link"], check=True)
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == []
+
+
 def load_tests(loader, tests, pattern):
     """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
     import unittest
