@@ -616,7 +616,7 @@ class WorkflowTests(unittest.TestCase):
         # the workflow token.
         self.assertIn("(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
                       "(github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main')", mint["if"])
-        self.assertEqual(mint["with"], {"app-id": "${{ vars.CMUX_BOT_APP_ID }}",
+        self.assertEqual(mint["with"], {"client-id": "${{ vars.CMUX_BOT_CLIENT_ID }}",
                                         "private-key": "${{ secrets.CMUX_BOT_APP_KEY }}",
                                         "permission-actions": "write"})
         self.assertEqual(workflow_jobs.resolve(notify, "notify-unpublished-tree").environment,
