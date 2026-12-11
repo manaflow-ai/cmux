@@ -150,7 +150,7 @@ count again: workspaces, busy terminals, agents and pages. The burst stays `--ev
 
 ## Tests
 
-`cmux-ci test -- cargo test -p cmux-tui --lib perf` runs the unit tests in `perf/tests.rs`. They
+`cmux-ci test -- cargo test -p cmux-tui-lib --lib perf` runs the unit tests in `perf/tests.rs`. They
 cover percentiles, p50 beside p95, warmup and low-n, host sampling math, the `ioreg` parser,
 verdicts (no `FIXED` or `BROKE` at low n), the report round trip, the hang-file parser, argument
 parsing, the built-in shapes, the captured session read as captured, scaling, burst splitting, the
