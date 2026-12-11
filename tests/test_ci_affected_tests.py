@@ -62,9 +62,10 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(plan([])["units"], [])
 
     def test_a_doc_a_python_test_names_selects_it(self):
-        # tests/test_base_red_excuse.py reads plans/cmux-next/rust-panic-free.md.
-        argv = [a for u in plan(["plans/cmux-next/rust-panic-free.md"])["units"] for a in u["argv"]]
-        self.assertIn("tests/test_base_red_excuse.py", argv)
+        # tests/test_ci_gallery_health_merge_ref.py reads scripts/gallery-matrix/README.md (the earlier example,
+        # tests/test_base_red_excuse.py, now lives in cmux-infra next to its script, RFD 0284).
+        argv = [a for u in plan(["scripts/gallery-matrix/README.md"])["units"] for a in u["argv"]]
+        self.assertIn("tests/test_ci_gallery_health_merge_ref.py", argv)
 
     def test_every_code_change_runs_the_guards_it_reaches(self):
         # Guards such as the short-timeout ratchet read every file and always run; the rest run when the
