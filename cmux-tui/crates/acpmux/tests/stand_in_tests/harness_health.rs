@@ -513,10 +513,17 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     ];
     assert!(required.iter().all(|path| first.iter().any(|asked| asked == path)), "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
-    assert!(
-        std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
-        "no saved copy"
-    );
+    let mut saved = false;
+    for _ in 0..100 {
+        if std::fs::read_to_string(&cache)
+            .is_ok_and(|body| body.contains("@zed-industries/codex-acp"))
+        {
+            saved = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(saved, "no saved copy");
 
     // After an update, `refresh` reads the new version; the newest-version
     // answers are fresh, so no source is asked again.
