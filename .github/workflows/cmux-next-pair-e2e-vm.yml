@@ -51,7 +51,7 @@ permissions:
 
 # One run at a time: every run signs in to the same account and names its Mac the same.
 concurrency:
-  group: cmux-next-pair-e2e-vm
+  group: cmux-next-pair-e2e-vm-${{ inputs.ref || github.ref }}
   cancel-in-progress: false
 
 env:
@@ -59,13 +59,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-pair-e2e-vm
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   pair-e2e:
     if: github.repository == 'manaflow-ai/cmux'
     environment:
@@ -77,7 +70,6 @@ jobs:
     env:
       CMUX_SKIP_ZIG_BUILD: "1"
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the ref under test
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -87,12 +79,6 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Refuse a ref without the pair-e2e step
         run: |
           set -euo pipefail
@@ -114,12 +100,6 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
       # As cloud-chat-proof.yml's tagged build: the webviews build runs on node and the pinned bun.
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
@@ -202,6 +182,28 @@ jobs:
           ) > "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
           chmod 600 "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
 
+      # Proof branch only (cmux#78245): the app links the Rust move rule through the pinned CCmuxAppFFI release,
+      # which a PR commit cannot publish (app-ffi-release.yml publishes from feat-cmux-next only). Build this
+      # tree's FFI here and link it by path, so the app under test runs this commit's cmux-cloud-start-core.
+      - name: Build this tree's CCmuxAppFFI and link it by path (proof branch)
+        run: |
+          set -euo pipefail
+          bash scripts/cmux-next/build-app-ffi.sh
+          fw="$(find cmux-tui/target/cmux-app-ffi -maxdepth 2 -name CCmuxAppFFI.xcframework -type d | head -1)"
+          [ -n "$fw" ] || { ls -R cmux-tui/target/cmux-app-ffi | head -40; echo "::error::no CCmuxAppFFI.xcframework"; exit 1; }
+          rm -rf Packages/macOS/CmuxNext/CCmuxAppFFI.xcframework
+          cp -R "$fw" Packages/macOS/CmuxNext/CCmuxAppFFI.xcframework
+          python3 - CCmuxAppFFI.xcframework <<'PY'
+          import re, sys
+          p = "Packages/macOS/CmuxNext/Package.swift"
+          s = open(p).read()
+          old = 'let appFFI: Target = .binaryTarget(\n    name: "CCmuxAppFFI",\n    url: appFFIPin.url,\n    checksum: appFFIPin.checksum\n)'
+          assert s.count(old) == 1, "the CCmuxAppFFI target is not in its one form"
+          s = s.replace(old, 'let appFFI: Target = .binaryTarget(\n    name: "CCmuxAppFFI",\n    path: "' + sys.argv[1] + '"\n)')
+          open(p, "w").write(s)
+          print("CCmuxAppFFI linked from", sys.argv[1])
+          PY
+
       - name: pair-e2e (cmux-next-ios-sim.sh pair-e2e)
         id: pair
         timeout-minutes: 110
@@ -248,6 +250,47 @@ jobs:
         with:
           name: pair-e2e-summary-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/ios-sim/SUMMARY.md
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+      # Proof branch only (cmux#78245): the move leg's screens, video and session tails, encrypted to the proof
+      # owner's key (ciphertext only in this public run), so nothing of the account is readable here.
+      - name: Upload the move evidence (encrypted)
+        if: always()
+        env:
+          MOVE_PUB: |
+            -----BEGIN PUBLIC KEY-----
+            MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA8f80N3C56BBY0vrsxElI
+            nz+i81s054VqxycZoySrEOG6i8BCHHRhqHS+Qvc9vcjIKKhPpizXKeKwQri0Kgcr
+            bhUE+yeFvFo3fZ8T88ShJZT9z/Sp2I9EiUzgx57h79WtXglE/JjLB8cLPhRO+uWt
+            llTafpHLrE0eJ0YSiGKbswm+WAk9Uz8OOlL43/TYMZxjzTAXEBmEm3z9S8uDLQ46
+            Y2TwYFVKwgWkRCZnX/mqzwYtfEnwJBHmRncFz3/d4XwY4o8dY7IHdtoBaaCD+yll
+            vRC1/sgvP1dvlRh8yUoMdRKjewY6KkwzR1NgJHloEL9ZCYMNJe3jrMinB9/O5euZ
+            0NQ+VGCKYeO/P7tS7/riHB8qz8w8E3HZUsTEHtmWDaYVUNeJSNSMuz/95PXBe95J
+            bzPf/JNpCwH0q85JyFUolWJetsi/AUNrGPjFoq2qXogumWZTn+0c4BpnEOCFkniR
+            JeFTf3JO58O1twg3+P6G8xM9qNXrie11TIUmX6IgPjCTAgMBAAE=
+            -----END PUBLIC KEY-----
+        run: |
+          set -u
+          ev="$RUNNER_TEMP/move-evidence"; mkdir -p "$ev/enc"
+          (cd artifacts/ios-sim && find . \( -name 'move-*' -o -path '*/frames/*' -o -name SUMMARY.md -o -name 'mac-app*.log' \) -type f -print) > "$ev/list" || true
+          [ -s "$ev/list" ] || { echo "no move evidence"; exit 0; }
+          (cd artifacts/ios-sim && tar czf "$ev/e.tgz" -T "$ev/list")
+          printf '%s\n' "$MOVE_PUB" > "$ev/pub.pem"
+          openssl rand -hex 32 > "$ev/k"
+          openssl enc -aes-256-cbc -md sha256 -salt -in "$ev/e.tgz" -out "$ev/enc/evidence.enc" -pass file:"$ev/k"
+          openssl rsautl -encrypt -pubin -inkey "$ev/pub.pem" -in "$ev/k" -out "$ev/enc/key.enc" ||
+            openssl pkeyutl -encrypt -pubin -inkey "$ev/pub.pem" -in "$ev/k" -out "$ev/enc/key.enc"
+          rm -f "$ev/k" "$ev/e.tgz"
+          ls -l "$ev/enc"; wc -l < "$ev/list"
+          echo "MOVE_EVIDENCE=$ev/enc" >> "$GITHUB_ENV"
+
+      - name: Upload the encrypted move evidence
+        if: always() && env.MOVE_EVIDENCE != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: move-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.MOVE_EVIDENCE }}
           if-no-files-found: warn
           retention-days: 3  # retention-class: report
 
