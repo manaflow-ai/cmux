@@ -256,6 +256,44 @@ fn an_account_route_answers_its_status_and_body_through_the_daemon() {
     }
 }
 
+/// The app reads its flags before sign-in: `cloud.owner.flags` alone takes an empty access token
+/// and sends no Authorization; every other call still refuses one before any request.
+#[test]
+fn only_the_feature_flags_run_signed_out_and_send_no_authorization() {
+    let (origin, seen) = fake(|_| (200, r#"{"env":"production","flags":{}}"#.into()));
+    let daemon = Daemon::start("flags");
+    let mut signed_out = params(
+        &origin,
+        "owner",
+        json!({"route": "evaluate", "body_json": r#"{"installId":"i-1"}"#}),
+    );
+    signed_out["access_token"] = json!("");
+    let result = daemon.send("cloud.owner.flags", signed_out.clone(), Some("flags-1"));
+    assert_eq!(
+        result.unwrap()["value"],
+        json!({"status": 200, "body": r#"{"env":"production","flags":{}}"#})
+    );
+    let signed_in = params(&origin, "owner", json!({"route": "events", "body": {"events": []}}));
+    daemon.send("cloud.owner.flags", signed_in, Some("flags-2")).unwrap();
+    for operation in ["cloud.owner.account", "cloud.owner.handoffs", "cloud.owner.op"] {
+        let mut empty = signed_out.clone();
+        empty["args"] = json!({"method": "GET", "path": "v1/account/usage"});
+        let (code, _, _) = daemon.send(operation, empty, Some("empty-1")).unwrap_err();
+        assert_eq!(code, "validation.invalid", "{operation}");
+    }
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "only the two flags calls reached the API");
+    assert!(seen[0].line.starts_with("POST /v1/flags/evaluate "));
+    assert_eq!(seen[0].header("authorization"), None);
+    assert_eq!(seen[0].body, br#"{"installId":"i-1"}"#);
+    assert!(seen[1].line.starts_with("POST /v1/flags/events "));
+    assert_eq!(seen[1].header("authorization").as_deref(), Some("Bearer secret-access"));
+    for request in seen.iter() {
+        assert_eq!(request.header("x-cmux-team"), None);
+        assert_eq!(request.header("x-stack-refresh-token"), None);
+    }
+}
+
 #[test]
 fn a_keyed_start_sends_the_decoded_key_as_the_body_only() {
     let (origin, seen) =
