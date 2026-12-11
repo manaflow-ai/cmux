@@ -35,7 +35,7 @@ extension UpdaterService {
 
     /// An automatic install starts: queue the record before the relaunch may follow at once.
     func recordForAutomaticInstall() {
-        guard let build = stagedBuild(), let record = updateRecord(toBuild: build) else { return }
+        guard lastUpdates != nil, let build = stagedBuild(), let record = updateRecord(toBuild: build) else { return }
         recordedUpdate = record
         writeLastUpdate(record)
     }
