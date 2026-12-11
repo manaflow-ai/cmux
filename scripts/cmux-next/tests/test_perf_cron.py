@@ -5718,7 +5718,10 @@ class SpeedBisectTests(OneRunRule):
         self.assertEqual(state["regressions"][0]["range"]["skip"], [], "the next step measures the commit again")
         self.assertEqual(self.bisected(state, "c" * 40, {"t.e2e": slow(5.0)}, 3), "skipped")
         self.assertEqual(state["regressions"][0]["range"]["skip"], ["c" * 40], "the second time it is skipped")
-        self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": fast(9.2)}, 4), "narrowed")
+        # A commit is decided by BISECT_RUNS agreeing runs: the first ones run again.
+        for i in range(cron.BISECT_RUNS - 1):
+            self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": fast(9.2)}, 4 + i * 0.1), "skipped")
+        self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": fast(9.2)}, 4.5), "narrowed")
         self.assertEqual(self.rng(state, "t.e2e"), ("a" * 40, "d" * 40))
 
     def test_a_web_ui_row_keeps_the_canary_of_its_bench(self):
