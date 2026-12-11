@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48821595491",
+  "recorded_at": "2026-12-11T16:29:13Z",
+  "reason": "cmux-tui e76f33c53850 changes the image's cmux-tui (pinned b8488feb4a74)",
+  "dry_run": false,
+  "cmux_tui": "e76f33c53850d92a7f21c807e109cc9fb5207130",
+  "fixes": [
+    {
+      "sha": "a71b2657ed3f44f3cb55630f16d18c15e9af8432",
+      "mergedAt": "2026-12-11T07:38:27-08:00",
+      "subject": "sync_cli walk: a listing past its time bound still holds its first 1,024 files (base red) (#74160)"
+    },
+    {
+      "sha": "fa139ba8874b30296bba9104b38ece358b4ea0a2",
+      "mergedAt": "2026-12-11T15:36:56+00:00",
+      "subject": "Never free a JS engine a limit stopped (app host crash on exit) (#47997)"
+    },
+    {
+      "sha": "321dcbf8585a8210033016a46913f3efbb3e006c",
+      "mergedAt": "2026-12-11T15:33:15+00:00",
+      "subject": "Revert #72016: preserve Antigravity session permission choices (#80666)"
+    },
+    {
+      "sha": "2ea1951eb131478792cc998867a230bec0153dd7",
+      "mergedAt": "2026-12-11T15:26:43+00:00",
+      "subject": "cmux-tui tests: the inventory refresh journey asks the native Claude release bucket (#80435)"
+    },
+    {
+      "sha": "18ba035c1c6cf477348ad5b7780a14a7df74c69d",
+      "mergedAt": "2026-12-11T07:21:54-08:00",
+      "subject": "iPhone host: say what the chat bytes are (per kind, per chat, once a minute), and a rig that measures them (#79430)"
+    },
+    {
+      "sha": "adaa21eeaeca7157db01b916987b830dcdbf142e",
+      "mergedAt": "2026-12-11T15:18:50+00:00",
+      "subject": "ci: provision the Accounts NIGHTLY probe Stack pair (accounts-probe target) (#79097)"
+    },
+    {
+      "sha": "4014341f57b754ab6593e092a520a11d5c74559b",
+      "mergedAt": "2026-12-11T15:16:44+00:00",
+      "subject": "acpmux tests: the legacy DirectSubscription route in connections_remove is written as an older build wrote it (#80404)"
+    },
+    {
+      "sha": "f707952319fadbd37ee2bbcc73453c02867e0a07",
+      "mergedAt": "2026-12-11T15:14:50+00:00",
+      "subject": "cmux-host: keep-warm retries a transport failure on a fresh connection (#79906)"
+    },
+    {
+      "sha": "b475f75c1b7fef67309a20197d9222ff72245a19",
+      "mergedAt": "2026-12-11T15:13:22+00:00",
+      "subject": "acpmux: an older chat page passes every harness's raw lines unparsed (#46677)"
+    },
+    {
+      "sha": "58e89a1b263f4e90338ad8bd9ebe72bcc1bf4889",
+      "mergedAt": "2026-12-11T15:07:11+00:00",
+      "subject": "cmux-rd-host compiles again on edition 2021; screen-share-netem.py --size (#47211)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T16:29:13Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
