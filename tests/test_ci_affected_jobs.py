@@ -942,5 +942,38 @@ class ReplayOwnCrateTests(unittest.TestCase):
         self.assertEqual(self.replay.own_crate_changes(jobs, self.job(False), changed), changed)
 
 
+
+
+class StepNameAndPathLinesAreNotRunFiles(unittest.TestCase):
+    """A step's `name:` and an action's `path:` name no file the job runs (#78543's ci-stable overlay step put
+    `path: scripts/ci` in every cmux-tui job and made each read as running the whole scripts/ci tree)."""
+
+    BLOCK = "\n".join([
+        "    steps:",
+        "      - name: Lay ci-stable scripts/ci (RFD 0284)",
+        "        uses: actions/checkout@v4",
+        "        with:",
+        "          path: scripts/ci",
+        "      - path: tests/fixtures",
+        "      - name: Build",
+        "        run: bash scripts/ci/apt-retry.sh install foo && python3 tests/run_it.py",
+    ])
+
+    def test_only_run_lines_name_files(self):
+        self.assertEqual(sorted(set(jobs.JOB_REFERENCE.findall(jobs.command_lines(self.BLOCK)))),
+                         ["scripts/ci/apt-retry.sh", "tests/run_it.py"])
+
+    def test_every_name_and_path_line_is_dropped(self):
+        for line in ("name: scripts/ci", "  - name: x scripts/a.sh", "    path: scripts/ci", "- path: tests"):
+            with self.subTest(line=line):
+                self.assertEqual(jobs.command_lines(line), "")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    # `--shard I/N` (tests/unittest_shard.py): the lane runner fans this file out under --jobs > 1; whole it took
+    # 635 s of python-tests-reading-changes' 900 s (cmux#75666 land-gates 0b3d3ed2, 2026-12-08). It stays the file's
+    # last statement: a test class defined below it would not exist yet when it runs.
+    _shard_spec = importlib.util.spec_from_file_location("unittest_shard", Path(__file__).resolve().parent / "unittest_shard.py")
+    unittest_shard = importlib.util.module_from_spec(_shard_spec)
+    _shard_spec.loader.exec_module(unittest_shard)
+    unittest_shard.main()

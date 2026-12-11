@@ -3,8 +3,9 @@
 # refuses the same authors, but `git commit-tree`, the Git Data API and CLA_AUTHOR_CHECK=0 skip it (cmux#79612 and
 # cmux#79713, 2026-12-10, both authored as a bot). The commits come from the API, so every commit counts; with no token
 # or no answer from GH_TOKEN or GH_TOKEN_FALLBACK, the head commit the depth-2 checkout holds (HEAD^1..HEAD^2),
-# whose parents come from the commit object, not the shallow graft. Merge commits pass (the lander's
-# update-branch). Every path is an input: any change may carry such a commit. Not on the push tier: a landed commit's
+# whose parents come from the commit object, not the shallow graft. A merge by such an author passes only when clean,
+# its tree equal to git merge-tree of its parents (glaeda land's local merge of the base, cmux#79806); one carrying a
+# conflict resolution or any change is refused. Every path is an input: any change may carry such a commit. Not on the push tier: a landed commit's
 # author is the squash's.
 [step.commit-authors]
 job = "linux"
