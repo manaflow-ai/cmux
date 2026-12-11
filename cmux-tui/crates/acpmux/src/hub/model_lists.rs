@@ -63,6 +63,10 @@ pub(crate) struct ModelLists {
     /// Per ACP harness, the `(binary, auth)` state a change-triggered probe last ran for
     /// ([`ModelLists::claim_acp_change`]): probed once per upgrade or sign-in change.
     acp_change_probes: Mutex<std::collections::HashMap<String, AcpFingerprint>>,
+    /// Per ACP harness, its auth files' state as its last probe started (`probe_one_at`), for a
+    /// probe that left no list: a sign-in after a refused probe probes again at once
+    /// (`changed_acp_fingerprints`).
+    pub(crate) probed_auths: Mutex<std::collections::HashMap<String, AuthFingerprint>>,
     /// Harnesses already logged for a fallback that would replace a model option list.
     logged_fallbacks: Mutex<HashSet<String>>,
 }
@@ -73,6 +77,7 @@ impl Default for ModelLists {
             lists: Mutex::new(TagCache::new(LIST_ENTRIES)),
             binary_probes: Mutex::default(),
             acp_change_probes: Mutex::default(),
+            probed_auths: Mutex::default(),
             logged_fallbacks: Mutex::default(),
         }
     }

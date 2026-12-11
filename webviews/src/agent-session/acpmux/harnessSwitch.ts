@@ -25,6 +25,7 @@ import {
   SIGN_IN_REASON,
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
+import { ChatLineage, chatKeyFor } from "./chatLineage";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { sentRowContent } from "./direct/queue";
 import type { RuleChange, RuleOutcome, RulePick } from "./pickRule";
@@ -161,9 +162,14 @@ export type SwitchView = {
     queued: readonly QueuedSwitchPrompt[];
     config: SwitchConfig;
     cwd?: string;
+    /// The session the pane showed when the switch began: the new session continues its chat
+    /// (chatLineage.ts), so the pane keeps one view through the switch.
+    from?: string;
     /// Why acpmux's pick is not exactly what was asked for (pick_rule.rs): the picker says it.
     pickReason?: string;
   };
+  /// This pane's chats as lines of sessions (chatLineage.ts): `AcpmuxSnapshot.chatKey` reads it.
+  lineage?: Pick<ChatLineage, "of">;
   /// A model picked in a live session, drawn until the session reports a change. `answered`: the
   /// agent answered. Until then the pick draws over any reported model, an earlier pick's included.
   /// After, it draws only while the session still reports `from`, so a model reported under another
@@ -208,6 +214,8 @@ type Queued = QueuedSwitchPrompt & {
 type Intent = {
   id: number;
   harness: string;
+  /// The session the pane showed when this switch began (SwitchView `intent.from`).
+  from?: string;
   cwd?: string;
   shown: boolean;
   phase: "starting" | "waiting" | "failed" | "trust";
@@ -354,6 +362,8 @@ export class HarnessSwitch {
   private listeners = new Set<() => void>();
   /// The empty session the pane left for the current intent: switching back reuses it.
   private left?: { sessionId: string; harness?: string };
+  /// The sessions each chat in this pane moved through (chatLineage.ts).
+  readonly lineage = new ChatLineage();
   /// The permission mode last picked or run on each harness in this pane: switching away and back
   /// restores it, as the model is.
   private modes = new Map<string, string>();
@@ -363,6 +373,7 @@ export class HarnessSwitch {
   private handlers: SwitchHandlers = {};
 
   constructor(private readonly clock: SwitchClock = browserSwitchClock) {
+    this.current = { lineage: this.lineage };
     // A pending chat's access chip draws acpmux's kept answer (`applySwitch`): ask again when it may
     // have changed, redraw when it did.
     onStartModeAskAgain(() => {
@@ -417,7 +428,7 @@ export class HarnessSwitch {
     // refuses (false failure, cx-k21v).
     if (intent && !intent.sessionId && port.startsOnSend?.()) {
       const shown = port.shown();
-      if (shown?.empty && (!shown.harness || shown.harness === intent.harness)) intent.sessionId = shown.sessionId;
+      if (shown?.empty && (!shown.harness || shown.harness === intent.harness)) this.startedAs(intent, shown.sessionId);
     }
     if (intent && intent.phase !== "failed" && intent.phase !== "trust" && !intent.running) void this.run(intent);
   }
@@ -515,6 +526,12 @@ export class HarnessSwitch {
     const intent: Intent = {
       id: ++this.generation,
       harness,
+      // The chat this switch continues: an earlier pending switch's, else the empty chat on screen. A
+      // chat with history is not continued: a pick there is held for its next send (forkHold.ts),
+      // and a start from it is a new chat.
+      ...((previous?.from ?? (shownSession?.empty ? shownSession.sessionId : undefined))
+        ? { from: previous?.from ?? shownSession?.sessionId }
+        : {}),
       cwd,
       shown,
       phase: "starting",
@@ -557,7 +574,7 @@ export class HarnessSwitch {
     }
     // Back to the empty chat the pane just left on that harness: reuse it.
     if (shown && this.left && this.left.harness === harness) {
-      intent.sessionId = this.left.sessionId;
+      this.startedAs(intent, this.left.sessionId);
       intent.reused = true;
     }
     this.cancelHintTimer();
@@ -983,7 +1000,7 @@ export class HarnessSwitch {
         this.fail(intent, new Error(t("switch.noSession")));
         return;
       }
-      intent.sessionId = sessionId;
+      this.startedAs(intent, sessionId);
     }
     if (!intent.shown) {
       intent.running = undefined;
@@ -1269,9 +1286,21 @@ export class HarnessSwitch {
     return start && start !== intent.cwd ? start : null;
   }
 
+  /// `intent` runs in `sessionId` now, which continues the chat the switch began from.
+  private startedAs(intent: Intent, sessionId: string): void {
+    intent.sessionId = sessionId;
+    this.lineage.link(intent.from, sessionId);
+  }
+
+  /// A fork the pane shows in place of `from` (`chat.switchModel`): the same chat in a new session.
+  continued(from: string | undefined, next: string | undefined): void {
+    if (this.lineage.link(from, next)) this.changed();
+  }
+
   private changed(): void {
     const intent = this.intent;
     this.current = {
+      lineage: this.lineage,
       ...(intent && {
         intent: {
           id: intent.id,
@@ -1286,6 +1315,7 @@ export class HarnessSwitch {
           queued: intent.queued.map(({ id, text, attachments, at }) => ({ id, text, attachments, at })),
           config: intent.config,
           cwd: intent.cwd,
+          ...(intent.from && { from: intent.from }),
           ...(intent.pickReason && { pickReason: intent.pickReason }),
         },
       }),
@@ -1382,6 +1412,26 @@ export function applySwitch(
   view: SwitchView,
   catalog: Catalog = raw.catalog,
   profiles: HarnessProfiles = harnessProfiles,
+): AcpmuxSnapshot {
+  const drawn = drawSwitch(raw, view, catalog, profiles);
+  // The chat the views key on (chatLineage.ts): the one the switch began from while its session
+  // starts, and the same chat once the new session is on screen.
+  const chatKey = view.lineage
+    ? chatKeyFor(view.lineage, drawn.sessionId, view.intent)
+    : (drawn.sessionId ?? undefined);
+  if (chatKey === drawn.chatKey) return drawn;
+  if (chatKey === undefined) {
+    const { chatKey: _gone, ...rest } = drawn;
+    return rest as AcpmuxSnapshot;
+  }
+  return { ...drawn, chatKey };
+}
+
+function drawSwitch(
+  raw: AcpmuxSnapshot,
+  view: SwitchView,
+  catalog: Catalog,
+  profiles: HarnessProfiles,
 ): AcpmuxSnapshot {
   const intent = view.intent;
   if (!intent) {

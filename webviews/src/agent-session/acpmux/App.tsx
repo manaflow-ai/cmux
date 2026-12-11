@@ -1052,6 +1052,14 @@ const answerSecret = (ask: AcpmuxSecretAsk) => (value?: string, keep?: boolean) 
 };
 
 /// A peer's chat, reached over this Mac's acpmux (server/peer_forward.rs), as ComposerPickers' `onThisMac` reads it: its summary or listed row names the peer. The peer takes only a signed one-time Allow and a Deny from this Mac (mac_approvers.rs).
+/// The chat on screen is moving to a new session of the same chat (a harness or account switch, a fork):
+/// the switch is drawn, or the session on screen continues an earlier one (chatLineage.ts).
+function continuesChat(snapshot: AcpmuxSnapshot): boolean {
+  return (
+    snapshot.chatKey !== undefined && (snapshot.switching !== undefined || snapshot.chatKey !== snapshot.sessionId)
+  );
+}
+
 function chatOnPeer(snapshot: AcpmuxSnapshot): boolean {
   const summary = snapshot.summary;
   const listedPeer = summary?.sessionId ? findSession(snapshot.sessions, summary.sessionId)?.peer : undefined;
@@ -2203,6 +2211,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Every harness this Mac's acpmux last found signed out, for the model picker's rail (cx-ae9eb):
   // read once the direct client connects (a restored pane connects after first render) and after a Log In.
   const [signedOut, setSignedOut] = useState<Record<string, string>>({});
+  // A model probe refused since the last read (agy's "Authentication required"): acpmux now reports that harness
+  // signed out, so the rows are read again and its tab offers Log In (Leo Int 2026-12-08: a bare "Unavailable").
+  const probeRefusals = catalog
+    .flatMap((entry) => (entry.unavailable && entry.probeFailed ? [`${entry.id}:${entry.unavailable}`] : []))
+    .join("\n");
   // The same rows, for Harness updates available (harnessUpdateList.ts): every outdated agent CLI.
   const [healthRows, setHealthRows] = useState<readonly unknown[]>([]);
   const healthRowsRef = useRef(healthRows);
@@ -2236,7 +2249,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     return () => {
       live = false;
     };
-  }, [connected, agentLocal, healthRecheck, catalogSource]);
+  }, [connected, agentLocal, healthRecheck, catalogSource, probeRefusals]);
   // Every outdated agent CLI on this Mac for the model menus (Leo 2026-11-12, ask-3fdf0982ec): the
   // chat's own via its offer (Restart Chat follows), others updated in place.
   const harnessName = useCallback(
@@ -2780,6 +2793,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const doneLines = useRef<DoneLineCache>(new Map());
   const childDoneLines = useRef<DoneLineCache>(new Map());
   const shownSessionId = snapshot.sessionId ?? snapshot.summary?.sessionId;
+  /// What the pane's chat views key on (chatLineage.ts): the chat, which keeps its key when a harness or
+  /// account switch or a fork moves it to a new session, so nothing remounts; never the session id.
+  const chatKey = snapshot.chatKey ?? shownSessionId;
   // The native transcript's socket (nativeTranscript/, Experiments `nativeTranscript`, default off).
   const nativeLink = useCallback(() => directClient.current?.nativeLink(), []);
   // The turn as the composer hat reads it, through the Stop hysteresis (composer/turnPresence.ts):
@@ -6264,7 +6280,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const autoBanner =
     autoSession && autoChat && autoUnderHeader(autoSession, autoSending) ? (
       <AutoSessionBanner
-        key={autoChat}
+        key={chatKey}
         auto={autoSession}
         sending={autoSending}
         onSetUpCloud={() => connectMachine("cloud")}
@@ -7671,7 +7687,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         {/* A subagent naming no harness draws the chat's mark, as in the transcript. */}
         <SubagentHarnessContext.Provider value={knownMark(snapshot.summary?.harness, snapshot.summary?.family)}>
           <SubagentTray
-            key={shownSessionId}
+            key={chatKey}
             chat={shownSessionId}
             items={trayList}
             finished={trayFinished}
@@ -10536,7 +10552,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     !sandboxDraftMoved &&
     cloudLeftPage !== newTabGeneration &&
     (newTabStartPage === newTabGeneration ||
-      ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
+      // A chat a harness or account switch moves to a new session stays on screen while that session
+      // starts and opens (chatLineage.ts): going under the New Tab page and back rebuilt the chat view.
+      (!continuesChat(snapshot) &&
+        (sessionSelection?.state === "pending" || !snapshot.sessionId) &&
+        snapshot.rows.length === 0)) &&
     (handshaken || hostError === undefined);
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
@@ -10564,12 +10584,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// so an adopted chat (`acpmux-session-adopt`, a start from the page) only shows it and draws rows:
   /// building the view in the adopt event was one ~70 ms React pass. The parked view holds the empty
   /// transcript, not a new chat's hero and lists.
-  const premountsChatView = showNewTab && !harnessesOpen;
+  /// A screen that stands in for the chat for a moment (the Harnesses page a picker's Install or Sign in
+  /// opens, View Prompt's Context screen, a replay) parks the chat view under it instead of unmounting it:
+  /// the person comes back to the same composer, draft, scroll and thread (Leo, 2026-12-08: "are there
+  /// other casees where it'd reload the chat? we basically never want that").
+  const pageOverChat = !showNewTab && !showsChatView;
+  const premountsChatView = (showNewTab && !harnessesOpen) || pageOverChat;
   /// A chat view that went under a New Tab page (Cmd-T here, a host answering after its error) is
-  /// rebuilt as a fresh mount, so no draft or picker state carries over.
-  const chatViewMount = useRef({ shown: showsChatView, key: 0 });
-  if (chatViewMount.current.shown && !showsChatView) chatViewMount.current.key += 1;
-  chatViewMount.current.shown = showsChatView;
+  /// rebuilt as a fresh mount, so no draft or picker state carries over. Only a New Tab page does it.
+  const chatViewMount = useRef({ shown: !showNewTab, key: 0 });
+  if (chatViewMount.current.shown && showNewTab) chatViewMount.current.key += 1;
+  chatViewMount.current.shown = !showNewTab;
   /// The parked view is drawn but `visibility: hidden` and `inert`, not `<Activity mode="hidden">`:
   /// its effects run while parked, so the adopt task runs none (hidden Activity brought them all back
   /// there; 120 vs 127 ms p50, 142 vs 163 ms p95 at 10 turns, run 43931907760). Menus and keys stay
@@ -11622,6 +11647,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       ? `${shownSessionId}:subagent:${subagentView}`
                                                                       : shownSessionId
                                                                   }
+                                                                  {...(childRows ? {} : { chatKey })}
                                                                   canLoadOlder={
                                                                     workflowTranscript.rows
                                                                       ? workflowTranscript.canLoadOlder
@@ -12353,7 +12379,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     !showNewTab && composerSnapshot.summary?.goal ? (
       <TaskGoalStrip
         // Own key: sibling HatQuestions is keyed by the chat's id.
-        key={`goal:${composerSnapshot.summary.sessionId}`}
+        key={`goal:${chatKey ?? ""}`}
         goal={composerSnapshot.summary.goal}
         harness={composerSnapshot.summary.harness}
         command={(action, objective) =>
@@ -12369,7 +12395,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const approvedPlanNode =
     !showNewTab && composerSnapshot.summary?.approvedPlan ? (
       <ApprovedPlanBand
-        key={`approved-plan:${composerSnapshot.summary.sessionId}`}
+        key={`approved-plan:${chatKey ?? ""}`}
         chat={composerSnapshot.summary.sessionId}
         plan={composerSnapshot.summary.approvedPlan}
         initiallyOpen={approvedPlanArm === "open"}
@@ -12863,7 +12889,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
         <SubagentHarnessContext.Provider value={knownMark(snapshot.summary?.harness, snapshot.summary?.family)}>
           <SummaryCard
-            key={snapshot.sessionId}
+            key={chatKey}
             card={summaryCard}
             environment={{
               summary: sessionInfoSubagent
