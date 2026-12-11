@@ -97,6 +97,8 @@ final class ChatScrollBench: NSObject {
         /// bottom) in one frame and held there (the `knob` pass): the list is put at that share
         /// of its length, as the system's drag of the indicator does.
         case knob(place: CGFloat)
+        /// The system's memory warning, posted once (the `textmem` pass): what the app gives back.
+        case memoryWarning
     }
 
     private struct Step {
@@ -194,6 +196,9 @@ final class ChatScrollBench: NSObject {
         /// it, the list's counters over it, and with the sampler on what ran.
         var cpu16Frames: [[String: Any]] = []
         var cpu16Raw: [ChatFrameSampler.Raw?] = []
+        /// Picture mode's own main-thread work per frame (asks, landings, showing, drawing on the spot):
+        /// the step's total, its worst frame, and the frames it took over 4 and over 8 ms of.
+        var textMs = 0.0, textWorstMs = 0.0, textOver4 = 0, textOver8 = 0
         /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
         var sampledFrames: [[String: Any]] = []
         /// The samples of the frames above, by place in their list, named when the phase reports.
@@ -478,6 +483,21 @@ final class ChatScrollBench: NSObject {
                 ]
                 continue
             }
+            if name == "textmem" {
+                // What the chat's memory is at rest, in a long fling and after it, after a memory warning,
+                // and in the fling after that (`chat.rowText`: the pictures of text drawn ahead).
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "restBefore", drive: .rest, seconds: 2),
+                    Step(pass: name, name: "flingUpToTop", drive: .flingToEdge(up: true), seconds: edgeSeconds),
+                    Step(pass: name, name: "restAfterFling", drive: .rest, seconds: 3),
+                    Step(pass: name, name: "memoryWarning", drive: .memoryWarning, seconds: 0.5),
+                    Step(pass: name, name: "restAfterWarning", drive: .rest, seconds: 4),
+                    Step(pass: name, name: "flingDownAfterWarning", drive: .flingToEdge(up: false), seconds: edgeSeconds),
+                    Step(pass: name, name: "restEnd", drive: .rest, seconds: 2),
+                ]
+                continue
+            }
             if name == "jumptop" {
                 // Jump to top from the newest row while older pages are still on the Mac: the jump goes on
                 // through each page to the chat's first turn.
@@ -623,6 +643,14 @@ final class ChatScrollBench: NSObject {
         if cpuMs > 12 { stats.cpuOver12 += 1 }
         if cpuMs > 16 { stats.cpuOver16 += 1 }
         stats.worstCpuMs = max(stats.worstCpuMs, cpuMs)
+        ChatTextCounts.flush()
+        let textMs = (frameCounts["chat.textShowMs"] ?? 0) + (frameCounts["chat.textAskMs"] ?? 0) + (frameCounts["chat.textLandMs"] ?? 0)
+        if textMs > 0 {
+            stats.textMs += textMs
+            stats.textWorstMs = max(stats.textWorstMs, textMs)
+            if textMs > 4 { stats.textOver4 += 1 }
+            if textMs > 8 { stats.textOver8 += 1 }
+        }
         if cpuMs > 8, stats.cpuFrames.count < 5 || cpuMs > ((stats.cpuFrames.last?["cpuMs"] as? NSNumber)?.doubleValue ?? 0) {
             var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0)]
             for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
@@ -703,6 +731,10 @@ final class ChatScrollBench: NSObject {
         switch step.drive {
         case .rest:
             break
+        case .memoryWarning:
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
+            }
         case .drag(let v):
             if stepFrames == 0 { beginDrag(scrollView, list) }
             velocity = v
@@ -1191,7 +1223,7 @@ final class ChatScrollBench: NSObject {
                       "inOrder": Self.historyInOrder(store.turns), "history": Self.historyCount(store.turns)] as [String: Any],
             "rows": Int(gauges["chat.rows"] ?? 0), "rowsWaiting": Int(gauges["chat.rowsWaiting"] ?? 0),
             "measureMs": num(stats.measureMs, 1), "heldPt": num(stats.heldPt, 1),
-            "memMaxMB": num(stats.memMaxMB, 0),
+            "memMaxMB": num(stats.memMaxMB, 0), "memEndMB": num(Self.footprintMB(), 1),
             "cpuPct": num((Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID) - stats.cpuStart) / wall * 100, 0),
             "mainCpuPct": num((Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - stats.mainCpuStart) / wall * 100, 0),
         ]
@@ -1246,6 +1278,10 @@ final class ChatScrollBench: NSObject {
                 if let raw { frame["stacks"] = ChatFrameSampler.summary(raw) }
                 return frame
             }
+        }
+        if stats.textMs > 0 {
+            line["text"] = ["ms": num(stats.textMs, 1), "worstMs": num(stats.textWorstMs, 1),
+                            "over4": stats.textOver4, "over8": stats.textOver8] as [String: Any]
         }
         line["span"] = ["tickMs": num(stats.tickMs, 1), "tickCpuMs": num(stats.tickCpuMs, 1),
                         "afterMs": num(stats.afterMs, 1), "afterCpuMs": num(stats.afterCpuMs, 1),

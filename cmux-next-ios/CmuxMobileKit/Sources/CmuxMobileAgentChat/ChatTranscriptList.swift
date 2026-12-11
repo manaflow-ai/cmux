@@ -571,7 +571,11 @@ final class ChatTranscriptCollectionView: UICollectionView {
         }
     }
 
+    /// An animated scroll is starting and where it ends (`ChatTranscriptList.picturesToward`).
+    var animatedTarget: ((CGFloat) -> Void)?
+
     override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
+        if animated { animatedTarget?(contentOffset.y) }
         if animated, ChatMotionLog.isOn {
             let head = String(format: "agent animated-scroll %.2f->%.2f by ", self.contentOffset.y, contentOffset.y)
             ChatMotionLog.note(head + ChatMotionLog.callers())
@@ -889,6 +893,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             self?.environmentChanged()
         }
         MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
+        if let pictures = lookup.pictures {
+            // The pictures of text drawn ahead go at a memory warning, and at another look (light or
+            // dark, contrast): the rows around the reader are asked for again in the new one.
+            MemoryPressure.shared.register(pictures) { [weak pictures] in pictures?.relieve() }
+            collectionView.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitUserInterfaceLevel.self,
+                                                    UITraitDisplayScale.self]) { [weak self] (_: ChatTranscriptCollectionView, _: UITraitCollection) in
+                self?.picturesAhead(again: true)
+            }
+            collectionView.animatedTarget = { [weak self] offset in self?.picturesToward(offset) }
+        }
         // This list keeps the store's window while it shows it (`spillIfResting`); the store
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
@@ -978,6 +992,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Has the text of the native rows the reader is about to reach drawn off the main thread
     /// (`ChatRowPictures`): the screen, half a screen behind, and ahead as far as the list travels
     /// in a third of a second, from a screen and a half up to four screens.
+    /// Where the list is about to be (an animated scroll's end, a jump's landing) and until when the
+    /// rows there are asked for first, ahead of the ones on the way.
+    private var picturesTarget: (offset: CGFloat, until: CFTimeInterval)?
+
+    /// The list is going to `offset`: the text of the screen of rows there is drawn first.
+    func picturesToward(_ offset: CGFloat) {
+        guard lookup.pictures != nil else { return }
+        picturesTarget = (offset, CACurrentMediaTime() + 1.5)
+        picturesAhead(again: true)
+    }
+
     private func picturesAhead(again: Bool = false) {
         guard let pictures = lookup.pictures else { return }
         let offset = collectionView.contentOffset.y, screen = collectionView.bounds.height
@@ -1002,6 +1027,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var ids = layout.ids(from: offset - (down ? screen / 2 : ahead), to: offset + screen + (down ? ahead : screen / 2))
         // Nearest the reader first.
         if !down { ids.reverse() }
+        if let target = picturesTarget {
+            if now > target.until || abs(target.offset - offset) < screen / 2 {
+                picturesTarget = nil
+            } else {
+                // The landing's rows first: the screen there and half a screen each side.
+                let there = layout.ids(from: target.offset - screen / 2, to: target.offset + screen * 1.5)
+                let landing = Set(there)
+                ids = there + ids.filter { !landing.contains($0) }
+            }
+        }
         // The running answer's last row changes before a picture of it could land: it is drawn as it shows.
         if store.isRunning, let last = shownIDs.last { ids.removeAll { $0 == last } }
         let asked = lookup.pictureWindow(ids)
@@ -2508,6 +2543,11 @@ final class ChatRowLookup {
 
     func setPictureTraits(_ traits: UITraitCollection) {
         pictureTraits = traits
+        let before = pictureLook
+        defer {
+            // Another look, scale, width, text size or wrap setting: the pictures kept are of none of the rows as they stand.
+            if before != nil, before != pictureLook { pictures?.reset() }
+        }
         guard let environment = layouts.environment else {
             pictureLook = nil
             return
@@ -2533,12 +2573,13 @@ final class ChatRowLookup {
         let scale = max(traits.displayScale, 1)
         var window: [ChatRowPictures.Key] = [], jobs: [ChatRowPictures.Job] = [], missing: [String] = []
         var bytes = 0
+        let budget = pictures.budget * 85 / 100
         for id in ids {
             guard let key = pictureKey(id) else { continue }
             // Drawn or on its way: only its place in the window is noted.
             if let known = pictures.bytes(key) {
                 bytes += known
-                guard bytes <= ChatRowPictures.budget * 85 / 100 else { break }
+                guard bytes <= budget else { break }
                 window.append(key)
                 continue
             }
@@ -2550,7 +2591,7 @@ final class ChatRowLookup {
             guard let layout = layouts.made(id) else { continue }
             let texts = layout.pictureTexts
             bytes += texts.reduce(0) { $0 + ChatRowPictures.bytes($1.frame.size, scale: scale) }
-            guard bytes <= ChatRowPictures.budget * 85 / 100 else { break }
+            guard bytes <= budget else { break }
             window.append(key)
             jobs.append(ChatRowPictures.Job(key: key, texts: texts, scale: scale, traits: traits))
         }

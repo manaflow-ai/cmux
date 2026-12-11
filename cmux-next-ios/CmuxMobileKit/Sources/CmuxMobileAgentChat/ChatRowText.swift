@@ -125,14 +125,18 @@ enum ChatTextCounts {
         pending[name, default: 0] += by
         guard !scheduled else { return }
         scheduled = true
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                scheduled = false
-                let all = pending
-                pending = [:]
-                for (name, by) in all { ChatPerfSignal.count(name, by) }
-            }
-        }
+        DispatchQueue.main.async { MainActor.assumeIsolated { flush() } }
+        #endif
+    }
+
+    /// Posts what was counted so far (the bench asks at each frame's end, so a frame's counts are its own).
+    static func flush() {
+        #if DEBUG
+        scheduled = false
+        guard !pending.isEmpty else { return }
+        let all = pending
+        pending = [:]
+        for (name, by) in all { ChatPerfSignal.count(name, by) }
         #endif
     }
 }
@@ -360,9 +364,62 @@ enum ChatTextProbe {
             rules[name + "Snug"] = differ(top, [.usesLineFragmentOrigin, .truncatesLastVisibleLine], rectHeight: snug).rows
             rules[name + "Ctx"] = differ(top, [.usesLineFragmentOrigin, .truncatesLastVisibleLine], rectHeight: snug, context: NSStringDrawingContext()).rows
         }
+        // The same tops with TextKit's own drawing (a layout manager's glyphs; TextKit 2's layout fragments).
+        func drawn(_ body: (CGContext) -> Void) -> Int {
+            var image: CGImage?
+            traits.performAsCurrent {
+                image = UIGraphicsImageRenderer(size: size, format: format).image { body($0.cgContext) }.cgImage
+            }
+            guard let image, let data = image.dataProvider?.data else { return -1 }
+            return differingRows(wantData, data, bytesPerRow: want.bytesPerRow, otherBytesPerRow: image.bytesPerRow, rows: min(want.height, image.height))
+        }
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: size.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.lineBreakMode = label.lineBreakMode
+        manager.usesFontLeading = false
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        let glyphs = manager.glyphRange(for: container)
+        let used = manager.usedRect(for: container).height
+        let content = NSTextContentStorage()
+        content.textStorage = NSTextStorage(attributedString: text)
+        let layout = NSTextLayoutManager()
+        let second = NSTextContainer(size: CGSize(width: size.width, height: 0))
+        second.lineFragmentPadding = 0
+        layout.textContainer = second
+        content.addTextLayoutManager(layout)
+        layout.ensureLayout(for: layout.documentRange)
+        var fragments: [NSTextLayoutFragment] = []
+        layout.enumerateTextLayoutFragments(from: layout.documentRange.location, options: [.ensuresLayout]) { fragment in
+            fragments.append(fragment)
+            return true
+        }
+        let usedSecond = layout.usageBoundsForTextContainer.height
+        line["kit1H"] = Double(used)
+        line["kit2H"] = Double(usedSecond)
+        let kitTops: [(String, CGFloat)] = [
+            ("own", own), ("label", label), ("labelRound", pixel(label, .toNearestOrAwayFromZero)), ("labelFloor", pixel(label, .down)),
+            ("kit1", max(0, size.height - used) / 2), ("kit1Round", pixel(max(0, size.height - used) / 2, .toNearestOrAwayFromZero)),
+            ("kit2", max(0, size.height - usedSecond) / 2), ("kit2Round", pixel(max(0, size.height - usedSecond) / 2, .toNearestOrAwayFromZero)),
+            ("kit2Floor", pixel(max(0, size.height - usedSecond) / 2, .down)),
+        ]
+        for (name, top) in kitTops {
+            rules["tk1." + name] = drawn { _ in
+                manager.drawBackground(forGlyphRange: glyphs, at: CGPoint(x: 0, y: top))
+                manager.drawGlyphs(forGlyphRange: glyphs, at: CGPoint(x: 0, y: top))
+            }
+            rules["tk2." + name] = drawn { context in
+                for fragment in fragments {
+                    let origin = fragment.layoutFragmentFrame.origin
+                    fragment.draw(at: CGPoint(x: origin.x, y: origin.y + top), in: context)
+                }
+            }
+        }
         line["rules"] = rules
         // Each line of text's first pixel row, in the label's drawing and in the centered one: which lines sit apart, and by how much.
-        if exact.isEmpty, let mine = differ(center).image {
+        if want.height >= 100 || exact.isEmpty, let mine = differ(center).image {
             line["bands"] = ["label": bands(want), "own": bands(mine)]
         }
         line["snug"] = Double(snug)
@@ -446,8 +503,48 @@ final class ChatRowPictures {
         var used: Int
     }
 
-    /// The most the pictures kept may take (their pixels' bytes): about eight screens of text at 3x.
-    static let budget = 96 << 20
+    /// The most the pictures kept may take (their pixels' bytes), by the phone's memory: 1/128 of
+    /// it, from 32 MB (a 4 GB phone: about three screens of text at 3x) to 96 MB (12 GB: eight).
+    /// `CMUX_MOBILE_CHAT_PICTURE_MB` sets it for one launch of a developer build.
+    static let fullBudget: Int = {
+        #if DEBUG
+        if let megabytes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PICTURE_MB"].flatMap(Int.init), megabytes > 0 {
+            return megabytes << 20
+        }
+        #endif
+        return Int(min(max(ProcessInfo.processInfo.physicalMemory / 128, 32 << 20), 96 << 20))
+    }()
+
+    /// A quarter of it for a minute after a memory warning (`relieve`).
+    var budget: Int { CACurrentMediaTime() < pressedUntil ? Self.fullBudget / 4 : Self.fullBudget }
+    private var pressedUntil: CFTimeInterval = 0
+    /// Counts each `relieve` and `reset`: pictures drawn for what was let go are not kept when they land.
+    private var generation = 0
+
+    /// A memory warning: every picture kept goes (a label on screen keeps the one it shows; nothing
+    /// else holds one), what is on its way is not kept, and for a minute a quarter of the budget is.
+    func relieve() {
+        ChatPerfSignal.count("chat.textPicturesPurgedMB", Double(bytes) / Double(1 << 20))
+        pressedUntil = CACurrentMediaTime() + 60
+        forget()
+    }
+
+    /// The look, the text size, the width or the wrap setting changed: no picture kept can be shown again.
+    func reset() {
+        guard !entries.isEmpty || !queue.isEmpty || !drawing.isEmpty else { return }
+        forget()
+    }
+
+    private func forget() {
+        entries = [:]
+        queue = []
+        queued = []
+        drawing = [:]
+        rank = [:]
+        bytes = 0
+        generation &+= 1
+        ChatPerfSignal.gauge("chat.textPictureMB", 0)
+    }
 
     /// What the picture of a text run of `size` takes (0: over the limit, drawn on the spot).
     nonisolated static func bytes(_ size: CGSize, scale: CGFloat) -> Int {
@@ -500,9 +597,11 @@ final class ChatRowPictures {
         guard !working, !queue.isEmpty else { return }
         working = true
         Task { [weak self] in
-            while let batch = self?.next() {
+            while let self, let batch = self.next() {
+                let generation = self.generation
                 let made = await Task.detached(priority: .userInitiated) { batch.map { ChatRowPictures.make($0) } }.value
-                self?.land(made)
+                // Let go while they were drawn (a memory warning, another look): not kept.
+                if generation == self.generation { self.land(made) }
             }
             self?.working = false
         }
@@ -552,16 +651,17 @@ final class ChatRowPictures {
         ChatPerfSignal.count("chat.textPicturesOffMainMs", made.reduce(0) { $0 + $1.seconds } * 1000)
         // Over the budget: rows no longer around the reader go first (the ones used longest ago
         // before the rest), then the farthest of those around it, and those only down to the budget.
-        if bytes > Self.budget {
+        let budget = budget
+        if bytes > budget {
             let far = entries.filter { rank[$0.key] == nil }.sorted { $0.value.used < $1.value.used }
             for (key, entry) in far {
-                guard bytes > Self.budget * 3 / 4 else { break }
+                guard bytes > budget * 3 / 4 else { break }
                 bytes -= entry.bytes
                 entries[key] = nil
             }
-            if bytes > Self.budget {
+            if bytes > budget {
                 for (key, entry) in entries.sorted(by: { (rank[$0.key] ?? 0) > (rank[$1.key] ?? 0) }) {
-                    guard bytes > Self.budget else { break }
+                    guard bytes > budget else { break }
                     bytes -= entry.bytes
                     entries[key] = nil
                     ChatPerfSignal.count("chat.textPicturesDroppedNear")
