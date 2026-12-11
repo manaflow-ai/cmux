@@ -86,6 +86,7 @@ import { useListJumpUp, useListSince } from "./useListJumpUp";
 import { useListKeptLayouts } from "./useListKeptLayouts";
 import { useListKeys } from "./useListKeys";
 import { useListLayoutWatch } from "./useListLayoutWatch";
+import { useRowSizeGuard } from "./useRowSizeGuard";
 import { useListOpenHold } from "./useListOpenHold";
 import { useListFind, useListReveal } from "./useListReveal";
 import { useCopyDock } from "./useListStack";
@@ -2535,6 +2536,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   // Unread divider ("New since you looked"), Jump up, layout watch, and hover turn pointer.
   useListLayoutWatch(scroller, { rows, working });
+  useRowSizeGuard(virtualApi, thread, released);
   const since = useListSince({ rows, sessionId, sinceKey, working, following });
   const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
   const up = useListJumpUp(adapter, scroller, {
