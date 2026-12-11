@@ -58,7 +58,6 @@ impl ResourceOperation {
             Self::ChiefProfileList => "chief.profile.list",
             Self::ChiefProfileGet => "chief.profile.get",
             Self::ChiefProfileCreate => "chief.profile.create",
-            Self::ChiefProfileClone => "chief.profile.clone",
             Self::ChiefProfileAdopt => "chief.profile.adopt",
             Self::ChiefProfileUpdate => "chief.profile.update",
             Self::ChiefProfileDelete => "chief.profile.delete",

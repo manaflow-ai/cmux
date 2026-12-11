@@ -139,9 +139,7 @@ pub(crate) fn sanitize_update_tools(
 pub(crate) fn check_write_allowed(operation: ResourceOperation) -> Result<(), ResourceError> {
     if matches!(
         operation,
-        ResourceOperation::ChiefProfileCreate
-            | ResourceOperation::ChiefProfileClone
-            | ResourceOperation::ChiefProfileAdopt
+        ResourceOperation::ChiefProfileCreate | ResourceOperation::ChiefProfileAdopt
     ) && !multiple_chiefs_enabled()
     {
         return Err(disabled_error(operation));

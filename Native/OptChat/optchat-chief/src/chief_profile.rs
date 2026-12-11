@@ -1454,6 +1454,45 @@ mod clone_tests {
         );
         assert!(clone_avatar(&json!({"avatar": {"data": "aGVsbG8="}})).is_err());
     }
+
+    /// A clone's memory goes through the secret filter: a token in the source
+    /// Chief's memory never reaches the new Chief, while ordinary notes do.
+    #[test]
+    fn clone_memory_import_drops_source_secrets() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source_home = scratch.path().join("source");
+        let target_home = scratch.path().join("target");
+        let source_paths = crate::paths::Paths::new(&source_home);
+        source_paths.create().unwrap();
+        let secret = format!("token ghp_{}", "a1".repeat(15));
+        let items = crate::memory_sync::items_from_text(
+            &format!("Likes short answers.\n\n{secret}\n"),
+            "muse",
+        )
+        .unwrap();
+        assert_eq!(items.len(), 2);
+        crate::memory_sync::write_local(&source_paths, &items).unwrap();
+        let in_source = crate::memory_sync::items_from_chief(&source_paths.memory_db).unwrap();
+        assert!(
+            in_source.iter().any(|item| item.text.contains("ghp_")),
+            "the source holds the secret"
+        );
+
+        let report = import_clone_memory("agent_source", &source_home, &target_home).unwrap();
+
+        let target_paths = crate::paths::Paths::new(&target_home);
+        let cloned = crate::memory_sync::items_from_chief(&target_paths.memory_db).unwrap();
+        assert!(
+            cloned.iter().all(|item| !item.text.contains("ghp_")),
+            "a secret reached the clone: {cloned:?}"
+        );
+        assert!(
+            cloned
+                .iter()
+                .any(|item| item.text.contains("Likes short answers.")),
+            "the ordinary note is missing: {cloned:?} ({report})"
+        );
+    }
 }
 
 /// `chiefs` create_channel (plans/cmux-next/chief-channels-DESIGN.md): this

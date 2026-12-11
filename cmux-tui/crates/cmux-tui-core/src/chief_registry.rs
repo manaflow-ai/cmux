@@ -426,10 +426,6 @@ impl ChiefStore {
         load(&self.connection, id)
     }
 
-    pub(crate) fn get_selector(&self, selector: &str) -> anyhow::Result<Option<ChiefRecord>> {
-        load_selector(&self.connection, selector)
-    }
-
     /// The avatar bytes of a live Chief: its reference and the bytes.
     pub(crate) fn avatar(&self, id: &str) -> anyhow::Result<Outcome<AvatarBytes>> {
         let Some(record) = load(&self.connection, id)? else { return Ok(Err(Refusal::NotFound)) };
@@ -778,75 +774,6 @@ pub(crate) fn create_by_chief(
         params![record.id, serde_json::to_string(&record)?],
     )?;
     Ok(Ok(record))
-}
-
-/// `chief.profile.clone`'s write: copy an existing Chief's profile, grant,
-/// engine and avatar into a fresh record, then apply the requested overrides.
-/// The source is resolved by id first and then by its display name.
-pub(crate) fn clone_from(
-    tx: &rusqlite::Transaction<'_>,
-    source: &str,
-    overrides: &Map<String, Value>,
-    creator: Option<&str>,
-) -> anyhow::Result<Outcome<(ChiefRecord, String)>> {
-    let Some(source_record) = load_selector(tx, source)? else {
-        return Ok(Err(Refusal::NotFound));
-    };
-    let live: i64 =
-        tx.query_row("SELECT COUNT(*) FROM chief WHERE record IS NOT NULL", [], |r| r.get(0))?;
-    if usize::try_from(live).unwrap_or(usize::MAX) >= MAX_CHIEFS {
-        return Ok(Err(Refusal::TooMany));
-    }
-    let mut fields = record_fields(&source_record);
-    for (field, value) in overrides {
-        fields.insert(field.clone(), value.clone());
-    }
-    let mut random = [0_u8; 10];
-    getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("chief id randomness"))?;
-    let id = cmux_conversation::encode_id("agent_", now_ms(), random);
-    let mut record = insert_new(tx, &id, now_ms(), &fields)?;
-    record.avatar = source_record.avatar;
-    record.created_by = creator.map(str::to_owned);
-    tx.execute(
-        "UPDATE chief SET record = ?2 WHERE id = ?1",
-        params![record.id, serde_json::to_string(&record)?],
-    )?;
-    Ok(Ok((record, source_record.id)))
-}
-
-fn load_selector(connection: &Connection, selector: &str) -> anyhow::Result<Option<ChiefRecord>> {
-    if let Some(record) = load(connection, selector)? {
-        return Ok(Some(record));
-    }
-    let mut statement = connection.prepare(
-        "SELECT record FROM chief WHERE record IS NOT NULL
-         AND json_extract(record, '$.display_name') = ?1 LIMIT 1",
-    )?;
-    let record = statement
-        .query_row([selector], |row| row.get::<_, String>(0))
-        .optional()?
-        .map(|text| serde_json::from_str(&text))
-        .transpose()?;
-    Ok(record)
-}
-
-fn record_fields(record: &ChiefRecord) -> Map<String, Value> {
-    let mut fields = Map::new();
-    for (name, value) in [
-        ("display_name", json!(record.display_name)),
-        ("role", json!(record.role)),
-        ("personality", json!(record.personality)),
-        ("instructions", json!(record.instructions)),
-        ("tools", json!(record.tools)),
-        ("harnesses", json!(record.harnesses)),
-        ("self_edit", json!(record.self_edit)),
-        ("harness", json!(record.engine.harness)),
-        ("model", json!(record.engine.model)),
-        ("effort", json!(record.engine.effort)),
-    ] {
-        fields.insert(name.to_owned(), value);
-    }
-    fields
 }
 
 /// The record `record` would be after `fields` (already checked): what a

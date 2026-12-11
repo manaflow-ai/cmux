@@ -62,10 +62,7 @@ pub(super) fn check(
     let caller = load(store, operation, me)?;
     if !matches!(
         operation,
-        Op::ChiefProfileCreate
-            | Op::ChiefProfileClone
-            | Op::ChiefProfileUpdate
-            | Op::ChiefProfileAvatarSet
+        Op::ChiefProfileCreate | Op::ChiefProfileUpdate | Op::ChiefProfileAvatarSet
     ) {
         return Err(deny(operation, "chief_delete_denied", "only the person deletes a Chief", &[]));
     }
@@ -107,38 +104,6 @@ pub(super) fn check(
         };
         let wanted = chief_registry::preview(&draft, profile);
         return within(operation, "grant_exceeds_caller", &caller, &wanted);
-    }
-    if operation == Op::ChiefProfileClone {
-        let source = match store.get_selector(chief) {
-            Ok(Some(source)) => source,
-            Ok(None) => {
-                return Err(ResourceError::operation_failed(
-                    operation.wire_name(),
-                    Refusal::NotFound.reason(),
-                    json!({}),
-                ));
-            }
-            Err(e) => {
-                return Err(ResourceError::operation_failed(
-                    operation.wire_name(),
-                    "internal",
-                    json!({"message": format!("{e:#}")}),
-                ));
-            }
-        };
-        if source.locked {
-            return Err(deny(
-                operation,
-                "chief_locked",
-                "the person locked this Chief; only they change it",
-                &[],
-            ));
-        }
-        copy_profile_fields(&source, profile);
-        return within(operation, "grant_exceeds_caller", &caller, &source).and_then(|_| {
-            let draft = chief_registry::preview(&source, profile);
-            within(operation, "grant_exceeds_caller", &caller, &draft)
-        });
     }
     let target = load(store, operation, chief)?;
     if target.locked {
@@ -201,30 +166,6 @@ fn fill_create_defaults(caller: &ChiefRecord, profile: &mut Map<String, Value>) 
             && !profile.contains_key(field)
         {
             profile.insert(field.into(), json!(value));
-        }
-    }
-}
-
-/// Clone starts with the source's profile and grant, then applies the fields
-/// the caller supplied as overrides. The source's avatar bytes are copied by
-/// the registry transaction itself.
-fn copy_profile_fields(source: &ChiefRecord, profile: &mut Map<String, Value>) {
-    let source_value = serde_json::to_value(source).unwrap_or_else(|_| json!({}));
-    let Some(source) = source_value.as_object() else { return };
-    for field in
-        ["display_name", "role", "personality", "instructions", "tools", "harnesses", "self_edit"]
-    {
-        if let Some(value) = source.get(field) {
-            profile.entry(field.to_owned()).or_insert_with(|| value.clone());
-        }
-    }
-    if let Some(engine) = source.get("engine").and_then(Value::as_object) {
-        for field in ["harness", "model", "effort"] {
-            if !profile.contains_key(field)
-                && let Some(value) = engine.get(field)
-            {
-                profile.insert(field.to_owned(), value.clone());
-            }
         }
     }
 }

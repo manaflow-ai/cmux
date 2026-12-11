@@ -46,10 +46,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak, mpsc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use cmux_agent_pane_policy::build_identity::{BuildIdentity, NIGHTLY_BUNDLE_ID};
-use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 
 use crate::chief_registry::{ChiefRecord, ChiefStore, DEFAULT_CHIEF};
@@ -152,161 +151,6 @@ pub(crate) fn configured_home() -> Option<PathBuf> {
 pub fn brain_home(home: &Path, chief: &str) -> PathBuf {
     let tail = chief.get(chief.len().saturating_sub(8)..).unwrap_or(chief);
     home.join("c").join(tail.to_ascii_lowercase())
-}
-
-/// Seeds a newly cloned Chief's memory database before its brain can launch.
-///
-/// The default Chief's memory lives directly under `home`; every other Chief
-/// has a brain home under `home/c`. The copy is made with SQLite's consistent
-/// snapshot operation so a source in WAL mode never leaves the clone sharing
-/// the source's `-wal` or `-shm` files. The target is installed with a
-/// no-clobber hard link, which keeps an existing target database untouched
-/// even if another writer races this operation.
-pub(crate) fn stage_memory_clone(source_chief: &str, clone_chief: &str) -> anyhow::Result<()> {
-    let config = config().ok_or_else(|| anyhow::anyhow!("Chief brains are not configured"))?;
-    stage_memory_clone_at(&config.home, source_chief, clone_chief)
-}
-
-fn stage_memory_clone_at(home: &Path, source_chief: &str, clone_chief: &str) -> anyhow::Result<()> {
-    const MEMORY_STORES: [&str; 2] = ["memory.sqlite3", "memory-files.sqlite3"];
-    let source = memory_database(home, source_chief);
-    if !source.is_file() {
-        anyhow::bail!(
-            "Chief memory source for {source_chief} does not exist: {}",
-            source.display()
-        );
-    }
-
-    let target_dir = brain_home(home, clone_chief).join("optchat");
-    let source_dir = source.parent().ok_or_else(|| {
-        anyhow::anyhow!("Chief memory source has no parent: {}", source.display())
-    })?;
-    let stores: Vec<(PathBuf, PathBuf)> = MEMORY_STORES
-        .iter()
-        .filter_map(|name| {
-            let source = source_dir.join(name);
-            source.is_file().then(|| (source, target_dir.join(name)))
-        })
-        .collect();
-    for (_, target) in &stores {
-        if target.exists() {
-            anyhow::bail!("Chief memory target already exists: {}", target.display());
-        }
-    }
-    std::fs::create_dir_all(&target_dir)
-        .map_err(|error| anyhow::anyhow!("creating {}: {error}", target_dir.display()))?;
-    set_private_directory(&target_dir)?;
-
-    let mut temporaries = Vec::with_capacity(stores.len());
-    let mut installed = Vec::with_capacity(stores.len());
-    let result = (|| {
-        for (source, target) in &stores {
-            let name =
-                target.file_name().and_then(|name| name.to_str()).unwrap_or("memory.sqlite3");
-            let temporary = reserve_memory_copy(&target_dir, name)?;
-            let connection = Connection::open_with_flags(
-                source,
-                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .map_err(|error| anyhow::anyhow!("opening {}: {error}", source.display()))?;
-            connection.busy_timeout(Duration::from_secs(30)).map_err(|error| {
-                anyhow::anyhow!("setting busy timeout for {}: {error}", source.display())
-            })?;
-            connection
-                .execute("VACUUM INTO ?1", [temporary.to_string_lossy().as_ref()])
-                .map_err(|error| anyhow::anyhow!("copying {}: {error}", source.display()))?;
-            drop(connection);
-
-            let copy = Connection::open(&temporary)
-                .map_err(|error| anyhow::anyhow!("opening {}: {error}", temporary.display()))?;
-            copy.query_row("PRAGMA journal_mode = DELETE", [], |row| row.get::<_, String>(0))
-                .map_err(|error| anyhow::anyhow!("normalizing {}: {error}", temporary.display()))?;
-            drop(copy);
-            set_private_file(&temporary)?;
-            temporaries.push((temporary, target.clone()));
-        }
-
-        // `hard_link` is create-new semantics for each destination. A plain
-        // rename would replace a target that appeared after the first check.
-        for (temporary, target) in &temporaries {
-            std::fs::hard_link(temporary, target).map_err(|error| {
-                anyhow::anyhow!("installing cloned Chief memory {}: {error}", target.display())
-            })?;
-            installed.push(target.clone());
-        }
-        for (temporary, _) in &temporaries {
-            std::fs::remove_file(temporary)
-                .map_err(|error| anyhow::anyhow!("removing {}: {error}", temporary.display()))?;
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        for (temporary, _) in &temporaries {
-            let _ = std::fs::remove_file(temporary);
-        }
-        for target in installed {
-            let _ = std::fs::remove_file(target);
-        }
-    }
-    result
-}
-
-fn memory_database(home: &Path, chief: &str) -> PathBuf {
-    if chief == DEFAULT_CHIEF {
-        home.join("optchat").join("memory.sqlite3")
-    } else {
-        brain_home(home, chief).join("optchat").join("memory.sqlite3")
-    }
-}
-
-fn reserve_memory_copy(directory: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    for attempt in 0..8 {
-        let path =
-            directory.join(format!(".{name}.clone-{}-{stamp}-{attempt}.tmp", std::process::id()));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => {
-                drop(file);
-                std::fs::remove_file(&path).map_err(|error| {
-                    anyhow::anyhow!("removing reserved memory copy {}: {error}", path.display())
-                })?;
-                return Ok(path);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => {
-                return Err(anyhow::anyhow!("reserving memory copy {}: {error}", path.display()));
-            }
-        }
-    }
-    anyhow::bail!("reserving a unique temporary Chief memory copy failed")
-}
-
-#[cfg(unix)]
-fn set_private_directory(path: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut permissions = std::fs::metadata(path)?.permissions();
-    permissions.set_mode(0o700);
-    std::fs::set_permissions(path, permissions)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_private_directory(_: &Path) -> anyhow::Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn set_private_file(path: &Path) -> anyhow::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut permissions = std::fs::metadata(path)?.permissions();
-    permissions.set_mode(0o600);
-    std::fs::set_permissions(path, permissions)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_private_file(_: &Path) -> anyhow::Result<()> {
-    Ok(())
 }
 
 /// The tools socket of Chief `chief`'s brain (`optchat/tools.sock` in its
@@ -473,7 +317,7 @@ enum Signal {
         on: bool,
     },
     /// A new Chief; `reply` hears what happened to its brain.
-    Created(Box<ChiefRecord>, Option<mpsc::Sender<BrainStart>>, Option<String>),
+    Created(Box<ChiefRecord>, Option<mpsc::Sender<BrainStart>>),
     Updated(Box<ChiefRecord>),
     Deleted(String),
     /// `chief.engine.set` for this Chief: start its brain when it does
@@ -655,7 +499,6 @@ impl Slot {
         record: &ChiefRecord,
         created: bool,
         deleted: bool,
-        clone_source: Option<String>,
     ) -> Option<BrainPending> {
         if deleted {
             self.send(Signal::Deleted(record.id.clone()));
@@ -668,9 +511,7 @@ impl Slot {
         let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(sender) = sender.as_ref() {
             let (reply, answer) = mpsc::channel();
-            if self
-                .queue(sender, Signal::Created(Box::new(record.clone()), Some(reply), clone_source))
-            {
+            if self.queue(sender, Signal::Created(Box::new(record.clone()), Some(reply))) {
                 return Some(BrainPending::Wait(answer));
             }
             return Some(BrainPending::Ready(BrainStart::NotStarted("error")));
@@ -687,10 +528,7 @@ impl Slot {
         // are bounded by MAX_CHIEFS), so its brain is never dropped.
         let mut early = self.early.lock().unwrap_or_else(PoisonError::into_inner);
         let (reply, answer) = mpsc::channel();
-        self.keep_early(
-            &mut early,
-            Signal::Created(Box::new(record.clone()), Some(reply), clone_source),
-        );
+        self.keep_early(&mut early, Signal::Created(Box::new(record.clone()), Some(reply)));
         drop(early);
         drop(sender);
         Some(BrainPending::Wait(answer))
@@ -1000,17 +838,8 @@ impl Supervisor {
                     }
                 }
             }
-            Signal::Created(record, reply, clone_source) => {
-                let memory_error = clone_source.as_deref().and_then(|source| {
-                    stage_memory_clone(source, &record.id).err().map(|error| {
-                        eprintln!(
-                            "cmux-tui: Chief brain {} memory clone from {source} failed: {error:#}",
-                            record.id
-                        );
-                        error
-                    })
-                });
-                if memory_error.is_none() && !is_default(&record) {
+            Signal::Created(record, reply) => {
+                if !is_default(&record) {
                     self.wake(&record.id);
                 }
                 if let Some(reply) = reply {
@@ -1018,9 +847,7 @@ impl Supervisor {
                     let held = lock_held(
                         &brain_home(&self.config.home, &record.id).join("state/host.lock"),
                     );
-                    let _ = reply.send(if memory_error.is_some() {
-                        BrainStart::NotStarted("error")
-                    } else if running || held {
+                    let _ = reply.send(if running || held {
                         BrainStart::Started
                     } else if crate::agent_launch::disabled() {
                         BrainStart::NotStarted("launch_disabled")
@@ -1541,109 +1368,6 @@ fn remove_old_acpmux_homes(home: &Path, acpmux_bin: Option<&Path>) {
 
 fn is_default(record: &ChiefRecord) -> bool {
     record.is_default || record.id == DEFAULT_CHIEF
-}
-
-#[cfg(test)]
-mod memory_clone_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "cmux-chief-memory-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn write_memory(path: &Path, value: &str) {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        let connection = Connection::open(path).unwrap();
-        connection.execute_batch("CREATE TABLE memories (value TEXT NOT NULL);").unwrap();
-        connection.execute("INSERT INTO memories (value) VALUES (?1)", [value]).unwrap();
-    }
-
-    fn read_memory(path: &Path) -> String {
-        Connection::open(path)
-            .unwrap()
-            .query_row("SELECT value FROM memories", [], |row| row.get(0))
-            .unwrap()
-    }
-
-    #[test]
-    fn default_chief_memory_is_copied_to_a_clone() {
-        let scratch = Scratch::new();
-        let source = memory_database(&scratch.0, DEFAULT_CHIEF);
-        let clone = "clone-chief-12345678";
-        write_memory(&source, "from default");
-        write_memory(&source.with_file_name("memory-files.sqlite3"), "from memory files");
-
-        stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone).unwrap();
-
-        let target = memory_database(&scratch.0, clone);
-        assert_eq!(read_memory(&target), "from default");
-        assert_eq!(
-            read_memory(&target.with_file_name("memory-files.sqlite3")),
-            "from memory files"
-        );
-        assert!(!target.with_file_name("memory.sqlite3-wal").exists());
-        assert!(!target.with_file_name("memory.sqlite3-shm").exists());
-    }
-
-    #[test]
-    fn non_default_chief_memory_uses_its_brain_home() {
-        let scratch = Scratch::new();
-        let source_chief = "source-chief-12345678";
-        let clone_chief = "clone-chief-87654321";
-        write_memory(&memory_database(&scratch.0, source_chief), "from source");
-
-        stage_memory_clone_at(&scratch.0, source_chief, clone_chief).unwrap();
-
-        assert_eq!(read_memory(&memory_database(&scratch.0, clone_chief)), "from source");
-    }
-
-    #[test]
-    fn missing_source_is_reported_without_creating_a_target() {
-        let scratch = Scratch::new();
-        let clone_chief = "clone-chief-missing";
-        let error =
-            stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone_chief).unwrap_err().to_string();
-
-        assert!(error.contains("memory source"), "{error}");
-        assert!(!memory_database(&scratch.0, clone_chief).exists());
-    }
-
-    #[test]
-    fn an_existing_target_is_not_overwritten() {
-        let scratch = Scratch::new();
-        let source = memory_database(&scratch.0, DEFAULT_CHIEF);
-        let clone_chief = "clone-chief-existing";
-        let target = memory_database(&scratch.0, clone_chief);
-        write_memory(&source, "new value");
-        write_memory(&target, "keep value");
-
-        let error =
-            stage_memory_clone_at(&scratch.0, DEFAULT_CHIEF, clone_chief).unwrap_err().to_string();
-
-        assert!(error.contains("target already exists"), "{error}");
-        assert_eq!(read_memory(&target), "keep value");
-    }
 }
 
 /// The live Chiefs of `mux`'s registry (opened on first use).
