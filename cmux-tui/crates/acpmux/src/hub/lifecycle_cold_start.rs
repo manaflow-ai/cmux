@@ -929,6 +929,20 @@ impl Hub {
                 Err(e) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
             }
         }
+        // The harness may announce its defaults on a model set, then only acknowledge
+        // the restored options in RPC replies. Send the final options to attached clients.
+        if let Some(options) = session.read_meta(|m| m.config_options.clone()) {
+            let update = json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options,
+            });
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": method::SESSION_UPDATE,
+                "params": {"sessionId": sid, "update": update},
+            });
+            self.append(session, "in", "config_option_update", msg);
+        }
         self.append(session, "mux", "config", json!({"replayed": true}));
         super::held_mode::started_without_models(saved, &session.meta(), model_refused)
     }
