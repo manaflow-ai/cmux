@@ -236,6 +236,9 @@ jobs:
           # what each variable holds to put it back (the same reporting read as
           # ci-repo-variables.yml).
           CMUX_CI_RUNNER_VARIABLES: |
+            CI_OVERFLOW_LINUX=${{ vars.CI_OVERFLOW_LINUX }}
+            CI_OVERFLOW_LINUX_L=${{ vars.CI_OVERFLOW_LINUX_L }}
+            CI_OVERFLOW_LINUX_XL=${{ vars.CI_OVERFLOW_LINUX_XL }}
             CI_PAID_MACOS_OVERFLOW=${{ vars.CI_PAID_MACOS_OVERFLOW }}
             CI_TRUSTED_RUNNER=${{ vars.CI_TRUSTED_RUNNER }}
             LINUX_RUNNER=${{ vars.LINUX_RUNNER }}
