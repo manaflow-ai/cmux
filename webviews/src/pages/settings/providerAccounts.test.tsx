@@ -69,11 +69,11 @@ async function withAccounts(extra: Partial<HarnessesState> = {}) {
 test("a provider row says whose login it uses and its plan; each account shows who, plan, folder and its switch", async () => {
   const page = await withAccounts();
   const codex = card(page.container).querySelector<HTMLElement>('[data-harness="codex"]')!;
-  expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
+  expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro 200");
   const rows = [...codex.querySelectorAll<HTMLElement>("[data-account]")];
   expect(rows.map((row) => row.dataset.account)).toEqual(["codex-login", "codex-2"]);
   expect(rows[0]!.querySelector(".harness-account-name")?.textContent).toContain("alex@example.com");
-  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
+  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro 200");
   expect(rows[0]!.querySelector("[data-account-folder]")?.textContent).toBe("Login folder ~/.codex");
   // A shadow home names the folder whose settings and chats it shares (here by the account's id).
   expect(rows[1]!.querySelector("[data-account-folder]")?.textContent).toBe(
@@ -81,12 +81,11 @@ test("a provider row says whose login it uses and its plan; each account shows w
   );
   expect(rows[1]!.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   expect(codex.querySelector('[data-account-action="add"]')).not.toBeNull();
-  // The default says so and offers no Make Default; the other does, and only an added one is removable.
-  expect(rows[0]!.querySelector("[data-account-default]")?.textContent).toBe("Default");
-  expect(rows[0]!.querySelector('[data-account-action="default"]')).toBeNull();
+  // No account is marked Default and none offers Make Default: new chats start on the account last
+  // picked in the model picker. Only an added account is removable.
+  expect(card(page.container).querySelector("[data-account-default]")).toBeNull();
+  expect(card(page.container).querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[0]!.querySelector('[data-account-action="remove"]')).toBeNull();
-  // A disabled account offers no Make Default: new chats would run on an account turned off.
-  expect(rows[1]!.querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[1]!.querySelector('[data-account-action="remove"]')).not.toBeNull();
   // Signed in: Sign Out, not Sign In.
   expect(rows[1]!.querySelector('[data-account-action="signOut"]')).not.toBeNull();
@@ -192,19 +191,13 @@ test("Claude's Add account takes an API key by its reference, with the name type
   page.unmount();
 });
 
-test("Make Default, Rename, Sign Out and Remove each ask the host for their account", async () => {
+test("Rename, Sign Out and Remove each ask the host for their account", async () => {
   const page = await withAccounts();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-account="codex-2"]')!;
   const press = async (action: string) => {
     await act(async () => row().querySelector<HTMLButtonElement>(`[data-account-action="${action}"]`)!.click());
     await settle();
   };
-  // Turned on for routing, it may be the default.
-  await act(async () => row().querySelector<HTMLElement>('[role="switch"]')!.click());
-  await settle();
-  await press("default");
-  expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountDefault", account: "codex-2" });
-  expect(row().querySelector("[data-account-default]")).not.toBeNull();
   await press("rename");
   const input = row().querySelector<HTMLInputElement>("[data-account-rename] input")!;
   expect(input.value).toBe("ChatGPT 2");
@@ -266,8 +259,20 @@ test("the header says when acpmux last checked", async () => {
   page.unmount();
 });
 
-test("plans read as their product names, other text as given; under a minute is just now", () => {
-  expect(planName("codex", "pro")).toBe("ChatGPT Pro");
+test("plans read as their product names for every provider, unknown ids as words, names as given; under a minute is just now", () => {
+  expect(planName("codex", "pro")).toBe("ChatGPT Pro 200");
+  expect(planName("codex", "prolite")).toBe("ChatGPT Pro 100");
+  expect(planName("codex", "PROLITE")).toBe("ChatGPT Pro 100");
+  expect(planName("codex", "team")).toBe("ChatGPT Business");
+  expect(planName("codex", "some_new_plan")).toBe("ChatGPT Some New Plan");
+  expect(planName("claude", "claude_team")).toBe("Claude Team");
+  expect(planName("claude", "team_tier_1")).toBe("Claude Team Premium");
+  expect(planName("antigravity", "g1-pro-tier")).toBe("Google AI Pro");
+  expect(planName("copilot", "individual_pro")).toBe("Copilot Pro+");
+  expect(planName("cursor", "unified_pro_plus")).toBe("Cursor Pro+");
+  expect(planName("grok", "SUPERGROK_HEAVY")).toBe("SuperGrok Heavy");
+  expect(planName("kimi", "LEVEL_BASIC")).toBe("Kimi Moderato");
+  expect(planName("kimi", "LEVEL_NEW")).toBe("Kimi New");
   expect(planName("claude", "max")).toBe("Claude Max");
   expect(planName("claude", "max_5x")).toBe("Claude Max");
   expect(planName("claude", "ultra")).toBe("Claude Ultra");
