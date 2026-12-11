@@ -1862,6 +1862,12 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSWindow call:miniaturize/1": {
+   "27.2.1": true
+  },
+  "NSWindow call:performClose/1": {
+   "27.2.1": true
+  },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
    "26.7": true,
@@ -1869,6 +1875,12 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSWindow call:performMiniaturize/1": {
+   "27.2.1": true
+  },
+  "NSWindow call:performZoom/1": {
+   "27.2.1": true
   },
   "NSWindow call:removeChildWindow/1": {
    "27.0.1": true,
@@ -1918,6 +1930,9 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSWindow call:toggleFullScreen/1": {
+   "27.2.1": true
   },
   "NSWindow call:zoom/1": {
    "27.0": true,
