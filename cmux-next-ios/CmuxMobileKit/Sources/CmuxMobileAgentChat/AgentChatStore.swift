@@ -13,6 +13,9 @@ protocol AgentChatEarlierStager: AnyObject, Sendable {
     /// `older`, oldest first, is about to go in front of the turns shown; `hasEarlierAfter`: history
     /// older than the page remains once it is in.
     func stageEarlier(_ older: [AgentTurn], hasEarlierAfter: Bool) async
+    /// A page of newer turns is about to come back from disk: `turns` is what the list shows once it
+    /// has, the turns from `from` on are new to it, and `endsEarly` says newer ones stay on disk after.
+    func stageNewer(_ turns: [AgentTurn], from: Int, endsEarly: Bool) async
 }
 
 /// One prompt and everything the agent did for it.
@@ -1814,9 +1817,9 @@ public final class AgentChatStore {
     /// `chat.landCpuMs` is what a landing cost the main thread, whatever else the device ran).
     private static func threadCpuMs() -> Double {
         #if DEBUG
-        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         #else
-        0
+        return 0
         #endif
     }
 
@@ -1906,8 +1909,26 @@ public final class AgentChatStore {
         Task { @MainActor [weak self] in
             await Self.benchDiskDelay()
             let page = await newerSpill.popBottom()
+            // The list makes the page's rows ready first; the turns go in when it has.
+            if let self, let stager = self.stager, !page.isEmpty {
+                let after = self.shownTurns(afterNewer: Array(page.reversed()))
+                if after.from < after.turns.count {
+                    await stager.stageNewer(after.turns, from: after.from, endsEarly: self.newerOnDisk > page.count)
+                }
+            }
             self?.restoreNewer(page.reversed())
         }
+    }
+
+    /// What a list shows once `page` (oldest first) is back from disk after the reader's window
+    /// (`restoreNewer`), and where the turns new to it start: the page, and the newest turns too
+    /// when none is left on disk after it.
+    private func shownTurns(afterNewer page: [AgentTurn]) -> (turns: [AgentTurn], from: Int) {
+        let edge = min(newerEdge ?? turns.count, turns.count)
+        let shown = Set(turns.map(\.id))
+        var out = Array(turns[..<edge]) + page.filter { !shown.contains($0.id) }
+        if newerOnDisk <= page.count { out += turns[edge...] }
+        return (out, edge)
     }
 
     /// A page of newer turns (oldest first) goes back after the window, before the newest turns.
@@ -1927,6 +1948,7 @@ public final class AgentChatStore {
         let shown = Set(turns.map(\.id))
         let back = page.filter { !shown.contains($0.id) }
         if !back.isEmpty {
+            Self.perfCount("chat.pagesNewer", 1)
             turns.insert(contentsOf: back, at: min(edge, turns.count))
             for turn in back {
                 replayedIDs.insert(turn.id)
