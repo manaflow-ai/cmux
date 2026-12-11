@@ -332,7 +332,7 @@ class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
 
     def test_the_tour_runs_on_the_controllers_grant(self):
         text = (ROOT / ".github/workflows/cmux-next-media.yml").read_text()
-        self.assertIn("|| fromJSON(needs.route.outputs.runs_on) }}", text)
+        self.assertIn("|| needs.route.outputs.runs_on }}", text)
         self.assertIn("scripts/ci/mac_grants.py", text)
 
     def test_the_workflow_builds_with_the_tour_xcode(self):
