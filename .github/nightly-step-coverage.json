@@ -53,7 +53,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Install Linux build dependencies": {
           "plumbing": true
@@ -127,13 +127,13 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "runner-preflight": {
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Validate Xcode 27.2 verification inputs": {
           "nightly_only": "runs only on a workflow_dispatch with verify_xcode_27_2 (#69631), and fails it unless it is attempt 1 of a NIGHTLY NEXT build-only dispatch with no other mode set; a pull request has no dispatch inputs. tests/test_nightly_build_runner.py runs the step on each input set"
@@ -174,7 +174,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Mint a spare read token for decide": {
           "nightly_only": "mints an optional glaeda-route GitHub App token for decide's rate-limit fallback; pull requests do not run the scheduled nightly decision"
@@ -189,7 +189,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Rebuild the variant artifact from R2": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG",
@@ -202,7 +202,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Decide the promotion": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly push throttle"
@@ -237,7 +237,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -267,7 +267,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Find an earlier helper with the same inputs": {
           "nightly_only": "reads earlier nightly runs' helper artifacts and job logs through the Actions API; the matching, provenance and Mach-O checks run on fixtures in tests/test_nightly_ghostty_helper_reuse.py"
@@ -282,7 +282,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Reuse the original helper through build-nightly-app": {
           "plumbing": true
@@ -382,7 +382,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Select Xcode": {
           "plumbing": true
@@ -576,7 +576,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -595,7 +595,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Report a missing daemon attestation": {
           "plumbing": true
@@ -616,7 +616,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {
           "plumbing": true,
@@ -659,7 +659,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Restore pinned Bun 1.4.4 from the CI cache bucket": {
           "plumbing": true,
@@ -703,7 +703,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Note the red webview checks as a stale part": {
           "nightly_only": "runs only when the nightly's own webview checks fail and writes the run's stale-part note (scripts/ci/nightly-steps/stale-part.sh); tests/test_nightly_component_fallbacks.py runs the script on fixtures"
@@ -732,7 +732,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -791,7 +791,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -860,7 +860,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -922,7 +922,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
@@ -1036,7 +1036,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1087,7 +1087,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1121,7 +1121,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Fetch the source run's verified build": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next pending notarization continuation",
@@ -1134,7 +1134,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Install gh if this runner lacks it": {
           "plumbing": true
@@ -1161,7 +1161,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -1209,7 +1209,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Initialize cmux-next notices submodule": {
           "plumbing": true
@@ -1233,7 +1233,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait for the build commit's tree-commit marker": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
@@ -1245,7 +1245,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Has the macOS matrix run today": {
           "nightly_only": "decides from this workflow's run history whether the once-a-day macOS matrix is due; continue-on-error, and a pull request runs no matrix"
@@ -1264,6 +1264,10 @@
         "Report where the leg stood": {
           "plumbing": true,
           "note": "writes a hung leg's cannot-run verdict for the aggregate; continue-on-error"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "macos-matrix-dmg": {
@@ -1272,7 +1276,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait for this run's signed DMG": {
           "plumbing": true,
@@ -1285,7 +1289,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Route the majors no host checked to their fallback": {
           "plumbing": true,
@@ -1306,6 +1310,10 @@
         "Report where the leg stood": {
           "plumbing": true,
           "note": "writes a hung leg's cannot-run verdict for the aggregate; continue-on-error"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "macos-matrix-nightly": {
@@ -1317,7 +1325,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Every supported macOS passed on a host of the pool": {
           "nightly_only": "aggregates the macOS matrix legs' verdicts on this run's signed DMG; a pull request has no signed DMG or matrix legs"
@@ -1344,7 +1352,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Download nightly variant artifacts (parallel)": {
           "plumbing": true,
@@ -1472,7 +1480,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1538,7 +1546,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait for API budget before the dSYM download": {
           "plumbing": true
@@ -1566,7 +1574,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Take the nightly-next publish lease": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
@@ -1587,7 +1595,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -1633,7 +1641,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Pick the dedicated builder, else an idle owned Mac, else a moving Blacksmith label": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next build takes an idle owned Mac or a moving Blacksmith label"
@@ -1657,7 +1665,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Cancel older queued nightly-next runs this commit contains": {
           "nightly_only": "cancels older queued nightly-next runs this commit supersedes; pull requests queue no nightly runs",
@@ -1670,7 +1678,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Reserve this Nightly build source and check its appcasts": {
           "nightly_only": "reserves the nightly build source against the live appcasts so one run builds it; a pull request publishes nothing"
@@ -1691,7 +1699,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Pick an idle signer Mac, else the one whose build ends soonest": {
           "nightly_only": "chooses the live nightly-next run's signer from the runner census and active jobs; tests/test_nightly_next_signer_pick.py exercises the same decision with fixtures"
@@ -1703,7 +1711,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Download published variant (parallel)": {
           "plumbing": true,
@@ -1743,7 +1751,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Clean this job's workdir on an owned Mac": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
@@ -1788,7 +1796,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Mint the CI pool's tokens": {
           "nightly_only": "mints the CI pool App tokens (scripts/ci/ci_pool_tokens.py) for the published-in dispatch"
@@ -1825,7 +1833,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -1843,7 +1851,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Select Xcode": {
           "plumbing": true
@@ -1864,7 +1872,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Hold the whole Mac before any credential": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -1921,7 +1929,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
@@ -1940,7 +1948,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Isolate the downloaded artifact": {
           "plumbing": true,
@@ -2009,7 +2017,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Point the signing steps at the build products": {
           "plumbing": true
@@ -2342,7 +2350,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Release the reservation if the signer did not adopt it": {
           "nightly_only": "releases a build source reservation no signer adopted; pull requests reserve no nightly source"
@@ -2354,7 +2362,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Pick the release from git and the manifest store, write the shadow feed and the comparison row": {
           "nightly_only": "shadow-runs the release publisher on git and the manifest store, writing a shadow feed; pull requests publish no release"
@@ -2567,7 +2575,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Place the hedge off nightly-next-one's Mac": {
           "nightly_only": "reads this run's jobs until nightly-next-one has a signer Mac, then pins the hedge elsewhere; pull requests run neither (tests/test_nightly_next_hedge_place.py exercises it with fixtures)"
@@ -2579,7 +2587,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Write one row per signer and flag a split verdict": {
           "nightly_only": "compares nightly-next-one's and the hedge compile's results on the two signer Macs; pull requests run neither (scripts/ci/nightly_next_hedge_verdict.py, docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-hedge.md)"
@@ -2873,7 +2881,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Inject universal Ghostty CLI helper": {
           "plumbing": true
@@ -3124,7 +3132,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -3170,6 +3178,10 @@
         },
         "Build the deltas without the key": {
           "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         }
       },
       "published-in": {
@@ -3181,7 +3193,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
@@ -3224,7 +3236,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Drop the mirror-borrowing git store": {
           "plumbing": true
@@ -3265,7 +3277,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -3301,7 +3313,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Enable GitHub API retries for reel publication": {
           "plumbing": true
@@ -3336,7 +3348,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "plumbing": true,
@@ -3360,7 +3372,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Resolve the visual gate mode": {
           "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
@@ -3386,7 +3398,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Clear stale git locks (self-hosted reused workspace)": {
           "plumbing": true
@@ -3440,7 +3452,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Wait for the visual gate, at most 10 min past the signed build": {
           "pr": "ci-guards.yml:workflow-guard-tests:Test the cmux NEXT nightly visual gate"
@@ -3465,7 +3477,7 @@
         },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
-          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts after each checkout stage (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "File the lint-class reds in the fix-forward issue": {
           "nightly_only": "opens, updates or closes the nightly fix-forward issue with the run's token; its logic is unit-tested in tests/test_nightly_lint_fix_forward.py"
