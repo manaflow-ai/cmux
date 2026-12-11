@@ -1,3 +1,4 @@
+import CmuxNextCloud
 import Foundation
 
 /// The Cloud start facts retained by the app while a new chat is being placed.
@@ -8,12 +9,22 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var home: Bool
     public var machine: String?
     public var usesMachineLogin: Bool
+    /// The Cloud options' requested machine size, when the composer supplied one.
+    public var requestedSize: CloudChatSize?
+    /// The largest size allowed by the selected account plan, when known.
+    public var planMax: CloudChatSize?
+    /// The preflight folder byte count used by the size refusal card.
+    public var folderBytes: Int64?
 
-    public init(task: String = "", home: Bool = false, machine: String? = nil, usesMachineLogin: Bool = false) {
+    public init(task: String = "", home: Bool = false, machine: String? = nil, usesMachineLogin: Bool = false,
+                requestedSize: CloudChatSize? = nil, planMax: CloudChatSize? = nil, folderBytes: Int64? = nil) {
         self.task = task
         self.home = home
         self.machine = machine
         self.usesMachineLogin = usesMachineLogin
+        self.requestedSize = requestedSize
+        self.planMax = planMax
+        self.folderBytes = folderBytes
     }
 }
 
