@@ -106,6 +106,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/ios_sim_run.py
             scripts/ios-live/
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
