@@ -56,3 +56,18 @@ def test_shared_resource_is_allowed_when_ordered_or_run_scoped():
         "b": _job({"run": "mkdir -p /tmp/build"}, concurrency={"group": "build-${{ github.run_id }}"}),
     })
     assert not workflow_gate.shared_resource_findings(scoped)
+
+
+def test_changed_workflows_selects_only_named_workflows(tmp_path):
+    (tmp_path / ".git").mkdir()
+    class Result:
+        stdout = ".github/workflows/ci.yml\n.github/workflows/unrelated.yml\n"
+
+    original = workflow_gate.subprocess.run
+    workflow_gate.subprocess.run = lambda *args, **kwargs: Result()
+    try:
+        assert workflow_gate.changed_workflows(tmp_path, "HEAD^1", (".github/workflows/ci.yml",)) == [
+            ".github/workflows/ci.yml"
+        ]
+    finally:
+        workflow_gate.subprocess.run = original

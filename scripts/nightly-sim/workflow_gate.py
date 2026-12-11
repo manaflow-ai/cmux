@@ -206,16 +206,41 @@ def check_workflow(workflow: Path, root: Path) -> list[dict[str, str]]:
     return findings
 
 
+def changed_workflows(root: Path, revision: str, candidates: tuple[str, ...] = DEFAULT_WORKFLOWS) -> list[str]:
+    """Return named workflows changed between ``revision`` and the checked-out head."""
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", "--diff-filter=ACDMRT", revision, "HEAD", "--", ".github/workflows"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    changed = set(proc.stdout.splitlines())
+    return [workflow for workflow in candidates if workflow in changed]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", type=Path, default=REPO)
     parser.add_argument("--workflow", action="append", type=Path, dest="workflows",
                         help="workflow to check, repeatable")
+    parser.add_argument("--changed-since", metavar="REV",
+                        help="check only the named workflows changed since REV")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     root = args.root.resolve()
+    if args.workflows:
+        workflow_names = [str(p) for p in args.workflows]
+    else:
+        workflow_names = list(DEFAULT_WORKFLOWS)
+    if args.changed_since:
+        workflow_names = changed_workflows(root, args.changed_since, tuple(workflow_names))
     workflows = [root / Path(p) if not Path(p).is_absolute() else Path(p)
-                 for p in (args.workflows or DEFAULT_WORKFLOWS)]
+                 for p in workflow_names]
+    if not workflows:
+        if not args.json:
+            print("workflow-gate: no named expensive workflow changed")
+        return 0
     report = {str(path): check_workflow(path, root) for path in workflows}
     failures = sum(len(items) for items in report.values())
     if args.json:
