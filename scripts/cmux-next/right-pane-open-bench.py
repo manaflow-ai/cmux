@@ -738,6 +738,23 @@ def strip(run, chat, click, label, content="rightmost"):
     return reply
 
 
+def click_probe(run, chat, target):
+    """Read the shown page after a frame-strip click could not locate its target.
+
+    `frame_strip` and `debug.agent_pane click` use the same page host, so these bounded reads show whether the
+    target was absent from the page or whether the frame-strip lookup lost the pane/page selection. The body query is
+    capped before it reaches the result JSON because a seeded transcript can be large.
+    """
+    pane = (target or {}).get("pane") or chat.pane
+    params = {"pane": pane} if pane else {}
+    readiness = run.rpc("debug.agent_pane", {"action": "readiness", **params}) or {}
+    selector = (target or {}).get("selector")
+    query_params = {"action": "query", "selector": selector or "body", **params}
+    query = run.rpc("debug.agent_pane", query_params) or {}
+    return {"pane": pane, "target": target, "readiness": readiness,
+            "query": json.loads(json.dumps(query, default=str))}
+
+
 # The header buttons whose second click closes the split the first opened (AgentChatSplitToggles.panels), timed for
 # --motion: Browser (a Chromium page). Changes' second click left the chat's pane without its chat on the fleet
 # (2026-11-06), so the rows after it measured nothing.
@@ -866,7 +883,9 @@ def measure(run, chat, surface, label, round_index):
         if NO_MATCH not in str(reply.get("error") or ""):
             break
     if reply.get("error"):
-        return {"error": str(reply["error"])[:400], "click": target, "close": chat.close_new(before),
+        probe = click_probe(run, chat, {**target, "pane": chat.pane}) if NO_MATCH in str(reply["error"]) else None
+        return {"error": str(reply["error"])[:400], "click": target, "probe": probe,
+                "close": chat.close_new(before),
                 **({"opened_pane": False} if sender else {})}
     # A click that failed in the app comes back in `key` (the gesture's own reply), not as the strip's error.
     clicked = reply.get("key") if isinstance(reply.get("key"), dict) else {}
@@ -935,6 +954,28 @@ def summarize(records):
         if closes:
             out["close_motion"] = motion_summary([c.get("motion") for c in closes], [c.get("main_frames") for c in closes])
     return out
+
+
+def missing_surface_samples(surfaces, condition, summaries):
+    """Return requested surfaces that produced any missed opens for `condition`.
+
+    A surface with zero valid opens is a failed measurement even when its condition completed its setup and teardown.
+    Keeping this check separate from `summarize` preserves the raw rows and their diagnostics in the JSON artifact.
+    """
+    missing = []
+    for surface in surfaces:
+        summary = (summaries.get(surface) or {}).get(condition)
+        if summary and summary.get("missed", 0):
+            missing.append({"surface": surface, "n": summary.get("n", 0), "ok": summary.get("ok", 0),
+                            "errors": summary.get("errors", [])})
+    return missing
+
+
+def missing_surface_error(missing):
+    if not missing:
+        return None
+    detail = ", ".join(f"{row['surface']} {row['ok']}/{row['n']} valid" for row in missing)
+    return f"surface samples missing: {detail}"
 
 
 def motion_summary(motions, mains):
