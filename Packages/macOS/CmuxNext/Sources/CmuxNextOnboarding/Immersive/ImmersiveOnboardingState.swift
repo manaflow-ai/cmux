@@ -25,7 +25,7 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     func preparePersonalizeStage() async
     /// Cleans up Tour demo workspaces; `keepingDedicatedWindow` keeps a clean preview workspace when
     /// staying inside onboarding (e.g. moving from Tour to Agents/Make cmux yours).
-    func cleanupTourWorkspaces(keepingDedicatedWindow: Bool)
+    func cleanupTourWorkspaces(keepingDedicatedWindow: Bool) async
     /// Current width in points of the real cmux sidebar so the spotlight mask aligns 1:1 with the divider.
     func sidebarWidth() -> CGFloat
     func splashSidebarMetrics() -> SplashSidebarMetrics?
@@ -68,6 +68,8 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage?
     /// Called once when the immersive onboarding closes.
     func onboardingDidFinish(completed: Bool)
+    /// Promotes any visible blank New Tab to show the one-time post-onboarding agent setup rows.
+    func notifyPostOnboardingAgentsReady()
     /// Enables or disables native cmux onboarding action lock on `ActionRegistry` so menus, toolbars,
     /// sidebar buttons (Search, Settings, Account, `+`), palette, and destructive or out-of-step
     /// shortcuts cannot fire during onboarding.
@@ -76,6 +78,8 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
     /// composers with sidebar collapsed) while the real window is at `alpha = 0` so Splash opens
     /// with zero dead time and zero workspace cut.
     func prepareSplashLivePreview() async
+    /// Starts post-Splash Tour/Beat 1 background workspace warmup once Splash has settled.
+    func startPostSplashBackgroundWarmup()
     /// Opens or closes cmux's real sidebar natively (using cmux's own sidebar animation when `animated`).
     func splashSetSidebarVisible(_ visible: Bool, animated: Bool)
     /// Starts Beat 1's deterministic local Agent Chat replay immediately at t = 0 ms when the user
@@ -102,6 +106,13 @@ public protocol ImmersiveOnboardingHost: AnyObject, ImmersiveClassicImportCapabl
 
 public extension ImmersiveOnboardingHost {
     func splashSidebarMetrics() -> SplashSidebarMetrics? { nil }
+    func recoverFeaturedWindow() async -> NSWindow? { realAppWindow() }
+    var ownsDedicatedOnboardingWindow: Bool { false }
+    var onDedicatedWindowReady: (@MainActor () -> Void)? { get { nil } set {} }
+    func restoreUserWindowAfterDedicatedExit() {}
+    func preparePersonalizeStage() async {}
+    func cleanupTourWorkspaces(keepingDedicatedWindow: Bool) async { await cleanupTourWorkspaces() }
+    func startPostSplashBackgroundWarmup() {}
     func splashSetSidebarVisible(_ visible: Bool, animated: Bool) {}
     func scrubSplashToBeat1(phase: Int) {}
     func runRealNewWorkspaceAndBeat1(
@@ -115,6 +126,7 @@ public extension ImmersiveOnboardingHost {
     func prepareWindowForOnboardingExit(completed: Bool) async {
         await cleanupTourWorkspaces()
     }
+    func notifyPostOnboardingAgentsReady() {}
 }
 
 /// Onboarding stages. Base cases preserve raw values 0...6; the feature-flagged stages sit at 7...8
@@ -198,15 +210,23 @@ public final class ImmersiveOnboardingState {
     public var tourBeatInteractiveComplete = false
     public var tourAutoAdvanceEnabled = false
     public var isMuted = false
+    /// Onboarding-only language selection (`"system"` or a shipped locale code). Never mutates the app's own `app.language` setting.
+    public var onboardingLanguage: String = AppLanguageSetting.systemValue
     public var showDevBar: Bool
     public var simulatedAccessibilityGranted = false
     public var simulatedScreenRecordingGranted = false
     public var launchAtLogin = false
+    /// Non-blocking check for Claude Code CLI's local `~/.claude.json` `oauthAccount` entry.
+    public var claudeCLISignedIn = false
+    /// True while the Agents stage has an inline OAuth / device-code sign-in card open.
+    public var isAgentsInlineSignInActive = false
     public var backdropThumbnails: [String: NSImage] = [:]
+    public var agentIcons: [String: NSImage] = [:]
     public var appIcon: NSImage
     public var computerUseIcon: NSImage?
     /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
+    public private(set) var isSplashGetStartedVisible = false
     public var tourStatusHint: String?
     public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
@@ -247,6 +267,8 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onSplashPreviewReady: (() -> Void)?
     @ObservationIgnored public var onSplashWindowAlpha: ((Double, Double) -> Void)?
     @ObservationIgnored public var onSplashIntroMounted: (() -> Void)?
+    @ObservationIgnored public var onSplashTypingFinished: (() -> Void)?
+    @ObservationIgnored public var onSplashSettled: (() -> Void)?
     @ObservationIgnored public var onSplashSidebarAnimateSync: (() -> Void)?
     @ObservationIgnored public var onBeginSplashExpansion: (() -> Void)?
     @ObservationIgnored public var onClickSidebarNewWorkspace: ((@MainActor () -> Void) async -> Void)?
@@ -257,10 +279,14 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored public var onRecordFeatureFlagExposure: (@MainActor (ImmersiveStage) -> Void)?
     @ObservationIgnored public var onOpenBilling: (@MainActor (String?) -> Void)?
     @ObservationIgnored public var onSignInToCmux: (@MainActor () -> Void)?
+    @ObservationIgnored public var onTrackAnalyticsEvent: (@MainActor (String, [String: String]) -> Void)?
+    @ObservationIgnored public var onOpenLanguageMenu: (@MainActor (String, CGRect) -> Void)?
+    @ObservationIgnored public var onOnboardingLanguageChange: (@MainActor (String) -> Void)?
 
     @ObservationIgnored private var tourTask: Task<Void, Never>?
     @ObservationIgnored private var splashPreviewTask: Task<Void, Never>?
     @ObservationIgnored private var expansionTask: Task<Void, Never>?
+    @ObservationIgnored private var stagePrepTask: Task<Void, Never>?
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
     @ObservationIgnored private var permissionWatchTask: Task<Void, Never>?
     @ObservationIgnored private var deferredWarmTask: Task<Void, Never>?
@@ -269,6 +295,7 @@ public final class ImmersiveOnboardingState {
     @ObservationIgnored private var splashPreviewStartedForCurrentLaunch = false
     @ObservationIgnored private var lastKnownAccessibility = false
     @ObservationIgnored private var lastKnownScreenRecording = false
+    @ObservationIgnored private var hasPrimedPermissionWatcher = false
 
     public static let shortcutOrder: [(id: String, keys: String, label: String)] = [
         ("splitRight", "⌘D", "Split Right"),
@@ -278,7 +305,7 @@ public final class ImmersiveOnboardingState {
         ("newSurface", "⌃`", "Open Terminal"),
     ]
 
-    public init(model: OnboardingModel, host: (any ImmersiveOnboardingHost)?, showDevBar: Bool) {
+    public init(model: OnboardingModel, host: (any ImmersiveOnboardingHost)?, showDevBar: Bool = false) {
         self.model = model
         self.host = host
         self.showDevBar = showDevBar
@@ -307,6 +334,41 @@ public final class ImmersiveOnboardingState {
     /// The agents the Agents stage lists as installed (the source already leaves out Chief and second
     /// profiles, ``OnboardingAgent/listsAsAgent(_:among:)``).
     public var detectedAgentCount: Int { model.agents.agents.count }
+
+    /// True when `agent` is known signed in via acpmux health/confirmation, provider readiness
+    /// (`_acpmux/account/readiness`), or Claude Code's local `~/.claude.json` `oauthAccount`.
+    public func isAgentSignedIn(_ agent: OnboardingAgent) -> Bool {
+        if model.agents.countsAsSignedIn(agent) { return true }
+        let id = agent.id.lowercased()
+        if agent.installed,
+           let signIn = model.agents.source?.onboardingSignIn?.state(),
+           let providers = signIn.readiness["providers"]?.arrayValue,
+           providers.contains(where: {
+               $0["family"]?.stringValue?.lowercased() == id && $0["state"]?.stringValue == "ready"
+           }) {
+            return true
+        }
+        if id == "claude", agent.installed, claudeCLISignedIn { return true }
+        return false
+    }
+
+    /// Connected account label (e.g. email) when `_acpmux/account/readiness` reports `ready`.
+    public func agentAccountLabel(_ agent: OnboardingAgent) -> String? {
+        let id = agent.id.lowercased()
+        guard agent.installed,
+              let signIn = model.agents.source?.onboardingSignIn?.state(),
+              let providers = signIn.readiness["providers"]?.arrayValue,
+              let provider = providers.first(where: {
+                  $0["family"]?.stringValue?.lowercased() == id && $0["state"]?.stringValue == "ready"
+              }) else { return nil }
+        if let label = provider["label"]?.stringValue, !label.isEmpty { return label }
+        if let accountID = provider["account"]?.stringValue,
+           let accounts = signIn.accounts.arrayValue,
+           let match = accounts.first(where: { $0["id"]?.stringValue == accountID }) {
+            return match["email"]?.stringValue ?? match["name"]?.stringValue ?? accountID
+        }
+        return nil
+    }
 
     /// Next uncompleted shortcut on Beat 2 (nil once all 5 are done).
     public var nextRequiredShortcutID: String? {
@@ -389,6 +451,8 @@ public final class ImmersiveOnboardingState {
         deferredWarmTask = nil
 
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
+        isAgentsInlineSignInActive = false
         completedShortcuts = []
         nudgeMessage = nil
         stage = initialStage
@@ -428,7 +492,20 @@ public final class ImmersiveOnboardingState {
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         startPermissionWatcher()
+        loadAgentIcons()
         loadBackdropThumbnails()
+        refreshClaudeCLISignIn()
+    }
+
+    public func cancelInFlightWork() {
+        tourTask?.cancel(); tourTask = nil
+        splashPreviewTask?.cancel(); splashPreviewTask = nil
+        deferredWarmTask?.cancel(); deferredWarmTask = nil
+        expansionTask?.cancel(); expansionTask = nil
+        stagePrepTask?.cancel(); stagePrepTask = nil
+        nudgeClearTask?.cancel(); nudgeClearTask = nil
+        permissionWatchTask?.cancel(); permissionWatchTask = nil
+        classicImportRunner.cancel()
     }
 
     public func stop(preserveAudioRingOut: Bool = false) {
@@ -462,6 +539,62 @@ public final class ImmersiveOnboardingState {
         isMuted = sound.isMuted
     }
 
+    public var appLanguageCode: String {
+        onboardingLanguage
+    }
+
+    public var appLanguageChoices: [(id: String, name: String)] {
+        if case .choice(let choices) = SettingsSchema.descriptor(for: AppLanguageSetting.configPath)?.kind {
+            return choices.map { ($0.value, $0.title) }
+        }
+        return [
+            (AppLanguageSetting.systemValue, "System"),
+            ("en", "English"),
+        ]
+    }
+
+    public var activeLanguageDisplayName: String {
+        let choices = appLanguageChoices
+        let code = appLanguageCode
+        if code != AppLanguageSetting.systemValue,
+           let direct = choices.first(where: { $0.id == code }) {
+            return direct.name
+        }
+        let shipped = choices.filter { $0.id != AppLanguageSetting.systemValue }
+        let preferred = Bundle.main.preferredLocalizations + Locale.preferredLanguages
+        for raw in preferred {
+            let tag = raw.replacingOccurrences(of: "_", with: "-")
+            if let exact = shipped.first(where: { $0.id == tag }) { return exact.name }
+            let parts = tag.split(separator: "-")
+            let base = parts.first.map { String($0).lowercased() } ?? ""
+            if base == "zh" {
+                let traditional = parts.dropFirst().contains {
+                    let s = $0.lowercased()
+                    return s == "hant" || s == "tw" || s == "hk" || s == "mo"
+                }
+                let target = traditional ? "zh-Hant" : "zh-Hans"
+                if let match = shipped.first(where: { $0.id == target }) { return match.name }
+                continue
+            }
+            if base == "pt", let match = shipped.first(where: { $0.id == "pt-BR" }) { return match.name }
+            if (base == "no" || base == "nn"), let match = shipped.first(where: { $0.id == "nb" }) { return match.name }
+            if let match = shipped.first(where: { $0.id == base }) { return match.name }
+        }
+        return shipped.first(where: { $0.id == "en" })?.name ?? "English"
+    }
+
+    public func setAppLanguage(_ code: String) {
+        let valid = AppLanguageSetting.values.contains(code) ? code : AppLanguageSetting.systemValue
+        onboardingLanguage = valid
+        onOnboardingLanguageChange?(valid)
+        sound.play(.interact)
+    }
+
+    public func requestOpenLanguageMenu(surface: String, cssRect: CGRect) {
+        sound.play(.interact)
+        onOpenLanguageMenu?(surface, cssRect)
+    }
+
     public func toggleLaunchAtLogin() {
         let next = !launchAtLogin
         do {
@@ -479,6 +612,16 @@ public final class ImmersiveOnboardingState {
 
     public func notifySplashIntroMounted() {
         onSplashIntroMounted?()
+    }
+
+    public func notifySplashTypingFinished() { onSplashTypingFinished?() }
+    public func notifySplashGetStartedVisible() { isSplashGetStartedVisible = true }
+    public func notifySplashSettled() { isSplashGetStartedVisible = true; onSplashSettled?() }
+
+    /// Warms post-Splash models and Beat 1 background workspaces once Splash finishes settling.
+    public func startPostSplashWarmupIfNeeded() {
+        ensureDeferredModelsStarted()
+        host?.startPostSplashBackgroundWarmup()
     }
 
     public func setSplashWindowAlpha(_ alpha: Double, durationMs: Double) {
@@ -1017,6 +1160,32 @@ public final class ImmersiveOnboardingState {
 
     public func probeClassicImportIfNeeded() { classicImportRunner.probeIfNeeded(host: host) }
     public func startClassicImport() { classicImportRunner.start(host: host, sound: sound) }
+
+    public func loadAgentIcons() {
+        guard let host else { return }
+        for agent in model.agents.agents + model.agents.installable {
+            if agentIcons[agent.id] == nil, let icon = host.agentIcon(agent, side: 24) {
+                agentIcons[agent.id] = icon
+            }
+        }
+    }
+
+    public func refreshClaudeCLISignIn() {
+        Task { [weak self] in
+            let signedIn = await Task.detached(priority: .utility) { () -> Bool in
+                let path = URL.homeDirectory.appendingPathComponent(".claude.json")
+                guard let data = try? Data(blockingContentsOf: path),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    return false
+                }
+                if let acct = obj["oauthAccount"] as? [String: Any], !acct.isEmpty {
+                    return true
+                }
+                return false
+            }.value
+            self?.claudeCLISignedIn = signedIn
+        }
+    }
 
     private func loadBackdropThumbnails() {
         let curatedIDs = [
