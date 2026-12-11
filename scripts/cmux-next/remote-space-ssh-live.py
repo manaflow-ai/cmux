@@ -26,7 +26,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             Mac (`tab.moveToWorkspace`): a click on its localhost link opens the host's page, not this Mac's
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
-            R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
+            R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once, and
+            nothing the refused acts asked for (R1, R2, T6, T7) nor the loss lands on the host later (the count)
             R4 Cmd-N right after a carrier loss makes exactly one workspace, on the host
             R5 Cmd-N in a Space that shows no workspace yet, while its host connects: one new workspace (the count)
             R6 the same with no pause between entering the Space and Cmd-N: with no workspace listed at the press,
@@ -35,9 +36,11 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             R8 R6 with Cmd-W at once before the Cmd-N: the close takes the Space's first workspace on its way, and the
             Cmd-N makes exactly one: one workspace in all at the end
             R9 a window waits in an empty Space while the host connects, and the CLI's `space.newWorkspace` for that
-            Space runs while a second window is the active one (selectNextWindow): the waiting window still gets its
-            first workspace and the second window its own, two in all
-            `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
+            Space runs while a second window is the active one (selectNextWindow), the link held down by the rig (its
+            next ssh stopped until the CLI's press is in): the waiting window still gets its first workspace and the
+            second window its own, two in all
+            R10 carrier losses in a loop (8): a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R10, for repeat runs of the reconnect checks.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -49,7 +52,7 @@ app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server'
 Exits 1 unless every check passes. The app quits and the tag's daemons stop at the end; the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
-import argparse, hashlib, json, os, plistlib, random, re, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
+import argparse, hashlib, json, os, plistlib, random, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -63,7 +66,7 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
-parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R9")
+parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R10")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -99,13 +102,14 @@ LANES = {
              "C7": "the host's chat in a workspace of this Mac: its localhost link opens the host's page, not this Mac's"},
     "reconnect": {"R1": "after remote.disconnect, the CLI's space.newWorkspace is refused and the host stays offline",
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
-                  "R3": "after a person's connect, a carrier loss reconnects by itself at once",
+                  "R3": "after a person's connect, a carrier loss reconnects by itself at once; nothing is made later",
                   "R4": "Cmd-N right after a carrier loss makes exactly one workspace, on the host",
                   "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace",
                   "R6": "entering an empty Space and Cmd-N at once, while the host connects: one new workspace in all",
                   "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all",
                   "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
-                  "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all"},
+                  "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all",
+                  "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -728,6 +732,43 @@ def link_state():
     return str(row.get("link")), row.get("status"), row.get("detail")
 
 
+def held_link(label, during):
+    """The link dropped and held down by the rig (test-only timing): the link's ssh is ended by its pid, and the next ssh
+    the app starts for the host is stopped (SIGSTOP) as soon as it shows, so the host stays away while `during()` runs;
+    then that ssh continues (SIGCONT) and the link comes back. Returns (sample, during's result); `sample["held"]` is
+    False when no next ssh was caught or the link never read down, and `during` did not run then."""
+    carrier, ssh_proc = carrier_ssh()
+    if not ssh_proc:
+        raise RuntimeError(f"{label}: no ssh process of the link under the app")
+    dropped, stopped = time.time(), []
+
+    def catch():
+        found = next((r for r in descendants(app.pid) if r[0] != ssh_proc[0] and "/ssh" in r[2].split()[0] and opts.host in r[2]), None)
+        if found and found[0] not in stopped:
+            os.kill(found[0], signal.SIGSTOP)
+            stopped.append(found[0])
+        return found
+    os.kill(ssh_proc[0], 15)
+    result = None
+    try:
+        caught = wait(catch, "the link's next ssh", 20)
+        down = wait(lambda: not linked(), "the link reads down", 10)
+        if caught and down:
+            result = during()
+    finally:
+        for pid in stopped:
+            try:
+                os.kill(pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+    back = probe_back(dropped)
+    connected = wait(linked, "remote.machines reads connected", 30)
+    sample = {"label": label, "pid": ssh_proc[0], "held": bool(caught and down), "stopped": stopped, "back": back,
+              "connected": round(time.time() - dropped, 2) if connected else None}
+    note("held link", **sample)
+    return sample, result
+
+
 def drop_carrier(label, after=None):
     """Ends the link's ssh by its pid, runs `after` at once (a Cmd-N), and keeps the drop's times in S["t5"]: `back`
     the seconds until the host terminal answers again (probe_back), `connected` until remote.machines reads the link
@@ -934,7 +975,7 @@ def in_background(call):
     return thread, box
 
 
-@owns("R4")
+@owns("R4", "R10")
 def carrier_repeats():
     """R4 (Cmd-N right after a carrier loss), then three more carrier losses for T5's times."""
     act("space.switch", {"space": S["space"]})
@@ -954,6 +995,30 @@ def carrier_repeats():
         alive = ssh(f"ps -o pid=,comm= -p {S['shell_pid']}")
         if not alive or alive.startswith("ERROR"):
             record("terminal", "T5", "FAIL", why=f"the host shell is gone after repeat {index + 1}", ps=alive)
+    cut_loop()
+
+
+def cut_loop(rounds=8):
+    """R10: carrier losses in a loop, in the Space that shows the host's workspaces. Even rounds are a plain loss (no
+    act: no new workspace anywhere); odd rounds press Cmd-N at once (exactly one new workspace, on the host). Each round
+    counts after the link is back and an observation window; any extra fails the check, with the round named."""
+    rounds_seen, bad = [], []
+    for index in range(rounds):
+        probe_back(time.time(), 60)
+        before, remote_before = set(workspaces()), remote_workspace_ids()
+        box = {}
+        press = index % 2 == 1
+        sample, _ = drop_carrier(f"R10-{index + 1}", after=(lambda: box.update(job=in_background(lambda: act("newTab", {"focus": True}))))
+                                 if press else None)
+        if press:
+            box["job"][0].join(60)
+        time.sleep(5)  # sleep-ok: an observation window after the link is back; the count is what the loss made
+        on_host, here = new_workspaces(before, remote_before)
+        seen = {"round": index + 1, "cmd_n": press, "new_on_host": on_host, "new_on_this_mac": here, "back": sample.get("back")}
+        rounds_seen.append(seen)
+        if len(on_host) != (1 if press else 0) or here:
+            bad.append(index + 1)
+    check("reconnect", "R10", not bad, bad_rounds=bad, rounds=rounds_seen)
 
 
 @owns("R5")
@@ -1081,38 +1146,28 @@ def two_windows_one_waits():
         return
     probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
-    box = {}
-
-    def wait_then_enter_then_cli():
-        down = wait(lambda: not linked(), "the link reads down", 5)
+    def enter_then_cli():
         in_front = front()
         switched = act("space.switch", {"space": space}, target={"kind": "window", "id": waiting})
-        ran = cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])  # at once: no read between
-        return {"down": bool(down), "front": in_front, "switch": switched, "cli": ran,
-                "listed_after_cli": sorted(set(workspaces()) - before)}
-    sample, _ = drop_carrier("R9", after=lambda: box.update(job=in_background(wait_then_enter_then_cli)))
-    thread, reply = box["job"]
-    thread.join(90)
+        listed = sorted(set(workspaces()) - before)
+        # No --wait: the CLI answers once the app took the act, which then waits for the host (held away by the rig).
+        ran = cli(["action", "run", "space.newWorkspace", "--space", space])
+        return {"front": in_front, "switch": switched, "listed_at_switch": listed, "cli": ran, "live_at_press": bool(linked())}
+    sample, got = held_link("R9", enter_then_cli)
     time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
     on_host, here = new_workspaces(before, remote_before)
-    got = reply.get("reply") or {}
+    got = got or {}
     shows = {w.get("id"): w.get("workspace") for w in rpc("debug.focus").get("windows") or []}
     evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
-    # The race of the check: the waiting window's first workspace showed after the CLI's own claim (the app's log order).
-    shown = shown_before_press(on_host, got)
     shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
-    good = len(on_host) == 2 and not here and shown_here
-    evidence["shown_before_cli"] = shown
-    if got.get("front") != second:
-        record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one at the CLI's run", **evidence)
-    elif not good:
-        check("reconnect", "R9", False, **evidence)
-    elif not got.get("down") or shown is not False:
-        record("reconnect", "R9", "UNVERIFIED", why="two in all, but the waiting window showed its first workspace before the CLI's press "
-               "(or the link read live, or the log has no order): the race was not reached", **evidence)
+    if not sample.get("held") or not got:
+        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught, or the link never read down)", **evidence)
+    elif got.get("front") != second or got.get("live_at_press") or got.get("listed_at_switch"):
+        record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one, or the link read live at the press, "
+               "or a workspace listed at the switch: the race was not reached", **evidence)
     else:
-        check("reconnect", "R9", True, **evidence)
+        check("reconnect", "R9", len(on_host) == 2 and not here and shown_here, **evidence)
     act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})  # kept for the next run (closeWindow closes the active one)
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": waiting})
 
@@ -1178,6 +1233,7 @@ def offline():
         check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
               and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
+    S["offline_before"] = (set(workspaces()), remote_workspace_ids())  # R3 counts what the refused acts made later
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
@@ -1220,8 +1276,12 @@ def offline():
         record("reconnect", "R3", "UNVERIFIED", why="the host terminal did not answer after remote.connect", machine=machine())
         return
     sample, _ = drop_carrier("R3")
-    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15 and sample.get("connected") is not None,
-          carrier=sample, note="back: the host terminal answers; connected: remote.machines reads the link connected")
+    time.sleep(5)  # sleep-ok: an observation window after the link is back; the count is what the refused acts and the loss made
+    on_host, here = new_workspaces(*S["offline_before"])
+    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15 and sample.get("connected") is not None
+          and not on_host and not here, carrier=sample, new_on_host=on_host, new_on_this_mac=here,
+          note="back: the host terminal answers; connected: remote.machines reads the link connected; nothing the refused "
+               "acts of R1, R2, T6 and T7 asked for lands later, and the loss makes nothing")
 
 
 try:
