@@ -121,7 +121,7 @@ BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # runner's label, or the signer label alone; read like OWNED_PICKER's owned output (test_the_signer_pick_never_widens).
 SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
-CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
+CLAIM_GATE_NAME = "Hold the signing slot before any credential"
 CLAIM_GATE_ID = "claim-gate"
 # The first step of an owned-routed signing job, word for word: it needs no checkout.
 CLAIM_GATE = f"""owned=""
@@ -129,7 +129,7 @@ case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
 if [ "${{RUNNER_OS:-}}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
 if [ -n "$owned" ]; then
   if [ "${{GLAEDA_JOB_CLAIM:-}}" != exclusive ]; then
-    echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
+    echo "::error title=Signing runner::This owned Mac did not give the job its signing slot; this run's Blacksmith job signs instead."
     exit 1
   fi
   echo "claim=owned" >> "$GITHUB_OUTPUT"
@@ -138,8 +138,8 @@ fi
 # A nightly signing job has no Blacksmith twin (NIGHTLY_WORKFLOW, test_ci_nightly_off_blacksmith): its gate says a
 # refusal fails the job instead. Only the refusal message differs from CLAIM_GATE.
 NIGHTLY_CLAIM_GATE = (CLAIM_GATE
-                      .replace("whole mini; this run's Blacksmith job signs instead.",
-                               "whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
+                      .replace("signing slot; this run's Blacksmith job signs instead.",
+                               "signing slot, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
                       # nightly-next-one holds the reserved class (its units, no compile guest's): glaeda#3258.
                       .replace('!= exclusive ]; then', '!= exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then'))
 TWIN_SUFFIX = "-blacksmith"
@@ -1831,7 +1831,7 @@ class ClaimScriptTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertIn("did not give the job its signing slot", refused.stdout)
             # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
             linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
             self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
@@ -1849,7 +1849,7 @@ class ClaimScriptTests(unittest.TestCase):
             legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
-            self.assertIn("holds the whole mini", claimed.stdout)
+            self.assertIn("holds the signing slot", claimed.stdout)
             self.assertIn("kept build.keychain: it is recent", claimed.stdout)
             self.assertTrue(legacy.exists())
             # The shared legacy name is safe to clean only after every signing job using it has ended.
@@ -2110,7 +2110,7 @@ class ClaimGateTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = gate(**env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertIn("did not give the job its signing slot", refused.stdout)
                     self.assertEqual(output.read_text(), "", "a refused owned attempt leaves claim empty: the twin signs")
             # A new glaeda hook release never fails a signing job: whichever hook wrote the exclusive claim, it passes.
             owned = {"RUNNER_NAME": "cmux72-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}
