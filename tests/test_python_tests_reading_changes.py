@@ -205,7 +205,11 @@ class ShardTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO()),
                   mock.patch.object(self.step.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run):
                 self.assertEqual(self.step.main([]), 1)
-        self.assertEqual(run.call_args.args[0][6:], ["--path", failed])
+        # The ci-stable overlay may add runner options (e.g. --budget).
+        # Test the selected paths, rather than their positional offset.
+        argv = run.call_args.args[0]
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--path"], [failed])
+        self.assertEqual(argv[-2:], ["--path", failed])
         self.assertNotIn(self.step.SHARD_ENV, run.call_args.kwargs["env"])
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
