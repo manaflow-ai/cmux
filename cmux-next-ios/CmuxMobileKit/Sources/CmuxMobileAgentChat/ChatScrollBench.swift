@@ -181,6 +181,9 @@ final class ChatScrollBench: NSObject {
         var landFrameCount = 0, landCpuOver12 = 0, landCpuOver16 = 0
         var landWorstFrameMs = 0.0, landWorstSliceMs = 0.0
         var landFrames: [[String: Any]] = []
+        /// The frames a page went into the list in (`chat.landApplies`): each one's whole main-thread CPU time,
+        /// whatever else ran in it (the list's layout pass after the change, cells for the scroll).
+        var landApplyCpu: [Double] = []
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
@@ -637,6 +640,7 @@ final class ChatScrollBench: NSObject {
         // (Not the frame the chat's first rows went in: that is the chat opening, not a page.)
         if let landMs = frameCounts["chat.landCpuMs"], landMs > 0, frameCounts["chat.opens"] == nil {
             stats.landFrameCount += 1
+            if frameCounts["chat.landApplies"] != nil, stats.landApplyCpu.count < 400 { stats.landApplyCpu.append(cpuMs) }
             if cpuMs > 12 { stats.landCpuOver12 += 1 }
             if cpuMs > 16 { stats.landCpuOver16 += 1 }
             if landMs > 8 { stats.landOver8 += 1 }
@@ -1243,6 +1247,7 @@ final class ChatScrollBench: NSObject {
             line["landing"] = ["frames": stats.landFrameCount, "frameCpuOver12": stats.landCpuOver12, "frameCpuOver16": stats.landCpuOver16,
                                "over8": stats.landOver8, "over12": stats.landOver12, "over16": stats.landOver16,
                                "worstFrameMs": num(stats.landWorstFrameMs, 1), "worstSliceMs": num(stats.landWorstSliceMs, 1),
+                               "applyFrameCpuMs": stats.landApplyCpu.map { num($0, 1) },
                                "worst": stats.landFrames] as [String: Any]
         }
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }

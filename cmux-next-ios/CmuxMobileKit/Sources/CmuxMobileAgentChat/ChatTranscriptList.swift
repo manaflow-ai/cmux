@@ -100,9 +100,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// its disclosures itself, so its cell may already draw the new state while its layout item is
     /// still the old one's). Other rows' measurements, a streaming answer's growth, are kept.
     var measuresSettle: (Item) -> Bool = { _ in true }
-    /// A row's first cell measured it at another height than the one it went in at (its seed), and
-    /// which: whoever keeps that height for later takes the cell's.
-    var seedMissed: ((String, CGFloat) -> Void)?
+    /// A row's cell, drawing the row as it is now, took another height than the row had (a seed that
+    /// was off, an image that loaded): whoever keeps the row's height for later takes the cell's.
+    var cellResized: ((String, CGFloat) -> Void)?
     /// The reader follows the newest row: a row above that changes height does not move
     /// what they see (the controller keeps the bottom in place instead).
     var followsBottom: () -> Bool = { true }
@@ -419,7 +419,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             if off > 0.5 {
                 ChatPerfSignal.count("chat.seedMiss")
                 ChatPerfSignal.count("chat.seedMissPt", Double(off))
-                seedMissed?(item.id, preferred.size.height)
                 ChatPerfSignal.event("chat.seedMiss", String(item.id.prefix(2)))
                 let states = measured[item.id]?.states.map { "r\($0.revision) f\($0.fold % 1000) \($0.height)" }.joined(separator: ", ") ?? ""
                 ChatPerfSignal.event("chat.seedMissRow", "\(item.id)|\(heights[row])|\(preferred.size.height) item r\(item.revision) f\(item.fold % 1000) exact \(item.exact) est \(item.estimate) measured [\(states)]")
@@ -438,6 +437,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         let delta = preferred.size.height - heights[row]
         heights[row] = preferred.size.height
         markDirty(row)
+        if let cellResized, let shown = (preferred as? ChatRowAttributes)?.shown, shown.revision == items[row].revision,
+           shown.fold == items[row].fold {
+            cellResized(items[row].id, preferred.size.height)
+        }
         // A row above what the reader sees grew or shrank: keep what they see in place.
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         // So does a row that starts above the top edge (the one coming in under the header as the
@@ -939,7 +942,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if landsWhole {
                 steady.measured = { [weak self] row, state, height in self?.keepHeight(row, fold: state.fold, height: height) }
                 // A kept height its cell did not agree with: the cell's is kept.
-                layout.seedMissed = { [weak self] id, height in self?.keptHosted[id]?.height = height }
+                layout.cellResized = { [weak self] id, height in self?.keptHosted[id]?.height = height }
             }
             #if DEBUG
             steady.spent = { [weak self] cpuStart, rows in self?.landMeasured(cpuStart, rows) }
@@ -2487,7 +2490,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     /// Keeps a SwiftUI row's measured height for when its page comes back from disk.
+    ///
+    /// Not a row that is SwiftUI because its text needs the web renderer (math): its height is the
+    /// renderer's, measured in a web view some time after the row is first sized, so the height
+    /// measured here can be the stand-in's. Such a row is measured again each time, as before
+    /// (kept, it came back from disk 27 pt short and grew under the reader: the scroll bench).
     private func keepHeight(_ row: ChatRow, fold: Int, height: CGFloat) {
+        guard !lookup.eligible(row) else { return }
         if keptHosted.count > 4000 { keptHosted = [:] }
         keptHosted[row.id] = KeptHeight(mark: Self.contentMark(of: row), fold: fold, width: layout.columnWidth, height: height)
     }
