@@ -1214,7 +1214,8 @@ jobs:
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
           dmg_root="$TIP_WORK_DIR/dmg-root"
           mkdir -p "$dmg_root"
-          /usr/bin/ditto "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
+          # Both directories are in this attempt’s fresh work directory; rename the app in place.
+          mv "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
           ln -s /Applications "$dmg_root/Applications"
           hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$dmg_root" -format ULMO -ov "tip-unsigned/$TIP_DMG_NAME"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-unsigned/built-from.sha256
