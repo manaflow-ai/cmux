@@ -13,21 +13,26 @@
 # Given --daemon-matrix (needs passwordless sudo) it starts two one-shot system launchd daemons that run as this user,
 # the shape of a runner started by a system launchd job: one without SessionCreate and one with it. Each prints its
 # id, a lookup of the user by name and its keychain creates, and runs the real import test.
+# Given --bsexec-label LABEL it also prints whether /Library/LaunchDaemons/LABEL.plist sets SessionCreate, and with
+# --daemon-matrix it adds a third daemon with the SessionCreate value that plist has (the runner's real shape).
+# Given --real-test it sets CMUX_SIGNING_KEYCHAIN_REAL_TEST=1, so the real import test runs instead of skipping.
 # Every keychain it makes is deleted and the user search list is put back. No secret is read or made.
 # Everything it prints is also written to keychain-create-probe-report.txt in the checkout.
 #
 # Run: cmux-ci run --class light --measurement --label measure --script scripts/measure/keychain-create-probe.sh \
 #        --ref <sha> --target-worker HOST --artifact keychain-create-probe-report.txt \
-#        [--arg=--bsexec-label --arg=LABEL] [--arg=--daemon-matrix]
+#        [--arg=--bsexec-label --arg=LABEL] [--arg=--daemon-matrix] [--arg=--real-test]
 set -u
 
 label=""
 daemon_matrix=no
+real_env=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bsexec-label) label="${2:-}"; shift 2 ;;
     --daemon-matrix) daemon_matrix=yes; shift ;;
-    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix]" >&2; exit 2 ;;
+    --real-test) export CMUX_SIGNING_KEYCHAIN_REAL_TEST=1; real_env="<key>CMUX_SIGNING_KEYCHAIN_REAL_TEST</key><string>1</string>"; shift ;;
+    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix] [--real-test]" >&2; exit 2 ;;
   esac
 done
 
@@ -101,6 +106,15 @@ if sudo -n /usr/bin/true 2>/dev/null; then
   uid="$(id -u)" user="$(id -un)"
   try "launchctl asuser $uid, absolute /tmp path" "$tmp/probe-asuser-$n.keychain" \
     sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" security create-keychain -p probe "$tmp/probe-asuser-$n.keychain"
+  if [ -f "$real_test" ] && [ -n "${CMUX_SIGNING_KEYCHAIN_REAL_TEST:-}" ]; then
+    out="$(cd "$repo" && sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" /usr/bin/env HOME="$HOME" PATH="$PATH" CMUX_SIGNING_KEYCHAIN_REAL_TEST=1 /bin/bash "$real_test" 2>&1)"; rc=$?
+    echo "--- real import test, launchctl asuser $uid: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+  fi
+  echo "--- launchctl print user/$uid/com.apple.trustd.agent: $(sudo -n /bin/launchctl print "user/$uid/com.apple.trustd.agent" 2>&1 | grep -E 'state|pid =|domain' | head -n 4 | tr '\n' ' ')"
+  echo "--- launchctl print gui/$uid: $(sudo -n /bin/launchctl print "gui/$uid" 2>&1 | head -n 2 | tr '\n' ' ')"
+  echo "--- unified log, codesign/trustd/securityd, last 3 min:"
+  sudo -n /usr/bin/log show --last 3m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd"' 2>&1 \
+    | grep -iE 'trust|identity|keychain|error|fail' | grep -v '^Timestamp' | tail -n 40 | cut -c1-260 | sed 's/^/    /'
   if [ -n "$label" ]; then
     pid="$(sudo -n /bin/launchctl print "system/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     echo "system/$label pid: ${pid:-none}"
@@ -133,6 +147,18 @@ if sudo -n /usr/bin/true 2>/dev/null; then
   fi
 else
   echo "no passwordless sudo: the asuser and bsexec cases are not run"
+fi
+
+asker_session=""
+if [ -n "$label" ]; then
+  asker_plist="/Library/LaunchDaemons/$label.plist"
+  if [ -f "$asker_plist" ]; then
+    sc="$(/usr/bin/plutil -extract SessionCreate raw -o - "$asker_plist" 2>/dev/null)"
+    if [ "$sc" = true ]; then asker_session=yes; else asker_session=no; fi
+    echo "$asker_plist: SessionCreate=${sc:-absent}, modified $(/usr/bin/stat -f %Sm "$asker_plist" 2>&1)"
+  else
+    echo "$asker_plist: none"
+  fi
 fi
 
 # A one-shot system daemon as this user, with or without SessionCreate; $1 its name, $2 yes|no.
@@ -169,7 +195,7 @@ RUN
 <key>ProgramArguments</key><array><string>/bin/bash</string><string>$dir/run.sh</string><string>$dir</string><string>${real_test:-none}</string><string>$n</string></array>
 <key>UserName</key><string>$(id -un)</string>
 <key>GroupName</key><string>$(id -gn)</string>
-<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>$real_env</dict>
 <key>ProcessType</key><string>Interactive</string>
 <key>StandardOutPath</key><string>$dir/out.txt</string>
 <key>StandardErrorPath</key><string>$dir/out.txt</string>
@@ -194,6 +220,7 @@ if [ "$daemon_matrix" = yes ]; then
   if sudo -n /usr/bin/true 2>/dev/null; then
     run_daemon nosession no
     run_daemon session yes
+    if [ -n "$asker_session" ]; then run_daemon asker-plist "$asker_session"; fi
   else
     echo "no passwordless sudo: the daemon matrix is not run"
   fi
