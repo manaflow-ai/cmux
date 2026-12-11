@@ -49,6 +49,17 @@ def manifest() -> dict[str, str]:
 
 
 def digest(p: Path) -> str:
+    # Hash the committed blob, not the disk: CI jobs lay the ci-infra-overlay
+    # artifact (ci-stable) over scripts/ci, which is not this PR's edit.
+    rel = p.relative_to(ROOT).as_posix()
+    tree = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "HEAD", "--", rel],
+                          capture_output=True, text=True).stdout.split()
+    if tree:
+        blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", tree[2]],
+                              capture_output=True, check=True).stdout
+        if tree[0] == "120000":
+            return "link:" + os.fsdecode(blob)
+        return hashlib.sha256(blob).hexdigest()
     if p.is_symlink():
         return "link:" + os.readlink(p)
     return hashlib.sha256(p.read_bytes()).hexdigest()
