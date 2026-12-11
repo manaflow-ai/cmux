@@ -163,7 +163,8 @@ def check(root: str) -> int:
 def self_test() -> int:
     """The #59517 shape fails, the #64336 shape passes."""
     rust = {"ops.rs": 'pub const AREAS: &[&str] = &[\n    "cloud",\n];\n',
-            "cloud/mod.rs": 'pub const OPS: &[&str] = &[\n    // tabs\n    "chiefs_tab",\n];\n'}
+            # #71195's shape: each op is `op("name", Cost)` in a `&[Op]` table.
+            "cloud/mod.rs": 'pub const OPS: &[Op] = &[\n    // tabs\n    op("chiefs_tab", Derived),\n    op("list", Constant),\n];\n'}
     model = ('public struct HomeRules {\n    public static func call<In, Out>(_ op: String, _ input: In) throws -> Out {}\n}\n'
              'func f() { let _: X = try HomeRules.call("cloud.chiefs_tab", 1) }\n')
     engine = 'struct HomeEngineRules {\n    static func call<In, Out>(_ op: String, _ input: In) throws -> Out {\n        try HomeRules.call(op, input)\n    }\n}\n'
