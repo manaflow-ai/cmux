@@ -1575,6 +1575,11 @@ class Worker:
                 cached[scene] = valid
         return cached
 
+    @classmethod
+    def _web_cached_paths(cls, cache: Path) -> dict:
+        return {scene: {appearance: cache / name for appearance, name in names.items()}
+                for scene, names in cls._web_cached(cache).items()}
+
     @staticmethod
     def appearance_shots(shots) -> dict:
         """Normalize an old single PNG or a light/dark map to {appearance: filename/path}."""
@@ -1613,7 +1618,7 @@ class Worker:
 
     @staticmethod
     def web_appearances_complete(shots: dict) -> bool:
-        return "system" in shots or all(appearance in shots for appearance in WEB_APPEARANCES)
+        return all(appearance in shots for appearance in WEB_APPEARANCES)
 
     # The web gallery.
     def bun(self) -> str:
@@ -1796,7 +1801,7 @@ class Worker:
     def cached_side(self, sha: str, entries: list[str], keys: dict | None = None) -> dict:
         """SHA's shots of ENTRIES this worker holds without shooting: its shot cache, then the content cache."""
         cache = self.shot_dir("web", sha)
-        have = {s: names for s, names in self._web_cached(cache).items() if s in entries}
+        have = {s: names for s, names in self._web_cached_paths(cache).items() if s in entries}
         missing = [e for e in entries if e not in have]
         if missing and keys:
             have.update(self.content_hits(sha, missing, keys))
@@ -1837,7 +1842,7 @@ class Worker:
             shutil.rmtree(fresh, ignore_errors=True)
             if keys:
                 self.content_store(keys, stored)
-            have = {s: names for s, names in self._web_cached(cache).items() if s in entries}
+            have = {s: names for s, names in self._web_cached_paths(cache).items() if s in entries}
         if have and all(set(names) == {"system"} for names in have.values()):
             return {entry: names["system"] for entry, names in have.items()}
         return have
@@ -2199,7 +2204,7 @@ class Worker:
                 if not planned["swift"]:
                     raise LookError(f"no scene shows these files: {head[:12]} has no {GALLERY_RANKER} "
                                     f"(a branch off main, not {BASE_BRANCH})")
-        pairs: list[tuple[str, str, Path | None, Path | None]] = []  # (kind, scene, before, after)
+        pairs: list[tuple] = []  # (kind, scene, before, after), or with an appearance before those paths
         errors = []
         if planned["needs_build"]:
             pass  # The web side still shows; the shell is not built over Swift it does not hold (said below).
