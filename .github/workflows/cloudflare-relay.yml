@@ -139,7 +139,7 @@ jobs:
     with:
       name: cloudflare-relay
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   cloudflare-relay:
     name: Cloudflare Durable Object relay

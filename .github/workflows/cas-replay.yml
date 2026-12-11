@@ -104,7 +104,7 @@ jobs:
     with:
       name: cas-replay
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   cas_replay_build:
     name: Build cas-replay once
