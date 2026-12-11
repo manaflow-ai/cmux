@@ -812,8 +812,6 @@
     "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
-    "scripts/cmux-next/cef-cache-root.sh",
-    "scripts/cmux-next/cef_build_flags.py",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects": [
@@ -825,8 +823,6 @@
     "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
-    "scripts/cmux-next/cef-cache-root.sh",
-    "scripts/cmux-next/cef_build_flags.py",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check.",
