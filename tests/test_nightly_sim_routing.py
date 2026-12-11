@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SIM_PATH = ROOT / "scripts" / "nightly-sim" / "sim.py"
 _spec = importlib.util.spec_from_file_location("nightly_sim_sim", SIM_PATH)
 _sim = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _sim
 assert _spec.loader is not None
 _spec.loader.exec_module(_sim)
 
