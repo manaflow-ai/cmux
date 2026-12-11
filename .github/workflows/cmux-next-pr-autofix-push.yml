@@ -55,9 +55,12 @@ jobs:
   # (tests/test_ci_need_secret_noop_gate.py).
   probe:
     name: anything to push
+    # One pending probe per branch: a newer repair run's probe replaces an older one still queued (GitHub keeps
+    # one pending run per group), and a running probe is never cut short, the rule every workflow_run job keeps
+    # (scripts/ci/cron_concurrency.py, tests/test_ci_cron_concurrency.py).
     concurrency:
       group: cmux-next-pr-autofix-probe-${{ github.event.workflow_run.head_branch }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     if: >-
       github.repository == 'manaflow-ai/cmux'
       && (vars.CMUX_PR_AUTOFIX_PUSH || '1') != '0'
