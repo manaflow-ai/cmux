@@ -95,5 +95,6 @@ extension DevSwitches {
         .chatFollowSteps,
         .chatRelayoutLand,
         .chatSeenRows,
+        .tabsPageBuild,
     ]
 }
