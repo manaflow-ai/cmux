@@ -1698,6 +1698,169 @@ process.exit(child.status ?? 1);
                 )
 
 
+def test_custom_node_launcher_env_assigned_spawn_target_keeps_shim_guard(failures: list[str]) -> None:
+    """A spawn target assigned from `process.env` before the call still re-enters through PATH.
+
+    PR #79748 review: `const target = process.env.AGENT; spawnSync(target, ...)`
+    puts no `process.env` right after the spawn's opening parenthesis, so the
+    env-lookup check missed it. With AGENT=claude the token-free launcher was
+    taken as the launch boundary and its loop history was cleared before every
+    exec, restarting the re-entry loop without the 126 guard.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("env-assigned spawn target repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-env-assigned-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-env-assigned"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # The launcher source names no `claude`: the spawn target is an
+        # environment value assigned to a name first. It self-limits to three
+        # launches so a cleared history shows as a repeated launcher instead
+        # of an unbounded chain.
+        launcher_path = custom_dir / "agent-env-assigned-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops}\\n`);
+console.log(process.platform);
+if (hops >= 3) process.exit(99);
+const target = process.env.AGENT;
+const child = spawnSync(target, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""",
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-env-assigned",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            "AGENT": "claude",
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "env-assigned spawn target launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "env-assigned spawn target launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
+def test_custom_node_launcher_env_spawn_target_past_snippet_keeps_shim_guard(failures: list[str]) -> None:
+    """An env-lookup spawn past the 160-line snippet must not fall through to snippet-only checks.
+
+    PR #79748 review: the full-file env-lookup check matched a late
+    `spawnSync(process.env.AGENT, ...)`, but the launcher then fell through to
+    the legacy launcher-line checks that read only the first 160 lines. With
+    the whole spawn past that line the snippet showed no launcher syntax, so
+    the launcher was downgraded to the non-shim boundary and its loop history
+    was cleared before every exec, restarting the re-entry loop.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("late env spawn target repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-env-late-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-env-late"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # Same env-lookup launcher, with inert comment lines pushing the
+        # require and the spawn more than 160 lines down so the snippet-based
+        # legacy checks see no launcher syntax at all.
+        padding = "\n".join(f"// padding line {index}" for index in range(200))
+        launcher_path = custom_dir / "agent-late-env-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+__PADDING__
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
+if (hops >= 3) process.exit(99);
+const child = spawnSync(process.env.AGENT, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""".replace("__PADDING__", padding),
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-env-late",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            "AGENT": "claude",
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "late env spawn target launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "late env spawn target launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
+
 def main() -> int:
     if ensure_node_on_path() is None:
         print("SKIP: node runtime not found; shim fakes exec node")
@@ -1719,6 +1882,8 @@ def main() -> int:
     test_custom_node_launcher_env_spawn_target_keeps_shim_guard(failures)
     test_custom_node_launcher_env_spawn_target_with_platform_log_keeps_shim_guard(failures)
     test_custom_node_launcher_env_spawn_target_with_whitespace_keeps_shim_guard(failures)
+    test_custom_node_launcher_env_assigned_spawn_target_keeps_shim_guard(failures)
+    test_custom_node_launcher_env_spawn_target_past_snippet_keeps_shim_guard(failures)
     test_interactive_finite_shim_chain_does_not_duplicate_hooks(failures)
     test_interactive_spawning_shim_chain_refreshes_claude_pid(failures)
     test_custom_path_reentry_converges_to_one_settings_block(failures)
