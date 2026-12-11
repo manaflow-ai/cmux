@@ -503,7 +503,12 @@ export function ModelConnectionDialog({
               >
                 {(models.chatgpt.error || error) && (
                   <ConnectionError>
-                    {models.chatgpt.error ? chatgptErrorText(models.chatgpt.error) : error}
+                    {models.chatgpt.error
+                      ? chatgptErrorText(models.chatgpt.error, {
+                          actual: models.chatgpt.actual ?? undefined,
+                          expected: models.chatgpt.expected ?? undefined,
+                        })
+                      : error}
                   </ConnectionError>
                 )}
                 <ConnectionFooter

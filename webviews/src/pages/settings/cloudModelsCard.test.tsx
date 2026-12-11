@@ -309,9 +309,9 @@ test("Claude and Codex picker links open their Cloud forms and a new open value 
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
 });
 
-test("the Codex held-send setup link opens the OpenAI key dialog", async () => {
+test("the Codex held-send setup link opens ChatGPT sign-in", async () => {
   await render(mockModels.empty, "/settings/models?provider=codex&open=from-card&fromSend=1");
-  expect(panel()?.dataset.modelsDialog).toBe("openai");
+  expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(document.querySelector("[data-models-catalog]")).toBeNull();
 });
 
@@ -1034,15 +1034,15 @@ test("a named Cloud connection link opens its provider dialog", async () => {
   expect(rendered.container.querySelector(".link-missing")).toBeNull();
 });
 
-test("a signed-out Cloud ChatGPT plan opens device sign-in for that plan", async () => {
+test("a signed-out Cloud ChatGPT plan opens browser sign-in for that plan", async () => {
   const rendered = await render(mockModels.chatgptSignedOut);
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
-  await click(panel()!.querySelector('[data-models-action="connectChatGPTDevice"]')!);
+  await click(panel()!.querySelector('[data-models-action="connectChatGPT"]')!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPTDevice",
+    action: "connectChatGPT",
     id: "chatgpt",
-    openBrowser: true,
+    servesCloud: true,
   });
 });
 
