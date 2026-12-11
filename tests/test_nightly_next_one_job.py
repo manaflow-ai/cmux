@@ -62,6 +62,15 @@ def workflow() -> dict:
     return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
 
 
+def run_body(step: dict) -> str:
+    """The step's shell: its run, or the nightly-steps script it calls (#79079 moved inline bodies there)."""
+    run = str(step.get("run") or "")
+    prefix = "bash scripts/ci/nightly-steps/"
+    if run.startswith(prefix) and run.endswith(".sh") and " " not in run[len(prefix):]:
+        return (ROOT / run[len("bash "):]).read_text(encoding="utf-8")
+    return run
+
+
 def one_line(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
@@ -203,11 +212,11 @@ class NightlyNextOneJobTests(unittest.TestCase):
                      "Finish the webview checks before any signing secret", "Wait for the build commit's tree-commit marker"):
             self.assertIn(name, names)
         notarize = next(s for s in self.job["steps"] if s.get("name") == "Notarize app ticket through final DMG")
-        # The one-round path staples the nested app and final DMG from the same Apple ticket.
-        # A copy taken from the DMG (Sparkle, nightly-update) passes Gatekeeper with no online lookup.
-        # The verify step still requires the staple (verify-dmg-artifact.sh --require-stapled-app),
-        # so a build without it never publishes.
-        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "false")
+        # The app inside the shipped DMG needs its own staple, so a copy taken from the DMG (Sparkle,
+        # nightly-update) passes Gatekeeper with no online lookup. One round ("false") cannot do that:
+        # stapling writes into the bundle, and the bundle in the submitted DMG is fixed by its hash,
+        # so run 48510828754 failed the mounted-app stapler validate. Keep the DMG around the stapled app.
+        self.assertEqual(notarize["env"]["CMUX_STAPLE_APP_IN_DMG"], "true")
         verify = next(s for s in self.job["steps"] if s.get("name") == "Verify final DMG artifact")
         self.assertEqual(verify["env"]["CMUX_STAPLE_APP_IN_DMG"], notarize["env"]["CMUX_STAPLE_APP_IN_DMG"])
         # A slow notarization fails the job (the loop retries it) instead of handing an artifact to a later run.
@@ -379,7 +388,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
-            self.assertIn(f'echo "{name}=', hand.get("run", ""))
+            self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
         self.assertIn("nightly-next-one", job.get("needs") or [])
         self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", one_line(job.get("if")))
@@ -414,9 +423,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
-        # secret-backed bootstrap steps behind the whole-Mac claim as well.
-        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
+        # The pinned CI-infra bootstrap no longer reads a secret (#79215 fetches it with the job token or
+        # codeload), so only the R2 read, the deltas build and the upload carry secrets, all behind the hold.
+        self.assertEqual(secrets, [read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
@@ -447,8 +456,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(one_line(steps[wipe].get("if")), "always()")
         prebuilt = next(s for s in steps if s.get("name") == "Point the deltas job at the keyless prebuild")
         self.assertLess(names.index(prebuilt['name']), build)
-        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', prebuilt['run'])
-        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', prebuilt['run'],
+        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', run_body(prebuilt))
+        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', run_body(prebuilt),
                       "mktemp keys must be inside the final wipe even after an interrupted signer")
         # Its own directory only: the kept build workspace beside it stays as nightly-next-one left it.
         for step in steps:
@@ -581,7 +590,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
         for install_steps in (steps, split):
-            install = next(s for s in install_steps if s.get("name") == "Install Zig")["run"]
+            install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
             self.assertLess(install.index(cache), install.index("./scripts/install-zig-ci.sh"))
         self.assertGreater(int(self.job["env"]["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)
