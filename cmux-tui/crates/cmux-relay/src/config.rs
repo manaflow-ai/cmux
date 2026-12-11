@@ -11,7 +11,13 @@ use cmux_remote_protocol::{LaneToken, RelayPermission, RelayTicketClaims};
 const DEFAULT_BIND: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 8787));
 const DEFAULT_LEASE_SECONDS: u64 = 30;
 const DEFAULT_JOIN_TIMEOUT_SECONDS: u64 = 15;
-const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 300;
+/// A ready circuit's idle close. Above acpmux's idle kept-circuit keepalive (9 min, set under the Cloudflare
+/// relay's 10 min close): at 300 s this relay closed every idle kept circuit after 5 min, and a call that rode one
+/// as it closed went unanswered ("the kept circuit went silent").
+const DEFAULT_IDLE_TIMEOUT_SECONDS: u64 = 660;
+/// acpmux's `IDLE_KEEPALIVE` (hub_carrier_quiet.rs); the idle close must outlast it.
+const KEPT_CIRCUIT_IDLE_KEEPALIVE_SECONDS: u64 = 9 * 60;
+const _: () = assert!(DEFAULT_IDLE_TIMEOUT_SECONDS >= KEPT_CIRCUIT_IDLE_KEEPALIVE_SECONDS + 60);
 const DEFAULT_HANDSHAKE_TIMEOUT_SECONDS: u64 = 10;
 /// Off: a socket's first control message must attach it (register, connect, join).
 const DEFAULT_PREATTACH_HOLD_SECONDS: u64 = 0;

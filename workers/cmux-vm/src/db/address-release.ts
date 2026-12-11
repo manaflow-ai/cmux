@@ -30,3 +30,14 @@ export const memberNetworks = (cmuxIds: ReadonlyArray<string>): Effect.Effect<Re
     const result: ReadonlyMap<string, MemberNetwork> = out;
     return result;
   });
+
+/**
+ * Before the sweep releases a VM's address: its live member row no longer says the VM holds its network
+ * (migration 0020), so the VM's next start reads the provider and re-attaches it (handlers/vms.ts reattachMeshAddress).
+ */
+export const clearNetworkHeld = (tenantId: string, vmCmuxId: string): Effect.Effect<void, StoreError, SqlClient> =>
+  Effect.flatMap(SqlClient, (sql) => sql.query(
+    "addressRelease.clearNetworkHeld",
+    `UPDATE cmux_vm.mesh_members SET network_held = false WHERE tenant_id = $1 AND vm_cmux_id = $2 AND detached_at IS NULL`,
+    [tenantId, vmCmuxId],
+  )).pipe(Effect.asVoid);

@@ -75,10 +75,47 @@ fn stand_of(id: &str) -> Option<Stand> {
 
 fn set_stand(id: &str, stand: Option<Stand>) {
     let mut all = stands().lock().unwrap_or_else(|e| e.into_inner());
+    let mut since = stand_since().lock().unwrap_or_else(|e| e.into_inner());
     match stand {
-        Some(s) => all.insert(id.to_owned(), s),
-        None => all.remove(id),
+        Some(s) => {
+            since.insert(id.to_owned(), std::time::Instant::now());
+            all.insert(id.to_owned(), s)
+        }
+        None => {
+            since.remove(id);
+            all.remove(id)
+        }
     };
+}
+
+/// When each chat's stand was set: the lease behind [`stand_expired`].
+fn stand_since() -> &'static Mutex<BTreeMap<String, std::time::Instant>> {
+    static SINCE: std::sync::OnceLock<Mutex<BTreeMap<String, std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    SINCE.get_or_init(Default::default)
+}
+
+/// A move's lease: its turn wait, its move and the pause of an unused machine, plus a minute.
+/// A stand older than this has no live move under it (its task died or hung past every bound it
+/// carries), so it never holds a chat as "already moving" again.
+const STAND_LEASE: Duration =
+    Duration::from_secs(TURN_WAIT.as_secs() + MOVE_LIMIT.as_secs() + PAUSE_LIMIT.as_secs() + 60);
+
+fn stand_expired(id: &str, lease: Duration) -> bool {
+    let since = stand_since().lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+    since.is_some_and(|at| at.elapsed() > lease)
+}
+
+/// Drops a stand whose lease ran out, with its record; true when it did.
+fn expire_stand(id: &str, lease: Duration) -> bool {
+    if !matches!(stand_of(id), Some(Stand::AfterTurn | Stand::Moving)) || !stand_expired(id, lease)
+    {
+        return false;
+    }
+    tracing::warn!(session = %id, lease_s = lease.as_secs(), "place_set: a move ran past its lease; the chat is no longer held as moving");
+    set_stand(id, None);
+    pending::clear(id);
+    true
 }
 
 /// A move in flight and its Cancel (`_acpmux/place_cancel`): the cancel is honoured at the
@@ -297,6 +334,7 @@ async fn one(
     if meta.status == SessionStatus::Closed {
         return refused(&id, &current, "this chat is closed");
     }
+    expire_stand(&id, STAND_LEASE);
     if session.moving().is_some()
         || matches!(stand_of(&id), Some(Stand::AfterTurn | Stand::Moving))
         || pending::exists(&id)
@@ -394,9 +432,14 @@ async fn run_move(
             cancel.stop()?;
             between_turns(&session, &id, wait, cancel).await?;
             begin(hub, &session, p, &machine, None)?;
-            moved(session_move(&id, &machine, p.cwd.clone(), Some((cancel, &session, hub))).await)
+            let began = std::time::Instant::now();
+            let outcome =
+                session_move(&id, &machine, p.cwd.clone(), Some((cancel, &session, hub))).await;
+            tracing::info!(session = %id, step = "session_move", ms = began.elapsed().as_millis() as u64, ok = outcome.is_ok(), "place_set: step");
+            moved(outcome)
         }
         _ => {
+            let started = std::time::Instant::now();
             let machine = match p.machine.clone() {
                 Some(machine) => machine,
                 // Started now, mid-turn too: the machine boots while the turn runs. A Cancel
@@ -411,11 +454,18 @@ async fn run_move(
                     machine
                 }
             };
+            tracing::info!(session = %id, step = "machine", ms = started.elapsed().as_millis() as u64, "place_set: step");
             cancel.stop()?;
+            let waited = std::time::Instant::now();
             between_turns(&session, &id, wait, cancel).await?;
+            tracing::info!(session = %id, step = "between_turns", ms = waited.elapsed().as_millis() as u64, "place_set: step");
             begin(hub, &session, p, "Cloud", Some(&machine))?;
             let words = pm::cloud_move_words(&id, &machine);
-            moved(cmux_until(&words, MOVE_LIMIT, Some((cancel, &session, hub))).await.map(|_| ()))
+            let began = std::time::Instant::now();
+            let outcome =
+                cmux_until(&words, MOVE_LIMIT, Some((cancel, &session, hub))).await.map(|_| ());
+            tracing::info!(session = %id, step = "cloud_move", ms = began.elapsed().as_millis() as u64, ok = outcome.is_ok(), "place_set: step");
+            moved(outcome)
         }
     }
 }
@@ -725,10 +775,15 @@ struct GroupKill(Option<i32>);
 
 impl GroupKill {
     fn kill(&mut self) {
-        if let Some(group) = self.0.take() {
+        let group = self.0.take();
+        #[cfg(unix)]
+        if let Some(group) = group {
             // SAFETY: killpg only sends a signal; the group is this child's own.
             unsafe { libc::killpg(group, libc::SIGKILL) };
         }
+        // Windows has no process groups to signal (agent_login.rs's kill_group does the same).
+        #[cfg(not(unix))]
+        let _ = group;
     }
 }
 
@@ -837,4 +892,29 @@ async fn gather(cwd: &std::path::Path) -> Vec<LeftBehind> {
         listeners: &[],
         outside: &[],
     })
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn a_stand_past_its_lease_stops_holding_the_chat() {
+        let id = "lease-test-chat";
+        set_stand(id, Some(Stand::Moving));
+        assert!(!expire_stand(id, Duration::from_secs(60)), "a fresh stand keeps its hold");
+        assert!(matches!(stand_of(id), Some(Stand::Moving)));
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(expire_stand(id, Duration::from_millis(5)));
+        assert!(stand_of(id).is_none());
+    }
+
+    #[test]
+    fn a_failed_stand_is_never_expired_as_moving() {
+        let id = "lease-test-failed";
+        set_stand(id, Some(Stand::Failed("x".into())));
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!expire_stand(id, Duration::from_millis(5)));
+        set_stand(id, None);
+    }
 }

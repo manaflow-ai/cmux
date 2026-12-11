@@ -138,8 +138,30 @@ pub(super) fn shutdown_daemon(
         end_terminals || !keep_layout,
         "bad request: keep_layout requires end_terminals"
     );
-    let actual_identity =
-        mux.begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))?;
+    // Where to send the listening socket once the handoff commits
+    // (`takeover.rs`); a stop or an older caller leaves it unset. Set before
+    // the reservation: a first request never meets the reservation first.
+    #[cfg(unix)]
+    super::takeover::trace::mark("request");
+    #[cfg(unix)]
+    let reserved =
+        super::takeover::reserve(mux, client, hand_listener_to.filter(|_| !end_terminals));
+    #[cfg(not(unix))]
+    let _ = hand_listener_to;
+    #[cfg(unix)]
+    super::takeover::trace::mark("reserved");
+    let actual_identity = match mux
+        .begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))
+    {
+        Ok(identity) => identity,
+        Err(error) => {
+            #[cfg(unix)]
+            if reserved {
+                super::takeover::cancelled(mux);
+            }
+            return Err(error);
+        }
+    };
     // The reservation refuses every new client from here on, so what the
     // check sees stays true until the stop (stop_if_idle.rs).
     if if_idle && let Err(busy) = super::stop_if_idle::check(mux, client) {
@@ -147,12 +169,8 @@ pub(super) fn shutdown_daemon(
         return Err(busy);
     }
     mux.control_clients().set_daemon_handoff_restart(client, restart);
-    // Where to send the listening socket once the handoff commits
-    // (`takeover.rs`); a stop or an older caller leaves it unset.
     #[cfg(unix)]
-    super::takeover::set_target(mux, hand_listener_to.filter(|_| !end_terminals));
-    #[cfg(not(unix))]
-    let _ = hand_listener_to;
+    super::takeover::trace::mark("begun");
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.
@@ -267,6 +285,13 @@ pub(super) fn set_client_info(
     if identity_changed {
         mux.control_clients().set_sizing_identity(client, identity);
     }
+    // A paired phone's daemon lane (the mobile host's mark): the phone it serves, kept from now,
+    // and said back, so the mobile host knows this daemon serves the lane (an older one drops the
+    // capability, and its links would be its own: the mobile host then refuses the agent verbs).
+    mux.control_clients().note_phone_lane(client);
+    if let Some(phone) = mux.control_clients().phone_lane_device(client) {
+        reply.insert("phone_lane", json!(phone));
+    }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
     // (incognito_remote.rs). Both marks are sticky, and this one is made before the
@@ -277,6 +302,16 @@ pub(super) fn set_client_info(
     let phone = false;
     if remote || phone {
         mux.control_clients().mark_remote_device(client);
+    }
+    // The acpmux this daemon runs the agent verbs on (`AcpmuxSocket::of_client`), or `null` without
+    // one, for the mobile host's probe before it marks a phone's Chief lane (only when that is the
+    // app's acpmux, which holds the phone's record; a daemon that says nothing is older than the
+    // lane). A path in the person's home: said only to a local connection that is no remote
+    // device's and no phone's lane.
+    let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
+        && mux.control_clients().is_unix(client);
+    if local && mux.control_clients().phone_lane_device(client).is_none() {
+        reply.insert("acpmux_socket", json!(mux.control_clients().agent_sessions.socket()));
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });

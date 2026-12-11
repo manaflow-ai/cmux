@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Demo workspace readiness and cleanup hooks exposed on `ImmersiveOnboardingAppAdapter`.
 @MainActor
@@ -23,6 +23,13 @@ public final class ImmersiveDemoWorkspaceTracker {
         self.defaults = defaults
     }
 
+    /// Reads and clears any leftover demo workspace IDs from a crashed or quit launch.
+    public static func consumeCrashed(_ defaults: UserDefaults) -> [String] {
+        let crashed = defaults.stringArray(forKey: demoWorkspacesKey) ?? []
+        if !crashed.isEmpty { defaults.removeObject(forKey: demoWorkspacesKey) }
+        return crashed
+    }
+
     func captureOriginalWorkspaceIfNeeded(
         originalWorkspaceID: inout String?,
         adapter: any ImmersiveOnboardingAppAdapter
@@ -38,15 +45,26 @@ public final class ImmersiveDemoWorkspaceTracker {
         originalWorkspaceID = current
     }
 
-    func sweepExistingDemoWorkspaces(adapter: any ImmersiveOnboardingAppAdapter) async {
-        let recorded = defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? []
-        let allIDs = Set(createdWorkspaceIDs + recorded)
+    var recordedIDs: [String] {
+        defaults.stringArray(forKey: Self.demoWorkspacesKey) ?? []
+    }
+
+    func sweepExistingDemoWorkspaces(
+        adapter: any ImmersiveOnboardingAppAdapter,
+        extraIDs: [String] = []
+    ) async {
+        let allIDs = Set(createdWorkspaceIDs + recordedIDs + extraIDs + adapter.dedicatedOnboardingWorkspaceIDs())
         guard !allIDs.isEmpty, adapter.isAppAndDaemonReady() else { return }
-        let live = allIDs.filter { adapter.workspaceExists($0) }
-        if !live.isEmpty {
-            await adapter.closeWorkspaces(Array(live))
+        let firstPass = allIDs.filter { adapter.workspaceExists($0) || UUID(uuidString: $0) != nil }
+        if !firstPass.isEmpty {
+            await adapter.closeWorkspaces(Array(firstPass))
         }
-        let remaining = allIDs.filter { adapter.workspaceExists($0) }
+        let stragglers = Set(adapter.dedicatedOnboardingWorkspaceIDs())
+            .union(allIDs.filter { adapter.workspaceExists($0) })
+        if !stragglers.isEmpty {
+            await adapter.closeWorkspaces(Array(stragglers))
+        }
+        let remaining = allIDs.union(stragglers).filter { adapter.workspaceExists($0) }
         createdWorkspaceIDs = Array(remaining)
     }
 
