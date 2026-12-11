@@ -18,6 +18,12 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// A failed assertion stops the test before any `defer`: the next suite starts light.
+    override func tearDown() {
+        XCUIDevice.shared.appearance = .light
+        super.tearDown()
+    }
+
     @MainActor
     func testInterruptedKeyboardTogglesAnimateTheComposer() throws {
         try toggles(in: .light)
@@ -32,7 +38,6 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
     @MainActor
     private func toggles(in appearance: XCUIDevice.Appearance) throws {
         XCUIDevice.shared.appearance = appearance
-        defer { XCUIDevice.shared.appearance = .light }
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
