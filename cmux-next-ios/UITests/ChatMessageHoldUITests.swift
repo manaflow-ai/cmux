@@ -264,8 +264,8 @@ final class ChatMessageHoldUITests: XCTestCase {
         let element = app.descendants(matching: .any).matching(NSPredicate(format: format, text)).firstMatch
         let window = app.windows.firstMatch
         let barBottom = app.navigationBars.firstMatch.frame.maxY
-        func clear() -> Bool { element.exists && element.frame.minY > barBottom + 8 && element.frame.maxY < window.frame.maxY - 140 }
-        for _ in 0..<12 where !clear() {
+        func visible() -> Bool { element.exists && element.frame.minY > barBottom + 8 && element.frame.maxY < window.frame.maxY - 140 }
+        for _ in 0..<12 where !visible() {
             let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             let up = element.exists && element.frame.minY < barBottom + 8
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: (element.exists && !up) ? -140 : 140)))

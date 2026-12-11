@@ -276,7 +276,7 @@ struct WholeBlockSelection: UIViewRepresentable {
 }
 
 @MainActor
-final class WholeBlockSelectionView: UIView, UIEditMenuInteractionDelegate {
+final class WholeBlockSelectionView: UIView, @MainActor UIEditMenuInteractionDelegate {
     static let identifier = "chat.wholeBlockSelection"
     var text = ""
     /// Where Copy writes (tests hand in a named one).
