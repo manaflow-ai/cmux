@@ -4291,7 +4291,7 @@ function steeredLiveTurn(
       user,
       [...before, provisional],
       expanded,
-      foldOpen || experimentArm(liveTurnWork) === "open",
+      foldOpen,
       true,
       last,
       false,
@@ -4335,8 +4335,6 @@ function steeredLiveTurn(
         !(sentSteer(steer) && row.id === turnHeaderId(steer.id)),
     ),
   ];
-  if (contextRows.some((row) => row.kind === "compaction"))
-    console.log("DEBUG compact context", contextRows.map((row) => [row.id, row.compaction?.state]), going.map((row) => [row.id, row.kind, row.liveState]));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
   // before the message takes it up there, so the end carries it past no steer.
   const card = going.findIndex((row) => row.kind === NEXT_STEP);

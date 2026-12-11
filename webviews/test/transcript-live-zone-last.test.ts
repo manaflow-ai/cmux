@@ -74,7 +74,6 @@ for (const family of ["claude", "codex"]) {
       ],
       family,
     );
-    console.log("DEBUG running", running.map((each) => ({ id: each.id, kind: each.kind, doingCall: each.doingCall, items: each.items?.map((item) => item.tool?.id) })));
     expect(running.at(-1)!.id).toBe(LIVE_THINKING);
     expect(running.at(-1)!.doingCall).toBe("c-1");
     expect(ids(running).indexOf("u-2")).toBe(running.length - 2);
