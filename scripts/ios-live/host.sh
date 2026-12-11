@@ -2452,6 +2452,9 @@ p = int(sys.argv[1]); os.setpriority(os.PRIO_PROCESS, p, max(10, os.getpriority(
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
     [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
+    # pair-e2e's terminal leg and its scanner shot drive the phone with AXe, and a host that has only the pinned copy
+    # under tools_root failed the leg with "axe is not installed on this host" (cmux27, 2026-12-11).
+    [[ "${1:-}" != pair-e2e ]] || ensure_axe
     # The runtime test-start took (TDIR/runtime), and no other: ios_sim_runtime.py picks only that build.
     if [[ -s "$tdir/runtime" ]]; then export CMUX_CI_IOS_SIM_RUNTIME="$(cat "$tdir/runtime")"; else unset CMUX_CI_IOS_SIM_RUNTIME; fi
     ffi_cache_env; build_shims "$tdir"
