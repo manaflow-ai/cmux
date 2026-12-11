@@ -3947,7 +3947,10 @@ class CrateResults(unittest.TestCase):
 
     def test_a_crate_whose_key_passed_before_does_not_run(self):
         keys = self.keys()
-        runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
+        # A key folds in the repo's cmux-next-daemon-tests step, so a step-table edit re-rolls the 5% audit:
+        # with it on, crate a ran anyway (Changed test files on #80161, 2026-12-11). Audits have their own test.
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
         self.assertEqual(runs, ["-p", "b", "--lib", "--test", "tb"])
         self.assertIn("a reused", out)
         store = CrateStore()
@@ -3956,7 +3959,8 @@ class CrateResults(unittest.TestCase):
 
     def test_every_crate_reused_runs_nothing(self):
         keys = self.keys()
-        runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
         self.assertEqual(runs, [])
         store = CrateStore()
         crate_results.post(state, {}, store=store)
