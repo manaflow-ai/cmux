@@ -18,18 +18,9 @@ public final class AgentTurnStateFeed {
     public static var shared: AgentTurnStateFeed?
     /// Each drain's line count and main-actor time (the App's `debug.timings`, cx-9c8m.6).
     public static var drained: ((Int, Duration) -> Void)?
-    /// A session the app's own acpmux deleted (``deletesSession(_:)``): the app deletes what it
-    /// kept for it (its chat uploads).
-    public static var purged: ((String) -> Void)?
-
-    /// Whether a `_acpmux/session_changed`'s params say this acpmux deleted one of its own chats:
-    /// `purged`, but not a peer's or the Cloud VM's row (`peer`: that daemon's copy left, as every
-    /// chat's does when a Cloud lease ends, under the chat's own id) and not the closed copy Bring
-    /// Back replaces under the same id (`replaced`). Those chats still exist.
-    public nonisolated static func deletesSession(_ params: [String: Any]) -> Bool {
-        params["kind"] as? String == "purged" && params["peer"] == nil && params["replaced"] as? Bool != true
-    }
-
+    /// A chat that moved to this machine from another one (``arrivesSession(_:)``): the App shows it in
+    /// the sidebar, so the person can work in it or move it back from this Mac's own window.
+    private let arrived: (@MainActor (_ session: String) -> Void)?
     private let socket: String
     private let turns: AgentTurnStateStore
     /// The store's source of this watch (``AgentTurnStateStore/localSource`` for the app's
@@ -83,11 +74,13 @@ public final class AgentTurnStateFeed {
     ///     acpmux on this Mac whose chats the store also mirrors.
     ///   - peerSessionChanged: each change of an acpmux peer's session on this Mac's own acpmux.
     public init(socketPath: String, turns: AgentTurnStateStore = .shared, lanes: AgentLaneStore = .shared,
-                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil) {
+                mirroring host: String? = nil, peerSessionChanged: (@MainActor (_ peer: String, _ stale: Bool) -> Void)? = nil,
+                arrived: (@MainActor (_ session: String) -> Void)? = nil) {
         socket = socketPath
         self.turns = turns
         self.lanes = lanes
         self.peerSessionChanged = peerSessionChanged
+        self.arrived = arrived
         lanes.socketPath = socketPath
         source = host ?? AgentTurnStateStore.localSource
         if let host { turns.mirroredHosts.insert(host) }
@@ -224,7 +217,8 @@ public final class AgentTurnStateFeed {
         case change(session: String, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                     generatedTitle: String?, detail: AgentChatDetail?, lane: AgentActivityLane?, startedBy: String?,
                     deleted: Bool = false, peer: (name: String, stale: Bool)? = nil, sessionName: String? = nil,
-                    peerRow: (name: String, row: AgentPeerRow?)? = nil, listSeq: UInt64? = nil, identity: AgentSessionIdentity? = nil)
+                    peerRow: (name: String, row: AgentPeerRow?)? = nil, listSeq: UInt64? = nil, identity: AgentSessionIdentity? = nil,
+                    arrived: Bool = false)
         /// A page of the usage read (id 3): each listed chat's usage numbers that acpmux read, and
         /// the cursor of the next page (nil: the last).
         case usage([String: AgentChatDetail], next: String?)
@@ -247,7 +241,7 @@ public final class AgentTurnStateFeed {
         /// A pending push of a chat (or of a peer's row of it) is replaced by a newer one of the
         /// same: each carries the chat's whole row. A purge is never replaced, nor anything else.
         @Sendable static func key(_ message: Message) -> String? {
-            guard case .change(let session, _, _, _, _, _, _, _, _, let deleted, _, _, let peerRow, _, _) = message, !deleted else {
+            guard case .change(let session, _, _, _, _, _, _, _, _, let deleted, _, _, let peerRow, _, _, _) = message, !deleted else {
                 return nil
             }
             return session + "\u{0}" + (peerRow?.name ?? "")
@@ -286,7 +280,8 @@ public final class AgentTurnStateFeed {
                                peerRow: (params["peer"] as? String).flatMap { name -> (name: String, row: AgentPeerRow?)? in
                                    purged ? (name: name, row: nil)
                                        : summary.map { (name: name, row: AgentPeerRow.of(summary: $0, peer: name)) }
-                               }, listSeq: AgentWatchPage.listSeq(params["listSeq"]), identity: change.identity)
+                               }, listSeq: AgentWatchPage.listSeq(params["listSeq"]), identity: change.identity,
+                               arrived: AgentTurnStateFeed.arrivesSession(params))
             } else if message["method"] as? String == "_acpmux/peer_state_changed", let params = message["params"] as? [String: Any],
                       let peer = params["peer"] as? String, !peer.isEmpty, let state = params["state"] as? String {
                 self = .peerState(peer: peer, state: state)
@@ -393,7 +388,7 @@ public final class AgentTurnStateFeed {
             // changed since the last applied. An older one's lag is left as before.
             if listFollow.canFollow { resync() }
         case .change(let session, let state, let lastMessage, let muted, let title, let generatedTitle, let detail, let lane,
-                     let startedBy, let deleted, let peer, let sessionName, let peerRow, let listSeq, let identity):
+                     let startedBy, let deleted, let peer, let sessionName, let peerRow, let listSeq, let identity, let arrived):
             // A push older than the row held (a reply built after it) changes nothing.
             guard listFollow.admits(AgentListRow(session: session, peer: peerRow?.name), listSeq: listSeq) else { return }
             if paging != nil {
@@ -415,6 +410,7 @@ public final class AgentTurnStateFeed {
             if lanes.lanes[session] != lane { lanes.set(session, lane) }
             if deleted { turns.sessionEnded(session) } // the chat is gone: its record goes too
             if deleted, !isMirror { Self.purged?(session) }
+            if arrived, !isMirror { self.arrived?(session) }
             if let peer, !isMirror { peerSessionChanged?(peer.name, peer.stale) }
         case .usage(let numbers, let next):
             usageRead.numbers.merge(numbers) { $1 }
@@ -454,7 +450,7 @@ public final class AgentTurnStateFeed {
     /// Lays push `message` over `page`, the list held for a follow, as the store takes it.
     static func hold(_ message: Message, in page: inout AgentWatchPage) {
         guard case .change(let session, let state, let lastMessage, let muted, let title, let generatedTitle, let detail, let lane,
-                           let startedBy, _, _, let sessionName, let peerRow, _, let identity) = message else { return }
+                           let startedBy, _, _, let sessionName, let peerRow, _, let identity, _) = message else { return }
         // A peer's row keeps this Mac's state of the id as it is, as the store does.
         page.setSession(session, state: peerRow == nil ? state : page.states[session], lastMessage: lastMessage, muted: muted, title: title,
                         generatedTitle: generatedTitle, sessionName: sessionName, identity: identity, detail: detail, lane: lane,
