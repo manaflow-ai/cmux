@@ -953,6 +953,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             steady.landed = { [weak self] ids in self?.layoutsReady(ids, hosted: true) }
             if landsWhole {
                 steady.isScrolling = { [weak self] in self?.isMoving ?? false }
+                steady.keepsSizers = true
                 steady.measured = { [weak self] row, state, height in self?.keepHeight(row, fold: state.fold, height: height) }
                 // A kept height its cell did not agree with: the cell's is kept.
                 layout.cellResized = { [weak self] id, height in self?.keptHosted[id]?.height = height }
@@ -1141,6 +1142,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func showNewest() {
         topJump = nil
         guard endsBeforeNewest else { return }
+        // A page being made ready lands now, as it is: the store goes to the newest turns only once
+        // no page is on its way, and the reader who asked for the newest turns is not kept waiting
+        // behind a page they are leaving.
+        if landsWhole { stageEpoch &+= 1 }
         store.collapseToNewest()
         reload()
     }
