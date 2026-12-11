@@ -102,6 +102,8 @@ class ReadbackKeychainTest(unittest.TestCase):
         self.assertEqual(self.prepare(self.step_home), 0)
         self.assertEqual(calls, [str(app_home)])
         self.assertEqual(json.loads((app_home / "credentials.json").read_text()), {"refreshToken": "refresh"})
+        self.assertEqual((Path(self.tmp.name) / "out" / "token-store-path").read_text().strip(),
+                         str(app_home / "credentials.json"))
 
     def test_a_keychain_that_cannot_be_set_up_is_the_rigs_failure(self):
         (Path(self.tmp.name) / "out").mkdir()
