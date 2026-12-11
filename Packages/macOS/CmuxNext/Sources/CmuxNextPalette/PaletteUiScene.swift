@@ -28,6 +28,10 @@ public struct PaletteUiScene {
             : ThemeInput(background: ThemeRGB(hex: 0xF4F6FA), foreground: ThemeRGB(hex: 0x202733))
         scope.setOverride(ThemeSpec("Palette fixture"), input: input, animated: false)
         palette.show(.commands)
+        // The empty root is intentionally Recent-only. A stable catalog query keeps this
+        // screenshot fixture populated while exercising the same search path as typing in the
+        // real palette.
+        palette.model.query = "tab"
         if let panel = palette.visiblePanel,
            let content = panel.contentView as? PaletteContentView {
             scope.adopt(panel)
