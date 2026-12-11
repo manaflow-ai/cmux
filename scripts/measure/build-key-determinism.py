@@ -303,6 +303,15 @@ def run(opts):
                     "CARGO_INCREMENTAL": "0",
                     "BKD_ROOTS": "\x1f".join([f"$ROOT={tree}", f"$TARGET={target}", f"$CARGO_HOME={cargo_home}",
                                               f"$HOME={Path.home()}"])})
+        # remap=1: map the checkout, target and CARGO_HOME to fixed names in what rustc writes (debuginfo, panic
+        # locations, rmeta source paths), as a release build would; the outputs should then be byte-identical
+        # across paths, which a cache that hashes --extern bytes (sccache) needs to chain hits.
+        if opts.get("remap") == "1":
+            flags = [f"--remap-path-prefix={tree}=/src", f"--remap-path-prefix={target}=/target",
+                     f"--remap-path-prefix={cargo_home}=/cargo"]
+            if sys.platform == "darwin":
+                flags += ["-C", "llvm-args=--emit-compact-unwind-non-canonical"]
+            env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
         if stamp:
             sha_v = subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
             env.update({"CMUX_TUI_BUILD_COMMIT": sha_v, "CMUX_TUI_GHOSTTY_COMMIT": sha_v, "CMUX_GIT_SHORT_SHA": sha_v[:9],
