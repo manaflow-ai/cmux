@@ -39,6 +39,8 @@ class SideInstanceHistoryTests(unittest.TestCase):
                     "SIDE_INSTANCE_PLISTBUDDY": str(bin_dir / "PlistBuddy"),
                     "PATH": f"{bin_dir}:{os.environ['PATH']}"}
         self.env.pop("CMUX_SIDE_KEEP", None)
+        # Spares are made in the background after a make; tests make them in the foreground (`spare`).
+        self.env["CMUX_SIDE_SPARE"] = "0"
 
     def build(self, commit: str, bundle_id: str = "com.cmuxterm.app.debug.warm-a", tag: str = "warm-a") -> Path:
         app = self.tmp / "builds" / commit / "cmux DEV warm-a.app"
@@ -155,6 +157,35 @@ class SideInstanceHistoryTests(unittest.TestCase):
         (chats / "sessions.db").write_text("chat 1\nchat 2\n")
         self.assertEqual((self.home / ".acpmux/builds" / new["key"] / "sessions.db").read_text(), "chat 1\n")
         self.assertIn("exists", self.run_side("clone", "warm-a", "fork-1", check=False).stderr)
+
+    def test_clone_takes_the_warm_spare_and_never_a_stale_one(self):
+        self.run_side("make", "warm-a", "--from", str(self.build("aaaa1111")), "--spare")
+        self.run_side("spare", "warm-a")
+        spare = self.marker("warm-a-f1")
+        self.assertEqual(spare["spare_for"], "warm-a")
+        self.assertIn("warm spare of warm-a", self.run_side("list").stdout)
+        # Named from the slot's app, not nested under warm-a's side id.
+        self.assertEqual(spare["bundle"].count(".side-"), 1, spare["bundle"])
+        self.assertIn("current", self.run_side("spare", "warm-a").stdout)
+        src = self.marker()
+        chats = self.home / ".acpmux/builds" / src["key"]
+        chats.mkdir(parents=True)
+        (chats / "sessions.db").write_text("chat 1\n")
+        out = self.run_side("clone", "warm-a").stdout
+        self.assertIn("from the warm spare", out)
+        new = self.marker("warm-a-f1")
+        self.assertNotIn("spare_for", new)
+        self.assertEqual((self.home / ".acpmux/builds" / new["key"] / "sessions.db").read_text(), "chat 1\n")
+        # A spare of the build before a rollback is stale: clone copies the build in place instead.
+        self.run_side("make", "warm-a", "--from", str(self.build("bbbb2222")), "--spare")
+        self.run_side("spare", "warm-a")
+        self.run_side("rollback", "warm-a")
+        out = self.run_side("clone", "warm-a", "fork-2").stdout
+        self.assertNotIn("from the warm spare", out)
+        self.assertEqual((Path(self.marker("fork-2")["app"]) / "Contents/MacOS/cmux").read_text(), "build aaaa1111\n")
+        # remove takes the spare with it.
+        self.run_side("remove", "warm-a")
+        self.assertFalse(any("spare_for=warm-a" in m.read_text() for m in (self.tmp / "side").glob("*/.side-instance")))
 
     def test_make_with_data_clones_an_installed_apps_data(self):
         dev = self.build("aaaa1111", bundle_id="com.cmuxterm.app.debug.next", tag="next")

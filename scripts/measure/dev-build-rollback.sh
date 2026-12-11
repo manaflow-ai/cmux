@@ -12,8 +12,11 @@
 #               entry to roll back to
 #   rollback    `side-instance.sh rollback NAME`: the build before back in place and running
 #   rollforward the same again: back to the build the rollback replaced
-#   clone       `side-instance.sh clone NAME NAME-fork --launch`: a fork with NAME's data, running, its own socket
-#   clone_copy  the clone without its launch (copy, identity, seal, data)
+#   clone_cold  `side-instance.sh clone NAME NAME-fork`: no warm spare, so the copy and its seal run now
+#   clone       `side-instance.sh clone NAME` with NAME's warm spare ready (`spare NAME`, made in the background after
+#               each make/rollback/clone of a slot's copy): the clone NAME-f1 with NAME's data, not launched
+#   clone_launch the same, launched: running with its own socket
+#   spare_bg    the background spare's own make (what keeps the next clone warm; not on anyone's wait)
 # One JSON object a round on stdout (and appended to --out). Nothing is built.
 # Run (a fleet Mac, a Release app installed): cmux-ci run --label measure --display --script
 #   scripts/measure/dev-build-rollback.sh --ref <sha> --arg=dbr --arg=--from --arg="/Applications/cmux NEXT.app"
@@ -43,7 +46,7 @@ commit_of() {
 
 if [[ -n "$from" ]]; then
   quiet "$side" stop "$name" || true
-  quiet "$side" make "$name" --from "$from"
+  quiet "$side" make "$name" --from "$from" --spare
   quiet "$side" launch "$name" --parked
 fi
 marker_from="$(sed -n 's/^from=//p' "${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}/$name/.side-instance")"
@@ -54,20 +57,22 @@ fork="$name-fork"
 
 for ((r = 1; r <= rounds; r++)); do
   t="$(now)"; quiet "$side" stop "$name"
-  quiet "$side" make "$name" --from "$marker_from" --label "$label" ${live[@]+"${live[@]}"}
+  CMUX_SIDE_SPARE=0 quiet "$side" make "$name" --from "$marker_from" --label "$label" --spare ${live[@]+"${live[@]}"}
   quiet "$side" launch "$name" --parked; remake="$(since "$t")"
   t="$(now)"; quiet "$side" rollback "$name"; rollback="$(since "$t")"; back_to="$(commit_of "$name")"
   t="$(now)"; quiet "$side" rollback "$name"; rollforward="$(since "$t")"
   quiet "$side" remove "$fork" 2>/dev/null || true
-  t="$(now)"; quiet "$side" clone "$name" "$fork"; clone_copy="$(since "$t")"
+  t="$(now)"; CMUX_SIDE_SPARE=0 quiet "$side" clone "$name" "$fork"; clone_cold="$(since "$t")"
   quiet "$side" remove "$fork"
-  t="$(now)"; quiet "$side" clone "$name" "$fork" --launch --parked; clone="$(since "$t")"
-  socks="$("$side" socket "$name") $("$side" socket "$fork")"
-  own_socket=false; [[ "$("$side" socket "$name")" != "$("$side" socket "$fork")" ]] && own_socket=true
-  quiet "$side" remove "$fork"
-  line="$(printf '{"round": %d, "name": "%s", "commit": "%s", "rolled_back_to": "%s", "remake_s": %s, "rollback_s": %s, "rollforward_s": %s, "clone_copy_s": %s, "clone_s": %s, "clone_own_socket": %s}' \
-    "$r" "$name" "$(commit_of "$name")" "$back_to" "$remake" "$rollback" "$rollforward" "$clone_copy" "$clone" "$own_socket")"
+  t="$(now)"; CMUX_SIDE_SPARE=0 quiet "$side" spare "$name"; spare_bg="$(since "$t")"
+  t="$(now)"; CMUX_SIDE_SPARE=0 quiet "$side" clone "$name"; clone="$(since "$t")"
+  quiet "$side" remove "$name-f1"
+  CMUX_SIDE_SPARE=0 quiet "$side" spare "$name"
+  t="$(now)"; CMUX_SIDE_SPARE=0 quiet "$side" clone "$name" --launch --parked; clone_launch="$(since "$t")"
+  own_socket=false; [[ "$("$side" socket "$name")" != "$("$side" socket "$name-f1")" ]] && own_socket=true
+  quiet "$side" remove "$name-f1"
+  line="$(printf '{"round": %d, "name": "%s", "commit": "%s", "rolled_back_to": "%s", "remake_s": %s, "rollback_s": %s, "rollforward_s": %s, "clone_cold_s": %s, "clone_s": %s, "clone_launch_s": %s, "spare_bg_s": %s, "clone_own_socket": %s}' \
+    "$r" "$name" "$(commit_of "$name")" "$back_to" "$remake" "$rollback" "$rollforward" "$clone_cold" "$clone" "$clone_launch" "$spare_bg" "$own_socket")"
   echo "$line"
   if [[ -n "$out" ]]; then mkdir -p "$(dirname "$out")"; echo "$line" >>"$out"; fi
-  : "$socks"
 done

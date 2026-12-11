@@ -4,7 +4,7 @@
 # try-pr.sh opens pull requests in one by default (docs/cmux-next/hot-reload.md, "Try a pull request").
 #
 #   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code] [--neutral-shell] [--swap BUILD]
-#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE] [--with-data]
+#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE] [--with-data] [--with-data]
 #                                   copy APP (default /Applications/cmux NEXT.app, refused when built
 #                                   over 7 days ago; --from takes any build) as NAME; remade
 #                                   from another app, it clears the state of the identity it replaces.
@@ -96,13 +96,21 @@
 #                                   where it was. The build it replaces becomes 1, so a second rollback goes back
 #                                   (Leo, 2026-12-10: "you can roll back and clone and whatever the thing really
 #                                   quickly. we want it to feel as ergonomic as an electron app")
-#   side-instance.sh clone NAME NEW [--label TEXT] [--launch [--parked|--shown|--front]]
+#   side-instance.sh clone NAME [NEW] [--label TEXT] [--launch [--parked|--shown|--front]]
 #                                   fork NAME as NEW with its data: the copy and every data root of its
 #                                   identity cloned (APFS clonefile), under NEW's own bundle id, socket and
 #                                   folders, so NEW starts where NAME was (its chats, settings, sign-in) and
 #                                   the two never share state again. A running NAME is copied as it is on
 #                                   disk (crash-consistent). NAME may also be any installed app:
-#                                   `make NEW --from APP --with-data` does the same for, say, cmux NEXT DEV
+#                                   `make NEW --from APP --with-data` does the same for, say, cmux NEXT DEV.
+#                                   About a second: a warm spare (`spare NAME`, made in the background after each
+#                                   make, rollback and clone of NAME: RFD 0168's warm sibling) is already copied and
+#                                   sealed, so clone only names it NEW (default: the spare's own name, NAME-fN) and
+#                                   clones the data. With no spare, or a NEW other than its name, the copy and its
+#                                   seal run now (about 7 s for a Debug build, the seal most of it).
+#                                   Spares are kept for a copy made with --spare (a warm DEV slot's, loop.py);
+#                                   CMUX_SIDE_SPARE=0 turns them off
+#   side-instance.sh spare NAME     make NAME's warm spare now (what make, rollback and clone start in the background)
 #   side-instance.sh list           the side instances and whether each runs
 #   side-instance.sh remove NAME [--keep-sign-in]
 #                                   stop it, then delete the folder make wrote and the state the copy
@@ -445,6 +453,30 @@ PY
 }
 now_s() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 
+# The warm spare of NAME: a copy of NAME's build, sealed under its own name and identity, waiting for `clone`. Its
+# marker names the build it copied by inode (`spare_of=`): a rollback or remake puts another folder in place, and the
+# spare of the old one is never handed out. One per NAME, under the next free NAME-fN.
+spare_dir() {
+  local m
+  for m in "$root"/*/.side-instance; do
+    [[ -f "$m" ]] || continue
+    if grep -qx "spare_for=$name" "$m" 2>/dev/null; then dirname "$m"; return 0; fi
+  done
+  return 0
+}
+app_inode() { stat -f %i "$1" 2>/dev/null || true; }
+# Start NAME's spare in the background (nice, its own log), unless one is current or spares are off.
+spare_soon() {
+  [[ "${CMUX_SIDE_SPARE:-1}" != 0 ]] && grep -qx 'spare=1' "$marker" 2>/dev/null || return 0
+  local self pid; self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  # One at a time: a spare still being made is left to finish (a stale one is never handed out, and the next
+  # make, rollback or clone starts a current one).
+  pid="$(cat "$dir/spare.pid" 2>/dev/null || true)"
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then return 0; fi
+  nohup nice -n 10 "$self" spare "$name" >"$dir/spare.log" 2>&1 </dev/null &
+  echo "$!" >"$dir/spare.pid"
+}
+
 # BUNDLE: drop every privacy row of BUNDLE (`tccutil reset All`, no admin needed; a no-op for an id macOS never saw).
 # SIDE_INSTANCE_TCCUTIL: a stand-in for tests.
 tcc_reset() {
@@ -690,7 +722,7 @@ park_stop() {
 case "$cmd" in
   make)
     # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
-    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" with_data="" bundle_env=()
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" with_data="" with_data="" bundle_env=()
     chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
@@ -702,6 +734,7 @@ case "$cmd" in
         --keep-icon) keep_icon=1; shift ;;
         --fresh) fresh=1; shift ;;
         --with-data) with_data=1; shift ;;
+        --spare) keep_spare=1; shift ;;
         --swap) [[ $# -ge 2 ]] || usage 1; swap="$2"; shift 2 ;;
         --bundle-env)
           [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--bundle-env needs KEY=VALUE"
@@ -770,17 +803,21 @@ case "$cmd" in
     # bundle= and key= name the identity whose state is on disk until this make finishes: the one it replaces, which a
     # make over this half-made one still clears.
     printf 'app=%s\nstate=making\nbundle=%s\nkey=%s\nhelper=%s\n' "$app" "$old_bundle" "$old_key" "$old_helper" >"$dir/.side-instance"
+    # Phase times for the result line (a fork or remake that is slow says where).
+    t_make="$(now_s)"
     # A clone on APFS: no extra space until a file changes.
     cp -cR "$from" "$app" 2>/dev/null || { rm -rf "$app"; cp -R "$from" "$app"; }
+    t_copy="$(now_s)"
     plist="$app/Contents/Info.plist"
     original="$("$buddy" -c "Print :CFBundleIdentifier" "$plist")"
     # --with-data: the identity whose data the copy starts from (the app's own, before this make renames it).
     src_bundle="$original" src_key=""
     if [[ -n "$with_data" ]]; then
       src_key="$(identity_key "$original" "$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$plist" 2>/dev/null || true)")"
-      # A clone of a side copy is named from the app the copy came from, not nested (X.side-a-HASH.side-b-HASH).
-      if [[ "$original" =~ ^(.+)\.side-[a-z0-9-]+-[0-9a-f]{6}(-f[0-9a-f]{6})?$ ]]; then original="${BASH_REMATCH[1]}"; fi
     fi
+    # A copy of a side copy (a clone, a spare) is named from the app that copy came from, not nested
+    # (X.side-a-HASH.side-b-HASH).
+    if [[ "$original" =~ ^(.+)\.side-[a-z0-9-]+-[0-9a-f]{6}(-f[0-9a-f]{6})?$ ]]; then original="${BASH_REMATCH[1]}"; fi
     # The root's hash keeps two roots' NAMEs (a measurement's and yours) apart: their data roots
     # follow the bundle id.
     bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
@@ -905,7 +942,9 @@ PY
     # The seal covers Info.plist (and a swapped binary): re-signed ad hoc, as every copy that has to launch is
     # (lib/adhoc-seal.sh), with the original's unrestricted entitlements only: the copy starts signed out.
     entitlements="$dir/entitlements.plist"
+    t_ident="$(now_s)"
     cmux_adhoc_seal "$app" "$from" "$entitlements" || die "the re-sealed copy does not verify"
+    t_seal="$(now_s)"
     # Launch Services learns the new bundle id now, so the first open finds it.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
     version="$("$buddy" -c "Print :CFBundleVersion" "$from/Contents/Info.plist" 2>/dev/null || true)"
@@ -915,6 +954,12 @@ PY
     shipped_tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$plist" 2>/dev/null || true)"
     key="$(identity_key "$bundle" "$shipped_tag")"
     printf 'app=%s\nbundle=%s\nkey=%s\nfrom=%s\nversion=%s\nlive=%s\nsocket=%s\nfresh=%s\nhelper=%s\n' "$app" "$bundle" "$key" "$from" "$version" "$live" "$sock" "$fresh" "$helper_id" >"$marker"
+    # A spare (`spare`): whose, and which build of it (by inode), so clone hands out only a current one.
+    if [[ -n "${SIDE_INSTANCE_SPARE_FOR:-}" ]]; then
+      printf 'spare_for=%s\nspare_of=%s\n' "$SIDE_INSTANCE_SPARE_FOR" "$(app_inode "$from")" >>"$marker"
+    elif [[ -n "$keep_spare" ]]; then
+      echo "spare=1" >>"$marker"
+    fi
     # The replaced identity's state goes once the new copy is in place (none of its processes run:
     # make refuses while the copy runs, and stop ends what ran from it).
     if [[ -n "$old_bundle" && ( "$old_bundle" != "$bundle" || "${old_key:-$old_bundle}" != "$key" ) ]]; then
@@ -933,7 +978,12 @@ PY
       restore_sign_in "$bundle"
     fi
     history_prune
+    # A spare is made from this copy, never one of a spare, a clone's own make (clone starts it) or a --fresh copy.
+    if [[ -z "${SIDE_INSTANCE_SPARE_FOR:-}" && -z "${SIDE_INSTANCE_CLONE_DIR:-}" ]]; then spare_soon; fi
+    t_done="$(now_s)"
     echo "$name: $app ($bundle)"
+    python3 -c 'import sys; n, *t = sys.argv[1:]; t = [float(x) for x in t]; print("%s: made in %.2f s (copy %.2f, identity %.2f, seal %.2f, register and data %.2f)" % (n, t[4] - t[0], t[1] - t[0], t[2] - t[1], t[3] - t[2], t[4] - t[3]))' \
+      "$name" "$t_make" "$t_copy" "$t_ident" "$t_seal" "$t_done"
     ;;
   launch)
     placement="${CMUX_SIDE_PLACEMENT:-parked}" args=() launch_env=()
@@ -1269,6 +1319,7 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     if [[ -n "$was" ]]; then "$0" launch "$name" "--$placement"; fi
     t_end="$(now_s)"
     history_prune
+    spare_soon
     echo "$name: rolled back to ${commit:-a build with no commit} (built $(build_time "$target")) in $(python3 -c "import sys; a=[float(x) for x in sys.argv[1:]]; print('%.2f s: stop %.2f, swap %.2f, launch %.2f' % (a[3]-a[0], a[1]-a[0], a[2]-a[1], a[3]-a[2]))" "$t0" "$t_stop" "$t_swap" "$t_end")"
     if [[ "$(sed -n 's/^bundle=//p' "$marker")" != "$prev_bundle" ]]; then
       echo "$name: that build is another identity ($(sed -n 's/^bundle=//p' "$marker")), whose data the remake away from it cleared: it starts signed out with fresh settings" >&2
@@ -1276,14 +1327,16 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     echo "$name: side-instance.sh rollback $name goes back to the build it replaced"
     ;;
   clone)
-    new="${1:-}"
-    [[ "$new" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "clone NAME NEW: NEW is lower case letters, digits and dashes"
-    shift
-    [[ "$new" != "$name" ]] || die "clone NAME NEW: NEW is another name"
-    label="cmux $new" launch_new="" launch_args=()
+    new=""
+    if [[ -n "${1:-}" && "$1" != --* ]]; then new="$1"; shift; fi
+    if [[ -n "$new" ]]; then
+      [[ "$new" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "clone NAME NEW: NEW is lower case letters, digits and dashes"
+      [[ "$new" != "$name" ]] || die "clone NAME NEW: NEW is another name"
+    fi
+    label_set="" launch_new="" launch_args=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
-        --label) [[ $# -ge 2 ]] || usage 1; label="$2"; shift 2 ;;
+        --label) [[ $# -ge 2 ]] || usage 1; label_set="$2"; shift 2 ;;
         --launch) launch_new=1; shift ;;
         --parked|--shown|--front) launch_args+=("$1"); shift ;;
         *) usage 1 ;;
@@ -1291,15 +1344,53 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     done
     src="$(app_of)"
     if grep -qx 'fresh=1' "$marker"; then die "$name is a --fresh copy (its own HOME); clone copies a copy that runs with the account's HOME"; fi
-    [[ ! -e "$root/$new/.side-instance" ]] || die "$new exists (side-instance.sh remove $new first, or clone to another name)"
     t0="$(now_s)"
+    spare="$(spare_dir)" use_spare=""
+    if [[ -n "$spare" ]] && ! grep -qx 'state=making' "$spare/.side-instance" \
+      && grep -qx "spare_of=$(app_inode "$src")" "$spare/.side-instance" && [[ -z "$new" || "$new" == "$(basename "$spare")" ]]; then
+      use_spare=1 new="$(basename "$spare")"
+    fi
+    if [[ -z "$new" ]]; then
+      n=1; while [[ -e "$root/$name-f$n" ]]; do n=$((n + 1)); done; new="$name-f$n"
+    fi
+    [[ -n "$use_spare" || ! -e "$root/$new/.side-instance" ]] || die "$new exists (side-instance.sh remove $new first, or clone to another name)"
     if running; then echo "$name runs: its data is cloned as it is on disk now (crash-consistent, like a power cut)"; fi
-    live=()
-    if grep -qx 'live=1' "$marker"; then live=(--live-code); fi
-    SIDE_INSTANCE_CLONE_DIR="$dir" "$0" make "$new" --from "$src" --label "$label" --with-data ${live[@]+"${live[@]}"}
+    if [[ -n "$use_spare" ]]; then
+      # The spare is copied and sealed already: it becomes NEW (no longer a spare), with NAME's data and settings.
+      nm="$root/$new/.side-instance"
+      grep -v -E '^spare_(for|of)=' "$nm" >"$nm.tmp" && mv "$nm.tmp" "$nm"
+      for part in config/cmux-next.json config/debug-tunables.json config/customize customize web-overlay; do
+        if [[ -e "$dir/$part" ]]; then
+          rm -rf "${root:?}/$new/$part"; mkdir -p "$(dirname "$root/$new/$part")"
+          cp -cR "$dir/$part" "$root/$new/$part" 2>/dev/null || cp -R "$dir/$part" "$root/$new/$part"
+        fi
+      done
+      name="$new" clone_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")" \
+        "$(sed -n 's/^bundle=//p' "$nm")" "$(sed -n 's/^key=//p' "$nm")"
+      echo "$new: $(sed -n 's/^app=//p' "$nm") (from the warm spare)"
+    else
+      live=()
+      if grep -qx 'live=1' "$marker"; then live=(--live-code); fi
+      SIDE_INSTANCE_CLONE_DIR="$dir" "$0" make "$new" --from "$src" --label "${label_set:-cmux $new}" --with-data ${live[@]+"${live[@]}"}
+    fi
+    spare_soon
     t_made="$(now_s)"
     if [[ -n "$launch_new" ]]; then "$0" launch "$new" ${launch_args[@]+"${launch_args[@]}"}; fi
     echo "$new: cloned from $name in $(python3 -c "import sys; a, m, e = map(float, sys.argv[1:]); print('%.2f s (copy, identity, seal and data %.2f s; launch %.2f s)' % (e - a, m - a, e - m))" "$t0" "$t_made" "$(now_s)")"
+    ;;
+  spare)
+    app_of >/dev/null
+    grep -qx 'fresh=1' "$marker" && die "$name is a --fresh copy: it has no spare"
+    src="$(app_of)" old="$(spare_dir)"
+    if [[ -n "$old" ]]; then
+      if grep -qx "spare_of=$(app_inode "$src")" "$old/.side-instance" && ! grep -qx 'state=making' "$old/.side-instance"; then
+        echo "$name: its spare $(basename "$old") is current"; exit 0
+      fi
+      "$0" remove "$(basename "$old")" >/dev/null || true
+    fi
+    n=1; while [[ -e "$root/$name-f$n" ]]; do n=$((n + 1)); done
+    live=(); if grep -qx 'live=1' "$marker"; then live=(--live-code); fi
+    SIDE_INSTANCE_SPARE_FOR="$name" "$0" make "$name-f$n" --from "$src" --label "cmux $name-f$n" ${live[@]+"${live[@]}"}
     ;;
   list)
     [[ -d "$root" ]] || exit 0
@@ -1308,6 +1399,8 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
       name="$(basename "$(dirname "$m")")" dir="$root/$name" marker="$m"
       if half_made; then echo "$name  (half made: side-instance.sh make $name again)"; continue; fi
       state=stopped; running && state="running, pid $(pid_of)"
+      sp="$(sed -n 's/^spare_for=//p' "$m")"
+      [[ -z "$sp" ]] || state="warm spare of $sp"
       echo "$name  $(app_of)  ($state)"
     done
     ;;
@@ -1321,6 +1414,8 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     done
     app_of >/dev/null
     "$0" stop "$name"
+    sp="$(spare_dir)"
+    if [[ -n "$sp" ]]; then "$0" remove "$(basename "$sp")" >/dev/null || true; fi
     if [[ -n "$keep" ]]; then keep_sign_in "$(sed -n 's/^bundle=//p' "$marker")"; else rm -rf "$kept"; fi
     clear_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")" "$(sed -n 's/^helper=//p' "$marker")"
     # The identities only its history holds (a build of another identity rolled away from) go too.

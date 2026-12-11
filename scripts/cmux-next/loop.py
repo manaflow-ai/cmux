@@ -1871,6 +1871,8 @@ def remake_side(p, state, app: str, placement: str, launch: bool = True) -> None
     side(p, "make", name, "--from", app, *live, "--label", f"cmux warm {state['slot']}", timeout=600)
     if not launch:
         return
+    # --spare: a warm, sealed copy waits beside it, so `loop clone` forks the slot's build in about a second.
+    side(p, "make", name, "--from", app, *live, "--spare", "--label", f"cmux warm {state['slot']}", timeout=600)
     side(p, "launch", name, f"--{placement}", timeout=300)
     state.pop("stopped", None)
 
