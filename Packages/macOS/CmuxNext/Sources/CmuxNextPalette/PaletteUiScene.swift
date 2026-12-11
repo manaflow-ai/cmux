@@ -23,8 +23,17 @@ public struct PaletteUiScene {
             ? ThemeInput.ghosttyDefault
             : ThemeInput(background: ThemeRGB(hex: 0xF4F6FA), foreground: ThemeRGB(hex: 0x202733))
         scope.setOverride(ThemeSpec("Palette fixture"), input: input, animated: false)
+        let existingWindows = Set(NSApp.windows.map(ObjectIdentifier.init))
         palette.show(.commands)
-        palette.preparePanelForPreview(in: scope)
+        if let panel = NSApp.windows.first(where: { $0 is PalettePanel && !existingWindows.contains(ObjectIdentifier($0)) }),
+           let content = panel.contentView as? PaletteContentView {
+            scope.adopt(panel)
+            // The offscreen cache leaves the glass-hosted content blank. Use the
+            // existing Reduce Transparency material with the same content and layout.
+            content.glass.materialOverride = .opaque
+            panel.backgroundColor = .windowBackgroundColor
+            content.focusField()
+        }
         return [registry, palette, scope]
     }
 }

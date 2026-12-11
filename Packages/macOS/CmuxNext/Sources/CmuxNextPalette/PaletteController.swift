@@ -478,18 +478,6 @@ public final class PaletteController {
 
     private var contentView: PaletteContentView? { panel?.contentView as? PaletteContentView }
 
-    #if DEBUG
-    func preparePanelForPreview(in scope: ThemeScope) {
-        guard let panel, let contentView else { return }
-        scope.adopt(panel)
-        // AppKit's offscreen cache does not composite the glass-hosted palette. Use the
-        // existing Reduce Transparency material with the same content and layout.
-        contentView.glass.materialOverride = .opaque
-        panel.backgroundColor = .windowBackgroundColor
-        contentView.focusField()
-    }
-    #endif
-
     private func makePanel() -> PalettePanel {
         let panel = PalettePanel(size: PaletteLayout.windowSize(model.experiments))
         let content = PaletteContentView(model: model)
