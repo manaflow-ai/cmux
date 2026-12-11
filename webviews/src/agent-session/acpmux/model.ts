@@ -615,7 +615,7 @@ export type AcpmuxRow = {
   /// The person who answered a `permissionRecord` row's ask (`answeredBy`).
   answeredBy?: Participant;
   /// The machine the person's own `acpmux send` ran on (acpmux records it on the client, as
-  /// `acpmux-cli#…@big-red`): "via CLI on big-red" under their prompt.
+  /// `acpmux-cli#…@private-machine`): "via CLI on a private machine" under their prompt.
   viaCli?: string;
   /// The harness or app the prompt was sent from with `acpmux send` (acpmux's `sender_claim`
   /// record, conversation/sentFromHarness.ts): a sender chip under it, which never says who sent it.
