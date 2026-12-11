@@ -172,6 +172,9 @@ def rpc(method, params=None, timeout=60):
 
 def act(action, args=None, target=None, focus=True):
     params = {"action": action, "args": args or {}, "origin": "script", "focus": focus, "wait": True}
+    if not target and action == "space.switch" and S.get("main_window"):
+        # With C8's second window open, a Space switch is the run's own window's, whichever window is in front.
+        target = {"kind": "window", "id": S["main_window"]}
     if target:
         params["target"] = target
     reply = rpc("action.run", params, timeout=120)
@@ -383,6 +386,10 @@ def local_terminals():
 
 
 def chat(action, **params):
+    # A chat this script found by its tab (chat_pane_of) is driven by that tab, never by a pane key that another tab
+    # or window can take over: debug.agent_pane answers the tab's own page wherever it shows now.
+    if params.get("pane") and not params.get("tab") and S.get("chat_tabs", {}).get(params["pane"]):
+        params = dict(params, tab=S["chat_tabs"][params["pane"]], pane=None)
     result = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
     if isinstance(result, dict) and isinstance(result.get("result"), str):
         try:
@@ -980,19 +987,26 @@ def second_window_chat():
     if decoy.get("id"):
         act("tab.focus", target={"kind": "tab", "id": decoy["id"]})
     back = bring_to_front(main)
+    S["main_window"] = main
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": main})
     act("tab.focus", target={"kind": "tab", "id": S["browser"]})
     S["c8"] = {"windows": window_ids(), "main": main, "second": second, "decoy": decoy.get("id"), "opened": opened,
                "main_in_front": back, "decoy_state": chat("chat_state", tab=decoy.get("id")) if decoy.get("id") else None}
     note("C8: a second window shows a chat of this Mac", **{k: v for k, v in S["c8"].items() if k != "decoy_state"},
          decoy_origin=((S["c8"]["decoy_state"] or {}).get("composerInputs") or {}).get("origin"))
+    if not back:
+        # An untargeted New Chat would open in the second window: C8 cannot judge the chat lane.
+        record("chat", "C8", "UNVERIFIED", why="the run's own window did not come back to the front", main=main, front=front_window())
 
 
 @owns("C8")
 def second_window_judge():
     c8 = S.get("c8") or {}
-    if not c8.get("decoy") or len(c8.get("windows") or []) < 2:
-        record("chat", "C8", "UNVERIFIED", why="no second window with a chat of this Mac", **c8)
+    if ("chat", "C8") in results:
+        return
+    if not c8.get("decoy") or len(c8.get("windows") or []) < 2 or "c1_passed" not in S:
+        record("chat", "C8", "UNVERIFIED", why="no second window with a chat of this Mac, or C1 was not judged",
+               c1_judged="c1_passed" in S, **c8)
         return
     space_chat = chat_state(S.get("chat_pane")) if S.get("chat_pane") else {}
     decoy = chat("chat_state", tab=c8["decoy"])
@@ -1016,13 +1030,25 @@ def mixed_chat_before():
         act("tab.focus", target={"kind": "tab", "id": S["browser"]})
 
 
-@owns("C6b", "T8")
+@owns("C6b")
 def mixed_chat_after():
-    """After the link drop and reconnect: a host terminal made now, then New Chat (C6b) and New Terminal (T8) beside
-    it. Both take their computer from that tab; a tab that lost its computer would send both to this Mac."""
+    """After the link drop and reconnect: a host terminal made now, then New Chat beside it (C6b). It takes its
+    computer from that tab; a tab that lost its computer would send it to this Mac."""
     new_chat_beside_host("C6b", "after the link drop")
+
+
+@owns("T8")
+def terminal_beside_host_after():
+    """After the link drop and reconnect: a host terminal made now, then New Terminal beside it (T8): a terminal of the
+    host, never one of this Mac. The host's shells are counted once the shell of that host terminal exists, so a late
+    shell of it never counts as T8's."""
     ws = S["local_ws"]
+    shells_start = host_shells()
     here, remote_tab, selected = host_terminal_here("after the link drop, for a new terminal")
+    own_shell = wait(lambda: (lambda now: now if now - shells_start else None)(host_shells()), "the host terminal's shell", 30)
+    if not own_shell:
+        record("terminal", "T8", "UNVERIFIED", why="the host terminal made for T8 started no shell", host_tab=remote_tab)
+        return
     origin = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
     before = {t["id"] for t in tabs(workspaces().get(ws))}
     local_before, shells_before = local_terminals(), host_shells()
@@ -1397,7 +1423,7 @@ try:
         ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
     # C6 before C1 (C4 needs C1's turn still working at the link drop); C1 never drives C6's pane. C6b after the drop.
     chat_steps = (setup_and_terminal, browser_lane, mixed_chat_before, second_window_chat, chat_lane, outage, browser_after, chat_after,
-                  second_window_judge, mixed_chat_after, chat_in_mac_workspace)
+                  second_window_judge, mixed_chat_after, terminal_beside_host_after, chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
                   two_windows_one_waits, offline) if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
@@ -1422,8 +1448,8 @@ finally:
     with open(os.path.join(opts.out, "app-unified.log"), "w") as f:
         f.write(unified)
     with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
-        f.write(ssh("for f in $(find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 2>/dev/null); do "
-                    "echo \"== $f\"; tail -n 120 \"$f\"; done", timeout=90) + "\n")
+        f.write(ssh("find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 "
+                    "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null", timeout=90) + "\n")
     if S.get("harness_written"):
         ssh(f"rm -f {HARNESS_FILE}")
     if not opts.keep_host_files:
