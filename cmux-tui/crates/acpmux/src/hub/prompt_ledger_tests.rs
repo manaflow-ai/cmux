@@ -479,7 +479,7 @@ async fn a_message_a_refused_digest_put_back_answers_from_its_own_turn() {
 #[tokio::test]
 async fn a_digest_receipt_without_dequeued_reaches_the_digest_turn() {
     let mut cfg = crate::config::Config::default();
-    cfg.store.mode = crate::store::StoreMode::Memory;
+    cfg.store.mode = crate::config::StoreMode::Memory;
     let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     store
         .save(
