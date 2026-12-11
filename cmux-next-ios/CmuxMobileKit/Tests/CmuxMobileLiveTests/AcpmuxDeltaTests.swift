@@ -199,10 +199,24 @@ import Testing
         private var watched = 0
         let afterAttach: [(String, JSONValue)]
         let afterWatch: [(String, JSONValue)]
-        init(afterAttach: [(String, JSONValue)] = [], afterWatch: [(String, JSONValue)] = []) {
+        /// What the Mac's acpmux says it serves, and how it answers `_acpmux/session_resync`: the
+        /// notifications it sends before the reply, and the reply's `sent`.
+        let capabilities: [String]
+        let onResync: [(String, JSONValue)]
+        let afterResync: [(String, JSONValue)]
+        let resyncSends: Bool
+        private var resynced: [String] = []
+        init(afterAttach: [(String, JSONValue)] = [], afterWatch: [(String, JSONValue)] = [],
+             capabilities: [String] = ["session-changed-delta-v1"], onResync: [(String, JSONValue)] = [],
+             afterResync: [(String, JSONValue)] = [], resyncSends: Bool = true) {
             self.afterAttach = afterAttach
             self.afterWatch = afterWatch
+            self.capabilities = capabilities
+            self.onResync = onResync
+            self.afterResync = afterResync
+            self.resyncSends = resyncSends
         }
+        var resyncs: [String] { lock.withLock { resynced } }
         var initializeParams: JSONValue? { lock.withLock { initialize } }
         var watches: Int { lock.withLock { watched } }
 
@@ -218,7 +232,11 @@ import Testing
                 switch method {
                 case "initialize":
                     lock.withLock { initialize = object["params"] }
-                    return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":["session-changed-delta-v1"]}}}"#)]
+                    let caps = AcpmuxDeltaTests.encode(.array(capabilities.map(JSONValue.string)))
+                    return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":\#(caps)}}}"#)]
+                case "_acpmux/session_resync":
+                    lock.withLock { resynced.append(object["params"]?["sessionId"]?.stringValue ?? "") }
+                    return notes(onResync) + [reply(#"{"sent":\#(resyncSends)}"#)] + notes(afterResync)
                 case "_acpmux/watch":
                     let first = lock.withLock { () -> Bool in
                         watched += 1
@@ -336,6 +354,205 @@ import Testing
         try? await Task.sleep(for: .milliseconds(100)) // test: lets a second recovery show, if any
         #expect(recoveries.count == 1)
         #expect(hub.sessions["s1"]?.preview != "x")
+    }
+
+    // MARK: A missed patch
+
+    static func changedNotice(_ n: Int, kind: String = "agent_message_chunk") -> JSONValue {
+        guard case .object(var o) = json(#"{"sessionId":"s1","kind":"updated","recordKind":"\#(kind)","seq":\#(100 + n),"rowSeq":\#(n)}"#) else { return .null }
+        o["session"] = row(n)
+        return .object(o)
+    }
+
+    static func patchNotice(_ n: Int, base: Int) -> JSONValue {
+        guard case .object(var p) = json(#"{"sessionId":"s1","kind":"updated","recordKind":"agent_message_chunk","seq":\#(100 + n),"rowSeq":\#(n),"baseRowSeq":\#(base)}"#) else { return .null }
+        p["patch"] = patch(n)
+        return .object(p)
+    }
+
+    /// A patch never came (acpmux dropped it for a slow connection): the phone asks for that one
+    /// chat's row, once, shows nothing guessed meanwhile, and ends on exactly the row a phone that
+    /// hears whole rows holds. The channel is not rebuilt and the list is not read again.
+    @Test func aMissedPatchAsksForThatChatsRowAndNothingElse() async throws {
+        let mac = Mac(
+            // Row 1, then patches 3 and 4: patch 2 was lost.
+            afterWatch: [("_acpmux/session_changed", Self.changedNotice(1)),
+                         ("_acpmux/session_patch", Self.patchNotice(3, base: 2)),
+                         ("_acpmux/session_patch", Self.patchNotice(4, base: 3))],
+            capabilities: ["session-changed-delta-v1", "session-changed-delta-v2"],
+            // The Mac's answer: row 5 whole, then the reply, then patches that build on it.
+            onResync: [("_acpmux/session_changed", Self.changedNotice(5, kind: "resync"))],
+            afterResync: [("_acpmux/session_patch", Self.patchNotice(6, base: 5)),
+                          ("_acpmux/session_patch", Self.patchNotice(7, base: 6))])
+        let hub = AcpmuxHub()
+        let recoveries = Attaches()
+        hub.onStall = { _ = recoveries.add() }
+        var shown: [String] = []
+        hub.onWatchEvent = { event in
+            if case let .sessionChanged(session, _, _) = event { shown.append(session.preview ?? "") }
+        }
+        await hub.bind(try await mac.link().openChannel(service: "acpmux", args: [:]))
+        await Self.waitUntil { hub.sessions["s1"]?.preview == "step 7" }
+        // Every row shown was a real one, in order: none from a patch on a row it did not hold.
+        #expect(shown == ["step 1", "step 5", "step 6", "step 7"])
+        #expect(mac.resyncs == ["s1"], "one ask for the one chat, not one per gap")
+        #expect(recoveries.count == 0, "the channel is not rebuilt")
+        #expect(mac.watches == 1, "the list is not read again")
+        let whole = AcpmuxSession(Self.row(7))
+        #expect(hub.sessions["s1"] == whole)
+        #expect(Self.differingFields(hub.sessions["s1"], whole).isEmpty)
+    }
+
+    /// A Mac that says it sent nothing (or one from before the resync): the channel is recovered
+    /// once, as before.
+    @Test func aRefusedResyncRecoversTheChannelOnce() async throws {
+        let mac = Mac(afterWatch: [("_acpmux/session_changed", Self.changedNotice(1)),
+                                   ("_acpmux/session_patch", Self.patchNotice(3, base: 2)),
+                                   ("_acpmux/session_patch", Self.patchNotice(4, base: 3))],
+                      capabilities: ["session-changed-delta-v1", "session-changed-delta-v2"], resyncSends: false)
+        let hub = AcpmuxHub()
+        let recoveries = Attaches()
+        hub.onStall = { _ = recoveries.add() }
+        await hub.bind(try await mac.link().openChannel(service: "acpmux", args: [:]))
+        await Self.waitUntil { recoveries.count >= 1 }
+        try? await Task.sleep(for: .milliseconds(100)) // test: lets a second recovery show, if any
+        #expect(recoveries.count == 1)
+        #expect(hub.sessions["s1"]?.preview == "step 1", "the last row applied stays; nothing is guessed")
+    }
+
+    // MARK: Field by field against a phone that hears whole rows
+
+    /// The stored properties of two rows that differ, by name.
+    static func differingFields(_ a: AcpmuxSession?, _ b: AcpmuxSession?) -> [String] {
+        guard let a, let b else { return a == nil && b == nil ? [] : ["(one is missing)"] }
+        return zip(Mirror(reflecting: a).children, Mirror(reflecting: b).children).compactMap { x, y in
+            "\(x.value)" == "\(y.value)" ? nil : "\(x.label ?? "?"): \(x.value) != \(y.value)"
+        }
+    }
+
+    /// A small fixed generator (the same rows on every run).
+    struct Dice {
+        var state: UInt64
+        mutating func next(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+    }
+
+    /// Every field the phone reads of a chat's row (`AcpmuxSession.init`), each moving on its own:
+    /// set, changed, and taken away again.
+    static func nextRow(_ old: [String: JSONValue], _ id: String, _ step: Int, _ dice: inout Dice) -> [String: JSONValue] {
+        var row = old
+        row["sessionId"] = .string(id)
+        row["lastSeq"] = .number(Double(step))
+        row["updatedAt"] = .number(Double(1_800_000_000_000 + step * 1000))
+        for _ in 0..<(1 + dice.next(4)) {
+            switch dice.next(16) {
+            case 0: row["status"] = .string(["idle", "running", "waiting", "error"][dice.next(4)])
+            case 1: row["indicator"] = dice.next(3) == 0 ? nil : .string(["working", "input", "done"][dice.next(3)])
+            case 2: row["preview"] = dice.next(5) == 0 ? nil : .string("preview \(step)")
+            case 3: row["lastPrompt"] = .string("prompt \(step)")
+            case 4: row["pendingPermissions"] = .number(Double(dice.next(3)))
+            case 5:
+                row["lastTurn"] = dice.next(6) == 0 ? nil : .object([
+                    "turnId": .string("t\(dice.next(50))"), "status": .string(["completed", "cancelled", "failed"][dice.next(3)]),
+                    "endedAt": .number(Double(1_800_000_000_000 + step)),
+                ].merging(dice.next(3) == 0 ? ["errorText": .string("failed at \(step)")] : [:]) { $1 })
+            case 6: row["title"] = dice.next(4) == 0 ? nil : .string("Title \(dice.next(9))")
+            case 7: row["titleSource"] = dice.next(4) == 0 ? nil : .string(["prompt", "harness", "generated", "named"][dice.next(4)])
+            case 8: row["name"] = .string(["claude-3", "Fix the list", "optchat-home-1"][dice.next(3)])
+            case 9: row["agentSessionId"] = dice.next(3) == 0 ? nil : .string("agent-\(dice.next(5))")
+            case 10: row["watching"] = dice.next(2) == 0 ? nil : .string("terminal")
+            case 11: row["tags"] = dice.next(2) == 0 ? nil : .object(dice.next(2) == 0 ? ["archived": .string("1")] : ["pinned": .string("1")])
+            case 12: row["currentModeId"] = dice.next(3) == 0 ? nil : .string(["default", "plan", "acceptEdits"][dice.next(3)])
+            case 13: row["peer"] = dice.next(4) == 0 ? .string("mini") : nil
+            case 14: row["tools"] = .array((0..<dice.next(4)).map { .string("tool\($0)") })
+            default: row["cwd"] = .string("/tmp/w\(dice.next(3))")
+            }
+        }
+        return row
+    }
+
+    /// `old` to `new` as a JSON merge patch (RFC 7386, what `server/session_patch.rs` sends
+    /// without its `$splice`): a key that went is `null`, an object merges, anything else replaces.
+    static func mergePatch(_ old: [String: JSONValue], _ new: [String: JSONValue]) -> [String: JSONValue] {
+        var patch: [String: JSONValue] = [:]
+        for key in old.keys where new[key] == nil { patch[key] = .null }
+        for (key, value) in new where old[key] != value {
+            if case .object(let a)? = old[key], case .object(let b) = value {
+                patch[key] = .object(mergePatch(a, b))
+            } else {
+                patch[key] = value
+            }
+        }
+        return patch
+    }
+
+    /// 400 changes over 3 chats, every field the phone reads moving: a phone that hears patches
+    /// shows, at every change and at the end, exactly what a phone that hears whole rows shows.
+    @Test func everyFieldIsTheSameFromPatchesAsFromWholeRows() async throws {
+        var dice = Dice(state: 20261211)
+        var rows: [String: [String: JSONValue]] = [:]
+        var rowSeqs: [String: Int] = [:]
+        var whole: [(String, JSONValue)] = []
+        var patched: [(String, JSONValue)] = []
+        let steps = 400
+        for step in 1...steps {
+            let id = ["s1", "s2", "s3"][dice.next(3)]
+            let kind = ["agent_message_chunk", "status", "turn_started", "turn_result", "permission_request", "permission_resolved"][dice.next(6)]
+            let old = rows[id]
+            let new = Self.nextRow(old ?? ["name": .string("Fix"), "harness": .string("claude"), "cwd": .string("/tmp/w"), "status": .string("idle")], id, step, &dice)
+            rows[id] = new
+            let rowSeq = (rowSeqs[id] ?? 0) + 1
+            rowSeqs[id] = rowSeq
+            let notice: [String: JSONValue] = ["sessionId": .string(id), "kind": .string("updated"), "recordKind": .string(kind), "seq": .number(Double(step))]
+            whole.append(("_acpmux/session_changed", .object(notice.merging(["session": .object(new)]) { $1 })))
+            // The first row of a chat goes whole; so does about one in 25 after it (acpmux lets a
+            // row go, or its kind changed with an attach), and the patches after build on it.
+            if let old, dice.next(25) != 0 {
+                patched.append(("_acpmux/session_patch", .object(notice.merging([
+                    "patch": .object(Self.mergePatch(old, new)), "rowSeq": .number(Double(rowSeq)), "baseRowSeq": .number(Double(rowSeq - 1)),
+                ]) { $1 })))
+            } else {
+                patched.append(("_acpmux/session_changed", .object(notice.merging(["session": .object(new), "rowSeq": .number(Double(rowSeq))]) { $1 })))
+            }
+        }
+        #expect(patched.filter { $0.0 == "_acpmux/session_patch" }.count > 300)
+
+        struct Shown { var session: AcpmuxSession; var kind: String; var seq: Int }
+        func run(_ frames: [(String, JSONValue)]) async throws -> (rows: [String: AcpmuxSession], shown: [Shown], resolved: Int) {
+            let hub = AcpmuxHub()
+            var shown: [Shown] = []
+            var resolved = 0
+            hub.onWatchEvent = { event in
+                switch event {
+                case let .sessionChanged(session, kind, seq): shown.append(Shown(session: session, kind: kind, seq: seq))
+                case .permissionResolved: resolved += 1
+                default: break
+                }
+            }
+            await hub.bind(try await Mac(afterWatch: frames).link().openChannel(service: "acpmux", args: [:]))
+            await Self.waitUntil { shown.count >= steps }
+            return (hub.sessions, shown, resolved)
+        }
+        let a = try await run(whole)
+        let b = try await run(patched)
+        #expect(a.shown.count == steps && b.shown.count == steps)
+        #expect(a.resolved == b.resolved)
+        // Every change, in order: the same row, the same kind, the same seq.
+        for (index, (x, y)) in zip(a.shown, b.shown).enumerated() {
+            let differing = Self.differingFields(x.session, y.session)
+            guard differing.isEmpty, x.kind == y.kind, x.seq == y.seq else {
+                Issue.record("change \(index + 1) of \(x.session.id): \(differing) \(x.kind)/\(y.kind) \(x.seq)/\(y.seq)")
+                break
+            }
+        }
+        // The rows held at the end, each field by its name.
+        #expect(Set(a.rows.keys) == Set(b.rows.keys))
+        for id in a.rows.keys.sorted() {
+            #expect(Self.differingFields(a.rows[id], b.rows[id]).isEmpty, "\(id)")
+            #expect(a.rows[id] == b.rows[id], "\(id)")
+        }
     }
 
     final class Attaches: @unchecked Sendable {

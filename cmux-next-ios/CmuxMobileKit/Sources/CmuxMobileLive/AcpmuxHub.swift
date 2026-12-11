@@ -199,6 +199,9 @@ public final class AcpmuxHub {
     /// The connection a row gap already recovered (``rowGap(_:)``): the gaps after the first on
     /// it wait for that recovery, never start another.
     @ObservationIgnored private weak var rowGapRecovered: AcpmuxConnection?
+    /// The chats whose whole row was asked for after a gap (``rowGap(_:)``), until it comes: the
+    /// patches that come before it are gaps too and ask nothing more.
+    @ObservationIgnored private var rowResyncs: Set<String> = []
     /// The refusal reasons the Mac's acpmux names (`initialize` `_meta.acpmux.reasons`): one that
     /// names `device.replaced` says `device.revoked` only for a phone the person removed
     /// (``mayBeRefusedChannel(_:)``). Empty until this connection initializes, and from an older Mac.
@@ -287,6 +290,7 @@ public final class AcpmuxHub {
         if !missingIDs.isEmpty { missingIDs = [] }
         unreadSince = [:]
         deltas = AcpmuxDeltas()
+        rowResyncs = []
         if let old = connection { Task { await old.close() } }
         connection = nil
         isReady = false
@@ -739,6 +743,8 @@ public final class AcpmuxHub {
                 rowGap(sessionID)
             }
         case "_acpmux/session_changed":
+            // A whole row: what a resync waited for, if one was asked.
+            if !rowResyncs.isEmpty, let key = AcpmuxDeltas.key(params) { rowResyncs.remove(key) }
             sessionChanged(deltas.changed(params))
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
@@ -805,15 +811,36 @@ public final class AcpmuxHub {
         }
     }
 
-    /// A patch whose base is not the row held: the Mac and this phone no longer agree on what
-    /// the phone holds, and only a new connection resets the Mac's side (its rows go whole
-    /// again). The channel is recovered once, as for a stalled read (one recovery for every gap
-    /// that came on it); until then the row shown stays the last one applied. A hub with nothing
-    /// to recover its channel (``onStall`` nil: Cloud chats, tests) keeps that row until the
-    /// chat's next whole row (an attach, a detach).
+    /// A patch whose base is not the row held (one before it never came: acpmux dropped it for a
+    /// slow connection, or let the row go). The row shown stays the last one applied, and the
+    /// chat's row is asked for whole (`_acpmux/session_resync`, acpmux `server/session_patch.rs`):
+    /// one row, once per chat until it comes; the patches after it build on it. Nothing else on
+    /// the channel is read again.
+    ///
+    /// A Mac that cannot send it (no `session-changed-delta-v2`, or the ask fails) leaves only a
+    /// new connection to reset its side, so the channel is recovered once, as for a stalled read.
+    /// A hub with nothing to recover its channel (``onStall`` nil: Cloud chats, tests) keeps the
+    /// row until the chat's next whole one (an attach, a detach).
     private func rowGap(_ sessionID: String) {
+        guard let connection, !sessionID.isEmpty else { return }
+        guard !rowResyncs.contains(sessionID) else { return }
         ConnectivityTelemetry.shared.record(.hub, "row_patch_gap", outcome: .failure)
-        guard let connection, onStall != nil, rowGapRecovered !== connection else { return }
+        guard capabilities.contains(Self.rowResyncCapability) else { return recoverRowGap(on: connection) }
+        rowResyncs.insert(sessionID)
+        Task { [weak self] in
+            let reply = try? await connection.request("_acpmux/session_resync", .object(["sessionId": .string(sessionID)]))
+            guard let self, self.connection === connection else { return }
+            // Sent: the whole row came before this reply and took the chat out of `rowResyncs`.
+            if reply?["sent"] == .bool(true) { return }
+            self.rowResyncs.remove(sessionID)
+            self.recoverRowGap(on: connection)
+        }
+    }
+
+    static let rowResyncCapability = "session-changed-delta-v2"
+
+    private func recoverRowGap(on connection: AcpmuxConnection) {
+        guard onStall != nil, rowGapRecovered !== connection else { return }
         rowGapRecovered = connection
         Task { [weak self] in
             await self?.recover(from: connection, why: "row_gap", method: "_acpmux/session_patch")
