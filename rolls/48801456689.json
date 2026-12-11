@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48801456689",
+  "recorded_at": "2026-12-11T14:36:25Z",
+  "reason": "cmux-tui aec04372a904 changes the image's cmux-tui (pinned 8d4b80699cc0)",
+  "dry_run": false,
+  "cmux_tui": "aec04372a90412ac167c6516ece767182fcb9998",
+  "fixes": [
+    {
+      "sha": "a5b8af8a2bd7c4635724a6290bc4b7d8eb0c295a",
+      "mergedAt": "2026-12-11T05:23:55-08:00",
+      "subject": "Cloud: admit local folder machines before hydration (#80281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T14:36:25Z",
+    "snapshot_id": "sh-a6839f1dab6d44b588dc6dced53e2634",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48801456689): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f1896ef997bc3623180b6048dadd3da4cb5d35de",
+    "image": "cloud-native-auto-aec04372-48801456689-1",
+    "revision": "ci-48801456689-1",
+    "at": "2026-12-11T14:36:25Z"
+  },
+  "rolled_back": false
+}
