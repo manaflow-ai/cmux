@@ -237,6 +237,13 @@ jobs:
       - name: The routing's own tests
         run: python3 tests/test_ci_changed_test_files.py
 
+      # A test this change adds or edits that reads .github/workflows/ must be run by a workflow, or registered manual
+      # with its reason. The whole check runs only in the CI guard group, which a feat-cmux-next pull request does not
+      # start, so unwired guards landed one at a time and turned the base push run red; this names only the change's own.
+      - name: The change's own workflow guards are wired (tests/test_ci_workflow_guards_are_wired.py)
+        if: ${{ !cancelled() }}
+        run: python3 tests/test_ci_workflow_guards_are_wired.py --changed "$RUNNER_TEMP/changed-tests-paths"
+
       - name: Run each changed Python and shell test file
         if: ${{ !cancelled() && steps.route.outputs.changed_tests != '' }}
         env:

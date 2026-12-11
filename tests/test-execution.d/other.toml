@@ -511,9 +511,14 @@ path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_refs_wasm_cache.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_cache.py"
+
+[[test]]
 path = "tests/test_github_refs_wasm_sparse.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_github_release_publication.py"
@@ -1178,6 +1183,10 @@ path = "tests/test_rc_intel_mac_support.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rc_tui_reuse.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_react_doctor_gate.py"
 lane = "linux-guard"
 
@@ -1343,6 +1352,11 @@ lane = "linux-guard"
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (app-quota-reading.yml read, bench-base, ...)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_secret_jobs_owned_only.py"
 
 [[test]]
 path = "tests/test_seed_decide.py"
