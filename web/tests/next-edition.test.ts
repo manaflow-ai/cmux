@@ -19,15 +19,15 @@ function request(path: string) {
 
 describe("cmux NEXT copy of the site, before launch", () => {
   test("cmux NEXT's own pages serve under /next, kept out of search", () => {
-    for (const path of ["/next", "/next/", "/next/docs", "/next/docs/layout", "/ja/next", "/ja/next/docs/browser"]) {
+    for (const path of ["/next", "/next/", "/next/docs", "/next/docs/layout", "/next/pricing", "/ja/next", "/ja/next/docs/browser"]) {
       expect(nextEditionRoute(path, locales, "en", false)).toEqual({ kind: "pass", noindex: true });
     }
   });
 
   test("every other /next path serves the shared page under the /next URL", () => {
-    expect(nextEditionRoute("/next/pricing", locales, "en", false)).toEqual({
+    expect(nextEditionRoute("/next/community", locales, "en", false)).toEqual({
       kind: "rewrite",
-      pathname: "/en/pricing",
+      pathname: "/en/community",
       locale: null,
       noindex: true,
     });
@@ -51,9 +51,9 @@ describe("cmux NEXT copy of the site, before launch", () => {
   });
 
   test("the proxy marks /next responses noindex and serves shared pages there", () => {
-    const shared = request("/next/pricing");
+    const shared = request("/next/community");
     expect(shared.headers.get("x-robots-tag")).toBe("noindex");
-    expect(new URL(shared.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/pricing");
+    expect(new URL(shared.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/community");
 
     expect(request("/next").headers.get("x-robots-tag")).toBe("noindex");
     expect(request("/next/docs/layout").headers.get("x-robots-tag")).toBe("noindex");

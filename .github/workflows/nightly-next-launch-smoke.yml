@@ -250,11 +250,16 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      # A download that still fails after its retries is a smoke that could not run, like any other: the
+      # launch is skipped, the verdict step reads no attempts as cannot-run, and the check stays green. Plain
+      # --retry never retries a reset (exit 56); on 2026-12-10 one failed the check (run 48496343458).
       - name: Download the feed's DMG
         id: dmg
+        continue-on-error: true
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/smoke.dmg" "$DMG_URL"
+          curl -fsSL --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o "$RUNNER_TEMP/smoke.dmg" "$DMG_URL"
           actual="$(stat -f %z "$RUNNER_TEMP/smoke.dmg")"
           [ "$actual" = "$DMG_LENGTH" ] || { echo "downloaded $actual bytes, the feed says $DMG_LENGTH" >&2; exit 1; }
 
@@ -262,6 +267,7 @@ jobs:
       # 1 is a crash, anything else could not run (and ends the check).
       - name: Launch the app from a fresh home
         id: launch
+        if: steps.dmg.outcome == 'success'
         timeout-minutes: 8
         run: |
           set -uo pipefail
@@ -550,7 +556,7 @@ jobs:
     needs: [pick, smoke]
     if: always() && github.event_name == 'schedule' && (needs.smoke.outputs.verdict == 'pass' || needs.smoke.outputs.verdict == 'cannot-run')
     # The owned Linux pool, as the pick.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:

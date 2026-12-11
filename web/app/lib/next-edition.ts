@@ -40,6 +40,13 @@ export const nextEditionPrefix = "/next";
  */
 const ownPathPattern = /^\/(?:docs(?:\/.*)?)?$/u;
 
+/**
+ * Before launch, cmux NEXT also has its own /next/pricing ("coming soon"), so the NEXT copy of the
+ * site never sells classic cmux's plans. After launch /pricing stays the shared pricing page until
+ * cmux NEXT pricing ships.
+ */
+const prelaunchOwnPathPattern = /^\/(?:docs(?:\/.*)?|pricing)?$/u;
+
 const localePrefixPattern = /^\/([a-z]{2}(?:-[A-Z]{2})?)(?=\/|$)/u;
 
 /** What the proxy does with a request path for the cmux NEXT copy of the site. */
@@ -115,7 +122,7 @@ export function nextEditionRoute(
   }
 
   if (underNext === null) return { kind: "pass", noindex: false };
-  if (ownPathPattern.test(trimTrailingSlash(underNext))) {
+  if (prelaunchOwnPathPattern.test(trimTrailingSlash(underNext))) {
     return { kind: "pass", noindex: true };
   }
   return {
@@ -133,4 +140,13 @@ export function nextEditionRoute(
 export function nextEditionHref(path: string, launched: boolean = nextEditionLaunched): string {
   if (launched) return path;
   return path === "/" ? nextEditionPrefix : `${nextEditionPrefix}${path}`;
+}
+
+/**
+ * The href of a page on classic cmux's site: the root paths before launch. At launch, classic
+ * cmux moves under /classic (cmux.com/classic, cmux.com/classic/pricing) and this is the one place
+ * to point there.
+ */
+export function classicEditionHref(path: string): string {
+  return path;
 }

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import re
@@ -13,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Optional
 from unittest.mock import patch
@@ -644,6 +647,50 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
     assert "- release-admission" in release
     assert "needs.release-admission.result == 'success'" in release
     assert "- release-admission" in status
+
+
+def test_release_admission_waits_for_primary_rate_limit_within_job_deadline() -> None:
+    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
+    admission = workflow["jobs"]["release-admission"]
+    step = next(step for step in admission["steps"] if step.get("name") == "Wait for routed Linux preflight")
+    script = step["run"].splitlines()
+    assert script[0] == "python3 - <<'PY'" and script[-1] == "PY"
+    entrypoint = compile("\n".join(script[1:-1]), str(MACOS_WORKFLOW), "exec")
+    start = 1_800_000_000
+    url = "https://api.github.test"
+    for duration, limit_headers, verdict, expected_exit, expected_waits in (
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 0, [614]),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 402)}, "success", 0, [403]),
+        (700, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "success", 1, []),
+        (1200, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(start + 613)}, "failure", 1, [614]),
+        (1200, {"Retry-After": "613"}, "success", 1, []),
+    ):
+        waits = []
+        response = io.BytesIO(json.dumps({
+            "jobs": [{"name": "linux-preflight", "status": "completed", "conclusion": verdict}],
+        }).encode())
+        limit = urllib.error.HTTPError(url, 403, "Forbidden", limit_headers, None)
+        env = {
+            "API_URL": url,
+            "GH_TOKEN": "fixture-token",
+            "REPOSITORY": "fixture/repo",
+            "RUN_ID": "123",
+            "TARGET_JOB": step["env"]["TARGET_JOB"],
+            "JOB_END_EPOCH": str(start + duration),
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch("time.time", side_effect=lambda: start + sum(waits)),
+            patch("time.sleep", side_effect=waits.append),
+            patch("urllib.request.urlopen", side_effect=[limit, response]) as request,
+        ):
+            try:
+                exec(entrypoint, {})
+            except SystemExit as exc:
+                assert (exc.code, waits) == (expected_exit, expected_waits), (duration, limit_headers, verdict)
+            else:
+                raise AssertionError("release admission exited without a verdict")
+        assert request.call_count == 1 + len(expected_waits)
 
 
 def test_native_diff_sidecar_inputs_route_the_web_workflow_explicitly() -> None:

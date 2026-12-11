@@ -27,11 +27,18 @@ export type BackgroundPreset = {
   title: string;
   section: "Background" | "Art";
   thumb?: string;
-  blendsWebsite?: boolean;
+  /** The picture painted inside the window; defaults to `thumb`. */
+  layer?: string;
 };
 
 export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
-  { id: "desktop", title: "Desktop Wallpaper", section: "Background", blendsWebsite: true },
+  // The page's own wallpaper (--next-wall in next-landing.css).
+  {
+    id: "desktop",
+    title: "Desktop Wallpaper",
+    section: "Background",
+    layer: "/next/live/bierstadt-storm-rockies.avif",
+  },
   { id: "none", title: "None", section: "Background" },
   {
     id: "monet-sunrise",
@@ -50,7 +57,6 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
     title: "A Storm in the Rocky Mountains · Albert Bierstadt",
     section: "Art",
     thumb: "/next/live/bierstadt-storm-rockies.avif",
-    blendsWebsite: true,
   },
   {
     id: "starry-night",
@@ -60,9 +66,12 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
   },
 ];
 
-export const ART_OVERLAY_LAYERS = DEMO_BACKGROUNDS.filter(
-  (b): b is BackgroundPreset & { thumb: string } => Boolean(b.thumb && !b.blendsWebsite),
-);
+// Every background paints its own layer inside the window, so the window
+// never shows the page (and the faded edges of its painting) through it.
+export const ART_OVERLAY_LAYERS = DEMO_BACKGROUNDS.flatMap((b) => {
+  const image = b.layer ?? b.thumb;
+  return image ? [{ id: b.id, image }] : [];
+});
 
 // `strokeWidth` is in the 24-unit box of the Lucide glyphs beside it, so it draws as thin as they do.
 function PhotoFrameIcon({ size = 16, strokeWidth = 1.6, className }: { size?: number; strokeWidth?: number; className?: string }) {

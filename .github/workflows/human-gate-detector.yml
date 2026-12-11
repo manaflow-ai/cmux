@@ -62,9 +62,10 @@ jobs:
           persist-credentials: false
           ref: feat-cmux-next
           path: detector
+          # The whole folder: the detector imports its neighbours (pr_author, job_deadline, ...). A per-file list
+          # missed job_deadline.py when #78511 added it, and run 48489353836 died on ModuleNotFoundError.
           sparse-checkout: |
-            scripts/ci/human_gate_detector.py
-            scripts/ci/pr_author.py
+            scripts/ci/
           sparse-checkout-cone-mode: false
       - name: Find agent gates on people's pull requests
         env:

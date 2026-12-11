@@ -1,3 +1,13 @@
+/* The painting behind the hero and every demo stage. */
+:root {
+  --next-wall: url("/next/live/bierstadt-storm-rockies.avif");
+  --next-wall-pos: center 54%;
+}
+
+:root.dark {
+  --next-wall: url("/next/live/dahl-cloud-study.avif");
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
@@ -280,13 +290,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--next-chip-bg);
   box-shadow: inset 0 0 0 1px var(--next-chip-ring), var(--next-chip-shadow);
+  /* The negative block margins keep the chip out of the line box, so each
+     subtitle line stays exactly 24px like the home page's. */
   vertical-align: middle;
-  margin: -2px 2px 0;
+  margin: -4px 1px;
   position: relative;
   cursor: pointer;
   z-index: 1;
@@ -307,8 +319,8 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 31px;
-  height: 31px;
+  width: 24px;
+  height: 24px;
   max-width: none;
   object-fit: contain;
   display: block;
@@ -320,7 +332,7 @@
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
-  margin: -2px 5px 0;
+  margin: -4px 3px;
 }
 
 .next-chip-stack .next-chip {
@@ -328,7 +340,7 @@
 }
 
 .next-chip-stack .next-chip + .next-chip {
-  margin-left: -6px;
+  margin-left: -5px;
 }
 
 .next-chip-stack .next-chip:nth-child(1) {
@@ -434,74 +446,37 @@
   }
 }
 
-/* Scenic painterly stage framing the floating interactive cmux NEXT window */
+/* Keep the window aligned with the hero copy and FAQ on smaller screens. */
 .next-hero-stage {
-  position: relative;
-  overflow: hidden;
-  margin-top: 24px;
-  padding: 16px 20px 28px;
+  padding-block: 28px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    margin-top: 28px;
-    padding: 18px 44px 34px;
+    padding-block: 36px 20px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .next-hero-stage {
+    /* Grow from the text column to the original 72rem limit. */
+    margin-inline: max(calc(48rem - 100vw), calc((100% - min(72rem, 100vw - 3rem)) / 2));
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 20px 68px 38px;
+    padding-block: 44px 24px;
   }
-}
-
-.next-hero-art {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: url("/next/live/bierstadt-storm-rockies.avif") center 58% / cover no-repeat;
-  /* Eased top dissolve so the painting melts cleanly into the hero canvas while staying full behind the window */
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.14) 5%,
-    rgba(0, 0, 0, 0.52) 12%,
-    rgba(0, 0, 0, 0.88) 22%,
-    #000 32%
-  );
-  pointer-events: none;
-}
-
-.dark .next-hero-art {
-  filter: brightness(0.68) contrast(1.08) saturate(0.95);
-}
-
-/* Subtle bottom vignette so the floating scene pills always read cleanly over the meadow */
-.next-hero-art-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 110px;
-  z-index: 1;
-  background: linear-gradient(to top, rgba(8, 10, 12, 0.42) 0%, rgba(8, 10, 12, 0) 100%);
-  pointer-events: none;
 }
 
 .next-hero-window-wrap {
   position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 1060px;
-  margin: 0 auto;
+}
+
+.next-hero-stage .cm-tour-hint {
+  color: var(--muted);
+  text-shadow: none;
 }
 
 /* On the painterly backdrop, keep the scene pills crisp frosted glass in both themes */
@@ -600,15 +575,32 @@
   background: #131317;
 }
 
-/* /next closing call to action: a cloud study behind the headline and the
-   Download button, darkened just enough for white text. */
+/* /next closing call to action: plain page background, just the headline
+   and the Download button. */
 .next-cta {
-  background:
-    linear-gradient(180deg, rgba(10, 14, 22, 0.18), rgba(10, 14, 22, 0.42)),
-    url("/next/live/dahl-cloud-study.avif") center 40% / cover no-repeat;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  background: none;
 }
 
-.next-cta h2 {
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
+
+/* The hero icon chips link to the apps they show (HeroSubtitle). */
+.next-chip-link {
+  text-decoration: none;
+  outline: none;
+}
+
+.next-chip-link:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--next-chip-ring),
+    0 0 0 2px #3b82f6;
+  z-index: 12;
+}
+
+@media (hover: hover) {
+  /* In the fanned-out agent stack, the chip under the pointer comes forward. */
+  .next-chip-stack .next-chip-link:hover {
+    z-index: 12;
+    box-shadow:
+      inset 0 0 0 1px var(--next-chip-ring),
+      0 8px 18px -4px rgba(0, 0, 0, 0.22);
+  }
 }

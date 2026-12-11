@@ -238,7 +238,8 @@
     "changelog": "سجل التغييرات",
     "community": "المجتمع",
     "jobs": "الوظائف",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "الوثائق الكلاسيكية"
   },
   "footer": {
     "product": "المنتج",
@@ -3544,6 +3545,10 @@
     "warning": "قد تحتوي الإصدارات الليلية على أخطاء أو ميزات غير مكتملة. إذا حدثت مشكلة، أبلغ عنها على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink> وارجع إلى النسخة المستقرة."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "قريبًا.",
+      "classicLink": "تبحث عن خطط cmux الكلاسيكية؟ راجع <link>أسعار cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "إصدارات تجريبية من تطبيق cmux القادم",
     "metaTitle": "cmux — المُضاعِف مفتوح المصدر للعمل مع الوكلاء",
@@ -3552,6 +3557,7 @@
     "download": "نزّل NEXT NIGHTLY لنظام Mac",
     "warning": "قد تحتوي إصدارات NEXT NIGHTLY على أخطاء أو ميزات غير مكتملة. إذا حدث خلل، أبلغ عنه على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink>، وعُد إلى الإصدار المستقر.",
     "landing": {
+      "classicCallout": "جرّب <link>cmux classic</link>",
       "tagline": "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
       "subtitle": "طرفيات Ghostty ومحادثات الوكلاء ومتصفحات Chromium في تطبيق واحد، ويتولى Chief تنسيق كل شيء. علامات تبويب عمودية، وحلقات إشعارات عندما يحتاج الوكلاء إلى الانتباه، وأجزاء مقسمة، وواجهة CLI للبرمجة.",
       "requirements": "Apple silicon · macOS 14 أو أحدث",
@@ -3559,39 +3565,39 @@
       "docsLink": "اقرأ التوثيق",
       "showcases": {
         "split": {
-          "title": "الوكلاء والطرفيات والمتصفحات في نافذة واحدة",
-          "body": "ابدأ أي شيء من محرر علامة التبويب الجديدة، ثم قسّمه بجوار ما تعمل عليه.",
+          "title": "نافذة واحدة. كل وكلائك.",
+          "body": "اسأل وقسّم وشغّل وتصفّح دون أن تغادرها.",
           "label": "cmux: سؤال لمحادثة وكيل، ثم فتح طرفية ومتصفح في تقسيمات",
           "points": {
-            "chats": {
-              "title": "محادثات الوكلاء",
-              "body": ": Claude Code وCodex وOpenCode وPi، لكل منها نموذجه ومستوى جهده"
+            "ask": {
+              "title": "اسأل عن أي شيء",
+              "body": "اكتب في علامة تبويب جديدة ويتولى الوكيل الباقي."
             },
-            "terminals": {
-              "title": "طرفيات Ghostty",
-              "body": ": شغّل أي وكيل سطر أوامر كما هو، مثل codex --yolo"
+            "split": {
+              "title": "قسّم",
+              "body": "⌘D يفتح جزءًا على اليمين، و⇧⌘D في الأسفل."
             },
-            "browser": {
-              "title": "علامات تبويب Chromium",
-              "body": ": مع إضافات Chrome وسجل التصفح وتسجيلات الدخول الخاصة بك"
+            "terminal": {
+              "title": "أي CLI",
+              "body": "Codex أو Claude Code أو أي أداة أخرى، في طرفية Ghostty."
             },
-            "splits": {
-              "title": "التقسيمات",
-              "body": ": ‏⌘D يقسّم إلى اليمين، و⇧⌘D يقسّم إلى الأسفل"
+            "models": {
+              "title": "اختر النموذج",
+              "body": "Opus أو Gemini أو GPT، لكل محادثة على حدة."
             },
-            "columns": {
-              "title": "أعمدة قابلة للتمرير",
-              "body": ": أعمدة بأسلوب Niri وشاشات ومساحات"
+            "extensions": {
+              "title": "إضافاتك معك",
+              "body": "علامات تبويب Chromium حقيقية مع إضافات Chrome الخاصة بك."
             },
-            "rings": {
-              "title": "حلقات الإشعارات",
-              "body": ": نقطة زرقاء في الشريط الجانبي عندما يحتاجك وكيل"
+            "keepGoing": {
+              "title": "واصل العمل",
+              "body": "يواصل الوكيل الإجابة بينما تتصفح."
             }
           }
         },
         "chief": {
           "title": "فوّض إلى Chief",
-          "body": "أخبر Chief بما تريد إنجازه. يبدأ الوكلاء في مساحات عمل خاصة بهم ويعود إليك بالروابط.",
+          "body": "أخبر Chief بما تريد إنجازه. يتذكر طريقة عملك، ويبدأ الوكلاء في مساحات عمل خاصة بهم ويعود إليك بالروابط.",
           "label": "cmux: ‏Chief يرسل الوكلاء ويبلّغ عن مساحات العمل",
           "points": {
             "status": {
@@ -3606,15 +3612,15 @@
               "title": "الـ harness الخاص بك",
               "body": ": شغّل Chief على Claude Code أو Codex، بنموذجك ومستوى جهدك"
             },
-            "home": {
-              "title": "الرئيسية",
-              "body": ": قائمة محادثات واحدة لـ Chief وكل وكيل"
+            "memory": {
+              "title": "الذاكرة",
+              "body": ": يتذكر ما تخبره به عبر المحادثات، في ملفات نصية يمكنك قراءتها وتعديلها"
             }
           }
         },
         "use": {
-          "title": "وكلاء يستخدمون متصفحك وجهاز Mac",
-          "body": "اذكر ‎@Browser Use‎ أو ‎@Computer Use‎ في أي محادثة. يعمل الوكيل في تقسيم متصفح بجوار محادثته، أو في تطبيقاتك الأخرى في الخلفية.",
+          "title": "وكلاء يستخدمون حاسوبك ومتصفحك",
+          "body": "اذكر @Computer Use أو @Browser Use في أي محادثة. يفتح الوكيل تطبيقاتك ويتنقل بين المواقع في قسم متصفح، في الخلفية، دون أن يأخذ مؤشرك.",
           "browserLabel": "cmux: وكيل يفتح cmux.com في تقسيم متصفح ويعثر على التوثيق",
           "computerLabel": "cmux: ‏Computer Use يفتح الآلة الحاسبة ويجمع 9 + 10 في الخلفية",
           "points": {
@@ -3662,6 +3668,7 @@
       },
       "faqTitle": "الأسئلة الشائعة",
       "faqMore": "المزيد من الأسئلة",
+      "communityMore": "المزيد من المجتمع",
       "faq": {
         "whatIs": {
           "q": "ما هو cmux؟",
@@ -3692,8 +3699,8 @@
           "a": "معها كلها. أي وكيل يعمل في طرفية يعمل في طرفية cmux: Claude Code وCodex وGemini CLI وOpenCode وAmp وAider وغيرها. والوكلاء الذين يدعمون Agent Client Protocol، مثل Claude Code وCodex وOpenCode وPi، يمكنهم أيضًا العمل كعلامات تبويب محادثة تعرض استدعاءات الأدوات والفروقات."
         },
         "orchestration": {
-          "q": "هل يمكنه تشغيل وكلاء كثيرين في الوقت نفسه؟",
-          "a": "نعم. Chief، المساعد في شاشة Home، يشغّل الوكلاء في مساحات عمل خاصة بهم، ويراقبهم، ويخبرك عندما يحتاج إليك أحدهم. يحصل كل وكيل فرعي على مساحة عمل ومحادثة خاصة به، فيمكنك فتحه وقراءته وإيقافه مثل أي وكيل آخر. <code>cmux agent launch-claude-teams</code> و<code>launch-codex-teams</code> يشغّلان أعضاء الفريق كلوحات."
+          "q": "ما هو Chief؟",
+          "a": "Chief، المساعد في شاشة Home، يشغّل الوكلاء في مساحات عمل خاصة بهم، ويراقبهم، ويخبرك عندما يحتاج إليك أحدهم. يحصل كل وكيل فرعي على مساحة عمل ومحادثة خاصة به، فيمكنك فتحه وقراءته وإيقافه مثل أي وكيل آخر. <code>cmux agent launch-claude-teams</code> و<code>launch-codex-teams</code> يشغّلان أعضاء الفريق كلوحات."
         },
         "notifications": {
           "q": "كيف تعمل الإشعارات؟",
@@ -3745,6 +3752,22 @@
         }
       },
       "ctaTitle": "وكلاؤك يستحقون موطنًا أفضل."
+    },
+    "tryInCmux": {
+      "title": "جرّب هذا فعليًا في cmux",
+      "download": "تنزيل لنظام Mac",
+      "notNow": "ليس الآن",
+      "chief": "هذه النافذة معاينة. في cmux، يجيب Chief ويشغّل الوكلاء نيابةً عنك.",
+      "agent": "هذه النافذة معاينة. في cmux، يتولى وكيل هذا الطلب ويبدأ العمل.",
+      "unknownTitle": "افتح {url} في cmux",
+      "unknownDetail": "تحتوي هذه المعاينة على بضع صفحات فقط. في cmux كل علامة تبويب هي Chromium حقيقي مع تسجيلات دخولك وإضافاتك.",
+      "trail": {
+        "browserUse": "يتنقل الوكلاء في صفحات كهذه باستخدام Browser Use في cmux.",
+        "bookmarks": "الإشارات المرجعية والسجل وتسجيلات الدخول تنتقل معك إلى cmux.",
+        "extensions": "تعمل إضافات Chrome الخاصة بك في علامات تبويب المتصفح في cmux.",
+        "profiles": "يحتفظ كل ملف تعريف للمتصفح بتسجيلات الدخول الخاصة به في cmux.",
+        "menu": "قائمة Chromium الكاملة موجودة في cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3804,7 +3827,10 @@
     "subtext": "انقر <link>هنا</link> إذا لم يبدأ التنزيل."
   },
   "testimonialSubtitles": {
-    "steipete": "منشئ OpenClaw. مؤسس PSPDFKit."
+    "steipete": "منشئ OpenClaw. مؤسس PSPDFKit.",
+    "mitchellh": "مبتكر Ghostty ومؤسس HashiCorp",
+    "schrockn": "مبتكر Dagster. شارك في ابتكار GraphQL.",
+    "egrefen": "مدير الأبحاث في Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "أصول العلامة",

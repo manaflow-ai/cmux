@@ -1,7 +1,9 @@
 "use client";
 
+import { useRef } from "react";
 import { GitHubMark, TerminalGlyph, XMark } from "./brand-marks";
 import type { DemoWorkspace } from "./interactive-data";
+import { useSidebarReorder } from "./use-sidebar-reorder";
 
 type Props = {
   workspaces: DemoWorkspace[];
@@ -15,6 +17,12 @@ type Props = {
   onSelectWorkspace: (id: string) => void;
   onOpenNewTab: () => void;
   onOpenPalette: () => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
+  /** Drag a workspace to move it before another (null: to the end). */
+  onReorder?: (id: string, beforeId: string | null) => void;
 };
 
 export function SidebarToggleGlyph() {
@@ -103,7 +111,14 @@ export function InteractiveSidebar({
   onSelectWorkspace,
   onOpenNewTab,
   onOpenPalette,
+  canGoBack = false,
+  canGoForward = false,
+  onBack,
+  onForward,
+  onReorder,
 }: Props) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const { draggingId, rowProps } = useSidebarReorder(listRef, onReorder);
   const visibleWorkspaces = showNewTabRow
     ? workspaces
     : workspaces.filter((ws) => ws.id !== "workspace-22");
@@ -132,10 +147,22 @@ export function InteractiveSidebar({
           >
             <SidebarToggleGlyph />
           </button>
-          <button type="button" className="cm-sb-ctrl-btn" aria-label="Back" tabIndex={-1}>
+          <button
+            type="button"
+            className={`cm-sb-ctrl-btn${canGoBack ? "" : " dim"}`}
+            aria-label="Back"
+            disabled={!canGoBack}
+            onClick={onBack}
+          >
             <NavArrowGlyph />
           </button>
-          <button type="button" className="cm-sb-ctrl-btn dim" aria-label="Forward" tabIndex={-1}>
+          <button
+            type="button"
+            className={`cm-sb-ctrl-btn${canGoForward ? "" : " dim"}`}
+            aria-label="Forward"
+            disabled={!canGoForward}
+            onClick={onForward}
+          >
             <NavArrowGlyph forward />
           </button>
         </div>
@@ -152,7 +179,7 @@ export function InteractiveSidebar({
       </div>
 
       {/* Chief row */}
-      <div className="cm-sb-list">
+      <div ref={listRef} className={`cm-sb-list${draggingId ? " is-reordering" : ""}`}>
         <button
           type="button"
           className={`cm-sb-chief${isChiefActive ? " selected" : ""}`}
@@ -181,8 +208,12 @@ export function InteractiveSidebar({
             <button
               key={ws.id}
               type="button"
-              className={`cm-sb-row${isSelected ? " selected" : ""}${glowClass}`}
+              className={`cm-sb-row${isSelected ? " selected" : ""}${glowClass}${
+                draggingId === ws.id ? " is-dragging" : ""
+              }`}
               data-tour={`sb-ws-${ws.id}`}
+              title="Drag to reorder"
+              {...rowProps(ws.id)}
               onClick={() => onSelectWorkspace(ws.id)}
               aria-current={isSelected ? "page" : undefined}
             >

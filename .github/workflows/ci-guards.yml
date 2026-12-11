@@ -186,6 +186,11 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_nightly_label_nightly_only.py
 
+      # A main twin of a feat-cmux-next workflow that signs with the web OTA key also passes its ML-DSA-87 partner.
+      - name: Validate main twins pass the PQ signing key
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_main_twin_passes_pq_signing_key.py
+
       - name: Validate machine-failure detection for focused reruns
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_machine_failure.py
@@ -260,6 +265,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_overflow_switch_routes.py
 
+      - name: Validate small overflow reads ask the gate label first
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_overflow_gate_first.py
+
       - name: Validate the runner pools and their reconciler
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_pools.py
@@ -283,6 +292,10 @@ jobs:
       - name: Validate no job names its runner only as literal labels
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
+
+      - name: Validate every web OTA signing env carries the ML-DSA-87 partner key
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_web_ota_pq_key_wired.py
 
       - name: Validate no Linux runs-on starts reading a variable
         if: ${{ matrix.group == 'ci' }}
@@ -716,6 +729,10 @@ jobs:
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_cloud_probe_team_grant.py
 
+      - name: Test the phone-sim rig account grant
+        if: ${{ matrix.group == 'preflight' }}
+        run: python3 tests/test_phone_sim_rig_grant.py
+
       - name: Test XCStrings catalog lint
         if: ${{ matrix.group == 'preflight' }}
         run: python3 tests/test_lint_xcstrings.py
@@ -934,6 +951,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_run_sources.py
 
+      - name: Validate the base-red fix approval qualifier
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_base_red_fix_qualifier.py
+
       - name: Validate the CLA quota re-run janitor
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cla_quota_rerun.py
@@ -1053,6 +1074,18 @@ jobs:
       - name: Validate scheduled workflows wait through GitHub API rate limits and 5xx
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflow_gh_retry.py
+
+      - name: Validate scheduled workflows use checked-in scripts/ci
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_scheduled_workflows_ci_stable_read.py
+
+      - name: Validate the owned-pool rescue has no remote scripts overlay
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_owned_pool_rescue_overlay_gate.py
+
+      - name: Validate a nightly that publishes nothing names why
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_publication_outcome.py
 
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
@@ -1237,6 +1270,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_blacksmith_labels.py
 
+      - name: Validate that every workflow DMG download retries a reset and is bounded
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_feed_dmg_download_retries.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
@@ -1260,6 +1297,10 @@ jobs:
       - name: Validate apt package installation helper
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_apt_ensure.py
+
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
 
       - name: Validate CLA metadata routing
         if: ${{ matrix.group == 'ci' }}
@@ -1649,6 +1690,10 @@ jobs:
       - name: Validate external TestFlight group assignment helper
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_testflight_external_distribution.py
+
+      - name: Validate internal TestFlight group assignment 404 retry
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_asc_assign_internal_group_retry.py
 
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}

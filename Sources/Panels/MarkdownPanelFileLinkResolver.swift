@@ -3,6 +3,13 @@ import Foundation
 enum MarkdownPanelFileLinkResolver {
     private static let markdownExtensions: Set<String> = ["md", "markdown", "mkd", "mdx"]
 
+    /// Classifies an already-resolved local filesystem path without stripping
+    /// `#` or `?`, which are valid filename characters on macOS.
+    static func isMarkdownFilePath(_ filePath: String) -> Bool {
+        let ext = (filePath as NSString).pathExtension.lowercased()
+        return markdownExtensions.contains(ext)
+    }
+
     static func isMarkdownPathLike(_ rawPath: String) -> Bool {
         let trimmed = stripFragmentAndQuery(rawPath)
         guard !trimmed.isEmpty else { return false }
@@ -36,7 +43,7 @@ enum MarkdownPanelFileLinkResolver {
 
         for path in candidatePaths {
             let standardized = (path as NSString).standardizingPath
-            guard isMarkdownPathLike(standardized) else { continue }
+            guard isMarkdownFilePath(standardized) else { continue }
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: standardized, isDirectory: &isDir), !isDir.boolValue {
                 return standardized

@@ -1,0 +1,177 @@
+name: RC Intel dry run
+
+# Leo, 2026-12-10: "make sure it's only for the release candiddate and its workflow an making it good without
+# actually releasing. just... make sure we can compile aon intel mac and the stuff is repeatable".
+#
+# Daily, and by dispatch, this moves branch rc/dry/intel-check to a feat-cmux-next commit (the tip by default) and
+# dispatches the RC build (nightly.yml) on it. decide.cjs (cmux-infra#4383) reads an rc/dry/ ref as the RC build
+# that publishes nothing: track rc, variants universal + thin arm64 + thin x86_64, signed and notarized, then
+# publish-nightly's branch path (workflow artifacts only: no tag, release, feed or appcast). The job token moves the
+# ref, so GitHub starts no push run for it; the dispatch is the one build.
+#
+# It refuses to dispatch unless both the commit's own decide.cjs and the overlay's (ci-infra/stable, or
+# vars.CI_INFRA_PIN) know rc/dry/: a decide without it would read the ref as a real RC and publish it.
+#
+# verdict: when that build finishes, this workflow goes red with the failed jobs named if the RC build failed, so a
+# broken Intel compile, signature or notarization shows here every day.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: feat-cmux-next commit (40 hex) to build; empty builds the tip
+        required: false
+        default: ''
+        type: string
+  workflow_run:
+    workflows: ["Nightly macOS build"]
+    branches: ["rc/dry/**"]
+    types: [completed]
+
+permissions: {}
+
+# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and the verdict.
+concurrency:
+  group: ${{ github.event_name == 'workflow_run' && 'rc-intel-dry-run-verdict' || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
+  cancel-in-progress: false
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # `workflows:` spells display names; this is the file behind it (tests/test_ci_workflow_run_sources.py).
+  SOURCE_WORKFLOW_PATHS: .github/workflows/nightly.yml
+
+jobs:
+  # Holds only the cmux-bot App key to dispatch nightly.yml on rc/dry/intel-check.
+  dispatch:
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name != 'workflow_run'
+    concurrency:
+      group: ${{ inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
+      cancel-in-progress: false
+    permissions:
+      actions: write # dispatch nightly.yml
+      contents: write # move rc/dry/intel-check
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 20
+    env:
+      # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+      GH_BUDGET_WAIT_MAX_SECONDS: "900"
+      BRANCH: rc/dry/intel-check
+    steps:
+      - name: Checkout the GitHub API wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits and 5xx in this job
+        working-directory: ${{ github.workspace }}
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      - name: Move rc/dry/intel-check to the commit (no push run)
+        id: move
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA_INPUT: ${{ inputs.sha }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          set -euo pipefail
+          sha="${SHA_INPUT:-$(gh api "repos/$GITHUB_REPOSITORY/commits/feat-cmux-next" -q .sha)}"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
+          for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
+            if ! gh api "repos/$GITHUB_REPOSITORY/contents/scripts/ci/nightly-steps/decide.cjs?ref=$ref" -q .content \
+                | base64 -d | grep -qF "startsWith('rc/dry/')"; then
+              echo "::error title=RC dry run refused::decide.cjs at $ref does not know rc/dry/, so this ref would publish as a real RC. Nothing moved or dispatched."
+              exit 1
+            fi
+          done
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # The job token shares the repository's hourly pool with every workflow; spent, the dispatch 403s. The cmux
+      # bot App's token has its own hour; the job token stays the fallback. Detector: scripts/ci/cron_dispatch_token_lint.py.
+      - name: Mint the cmux bot App token
+        id: cmux-bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+      - name: Read the cmux-bot budget before the dispatch
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py start rc-intel-dry-run/dispatch --floor pass
+      - name: Dispatch the RC dry run (nightly.yml on rc/dry/intel-check)
+        env:
+          # Below the floor the App token is not spent: the job token dispatches.
+          GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
+          SHA: ${{ steps.move.outputs.sha }}
+        run: |
+          gh workflow run nightly.yml -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "RC dry run of $SHA dispatched on $BRANCH" >> "$GITHUB_STEP_SUMMARY"
+      - name: Read the cmux-bot budget after the dispatch
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/app_spend_mark.py end rc-intel-dry-run/dispatch
+
+  verdict:
+    if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run'
+    concurrency:
+      group: rc-intel-dry-run-verdict
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 10
+    env:
+      GH_BUDGET_WAIT_MAX_SECONDS: "300"
+    steps:
+      - name: Checkout the GitHub API wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits and 5xx in this job
+        working-directory: ${{ github.workspace }}
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      - name: Fail when the RC dry run failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' | paste -sd ';' -)"
+          echo "RC dry run $RUN_URL ($HEAD_BRANCH): $CONCLUSION${failed:+; failed: $failed}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CONCLUSION" != success ]; then
+            echo "::error title=RC Intel dry run $CONCLUSION::$RUN_URL${failed:+ failed: $failed}"
+            exit 1
+          fi

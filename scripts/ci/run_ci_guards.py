@@ -299,6 +299,27 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def without_auto_maintenance(env: dict[str, str]) -> dict[str, str]:
+    """Append maintenance.auto=false to env's GIT_CONFIG_* pairs, once (git reads the last pair for a key).
+
+    `git commit`, `fetch` and `clone` start a detached `git maintenance run --auto` that outlives the command; a guard
+    test that copies or removes its temp repo right after races it (cmux#78692: `cp -a` failed on a vanishing
+    .git/objects/maintenance.lock). Every guard step inherits this; a test that rebuilds its git env from scratch
+    still loads tests/git_fixture_env.py itself."""
+    out = dict(env)
+    count = int(out.get("GIT_CONFIG_COUNT") or 0)
+    last = None
+    for index in range(count):
+        if out.get(f"GIT_CONFIG_KEY_{index}") == "maintenance.auto":
+            last = out.get(f"GIT_CONFIG_VALUE_{index}", "")
+    if last is not None and last.strip().lower() in {"false", "no", "off", "0"}:
+        return out
+    out[f"GIT_CONFIG_KEY_{count}"] = "maintenance.auto"
+    out[f"GIT_CONFIG_VALUE_{count}"] = "false"
+    out["GIT_CONFIG_COUNT"] = str(count + 1)
+    return out
+
+
 def is_stateful(unit: Unit) -> bool:
     """Steps that hand state to later steps must run in order."""
     return any(
@@ -630,7 +651,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     clean_at_start = tree_is_clean()
-    env = dict(os.environ)
+    env = without_auto_maintenance(dict(os.environ))
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if sys.platform != "linux":

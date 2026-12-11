@@ -173,6 +173,7 @@ jobs:
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
       should_publish: ${{ steps.decide.outputs.should_publish }}
+      skip_reason: ${{ steps.decide.outputs.skip_reason }}
       variants: ${{ steps.decide.outputs.variants }}
       legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
       fast_build: ${{ steps.decide.outputs.fast_build }}
@@ -190,6 +191,7 @@ jobs:
       entitlements: ${{ steps.decide.outputs.entitlements }}
       icon_name: ${{ steps.decide.outputs.icon_name }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -224,6 +226,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # A fallback may inherit another job's full or sparse checkout on a reused
+      # self-hosted runner. Remove it before actions/checkout tries to change
+      # sparse modes; git will refuse to remove stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -337,6 +345,7 @@ jobs:
       short_sha: ${{ needs.decide-main.outputs.short_sha || steps.decide.outputs.short_sha }}
       published_sha: ${{ needs.decide-main.outputs.published_sha || steps.decide.outputs.published_sha }}
       should_publish: ${{ needs.decide-main.outputs.should_publish || steps.decide.outputs.should_publish }}
+      skip_reason: ${{ needs.decide-main.outputs.skip_reason || steps.decide.outputs.skip_reason }}
       variants: ${{ needs.decide-main.outputs.variants || steps.decide.outputs.variants }}
       legacy_variant: ${{ needs.decide-main.outputs.legacy_variant || steps.decide.outputs.legacy_variant }}
       fast_build: ${{ needs.decide-main.outputs.fast_build || steps.decide.outputs.fast_build }}
@@ -389,6 +398,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # The fallback must not reuse a previous job's index or sparse-checkout
+      # metadata. In particular, changing sparse modes can leave decide with a
+      # partial tree or fail on stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -850,6 +865,9 @@ jobs:
             core.setOutput('short_sha', headSha.slice(0, 7));
             core.setOutput('published_sha', publishedSha || '');
             core.setOutput('should_publish', shouldPublish ? 'true' : 'false');
+            // A false build/publish decision must never disappear as a green, unexplained run.
+            // The final publication-outcome job consumes this value and fails closed when it is empty.
+            core.setOutput('skip_reason', appBuildSelected && shouldPublish ? '' : decisionReason);
             core.summary
               .addHeading(`${channelIdentity.releaseName} build decision`)
               .addTable([
@@ -932,6 +950,7 @@ jobs:
     env:
       # A nightly delivery job waits through one whole hourly API reset (3600s + 300s) rather
       # than lose the night's build; then it fails loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -1858,6 +1877,8 @@ jobs:
     outputs:
       trusted: ${{ steps.pick.outputs.trusted }}
       cloud: ${{ steps.pick.outputs.cloud }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
       # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
@@ -1987,6 +2008,7 @@ jobs:
     # build, not only a warm one.
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2608,7 +2630,10 @@ jobs:
           # actions/checkout is depth 1 here, so a bare `git log -1 -- cmux-tui` would answer
           # HEAD. The resolver deepens as needed and may bundle the newest *published*
           # client when the latest cmux-tui commit has no artifacts yet (it warns when it does).
-          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5)"
+          # A bounded ancestry walk can miss the last published client during a
+          # long publisher outage. latest/ is advanced only after its payload,
+          # so the nightly can keep moving with that last-known-good build.
+          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5 --fallback-latest)"
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$cmux_tui_commit" >> "$GITHUB_OUTPUT"
 
@@ -3988,6 +4013,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 30
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
       CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -4498,3 +4524,38 @@ jobs:
               // commit, which supersedes nothing), unless a newer publication already did.
               releaseTag: process.env.CHANNEL_RELEASE_TAG,
             });
+
+  # GitHub treats a graph made entirely of successful and skipped jobs as a successful run. Keep
+  # that from hiding a missed nightly: every non-publication must carry decide's explicit reason,
+  # while a normal publishing build records the notarization continuation handoff. This job is the
+  # final fail-closed witness and exposes the result for API consumers as well as in the summary.
+  publication-outcome:
+    needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
+    if: "!cancelled()"
+    timeout-minutes: 5
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+      skip_reason: ${{ steps.outcome.outputs.skip_reason }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nightly_publication_outcome.py
+          sparse-checkout-cone-mode: false
+      - name: Require a publication or an allowed skip
+        id: outcome
+        env:
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          SHOULD_BUILD: ${{ needs.decide.outputs.should_build }}
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          DECIDE_SKIP_REASON: ${{ needs.decide.outputs.skip_reason }}
+          BUILD_RESULT: ${{ needs.build-nightly-app.result }}
+          SIGN_RESULT: ${{ needs.build-sign-notarize-nightly.result }}
+          VERIFY_RESULT: ${{ needs.verify-signed-nightly.result }}
+          PUBLISH_RESULT: ${{ needs.publish-nightly.result }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
+          PROBE_MODE: ${{ inputs.probe_mode || 'off' }}
+          PROMOTE_SHA: ${{ inputs.promote_nightly_next_sha || '' }}
+        run: python3 scripts/ci/nightly_publication_outcome.py

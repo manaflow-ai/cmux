@@ -994,7 +994,9 @@
 }
 
 /* Bottom composer: the agent pane's floating box (48 px, 16 px radius, no ring) and its footer of
-   28 px pill buttons, 14 px below it and 18 px above the pane's bottom edge. */
+   28 px pill buttons, measured off a 2x capture of the real app: the footer's center sits 18 px
+   below the box, the shield lines up under the box's + (15 px in), and the model name ends 8 px
+   inside the box's right edge. */
 .cmux-demo .cm-chat-composer-wrap {
   flex: none;
   padding: 0 16px 18px;
@@ -1065,12 +1067,13 @@
 
 .cmux-demo .cm-chat-foot {
   height: 28px;
-  margin-top: 14px;
-  padding: 0 10px 0 15px;
+  margin-top: 4px;
+  /* The pill buttons' own 8 px padding brings their content to 15 px / 8 px in. */
+  padding: 0 0 0 7px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 18px;
 }
 
@@ -1105,7 +1108,7 @@
 .cmux-demo .cm-foot-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
 }
 
 .cmux-demo .cm-mp-anchor {
@@ -2104,6 +2107,12 @@
   font: inherit;
   font-size: 13.5px;
   outline: none;
+}
+
+/* Empty and focused, the amber caret stands in for the native one (typing-focus.ts). */
+.cmux-demo .cm-nt-input:placeholder-shown,
+.cmux-demo .mp-search-input:placeholder-shown {
+  caret-color: transparent;
 }
 
 .cmux-demo .cm-nt-input::placeholder {
@@ -3500,38 +3509,6 @@
   white-space: nowrap;
 }
 
-.cmux-demo .cm-nt-quick {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: nowrap;
-  gap: 5px;
-}
-
-.cmux-demo .cm-nt-quick-btn {
-  height: 25px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.075);
-  color: #cfd3dc;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font: inherit;
-  font-size: 11px;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
-}
-
-.cmux-demo .cm-nt-quick-btn:hover {
-  background: rgba(255, 255, 255, 0.11);
-  color: #ffffff;
-}
-
 /* ---------- Chief iMessage-style view (Lucas's 5.15.25 PM screenshot) ---------- */
 .cmux-demo .cm-chief-pane {
   position: relative;
@@ -3563,6 +3540,17 @@
     rgba(13, 13, 15, 0.98) 0%,
     rgba(13, 13, 15, 0.9) 70%,
     rgba(13, 13, 15, 0) 100%
+  );
+}
+
+/* On a painted background the header only tints and blurs what scrolls under
+   it, instead of a near-black band that fades into the painting. */
+.cmux-demo .cm-window.is-monet .cm-chief-head {
+  background: linear-gradient(
+    to bottom,
+    rgba(10, 12, 16, 0.42) 0%,
+    rgba(10, 12, 16, 0.24) 65%,
+    rgba(10, 12, 16, 0) 100%
   );
 }
 
@@ -7946,4 +7934,275 @@
   padding: 0 10px 4px;
   font-size: 11.5px;
   color: rgba(255, 255, 255, 0.7);
+}
+
+/* /next: the tour deck is one compact row at every width (it used to wrap
+   into a tall two-row pill). Buttons size to their label, chapters never
+   wrap: below 1100px only the current chapter keeps its label, and the row
+   scrolls sideways if it still does not fit. */
+.cm-tour-deck,
+.dark .cm-tour-deck {
+  flex-direction: row;
+  max-width: calc(100% - 24px);
+}
+
+.cm-tour-deck-top {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.cm-tour-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.cm-tour-ctl,
+.dark .cm-tour-ctl {
+  width: auto;
+  flex: none;
+  gap: 5px;
+}
+
+.cm-tour-chapters {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-left: 4px;
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.cm-tour-chapters::-webkit-scrollbar {
+  display: none;
+}
+
+.cm-tour-ch,
+.dark .cm-tour-ch {
+  flex: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .cm-tour-ch:not(.on) .cm-tour-ch-lbl {
+    display: none;
+  }
+
+  .cm-tour-ch:not(.on),
+  .dark .cm-tour-ch:not(.on) {
+    padding: 0 4px;
+  }
+}
+
+/* A message from another session (cmux agent send), as the app shows it:
+   the sender's mark, a chip with its name, a one-line preview. */
+.cmux-demo .cm-msg-peer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--cm-muted, rgba(255, 255, 255, 0.6));
+  font-size: 13px;
+}
+
+.cmux-demo .cm-msg-peer-chip {
+  flex-shrink: 0;
+  max-width: 46%;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmux-demo .cm-msg-peer-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The shell takes focus on click so ⌘D / ⌘K reach it (live-demo.tsx). */
+.cmux-demo-shell:focus {
+  outline: none;
+}
+
+/* /next: the deck's buttons and chapters share one text box (size, weight
+   and line height) so "Done" and "Replay tour" sit on the chapters'
+   baseline. */
+.cm-tour-ctl,
+.dark .cm-tour-ctl,
+.cm-tour-ctl.primary,
+.dark .cm-tour-ctl.primary,
+.cm-tour-ch,
+.dark .cm-tour-ch {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.cm-tour-ctl > span,
+.cm-tour-ch-lbl {
+  line-height: 1;
+}
+
+.cm-tour-ctl svg {
+  flex: none;
+}
+
+/* /next: the deck reads like a native macOS control, all greys. Finished
+   chapters keep a neutral number, the current one is the selected segment;
+   no blue. Light page: a frosted light material instead of a grey slab. */
+.cm-tour-ch.done .cm-tour-ch-num,
+.dark .cm-tour-ch.done .cm-tour-ch-num {
+  background: rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.cm-tour-ch.done,
+.dark .cm-tour-ch.done {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+:root:not(.dark) .cm-tour-deck {
+  background: #ffffff;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+:root:not(.dark) .cm-tour-chapters {
+  border-left-color: rgba(0, 0, 0, 0.08);
+}
+
+:root:not(.dark) .cm-tour-ctl,
+:root:not(.dark) .cm-tour-ch,
+:root:not(.dark) .cm-tour-ch.done {
+  color: rgba(0, 0, 0, 0.55);
+  box-shadow: none;
+}
+
+:root:not(.dark) .cm-tour-ctl.primary,
+:root:not(.dark) .cm-tour-ch.on {
+  background: rgba(0, 0, 0, 0.06);
+  color: rgba(0, 0, 0, 0.88);
+  box-shadow: none;
+}
+
+:root:not(.dark) .cm-tour-ctl:hover,
+:root:not(.dark) .cm-tour-ch:hover {
+  background: rgba(0, 0, 0, 0.05);
+  color: rgba(0, 0, 0, 0.88);
+}
+
+:root:not(.dark) .cm-tour-ch-num,
+:root:not(.dark) .cm-tour-ch.done .cm-tour-ch-num {
+  background: rgba(0, 0, 0, 0.07);
+  color: rgba(0, 0, 0, 0.6);
+}
+
+:root:not(.dark) .cm-tour-ch.on .cm-tour-ch-num {
+  background: rgba(0, 0, 0, 0.85);
+  color: #fff;
+}
+
+/* /next: the deck's controls are icon-only round buttons. */
+.cm-tour-ctl.is-icon,
+.dark .cm-tour-ctl.is-icon {
+  justify-content: center;
+  width: 24px;
+  padding: 0;
+  border-radius: 999px;
+}
+
+/* The app's provider rail has no focus ring: a focused tab shows the same
+   soft fill as hover instead of the browser's blue outline. */
+.cmux-demo .mp-rail-btn:focus {
+  outline: none;
+}
+.cmux-demo .mp-rail-btn:focus-visible:not(.on) {
+  background: rgba(var(--mp-fg-rgb), 0.06);
+}
+
+/* The typeable shell (fake-shell.tsx): scrolls like a terminal, keeps the
+   real input invisible under the drawn prompt. */
+.cmux-demo .cm-term-shell {
+  display: block;
+  overflow-y: auto;
+  scrollbar-width: none;
+  cursor: text;
+}
+.cmux-demo .cm-term-shell::-webkit-scrollbar {
+  display: none;
+}
+.cmux-demo .cm-term-shell .cm-term-cmd-row {
+  position: relative;
+}
+.cmux-demo .cm-term-shell-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+  outline: none;
+  cursor: text;
+}
+
+.cmux-demo .mp-right[aria-disabled="true"] {
+  opacity: 0.45;
+}
+
+/* ---------- Inline @Mention Pills in the live demo chat (moved from the removed scenes) ---------- */
+
+.scn-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  height: 20px;
+  padding: 0 6.5px 0 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e6ef;
+  font-size: 11.5px;
+  font-weight: 470;
+  white-space: nowrap;
+  vertical-align: -2px;
+}
+
+.scn-mention.is-compact {
+  height: 19px;
+  padding: 0 5.5px 0 2.5px;
+  font-size: 11px;
+  margin-right: 2px;
+}
+
+.scn-mention-ic {
+  width: 14px;
+  height: 14px;
+  border-radius: 3.5px;
+  background: radial-gradient(circle at 50% 45%, #163360 0%, #090e18 100%);
+  box-shadow: inset 0 0 0 0.5px rgba(98, 216, 251, 0.28);
+  color: #62d8fb;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.scn-mention.is-chat .scn-mention-ic {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
 }

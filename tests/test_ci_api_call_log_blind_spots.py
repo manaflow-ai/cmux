@@ -90,6 +90,11 @@ class BlindSpots(unittest.TestCase):
         pending = self.temp / "api-call-log" / "pending.log"
         return gh_calls(done.stderr + (pending.read_text() if pending.exists() else ""))
 
+    def test_step_bootstrap_survives_nounset_and_nested_shells(self) -> None:
+        done = self.step("set -u; printf 'outer\\n'; bash -euo pipefail -c \"printf 'nested\\n'\"")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["outer", "nested"])
+
     def test_python_in_isolated_mode_gets_the_hook(self) -> None:
         script = self.root / "probe.py"
         script.write_text("import http.client, sys\n"
@@ -150,6 +155,108 @@ class BlindSpots(unittest.TestCase):
         self.assertEqual(len(named), 2, calls)
         self.assertTrue(all(c[-1].endswith(f"tok={token}]") for c in named), calls)
 
+    def spill_gh(self) -> None:
+        """A gh whose hour depends on the token: the job token is on a 5,000 hour, pool-a has 9000 left, pool-b
+        12000, pool-bad 11000 but answers every call 403. Anything else prints the token it ran with."""
+        self.write_exe("gh", """#!/bin/sh
+            case "$*" in
+              *rate_limit*)
+                case "$GH_TOKEN" in
+                  job-token) printf '4990\\t10\\t1795297923\\n' ;;
+                  pool-a) printf '3500\\t9000\\t1795297923\\n' ;;
+                  pool-b) printf '500\\t12000\\t1795297923\\n' ;;
+                  pool-bad) printf '1500\\t11000\\t1795297923\\n' ;;
+                  *) printf '0\\t12500\\t1795297923\\n' ;;
+                esac ;;
+              *)
+                if [ "$GH_TOKEN" = pool-bad ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+                echo "ran with $GH_TOKEN"
+                echo "note on stderr" >&2 ;;
+            esac
+            """)
+
+    def spill_step(self, script: str, pool: str = "pool-a pool-b", **extra_env: str) -> subprocess.CompletedProcess:
+        return self.step(script, extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                            "CI_READ_POOL_TOKENS": pool, **extra_env})
+
+    def test_a_read_on_the_job_token_spills_to_the_pool_token_with_most_left(self) -> None:
+        self.spill_gh()
+        commands = (
+            "gh api repos/o/r/pulls/1 --jq .x",
+            "gh pr view 1 --repo o/r",
+            "gh pr diff -p 1 -R o/r",
+            "gh pr checks --interval 5 1 -R o/r",
+            "gh issue view --json number '#1' -R o/r",
+            "gh run list -R o/r",
+        )
+        done = self.spill_step("; ".join(commands))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with pool-b"] * len(commands))
+        self.assertEqual(done.stderr.count("note on stderr"), len(commands), done.stderr)
+        named = [c for c in self.lines(done) if "gh-bucket" not in c[-1]]
+        self.assertEqual(len(named), len(commands), named)
+        self.assertTrue(all(" spill=" in c[-1] for c in named), named)
+        self.assertNotIn("pool-b", done.stderr.replace("ran with pool-b", ""))
+        self.assertEqual(list((self.temp / "api-call-log").glob("pace-*")), [])
+
+    def test_writes_other_repositories_and_unnamed_repos_stay_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api -X PATCH repos/o/r/pulls/1 -f title=t; gh api repos/o/r/issues/1/labels -f labels[]=x;"
+                               " gh api repos/other/r/pulls/1; gh pr view 1; gh workflow run x.yml -R o/r;"
+                               " gh api repos/o/r/pulls/1 --input - </dev/null; gh run download 5 -R o/r; gh api graphql -f query=q")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * 8)
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_ambiguous_arguments_keep_the_job_token(self) -> None:
+        self.spill_gh()
+        commands = (
+            "gh api repos/o/r/pulls/1 -XPATCH",
+            "gh api repos/o/r/pulls/1 -ftitle=t",
+            "gh api repos/o/r/pulls/1 -X GET -F payload=@- </dev/null",
+            "gh api repos/o/r/pulls/1 -X GET --field=payload=@- </dev/null",
+            "gh api repos/o/r/../different/pulls/1",
+            "gh pr view -R o/r https://github.com/o/different/pull/1",
+            "gh issue view -R o/r https://github.com/o/different/issues/1",
+            "gh pr view -R o/r user:head-branch",
+            "gh pr view -R o/r",
+            "gh pr checks -R o/r --interval 10",
+            "gh pr list -R o/r --search 'repo:o/another'",
+            "gh issue list -R o/r -S 'repo:o/another'",
+            "gh pr list -R o/r --search=repo:o/another",
+            "gh pr checks -R o/r --interval 10 HTTPS://github.com/o/different/pull/1",
+            "gh pr checks -R o/r 1 --interval HTTPS://github.com/o/different/pull/1",
+            "GH_HOST=enterprise.example gh api repos/o/r/pulls/1",
+        )
+        done = self.spill_step("; ".join(commands))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"] * len(commands))
+        self.assertFalse(any(" spill=" in c[-1] for c in self.lines(done)))
+
+    def test_a_job_token_on_a_bigger_hour_or_no_pool_never_spills(self) -> None:
+        self.spill_gh()
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "app-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-a"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with app-token"])
+        for pool in ("", "   "):
+            done = self.spill_step("gh api repos/o/r/pulls/1", pool=pool)
+            self.assertEqual(done.stdout.splitlines(), ["ran with job-token"], pool)
+        done = self.step("gh api repos/o/r/pulls/1", extra_env={"GH_TOKEN": "job-token", "GITHUB_REPOSITORY": "o/r",
+                                                                 "CI_READ_POOL_TOKENS": "pool-b",
+                                                                 "API_CALL_LOG_READ_POOL": "off"})
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token"])
+
+    def test_a_pool_token_that_fails_runs_the_read_again_on_the_job_token(self) -> None:
+        self.spill_gh()
+        done = self.spill_step("gh api repos/o/r/pulls/1; echo status=$?", pool="pool-a pool-bad")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["ran with job-token", "status=0"])
+        self.assertNotIn("403", done.stderr)
+        calls = self.lines(done)
+        (miss,) = [call[-1] for call in calls if call[-1].startswith("spill-miss")]
+        (pace,) = list((self.temp / "api-call-log").glob("pace-*"))
+        self.assertEqual(miss, f"spill-miss [gh tok={pace.name.removeprefix('pace-')}]")
+
     def test_a_path_without_curl_or_python_still_has_neither(self) -> None:
         # workers/iroh-v2's deploy guard refuses when `command -v curl` fails; a wrapper function named curl made it
         # succeed on a PATH with no curl (PR #49486's iroh-v2 backend job, 2026-11-21). The child bash inherits the
@@ -175,7 +282,9 @@ class BlindSpots(unittest.TestCase):
                           "for c in python3 curl; do printf '%s %s\\n' \"$c\" \"$(command -v $c)\"; done\n"
                           "type -t python3 curl\n")
         nested.chmod(0o755)
-        done = self.step(f"{nested}; bash -c 'command -v python3'")
+        # Exporting the step wrappers models a runner that carries shell functions into a child shell. The child
+        # must clear those wrappers before sourcing BASH_ENV, otherwise command -v reports the function name.
+        done = self.step(f"export -f python3 curl; {nested}; bash -c 'command -v python3'")
         self.assertEqual(done.returncode, 0, done.stderr)
         out = done.stdout.splitlines()
         self.assertEqual(out[0], f"python3 {shutil.which('python3', path=f'{self.bin}:{os.environ['PATH']}')}")
@@ -337,6 +446,60 @@ class ShimPace(unittest.TestCase):
         self.assertEqual(github_token_pace.JITTER, 30)
         self.assertIn("0.04 + 0.96 * share", shim)
         self.assertIn("rand() * 30", shim)
+
+
+READ_POOL_ENV = "CI_READ_POOL_TOKENS"
+READ_POOL_VALUE = " ".join(f"${{{{ secrets.CI_READ_POOL_TOKEN_{i} }}}}" for i in range(1, 4))
+JOB_TOKEN = re.compile(r"\b(?:github\s*\.\s*token|secrets\s*\.\s*github_token)\b", re.IGNORECASE)
+
+
+def read_pool_jobs(document: dict) -> set[str]:
+    import yaml
+    from test_ci_fork_runner_routing import SECRET_MARKER
+
+    events = document.get("on") or {}
+    triggers = {events} if isinstance(events, str) else set(events)
+    if triggers & {"pull_request", "pull_request_target", "workflow_call"}:
+        return set()
+
+    shared_env = document.get("env", {})
+    jobs = set()
+    for name, job in document.get("jobs", {}).items():
+        if "runs-on" not in job:
+            continue
+        job_env = job.get("env", {}).copy()
+        job_env.pop(READ_POOL_ENV, None)
+        logger = job_env.get("BASH_ENV", shared_env.get("BASH_ENV", ""))
+        body = yaml.safe_dump([shared_env, dict(job, env=job_env)], sort_keys=False, width=100000)
+        if "api-call-log" in logger and SECRET_MARKER.search(body) and JOB_TOKEN.search(body):
+            jobs.add(name)
+    return jobs
+
+
+class ReadSpillWiring(unittest.TestCase):
+    def test_read_pool_is_scoped_to_existing_secret_jobs_that_log_job_token_calls(self) -> None:
+        import yaml
+
+        missing, leaked = [], []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            text = path.read_text(encoding="utf-8")
+            document = yaml.load(text, Loader=yaml.BaseLoader) or {}
+            eligible = read_pool_jobs(document)
+            placed = 0
+            for name in sorted(eligible):
+                job = document["jobs"][name]
+                if job.get("env", {}).get(READ_POOL_ENV) == READ_POOL_VALUE:
+                    placed += 1
+                else:
+                    missing.append(f"{path.name}:{name}")
+
+            # A wired job has one env key and three secret references. Any extra
+            # reference could pass the pool into a reusable workflow or another job.
+            if len(re.findall(r"\bCI_READ_POOL_TOKEN(?:S|_[0-9]+)\b", text, re.IGNORECASE)) != placed * 4:
+                leaked.append(path.name)
+
+        self.assertEqual(leaked, [], "read pool references belong only in eligible job env blocks")
+        self.assertEqual(missing, [], "add the read pool env to the existing secret jobs listed")
 
 
 if __name__ == "__main__":

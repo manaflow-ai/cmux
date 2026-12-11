@@ -238,7 +238,8 @@
     "changelog": "Zapisnik promjena",
     "community": "Zajednica",
     "jobs": "Poslovi",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klasična dokumentacija"
   },
   "footer": {
     "product": "Proizvod",
@@ -3547,6 +3548,10 @@
     "warning": "Nightly verzije mogu sadržavati greške ili nepotpune funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHubu</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i prebacite se na stabilnu verziju."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Uskoro.",
+      "classicLink": "Tražite planove za klasični cmux? Pogledajte <link>cijene za cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Pregledne verzije sljedeće cmux aplikacije",
     "metaTitle": "cmux — multiplekser otvorenog koda za rad s agentima",
@@ -3555,6 +3560,7 @@
     "download": "Preuzmi NEXT NIGHTLY za Mac",
     "warning": "NEXT NIGHTLY verzije mogu sadržavati greške ili nedovršene funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHub</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i vratite se na stabilnu verziju.",
     "landing": {
+      "classicCallout": "Isprobajte <link>cmux classic</link>",
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
       "requirements": "Apple silicon · macOS 14 ili noviji",
@@ -3562,39 +3568,39 @@
       "docsLink": "Pročitajte dokumentaciju",
       "showcases": {
         "split": {
-          "title": "Agenti, terminali i preglednici u jednom prozoru",
-          "body": "Pokrenite bilo šta iz composera nove kartice, pa ga podijelite pored onoga na čemu radite.",
+          "title": "Jedan prozor. Svi agenti.",
+          "body": "Pitajte, dijelite, pokrećite i pregledajte bez napuštanja prozora.",
           "label": "cmux: pitanje u chatu s agentom, zatim terminal i preglednik u podjelama",
           "points": {
-            "chats": {
-              "title": "Chatovi s agentima",
-              "body": ": Claude Code, Codex, OpenCode i Pi, svaki sa svojim modelom i nivoom truda"
+            "ask": {
+              "title": "Pitajte bilo šta",
+              "body": "Upišite u novu karticu i agent preuzima."
             },
-            "terminals": {
-              "title": "Ghostty terminali",
-              "body": ": pokrenite bilo kojeg CLI agenta kakav jeste, npr. codex --yolo"
+            "split": {
+              "title": "Podijelite",
+              "body": "⌘D otvara panel desno, ⇧⌘D ispod."
             },
-            "browser": {
-              "title": "Chromium kartice",
-              "body": ": s vašim Chrome ekstenzijama, historijom i prijavama"
+            "terminal": {
+              "title": "Bilo koji CLI",
+              "body": "Codex, Claude Code ili bilo šta drugo, u Ghostty terminalu."
             },
-            "splits": {
-              "title": "Podjele",
-              "body": ": ⌘D dijeli udesno, ⇧⌘D dijeli nadolje"
+            "models": {
+              "title": "Odaberite model",
+              "body": "Opus, Gemini ili GPT, za svaki chat posebno."
             },
-            "columns": {
-              "title": "Kolone koje se skrolaju",
-              "body": ": kolone u Niri stilu, ekrani i prostori (Spaces)"
+            "extensions": {
+              "title": "Vaše ekstenzije",
+              "body": "Prave Chromium kartice s vašim Chrome ekstenzijama."
             },
-            "rings": {
-              "title": "Prstenovi obavještenja",
-              "body": ": plava tačka u bočnoj traci kad agentu trebate"
+            "keepGoing": {
+              "title": "Nastavite",
+              "body": "Agent nastavlja odgovarati dok vi pregledate."
             }
           }
         },
         "chief": {
           "title": "Prepustite Chiefu",
-          "body": "Recite Chiefu šta želite da se uradi. Pokreće agente u njihovim radnim prostorima i javlja se s linkovima.",
+          "body": "Recite Chiefu šta želite da se uradi. Pamti kako radite, pokreće agente u njihovim radnim prostorima i javlja se s linkovima.",
           "label": "cmux: Chief šalje agente i izvještava o radnim prostorima",
           "points": {
             "status": {
@@ -3609,15 +3615,15 @@
               "title": "Vaš harness",
               "body": ": pokrenite Chiefa na Claude Code ili Codex, s vašim modelom i nivoom truda"
             },
-            "home": {
-              "title": "Početna",
-              "body": ": jedna lista chatova za Chiefa i svakog agenta"
+            "memory": {
+              "title": "Memorija",
+              "body": ": pamti šta mu kažete kroz sve chatove, u običnim fajlovima koje možete čitati i uređivati"
             }
           }
         },
         "use": {
-          "title": "Agenti koji koriste vaš preglednik i vaš Mac",
-          "body": "Spomenite @Browser Use ili @Computer Use u bilo kojem chatu. Agent radi u podjeli preglednika pored svog chata ili u pozadini u vašim drugim aplikacijama.",
+          "title": "Agenti koji koriste tvoj računar i browser",
+          "body": "Spomeni @Computer Use ili @Browser Use u bilo kojem chatu. Agent otvara tvoje aplikacije i klikće kroz stranice u podijeljenom browseru, u pozadini, bez preuzimanja kursora.",
           "browserLabel": "cmux: agent otvara cmux.com u podjeli preglednika i pronalazi dokumentaciju",
           "computerLabel": "cmux: Computer Use otvara Kalkulator i sabira 9 + 10 u pozadini",
           "points": {
@@ -3665,6 +3671,7 @@
       },
       "faqTitle": "Česta pitanja",
       "faqMore": "Više pitanja",
+      "communityMore": "Više iz zajednice",
       "faq": {
         "whatIs": {
           "q": "Šta je cmux?",
@@ -3695,8 +3702,8 @@
           "a": "Sa svima. Svaki agent koji radi u terminalu radi i u cmux terminalu: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider i ostali. Agenti koji govore Agent Client Protocol, kao Claude Code, Codex, OpenCode i Pi, mogu raditi i kao chat kartice koje prikazuju njihove pozive alata i diffove."
         },
         "orchestration": {
-          "q": "Može li pokretati mnogo agenata odjednom?",
-          "a": "Da. Chief, asistent na ekranu Home, pokreće agente u njihovim radnim prostorima, prati ih i javlja vam kad vas neki treba. Podagent dobija svoj radni prostor i chat, pa ga možete otvoriti, čitati i zaustaviti kao bilo koji drugi. <code>cmux agent launch-claude-teams</code> i <code>launch-codex-teams</code> pokreću saradnike kao panele."
+          "q": "Šta je Chief?",
+          "a": "Chief, asistent na ekranu Home, pokreće agente u njihovim radnim prostorima, prati ih i javlja vam kad vas neki treba. Podagent dobija svoj radni prostor i chat, pa ga možete otvoriti, čitati i zaustaviti kao bilo koji drugi. <code>cmux agent launch-claude-teams</code> i <code>launch-codex-teams</code> pokreću saradnike kao panele."
         },
         "notifications": {
           "q": "Kako rade obavijesti?",
@@ -3748,6 +3755,22 @@
         }
       },
       "ctaTitle": "Vaši agenti zaslužuju bolji dom."
+    },
+    "tryInCmux": {
+      "title": "Isprobajte ovo uživo u cmuxu",
+      "download": "Preuzmi za Mac",
+      "notNow": "Ne sada",
+      "chief": "Ovaj prozor je pregled. U cmuxu Chief odgovara i pokreće agente umjesto vas.",
+      "agent": "Ovaj prozor je pregled. U cmuxu agent preuzima ovo i počinje raditi.",
+      "unknownTitle": "Otvorite {url} u cmuxu",
+      "unknownDetail": "Ovaj pregled ima samo nekoliko stranica. U cmuxu je svaka kartica pravi Chromium, s vašim prijavama i ekstenzijama.",
+      "trail": {
+        "browserUse": "Agenti klikaju kroz ovakve stranice pomoću Browser Use u cmuxu.",
+        "bookmarks": "Oznake, historija i prijave idu s vama u cmux.",
+        "extensions": "Vaše Chrome ekstenzije rade u karticama preglednika u cmuxu.",
+        "profiles": "Svaki profil preglednika čuva vlastite prijave u cmuxu.",
+        "menu": "Kompletan Chromium meni je u cmuxu."
+      }
     }
   },
   "languageSwitcher": {
@@ -3807,7 +3830,10 @@
     "subtext": "Kliknite <link>ovdje</link> ako preuzimanje nije počelo."
   },
   "testimonialSubtitles": {
-    "steipete": "Kreator OpenClawa. Osnivač PSPDFKita."
+    "steipete": "Kreator OpenClawa. Osnivač PSPDFKita.",
+    "mitchellh": "Tvorac Ghosttyja i osnivač HashiCorpa",
+    "schrockn": "Tvorac Dagstera. Sukreator GraphQL-a.",
+    "egrefen": "Direktor istraživanja u Google DeepMindu"
   },
   "brandAssets": {
     "metaTitle": "Brend materijali",
