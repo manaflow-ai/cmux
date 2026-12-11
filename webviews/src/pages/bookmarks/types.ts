@@ -96,7 +96,8 @@ export interface HostChangedEvent {
   reason?: "state" | "icons";
 }
 
-export type Disposition = "current" | "newTab" | "backgroundTab";
+/** `click`: the host decides from the click's facts (`LinkClick`), as the bookmarks bar does. */
+export type Disposition = "current" | "newTab" | "backgroundTab" | "click";
 
 /** One op of `cmux.bookmarks.apply`, the daemon's `BookmarkOp` shape. */
 export type BookmarkOp =

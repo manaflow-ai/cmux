@@ -66,11 +66,11 @@ enum HistoryHandlers {
         // entry is looked up from its owners, so a caller names it and never supplies its facts.
         registry.bind("history.open", run: { invocation in
             guard let id = invocation["id"]?.stringValue, !id.isEmpty else { return }
-            let newTab = invocation["newTab"]?.boolValue ?? false
+            let newTab = invocation["newTab"]?.boolValue ?? false, click = (button: invocation["button"]?.intValue ?? 0, command: invocation["command"]?.boolValue == true, shift: invocation["shift"]?.boolValue == true)
             services.registry.track(Task { @MainActor in
                 switch await services.history.lookup(id: id).opening {
                 case .success(let entry):
-                    HistoryRestorer(services: services).open(entry, newTab: newTab)
+                    HistoryRestorer(services: services).open(entry, newTab: newTab, click: click)
                     return nil
                 case .failure(let refusal):
                     return refusal

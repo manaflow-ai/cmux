@@ -99,6 +99,9 @@ public final class BookmarkPageHostProvider: PageProvider {
             let disposition: BookmarkOpenDisposition = switch params["disposition"]?.stringValue {
             case "newTab": .newTab
             case "backgroundTab": .backgroundTab
+            // A middle click or Cmd-double-click on a row, decided as the bookmarks bar decides it.
+            case "click": .from([params["command"]?.boolValue == true ? .command : [], params["shift"]?.boolValue == true ? .shift : []],
+                                middleButton: params["button"]?.intValue == 2)
             default: .currentTab
             }
             host.openBookmark(node, profile: profile, disposition: disposition, fromTab: tabKey)

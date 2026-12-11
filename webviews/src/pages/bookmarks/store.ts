@@ -39,6 +39,7 @@ import {
   type SearchResult,
   type StateResult,
 } from "./types";
+import type { LinkClick } from "../shared/linkClick";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
@@ -448,8 +449,8 @@ export class BookmarksStore {
     else void this.open(node, "current");
   }
 
-  async open(node: Bookmark, disposition: Disposition): Promise<void> {
-    await this.host(HostOps.open, { bookmark: node.id, ...(node.url ? { url: node.url } : {}), disposition });
+  async open(node: Bookmark, disposition: Disposition, click?: LinkClick): Promise<void> {
+    await this.host(HostOps.open, { bookmark: node.id, ...(node.url ? { url: node.url } : {}), disposition, ...click });
   }
 
   async openAll(folder: Bookmark): Promise<void> {

@@ -45,6 +45,7 @@ import type { BookmarksSnapshot, BookmarksStore, RowIcon } from "./store";
 import { FolderGlyph, GlobeGlyph } from "./glyphs";
 import type { Bookmark } from "./types";
 import { WithFacts, type FactsTrigger } from "../../agent-session/acpmux/chips/FactsHoverCard";
+import { linkClick } from "../shared/linkClick";
 
 /** `two-pane` ships: the folder tree beside the list (the tree drops below 480 px and the
  * breadcrumb takes its place). `breadcrumb` and `compact` are gallery alternatives. */
@@ -265,6 +266,10 @@ export function BookmarksPage({
         store.select(node.id, event.shiftKey ? "range" : event.metaKey ? "toggle" : "single");
       },
       open: (node) => store.activate(node),
+      // A middle click, or a Cmd-double-click, opens a bookmark in a new tab (Cmd-click stays a selection).
+      openClick: (node, event) => {
+        if (node.kind !== "folder") void store.open(node, "click", linkClick(event));
+      },
       menu: (node, event) => latest.current.rowMenu(node, event),
       dragStart: (node, event) => latest.current.dragStart(node, event),
       dragEnd,
@@ -509,6 +514,7 @@ interface RowProps {
 interface RowEvents {
   click: (node: Bookmark, event: MouseEvent<HTMLDivElement>) => void;
   open: (node: Bookmark) => void;
+  openClick: (node: Bookmark, event: MouseEvent<HTMLDivElement>) => void;
   menu: (node: Bookmark, event: MouseEvent) => void;
   dragStart: (node: Bookmark, event: DragEvent) => void;
   dragEnd: () => void;
@@ -552,7 +558,13 @@ const BookmarkRow = memo(function BookmarkRow({
       style={style}
       draggable
       onClick={(event) => on.click(node, event)}
-      onDoubleClick={() => on.open(node)}
+      onDoubleClick={(event) => (event.metaKey ? on.openClick(node, event) : on.open(node))}
+      onAuxClick={(event) => {
+        if (event.button === 1) on.openClick(node, event);
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 1) event.preventDefault(); // no autoscroll on a middle click
+      }}
       onContextMenu={(event) => on.menu(node, event)}
       onDragStart={(event) => on.dragStart(node, event)}
       onDragEnd={on.dragEnd}

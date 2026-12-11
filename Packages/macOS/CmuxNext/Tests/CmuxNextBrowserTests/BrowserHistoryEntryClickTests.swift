@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextPages
 import CmuxNextTestSupport
 import Foundation
 import Testing
@@ -29,6 +30,23 @@ import Testing
         #expect(BrowserHistoryEntryClick.newTab(flags: .option, button: 0, mapping: .chrome) == nil)
         let mine = BrowserLinkClickMapping(cmdClick: .linkPlacement)
         #expect(BrowserHistoryEntryClick.newTab(flags: .command, button: 0, mapping: mine) == .linkPlacement)
+    }
+
+    /// A History page row (`history.open`): a middle click or Cmd-click opens a background tab, Shift with
+    /// it a selected tab, and the page's own `newTab` (its menu's Open in New Tab) a selected tab.
+    @Test func aHistoryRowOpensAsItsClickAsks() {
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: false, shift: false) == (false, false))
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: false, shift: false) == (true, false))
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 2, command: false, shift: false) == (true, true))
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: false) == (true, true))
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: true) == (true, false))
+    }
+
+    /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, so its tab opens in the background.
+    @Test func aMiddleClickOnAChatLinkOpensInTheBackground() {
+        #expect(LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 2)))
+        #expect(!LinkRouter.opensInBackground(LinkRouter.clickFlags([], button: 0)))
+        #expect(LinkRouter.isOtherTarget(LinkRouter.clickFlags(.shift, button: 2)))
     }
 
     /// A chrome over a tab at b, with a behind it and c ahead.

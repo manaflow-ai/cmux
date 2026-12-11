@@ -13,11 +13,11 @@ struct HistoryRestorer {
 
     /// Runs the entry's primary action. `newTab` opens a page beside the
     /// focused tab instead of in it.
-    func open(_ entry: HistoryEntry, newTab: Bool = false) {
+    func open(_ entry: HistoryEntry, newTab: Bool = false, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         // From a top page (History on top): the entry opens in the window's workspace.
         let leftPage = TopPages.leave(services)
         switch entry.payload {
-        case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage)
+        case .page(let url, let profile): openPage(url, profile: profile, newTab: newTab || leftPage, click: click)
         case .location(let location, _):
             if !services.locationTrail.goTo(location) { services.registry.refuse(HistoryAppStrings.entryGone) }
         case .closed(let item): reopen(item)
@@ -26,10 +26,10 @@ struct HistoryRestorer {
         }
     }
 
-    func openPage(_ text: String, profile: String?, newTab: Bool) {
+    func openPage(_ text: String, profile: String?, newTab: Bool, click: (button: Int, command: Bool, shift: Bool) = (0, false, false)) {
         guard let url = URL(string: text) else { return }
         let leftPage = TopPages.leave(services)
-        let newTab = newTab || leftPage
+        let (newTab, background) = BrowserHistoryEntryClick.opening(newTab: newTab || leftPage, button: click.button, command: click.command, shift: click.shift) // a middle or Cmd-click
         let window = services.windows.active
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
         if !newTab, let pane, let tab = pane.selectedTab, tab.kind == .browser,
@@ -41,7 +41,7 @@ struct HistoryRestorer {
             services.registry.refuse(RefusalStrings.noWindowOpen)
             return
         }
-        pane.newBrowserTab(url: url, profile: profile)
+        pane.newBrowserTab(url: url, background: background, profile: profile)
     }
 
     /// Reopens a closed tab, screen or workspace from a history list, on the

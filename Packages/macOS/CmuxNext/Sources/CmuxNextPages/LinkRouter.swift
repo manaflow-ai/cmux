@@ -86,6 +86,12 @@ public final class LinkRouter {
         flags.intersection(.deviceIndependentFlagsMask).isSuperset(of: [.command, .shift])
     }
 
+    /// A click's modifiers with a middle click (button 2) read as Command, as Chrome reads it: a middle click
+    /// opens the link's tab in the background, a Shift-middle click as Shift-Command does.
+    public static func clickFlags(_ flags: NSEvent.ModifierFlags, button: Int) -> NSEvent.ModifierFlags {
+        button == 2 ? flags.union(.command) : flags
+    }
+
     /// Command without Shift on a click: the link's tab opens in the background, as Chrome's
     /// Cmd-click does; a plain click's tab takes the focus (Leo 2026-10-21).
     public static func opensInBackground(_ flags: NSEvent.ModifierFlags) -> Bool {

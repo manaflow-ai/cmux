@@ -5,7 +5,7 @@ import CmuxNextBrowserCore
 /// cmux-browser-rules' `history_entry_open` (op `browser_rules_history_entry_open`), the same gesture and
 /// `browser.links.*` mapping a page's link follows. Leo, 2026-12-11: "let's get middle clicking opening new tabs
 /// working in our built in browser. and i guess command click or whatever as well."
-nonisolated enum BrowserHistoryEntryClick {
+public nonisolated enum BrowserHistoryEntryClick {
     /// The new tab's disposition for a click with `flags` on `button` (2: the middle button); nil goes to the
     /// entry in the tab itself (a plain click, a gesture mapped to the current tab or a download, no answer).
     static func newTab(flags: NSEvent.ModifierFlags, button: Int, mapping: BrowserLinkClickMapping) -> BrowserNewTabDisposition? {
@@ -16,10 +16,21 @@ nonisolated enum BrowserHistoryEntryClick {
         return (BrowserLinkRulesFFI.link("history_entry_open", request) as? String).flatMap(BrowserNewTabDisposition.init(ruleName:))
     }
 
+    /// How a History page row opens: `newTab` (the page asked for one) or the click's new tab, and
+    /// whether that tab opens in the background (a middle click or Cmd-click, through `newTab(flags:...)`).
+    @MainActor public static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool) -> (newTab: Bool, background: Bool) {
+        let flags: NSEvent.ModifierFlags = [command ? .command : [], shift ? .shift : []]
+        guard button == 2 || command, let disposition = newTab(flags: flags, button: button, mapping: personMapping) else { return (newTab, false) }
+        return (true, disposition == .backgroundTab)
+    }
+
+    /// The person's `browser.links.*` (the App sets the Chromium runtime's copy, as WebKit's).
+    @MainActor static var personMapping: BrowserLinkClickMapping { CEFRuntime.shared.windowRequests.linkClicks.mapping }
+
     /// The person's `browser.links.*` as `tab`'s engine holds it (the App sets both engines' copies).
     @MainActor static func mapping(of tab: any BrowserTab) -> BrowserLinkClickMapping {
         if let webKit = tab as? WebKitTab { return webKit.engine?.linkClicks ?? .chrome }
-        return tab.engineKind == .cef ? CEFRuntime.shared.windowRequests.linkClicks.mapping : .chrome
+        return personMapping
     }
 }
 
