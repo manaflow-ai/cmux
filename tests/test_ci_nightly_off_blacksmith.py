@@ -504,7 +504,10 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("heads/feat-cmux-next", text)
         self.assertIn("promote_nightly_next_sha=", text)
-        self.assertIn("--exit-status", text)
+        # #76838: the tick reads the promote run's answer off the nightly-next ref over git (no REST watch), and a
+        # promotion that never lands still fails the tick at its bound.
+        self.assertIn('git ls-remote "$remote" refs/heads/nightly-next', text)
+        self.assertRegex(text, r'nightly-next did not reach \$sha within \$\{PROMOTE_WAIT_SECONDS\}s.*\n\s+exit 1\n')
         self.assertIn("cancel-in-progress: false", text)
 
     def test_no_workflow_reads_the_retired_decide_runner_variable(self) -> None:
