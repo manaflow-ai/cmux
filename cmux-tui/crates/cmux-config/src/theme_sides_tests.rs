@@ -73,6 +73,9 @@ fn classification_by_luminance() {
     assert_eq!(builtin_side(DEFAULT_DARK_THEME), Some(Appearance::Dark));
     assert_eq!(builtin_side(DEFAULT_LIGHT_THEME), Some(Appearance::Light));
     assert_eq!(builtin_side("My Own Theme"), None);
+    // cmux's own themes (Resources/cmux-themes) have a side too, not both.
+    assert_eq!(builtin_side("Clay Orange"), Some(Appearance::Dark));
+    assert_eq!(builtin_side("Clay Orange Light"), Some(Appearance::Light));
     assert_eq!(
         side_of_theme_file("background = #ffffff\nforeground = #000000\n"),
         Some(Appearance::Light)
@@ -90,8 +93,9 @@ fn every_shipped_theme_has_a_side_and_both_sides_have_many() {
     let light = parsed["light"].as_array().unwrap().len();
     let dark = parsed["dark"].as_array().unwrap().len();
     assert!(light >= 50 && dark >= 300, "light {light}, dark {dark}");
-    let files = std::fs::read_dir(themes_dir())
-        .unwrap()
+    let files = themes_dirs()
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
         .filter_map(Result::ok)
         .filter(|entry| {
             entry.path().is_file() && !entry.file_name().to_string_lossy().starts_with('.')
