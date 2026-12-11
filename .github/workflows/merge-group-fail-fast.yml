@@ -34,7 +34,7 @@ env:
 jobs:
   watch:
     name: watch merge group run
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted token
     timeout-minutes: 360
     permissions:
       actions: write

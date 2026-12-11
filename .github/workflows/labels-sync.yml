@@ -46,7 +46,7 @@ jobs:
 
   apply:
     if: github.event_name != 'pull_request'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted issue-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted issue-write token
     # The sync waits out a spent rate limit (up to one hourly window,
     # RATE_WAIT_MAX_S in scripts/ci/sync_labels.py) instead of failing.
     timeout-minutes: 70

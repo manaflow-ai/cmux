@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src data:; media-src 'self'; font-src data:; connect-src 'none'; frame-src cmux-agent://render http://localhost:* http://127.0.0.1:* https://localhost:* https://127.0.0.1:*" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>cmux</title>
+<script src="web-theme.js"></script>
+<link rel="preload" as="script" href="pane.js?h=3fb8797740a8c4a1" />
+<script defer src="locales/en.js"></script>
+<script defer src="locales/loader.js"></script>
+<link rel="stylesheet" id="cmux-pane-styles" href="pane.css?h=bfd14e1b5c74ae6d" data-copy="pane-copy.css?h=3cbb63bb03f171f8" />
+<style id="cmux-nt-critical">:root{color-scheme:light dark}#nt-boot[hidden]{display:none!important}html[data-nt-boot-active] #root{visibility:hidden;pointer-events:none}#nt-boot{--d:var(--nt-density,1);position:fixed;inset:0;z-index:2147482000;box-sizing:border-box;height:100%;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:var(--ds-space-3,12px);padding:max(32px,calc(50vh - 150px)) max(var(--cv-edge,16px),calc((100% - var(--cmux-composer-column,calc(var(--cv-column,720px)*var(--cmux-composer-zoom,1))))/2)) 0;background:transparent;color:var(--cmux-text,light-dark(#1a1a1a,#ececec));font-family:var(--font-ui,-apple-system,system-ui,sans-serif);-webkit-font-smoothing:antialiased}:where(#nt-boot>*){width:100%;min-width:0}#nt-boot>.nt-composer-room{flex:none;height:calc(var(--text-heading--line-height,26px) + 6px)}#nt-boot>.nt-composer{display:flex;flex-direction:column;gap:calc(6px*var(--d));zoom:var(--cmux-composer-zoom,1)}#nt-boot .nt-above{height:var(--acpmux-strip-height,26px)}#nt-boot .nt-box{flex:none;display:flex;flex-direction:column;box-sizing:border-box;border-radius:calc(22px*var(--d));background:var(--cmux-composer-fill,light-dark(#fafafa,#1f1f1f));box-shadow:var(--cmux-composer-shadow,0 1px 2px rgb(0 0 0/7%))}#nt-boot .nt-input{display:grid;grid-template:auto var(--uc-bar-h,42px)/max-content minmax(0,1fr) max-content;grid-template-areas:'f f f' 'p c k';column-gap:4px}#nt-boot .nt-field-slot{grid-area:f;display:flex;padding:0 calc(18px*var(--d))}#nt-boot-input{flex:1;width:100%;min-width:0;box-sizing:border-box;field-sizing:content;margin:0;border:0;outline:0;resize:none;background:transparent;padding:calc(15px*var(--d)) 0 calc(8px*var(--d));min-height:calc(21px + 23px*var(--d));max-height:40vh;overflow-y:auto;font:inherit;font-size:calc(var(--text-content,14px)*14.5/14);line-height:calc(var(--text-content,14px)*1.5);letter-spacing:-.006em;color:inherit;caret-color:var(--cmux-caret,currentColor);user-select:text}#nt-boot-input::placeholder{color:var(--cmux-text-tertiary,color-mix(in srgb,currentColor 45%,transparent));opacity:1}#nt-boot .nt-foot{grid-area:c;min-height:34px;height:var(--acpmux-composer-control,28px);margin-top:4px}</style>
+</head>
+<body>
+<section id="nt-boot" class="nt-screen" data-minimal hidden><div class="nt-composer-room" aria-hidden="true"></div><div class="nt-composer"><div class="nt-above" aria-hidden="true"><div class="acpmux-composer-strip"></div></div><div class="ui-glass ui-glass-floats nt-composer-surface nt-box"><div class="nt-input" data-split><div class="nt-field-slot"><textarea id="nt-boot-input" class="nt-field" rows="1" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"></textarea></div><div class="nt-foot" aria-hidden="true"></div></div></div></div></section>
+<script src="nt-boot.js?h=235a5e612d1b798f"></script>
+<main id="root"></main>
+<script src="chat-snapshot.js"></script>
+<script defer src="pane.js?h=3fb8797740a8c4a1"></script>
+</body>
+</html>

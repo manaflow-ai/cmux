@@ -310,6 +310,43 @@ class FastGate(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
                 run(Reader(base + [check("cmux-next fast tier (cargo)")], files=(path,)))
 
+    def test_a_pull_requests_fast_tier_skipped_with_its_cargo_half_by_the_route_passes(self):
+        """cmux#79536 (2026-12-10, a tests-only change into feat-cmux-next): cmux-next.yml runs the Mac fast tier
+        only on feat-cmux-next pushes and gates neither half on push-head-preflight for a pull request (its
+        preflight job is skipped there), and path routing's fast_tier_cargo=false skipped the cargo half. Both
+        halves skipped with the preflight skipped is the route's choice, not a missing verdict."""
+        base = [c for c in GREEN if c["name"] != "cmux-next fast tier"] + [check("cmux-next fast tier", conclusion="SKIPPED")]
+        both = base + [check("cmux-next fast tier (cargo)", conclusion="SKIPPED")]
+        pr_run = both + [check("cmux-next push head preflight", conclusion="SKIPPED")]
+        _, seen, reds = run(Reader(pr_run, files=("tests/test_ci_ui_proof_verdict.py",)))
+        self.assertNotIn("cmux-next fast tier", seen)
+        self.assertEqual(reds, [])
+        # A preflight that ran and still skipped both halves: it was not current, so neither has a verdict.
+        for conclusion in ("SUCCESS", "FAILURE", "CANCELLED"):
+            with self.subTest(preflight=conclusion), self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+                run(Reader(both + [check("cmux-next push head preflight", conclusion=conclusion)]))
+        # No preflight check at all is no evidence either way: refused, as before.
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(both))
+        # The route's other guards still hold: a cancelled cmux-next run, a failed route, a change to the route.
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(pr_run + [check("cmux-next guards", conclusion="CANCELLED")]))
+        no_route = [c for c in pr_run if c["name"] != "cmux-next path routing"]
+        with self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+            run(Reader(no_route + [check("cmux-next path routing", conclusion="FAILURE")]))
+        for path in gate.ROUTE_FILES:
+            with self.subTest(path=path), self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
+                run(Reader(pr_run, files=(path,)))
+
+    def test_a_change_to_the_cargo_route_cannot_excuse_its_own_skip(self):
+        base = [c for c in GREEN if c["name"] != "cmux-next fast tier"] + [check("cmux-next fast tier", conclusion="SKIPPED")]
+        pr_run = base + [check("cmux-next fast tier (cargo)", conclusion="SKIPPED"),
+                         check("cmux-next push head preflight", conclusion="SKIPPED")]
+        for path in ("scripts/ci/fast_tier_cargo_route.py", "scripts/ci/tooling_only.py"):
+            with self.subTest(path=path):
+                with self.assertRaises(gate.Refused):
+                    run(Reader(pr_run, files=(path,)))
+
     def test_the_callers_full_file_list_routes_web(self):
         """gh pr view --json files stops at 100 files; the helper passes its paginated list,
         so a web file past the first 100 still waits for react-apps-check."""
@@ -443,6 +480,18 @@ class FastGate(unittest.TestCase):
         _, _, reds = gate.run("manaflow-ai/cmux", "42", HEAD, 600, 30, True, clock=clock, sleep=clock.sleep,
                               base="feat-cmux-next")
         self.assertEqual(len(calls), 3)
+        self.assertEqual(reds, [])
+
+    def test_a_busy_gh_quota_slot_read_is_retried_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s: a wait, not a missing
+        # pull request (gh-merge-green on cmux#79487 refused "cannot read" on it, 2026-12-10).
+        calls = self.gh_reads((1, "", "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, "
+                                      "machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds"),
+                              self.GREEN_PR)
+        clock = Clock()
+        _, _, reds = gate.run("manaflow-ai/cmux", "42", HEAD, 600, 30, True, clock=clock, sleep=clock.sleep,
+                              base="feat-cmux-next")
+        self.assertEqual(len(calls), 2)
         self.assertEqual(reds, [])
 
     def test_reads_that_time_out_until_the_budget_ends_raise_the_budget_error_with_backoff(self):

@@ -11,6 +11,8 @@ import {
 } from "../services/billing/nextPlans";
 import { nextPlanCards } from "../dashboard-app/screens/billing/next-plan-model";
 import { nextPlanMirrorMetadata, syncNextPlanMetadata } from "../services/billing/nextPlanBilling";
+import { LEGACY_PRICE_LOOKUP_KEYS, NEXT_PLUS_PRICING_USD } from "../services/billing/plans";
+import { assertPriceMatchesPlan } from "../services/billing/priceGuard";
 import { NextPlanUnavailableError, resolveNextPlanPrice } from "../services/billing/stripe";
 
 function subscription(price: { id: string; lookup_key?: string | null }, plan?: string) {
@@ -45,14 +47,14 @@ describe("cmux NEXT subscription plans", () => {
     expect(nextPlanIdForSubscription(subscription({ id: "price_nm" }, "next_plus"), null, env)).toBe("next_max");
   });
 
-  test("NEXT Plus is the lowest plan: $20 with 90,000 machine minutes, 4,500 per dollar like the others", () => {
+  test("NEXT Plus is the lowest plan: $20 with 30,000 machine minutes, 1,500 per dollar like the others", () => {
     expect(NEXT_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
     expect(NEXT_PLAN_OFFERS.map((offer) => offer.id)).toEqual([...NEXT_PLAN_IDS]);
     expect(NEXT_PLAN_OFFERS[0]).toEqual({
       id: "next_plus",
       priceUsdPerMonth: 20,
-      includedMachineMinutes: 90_000,
-      includedUsageUsd: 154.5,
+      includedMachineMinutes: 30_000,
+      includedUsageUsd: 51.5,
       maxRunningMachines: 8,
       maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
       includedStoredGibMonths: 50,
@@ -62,7 +64,45 @@ describe("cmux NEXT subscription plans", () => {
       largestMachine: { vcpus: 4, memoryGib: 16 },
       maxDiskGib: 64,
     });
-    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(4_500);
+    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(1_500);
+    for (const lookup_key of ["cmux-next-plus-monthly-10", "cmux-next-plus-monthly-20"]) {
+      expect(nextPlanIdForSubscription(subscription({ id: "price_legacy", lookup_key }), null, {})).toBe("next_plus");
+      expect(LEGACY_PRICE_LOOKUP_KEYS).toContain(lookup_key);
+    }
+    expect(NEXT_PLUS_PRICING_USD.month.lookupKey).toBe("cmux-next-plus-monthly-20-v2");
+    // Checkout checks the configured Price's amount, interval and product metadata.
+    expect(() =>
+      assertPriceMatchesPlan(
+        {
+          id: "price_next_plus_current",
+          active: true,
+          currency: "usd",
+          unit_amount: 2000,
+          recurring: { interval: "month", interval_count: 1, meter: null, trial_period_days: null, usage_type: "licensed" },
+          product: { id: "prod_next_plus", metadata: { app: "cmux", plan: "next_plus" } },
+        },
+        NEXT_PLUS_PRICING_USD.month,
+        "month",
+        "STRIPE_PRICE_NEXT_PLUS_MONTHLY",
+        "next_plus",
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertPriceMatchesPlan(
+        {
+          id: "price_next_plus_legacy",
+          active: true,
+          currency: "usd",
+          unit_amount: 1000,
+          recurring: { interval: "month", interval_count: 1, meter: null, trial_period_days: null, usage_type: "licensed" },
+          product: { id: "prod_next_plus", metadata: { app: "cmux", plan: "next_plus" } },
+        },
+        NEXT_PLUS_PRICING_USD.month,
+        "month",
+        "STRIPE_PRICE_NEXT_PLUS_MONTHLY",
+        "next_plus",
+      ),
+    ).toThrow(/unit_amount 1000 \(expected 2000\)/);
     expect(higherNextPlanId("next_plus", null)).toBe("next_plus");
     expect(higherNextPlanId("next_plus", "next_pro")).toBe("next_pro");
     expect(higherNextPlanId("next_max", "next_plus")).toBe("next_max");
@@ -70,18 +110,16 @@ describe("cmux NEXT subscription plans", () => {
     expect(higherNextPlanId(null, null)).toBeNull();
   });
 
-  // Leo's plan table (2026-12-01: "just modify our pr to have those then i'll raise it to him"): the plan sheet is its
-  // one source on the web side; the catalog script's descriptions are pinned to it (next-plans-stripe-script.test.ts).
-  test("the plan sheet is Leo's plan table", () => {
-    const row = (o: (typeof NEXT_PLAN_OFFERS)[number]) => [
-      o.id, o.priceUsdPerMonth, o.includedMachineMinutes / 60 / 4, o.maxRunningMachines, o.maxKeptMachines,
-      o.maxSnapshots, `${o.largestMachine.vcpus}/${o.largestMachine.memoryGib}`,
-      `${o.maxRunningAtOnce.vcpus}/${o.maxRunningAtOnce.memoryGib}`, o.includedStoredGibMonths, o.storedGibMonthUsd,
+  test("the three NEXT offers match the cloud limits", () => {
+    const row = (offer: (typeof NEXT_PLAN_OFFERS)[number]) => [
+      offer.id, offer.priceUsdPerMonth, offer.includedMachineMinutes, offer.includedUsageUsd,
+      offer.maxRunningMachines, offer.maxKeptMachines, offer.maxSnapshots, offer.largestMachine,
+      offer.maxDiskGib, offer.maxRunningAtOnce, offer.includedStoredGibMonths, offer.storedGibMonthUsd,
     ];
     expect(NEXT_PLAN_OFFERS.map(row)).toEqual([
-      ["next_plus", 20, 375, 8, 32, 32, "4/16", "32/128", 50, 0.05],
-      ["next_pro", 50, 937.5, 32, 100, 100, "8/32", "128/512", 150, 0.05],
-      ["next_max", 200, 3_750, 64, 300, 300, "16/64", "256/1024", 600, 0.05],
+      ["next_plus", 20, 30_000, 51.5, 8, 32, 32, { vcpus: 4, memoryGib: 16 }, 64, { vcpus: 32, memoryGib: 128 }, 50, 0.05],
+      ["next_pro", 50, 75_000, 128.75, 32, 100, 100, { vcpus: 8, memoryGib: 32 }, 128, { vcpus: 128, memoryGib: 512 }, 150, 0.05],
+      ["next_max", 200, 300_000, 515, 64, 300, 300, { vcpus: 32, memoryGib: 64 }, 256, { vcpus: 256, memoryGib: 1_024 }, 600, 0.05],
     ]);
   });
 
@@ -109,6 +147,35 @@ describe("cmux NEXT subscription plans", () => {
     ]);
     expect(actions("next_pro")).toEqual([{ kind: "included" }, { kind: "current" }, { kind: "checkout", label: "upgrade" }]);
     expect(actions("next_max")).toEqual([{ kind: "included" }, { kind: "included" }, { kind: "current" }]);
+
+    // A grandfathered $10 NEXT Plus subscriber sees their actual billed price on the current card,
+    // while non-current cards keep the current new-sale offer prices.
+    expect(
+      nextPlanCards({
+        planId: "next_plus",
+        source: "subscription",
+        checkoutAvailable: all,
+        subscriptionPrice: { amountUsd: 10, interval: "month" },
+      }).map((card) => [card.offer.id, card.priceUsdPerMonth]),
+    ).toEqual([
+      ["next_plus", 10],
+      ["next_pro", 50],
+      ["next_max", 200],
+    ]);
+    // When subscribed with no readable USD Stripe price (e.g. App Store), omit the current card's
+    // price instead of presenting the $20 new-sale offer as what they pay.
+    expect(
+      nextPlanCards({
+        planId: "next_plus",
+        source: "subscription",
+        checkoutAvailable: all,
+        subscriptionPrice: null,
+      }).map((card) => [card.offer.id, card.priceUsdPerMonth]),
+    ).toEqual([
+      ["next_plus", null],
+      ["next_pro", 50],
+      ["next_max", 200],
+    ]);
   });
 
   test("a cmux-next lookup key, then checkout metadata, are the fallbacks", () => {

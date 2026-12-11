@@ -59,8 +59,7 @@ jobs:
           if pkg-config --exists sqlite3 2>/dev/null || [ -f /usr/include/sqlite3.h ]; then
             exit 0
           fi
-          sudo -n apt-get update -qq
-          sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libsqlite3-dev
+          bash scripts/ci/apt-retry.sh -y -qq libsqlite3-dev
       - name: Install Swift ${{ env.SWIFT_VERSION }}
         run: |
           set -euo pipefail

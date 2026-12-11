@@ -88,6 +88,20 @@ class TrustedRoute(unittest.TestCase):
         self.assertTrue(trusted)
         self.assertIn("could not be read", why)
 
+    def test_the_trusted_pool_may_carry_its_version_free_name_and_no_other(self) -> None:
+        for pool in ("mac-trusted-std", "mac-trusted-xl", "mac-trusted-light", "mac-trusted-gui"):
+            with self.subTest(pool=pool):
+                (trusted, _), reads = self.route([[runner(pool, RUNNER)]], pool=pool)
+                self.assertTrue(trusted)
+                self.assertEqual(reads, 1)
+        for pool in ("mac-std", "mac-light", "mac-gui", "mac-xl", "mac-trusted", "mac-trusted-std-x", "macos-26",
+                     "glaeda-std-xcode-26.6", "glaeda-runner-x"):
+            with self.subTest(pool=pool):
+                (trusted, why), reads = self.route([[runner(pool, RUNNER)]], pool=pool)
+                self.assertFalse(trusted)
+                self.assertIn("not a trusted label", why)
+                self.assertEqual(reads, 0)
+
     def test_an_unreadable_list_with_builds_already_on_the_mini_takes_the_cloud(self) -> None:
         # 2026-11-25: every pick kept the pin while the list was unread; nine builds queued behind one mini.
         trusted, why = picker.trusted_route(POOL, RUNNER, lambda: None, True, "1", backlog=lambda: 3)
@@ -573,7 +587,7 @@ class Workflow(unittest.TestCase):
 
     def check_picker(self, name: str) -> None:
         job = self.job(name)
-        self.assertIn("'cmux-gcp-secret-jit-x64'", job)
+        self.assertIn("'cmux-need-secret'", job)
         self.assertNotIn("macos", re.search(r"^    runs-on: (.+)$", job, re.MULTILINE).group(1).split("||")[-1])
         # Every step continues on error and their budgets fit inside the job's, so the job ends green.
         steps = job[job.index("    steps:"):]

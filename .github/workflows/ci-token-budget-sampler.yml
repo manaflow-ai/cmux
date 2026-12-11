@@ -13,7 +13,8 @@ name: GITHUB_TOKEN budget sampler
 # Matching the series against the Actions run and job timeline attributes
 # the drain to workflows.
 #
-# Every hour at :07 one sampler reads for 58 minutes, so each bucket hour has
+# Every hour at :07 one sampler reads for 20 minutes (58 until 2026-12-07: a runner held almost all day; 20 minutes
+# still spans the :13 reset), so each bucket hour has
 # a series and a summary line (peak used, minutes until 0 left, minutes at 0,
 # spend in the first 5 minutes after reset): the before/after number for
 # every cut to the budget. Manual dispatch still starts the four-slot matrix
@@ -46,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         slot: ${{ fromJSON(github.event_name == 'schedule' && '["a"]' || '["a", "b", "c", "d"]') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: reads only the free rate_limit endpoint with the job's token
     timeout-minutes: 130
     permissions:
       contents: read
@@ -60,7 +61,7 @@ jobs:
       - name: Sample the budget
         env:
           GH_TOKEN: ${{ github.token }}
-          MINUTES: ${{ inputs.minutes || '58' }}
+          MINUTES: ${{ inputs.minutes || '20' }}
           SLOT: ${{ matrix.slot }}
         run: python3 scripts/ci/token_budget_sampler.py sample --minutes "$MINUTES" --out "$RUNNER_TEMP/budget-$SLOT.csv"
       - name: Summarize each bucket hour

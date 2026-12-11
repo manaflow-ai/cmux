@@ -83,7 +83,7 @@ export const NEXT_PLUS_PRICING_USD = {
     billedAmount: 20,
     monthlyEquivalent: 20,
     discountPercent: 0,
-    lookupKey: "cmux-next-plus-monthly-20",
+    lookupKey: "cmux-next-plus-monthly-20-v2",
   },
 } as const satisfies MonthlyOnlyPlanPricing;
 
@@ -142,6 +142,8 @@ export function isPortalSwitchableLookupKey(lookupKey: string | null | undefined
  */
 export const LEGACY_PRICE_LOOKUP_KEYS = [
   "cmux-starter-monthly-20", // $20/mo; existing Plus subscriptions only
+  "cmux-next-plus-monthly-20", // historical NEXT Plus lookup key
+  "cmux-next-plus-monthly-10", // $10/mo; existing NEXT Plus subscriptions only
   "cmux-go-monthly-10", // $10/mo; existing Go subscriptions only
   "cmux-pro-monthly", // $30/mo
   "cmux-pro-yearly", // $240/yr

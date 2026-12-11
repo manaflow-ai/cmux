@@ -127,7 +127,10 @@ case "$2" in arm64) archs=arm64 ;; universal) archs="arm64 x86_64" ;; *) exit 2 
 printf '%s\\n' "$archs" > "$app/Contents/Resources/bin/cmux-tui"
 chmod +x "$app/Contents/Resources/bin/cmux-tui"
 ''')
-        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'])
+        # release-build's job env names the SDK major its validator checks; the fixture's
+        # Xcode is 26.3, so 26 (run_step renders only step-level env).
+        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
+                        CMUX_CI_REQUIRED_MACOS_SDK_MAJOR='26')
         self.context = {'inputs': {'release_archs': 'default'}, 'vars': {'CI_RELEASE_BUILD_ARCHS': ''},
                         'steps': {}, 'needs': {}, 'github': {'token': 'fixture-no-token'}}
 

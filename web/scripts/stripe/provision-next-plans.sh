@@ -12,7 +12,10 @@
 # A dry run never writes. A live write also needs CMUX_STRIPE_LIVE_CONFIRM, so
 # no live Product or Price changes without an explicit OK. Price amounts are
 # immutable in Stripe: a Price whose lookup key exists with another amount is
-# reported and left alone, never edited. At the end it prints the
+# reported and left alone, never edited. A price change is a new lookup key that
+# carries the amount. NEXT Plus uses cmux-next-plus-monthly-20-v2 because the
+# original -20 key can already be attached to a historical Price. Both old
+# Prices stay active for existing subscriptions. At the end this prints the
 # STRIPE_PRICE_NEXT_*_MONTHLY values checkout reads.
 set -euo pipefail
 
@@ -31,9 +34,9 @@ fi
 
 # plan id | product name | monthly cents | lookup key | description (checkout shows it)
 PLANS=(
-  "next_plus|cmux NEXT Plus|2000|cmux-next-plus-monthly-20|Up to 8 Cloud machines running at once, each up to 4 vCPU and 16 GB RAM with a 64 GB disk. 90,000 machine minutes included each month."
-  "next_pro|cmux NEXT Pro|5000|cmux-next-pro-monthly-50|Up to 32 Cloud machines running at once, each up to 8 vCPU and 32 GB RAM with a 128 GB disk. 225,000 machine minutes included each month."
-  "next_max|cmux NEXT Max|20000|cmux-next-max-monthly-200|Up to 64 Cloud machines running at once, each up to 16 vCPU and 64 GB RAM with a 256 GB disk. 900,000 machine minutes included each month."
+  "next_plus|cmux NEXT Plus|2000|cmux-next-plus-monthly-20-v2|Up to 8 Cloud machines running at once, each up to 4 vCPU and 16 GB RAM with a 64 GB disk. 30,000 machine minutes included each month (125 hours on the standard machine), plus 50 GiB-months paused storage."
+  "next_pro|cmux NEXT Pro|5000|cmux-next-pro-monthly-50|Up to 32 Cloud machines running at once, each up to 8 vCPU and 32 GB RAM with a 128 GB disk. 75,000 machine minutes included each month (312.5 hours on the standard machine), plus 150 GiB-months paused storage."
+  "next_max|cmux NEXT Max|20000|cmux-next-max-monthly-200|Up to 64 Cloud machines running at once, each up to 32 vCPU and 64 GB RAM with a 256 GB disk. 300,000 machine minutes included each month (1,250 hours on the standard machine), plus 600 GiB-months paused storage."
 )
 
 if [[ "${CMUX_NEXT_PLANS_PRINT:-}" == "1" ]]; then

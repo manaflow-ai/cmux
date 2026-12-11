@@ -436,6 +436,23 @@ def main() -> int:
                     ):
                         failures.append(f"default scan included home-level cmux.json: {default_result.stdout}")
 
+        # HOME spelled through a symlink (CI's TMPDIR is one) must still stop
+        # the project walk at HOME: the working directory comes back resolved.
+        with tempfile.TemporaryDirectory(prefix="cmux-config-doctor-link-") as link_parent:
+            linked_home = Path(link_parent) / "home"
+            linked_home.symlink_to(home.resolve(), target_is_directory=True)
+            linked_result = run_cli(
+                cli_path,
+                ["--json", "config", "doctor"],
+                linked_home,
+                cwd=workspace.resolve(),
+            )
+            if linked_result.returncode != 0:
+                failures.append(
+                    f"symlinked HOME default scan returned {linked_result.returncode}: "
+                    f"{linked_result.stdout} {linked_result.stderr}"
+                )
+
         config_path.write_text('{"agent": true,,}\n', encoding="utf-8")
         bad_result = run_cli(cli_path, ["--json", "config", "doctor", "--path", str(config_path)], home)
         if bad_result.returncode == 0:

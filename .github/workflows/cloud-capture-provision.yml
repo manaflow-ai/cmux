@@ -46,7 +46,7 @@ jobs:
     # The staging server key is handed only to main's own code: cloud-vm-staging deploys only to protected
     # branches, and main is the one this workflow runs from.
     if: github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     environment: cloud-vm-staging
     timeout-minutes: 10
     steps:
@@ -64,8 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! ldconfig -p | grep 'libsodium\.so\.23' >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends libsodium23
+            bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends libsodium23
           fi
 
       - name: Grant the operator plan and a verified email only

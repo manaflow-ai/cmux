@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { runChild } from "./helpers/run-child";
 import {
   copyFileSync,
@@ -10,6 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// These tests spawn nested `bun test --isolate` runs (including feedback-route.test.ts,
+// whose tracker-timeout test takes ~5 s on its own), so they need more than Bun's 5 s default.
+setDefaultTimeout(30_000);
 
 const webRoot = fileURLToPath(new URL("..", import.meta.url));
 const runnerPath = fileURLToPath(
@@ -47,7 +51,9 @@ test("shared web test runner isolates module mocks across files", async () => {
   expect(result.output).toContain("tests/feedback-route.test.ts:");
   expect(result.output).toContain("tests/founders-welcome-route.test.ts:");
   expect(result.output).toContain("0 fail");
-});
+  // The child runs two route suites (32 tests, about 5.5 s on a CI runner),
+  // past bun's 5 s default.
+}, 30_000);
 
 test("shared web test runner preserves recursive discovery", async () => {
   const fixtureRoot = createRunnerFixture();

@@ -18,22 +18,24 @@ extension GhosttySurfaceScrollView {
         // Copy-on-select is the only write made inside a pointer dispatch,
         // and AppKit delivers pointer events on the main thread.
         guard location == GHOSTTY_CLIPBOARD_STANDARD,
-              // An all-empty write is dropped, so nothing was copied.
-              representations.contains(where: { !$0.string.isEmpty }),
               callbackContext.hasPointerSelectionCopyIntent else { return }
         MainActor.assumeIsolated {
+            guard TerminalCatalogSection().showCopyConfirmation.value(in: .standard) else { return }
+            let characterCount = representations.copiedCharacterCount
+            // An all-empty write is dropped, so nothing was copied.
+            guard characterCount > 0 else { return }
             (callbackContext.terminalSurface?.paneHost as? GhosttySurfaceScrollView)?
-                .showCopyConfirmation()
+                .showCopyConfirmation(characterCount: characterCount)
         }
     }
 
-    func showCopyConfirmation() {
+    func showCopyConfirmation(characterCount: Int) {
         guard TerminalCatalogSection().showCopyConfirmation.value(in: .standard) else { return }
         let confirmationView = subviews.lazy
             .compactMap { $0 as? TerminalCopyConfirmationView }
             .first ?? installCopyConfirmationView()
         confirmationView.frame = sessionContentFrame
-        confirmationView.show()
+        confirmationView.show(characterCount: characterCount)
     }
 
     // Created on first use, so panes that never copy on select pay nothing.
@@ -45,7 +47,7 @@ extension GhosttySurfaceScrollView {
     }
 }
 
-/// Shows "Copied to clipboard" at the bottom center of a terminal pane.
+/// Shows "Copied N characters" at the bottom center of a terminal pane.
 @MainActor
 final class TerminalCopyConfirmationView: NSView {
     private static let bottomInset: CGFloat = 12
@@ -53,7 +55,7 @@ final class TerminalCopyConfirmationView: NSView {
     private static let fadeInDuration: TimeInterval = 0.12
     private static let fadeOutDuration: TimeInterval = 0.3
 
-    private let hostingView = NSHostingView(rootView: CopyConfirmationCapsule(accent: .accentColor))
+    private let hostingView = NSHostingView(rootView: CopyConfirmationCapsule(accent: .accentColor, characterCount: 0))
     private var hideTask: Task<Void, Never>?
 
     override var acceptsFirstResponder: Bool { false }
@@ -86,10 +88,11 @@ final class TerminalCopyConfirmationView: NSView {
     }
 
     /// Shows the capsule, restarting its timer if it is already visible.
-    func show() {
+    func show(characterCount: Int) {
         let isDark = SidebarAppearanceColorResolver().currentColorScheme() == .dark
         hostingView.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        hostingView.rootView = CopyConfirmationCapsule(accent: Self.accent())
+        let capsule = CopyConfirmationCapsule(accent: Self.accent(), characterCount: characterCount)
+        hostingView.rootView = capsule
         isHidden = false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = Self.fadeInDuration
@@ -99,7 +102,7 @@ final class TerminalCopyConfirmationView: NSView {
             element: NSApp as Any,
             notification: .announcementRequested,
             userInfo: [
-                .announcement: CopyConfirmationCapsule.title,
+                .announcement: capsule.title,
                 .priority: NSAccessibilityPriorityLevel.medium.rawValue,
             ]
         )
@@ -131,21 +134,22 @@ final class TerminalCopyConfirmationView: NSView {
 }
 
 private struct CopyConfirmationCapsule: View {
-    static var title: String {
+    let accent: Color
+    let characterCount: Int
+
+    var title: String {
         String(
-            localized: "terminal.copyConfirmation.title",
-            defaultValue: "Copied to clipboard"
+            localized: "terminal.copyConfirmation.characters",
+            defaultValue: "Copied \(characterCount) characters"
         )
     }
-
-    let accent: Color
 
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "doc.on.clipboard")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(accent)
-            Text(Self.title)
+            Text(title)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.primary)
                 .lineLimit(1)

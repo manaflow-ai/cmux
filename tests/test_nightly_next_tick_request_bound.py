@@ -12,7 +12,9 @@ TICK_COMMIT_SECONDS and the walk at most TICK_WALK_BUDGET_SECONDS.
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -36,6 +38,13 @@ case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   hang) sleep 60 ;;
   slow) sleep 1.2; echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
   request) echo "requested nightly-next promotion of ${sha:0:12}" ;;
+  golden-covered)
+    echo "golden tree: ${PROMOTED_SHA:0:12} is already on nightly-next; not asking"
+    echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
+  other-covered) echo "not requesting ${PROMOTED_SHA:0:12}: it is already on nightly-next (${PROMOTED_SHA:0:12})" ;;
+  covered) echo "not requesting ${sha:0:12}: it is already on nightly-next (${PROMOTED_SHA:0:12})" ;;
+  app-unchanged)
+    echo "not requesting ${sha:0:12}: nothing that reaches the app changed since the published ${PROMOTED_SHA:0:12} (docs only), so its app is already on nightly-next" ;;
   broken) echo "boom" >&2; exit 3 ;;
   *) echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
 esac
@@ -59,7 +68,15 @@ class RequestWalkBoundTests(unittest.TestCase):
         for d in (self.repo, self.behavior, self.bin, self.runner_temp):
             d.mkdir()
         gh = self.bin / "gh"
-        gh.write_text("#!/usr/bin/env bash\nexit 0\n")
+        # A fake gh: `gh api repos/.../commits/<sha>/statuses` prints what the step's --jq would
+        # (failure <url> | success | none) from $STATUSES/<sha>; every other call prints nothing.
+        self.statuses = self.tmp / "statuses"
+        self.statuses.mkdir()
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            'for a in "$@"; do case "$a" in */commits/*/statuses*) s="${a#*/commits/}"; cat "$STATUSES/${s%%/*}" 2>/dev/null || echo none;; esac; done\n'
+            "exit 0\n"
+        )
         gh.chmod(0o755)
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
         subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
@@ -89,6 +106,7 @@ class RequestWalkBoundTests(unittest.TestCase):
             RUNNER_TEMP=str(self.runner_temp),
             GITHUB_REPOSITORY="example/repo",
             BEHAVIOR=str(self.behavior),
+            STATUSES=str(self.statuses),
             GIT_TERMINAL_PROMPT="0",
         )
         full.update(env)
@@ -128,6 +146,27 @@ class RequestWalkBoundTests(unittest.TestCase):
         subprocess.run([*git, "remote", "add", "origin", str(remote)], check=True)
         subprocess.run([*git, "push", "-q", "origin", f"{self.shas[-1]}:refs/heads/nightly-next"], check=True)
 
+    def test_an_already_published_other_commit_does_not_cover_this_candidate(self) -> None:
+        self.promote_oldest()
+        for kind in ("golden-covered", "other-covered"):
+            with self.subTest(kind=kind):
+                self.behave(kind, "request")
+                result, _ = self.run_step(
+                    PROMOTED_SHA=self.shas[-1], GITHUB_OUTPUT=str(self.tmp / "github-output")
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+
+    def test_this_candidate_can_still_cover_its_ancestors(self) -> None:
+        self.promote_oldest()
+        for kind in ("covered", "app-unchanged"):
+            with self.subTest(kind=kind):
+                self.behave(kind, "request")
+                result, _ = self.run_step(PROMOTED_SHA=self.shas[-1])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"({self.shas[0][:12]} answered in ", result.stdout)
+                self.assertNotIn(f"({self.shas[1][:12]} answered in ", result.stdout)
+
     def test_a_stalled_train_is_an_error_in_the_first_minute_of_the_tick(self) -> None:
         # 2026-11-29: nightly-next sat 3 h while every green tick was a silent no-op (the walk's own
         # warning needs the walk to finish, and about 95% of ticks are replaced first).
@@ -154,6 +193,62 @@ class RequestWalkBoundTests(unittest.TestCase):
         result, _ = self.run_step(TICK_STALL_MINUTES="0", TICK_WALK_BUDGET_SECONDS="1")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("::error title=nightly-next stalled::", result.stdout)
+
+    def compile_verdicts(self, *verdicts: str) -> None:
+        for sha, verdict in zip(self.shas, verdicts):
+            (self.statuses / sha).write_text(verdict + "\n")
+
+    def test_a_stall_behind_a_compile_failure_names_the_first_red_commit(self) -> None:
+        # 2026-12-05: feat-cmux-next did not compile from 6c917c82 (08:48Z) to cmux#75040 (10:33Z)
+        # and the alarm only said "nothing was promoted".
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("none", "failure https://ci/b", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            f"::error title=nightly-next stalled::feat-cmux-next does not compile since {self.shas[2][:12]} (https://ci/a); "
+            "the 1 newer commits have no compile verdict yet. the oldest commit above nightly-next",
+            result.stdout,
+        )
+        self.assertLess(result.stdout.index("does not compile"), result.stdout.index("answered in"))
+
+    def test_a_red_run_ends_at_the_newest_green_compile(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("failure https://ci/c", "success", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn(f"does not compile since {self.shas[0][:12]} (https://ci/c).", result.stdout)
+
+    def test_a_newest_green_compile_names_no_compile_cause(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        self.compile_verdicts("success", "failure https://ci/b", "failure https://ci/a")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn("::error title=nightly-next stalled::the oldest commit above nightly-next", result.stdout)
+        self.assertNotIn("does not compile", result.stdout)
+
+    def test_a_reason_every_commit_shares_is_named_by_the_stall_alarm(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0")
+        self.assertIn(
+            "::error title=nightly-next stalled::every one of the 3 commits asked is refused for one reason: "
+            "the nightly cannot resolve a published cmux-tui tree for it yet.",
+            result.stdout,
+        )
+
+    def test_mixed_reasons_name_no_shared_reason(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "hang", "refuse", "refuse")
+        result, _ = self.run_step(TICK_STALL_MINUTES="0", TICK_COMMIT_SECONDS="1")
+        self.assertNotIn("refused for one reason", result.stdout)
+
+    def test_a_shared_reason_without_a_stall_raises_no_error(self) -> None:
+        self.promote_oldest()
+        self.behave("refuse", "refuse", "refuse", "refuse")
+        result, _ = self.run_step()
+        self.assertNotIn("refused for one reason", result.stdout)
 
     def test_a_train_that_moved_recently_raises_no_stall_error(self) -> None:
         self.promote_oldest()
@@ -201,6 +296,49 @@ class RequestStepBoundsTests(unittest.TestCase):
                     self.assertNotIn("filter", step["with"], name)
                     self.assertEqual(step["with"].get("fetch-depth"), 1, name)
         self.assertEqual(found, 4)  # a try and its retry in each of request and unstick (#58127)
+
+
+def stall_verdict_filter() -> str:
+    """The jq filter the stall alarm runs on a commit's statuses (the fake gh above does not run it)."""
+    run = request_step()["run"]
+    match = re.search(r"/statuses\?per_page=100\" --jq '([^']+)'", run)
+    if match is None:
+        raise AssertionError("the stall alarm's statuses read is gone from the step")
+    return match.group(1)
+
+
+def status(context: str, state: str, description: str, url: str = "https://ci/x") -> dict:
+    return {"context": context, "state": state, "description": description, "target_url": url}
+
+
+@unittest.skipUnless(shutil.which("jq"), "needs jq")
+class StallVerdictFilterTests(unittest.TestCase):
+    """Statuses newest first, as the API lists them."""
+
+    def verdict(self, statuses: list[dict]) -> str:
+        result = subprocess.run(["jq", "-r", stall_verdict_filter()], input=json.dumps(statuses),
+                                capture_output=True, text=True, check=True)
+        return result.stdout.strip()
+
+    def test_a_superseded_compile_is_no_verdict_not_a_failure(self) -> None:
+        # 2026-12-06: the compile check posted `failure` "[no-verdict] A newer head ... superseded this one"
+        # on every feat-cmux-next commit for 2 h, and the alarm said "does not compile since 62e0d21cb497".
+        self.assertEqual(self.verdict([
+            status("cmux-next/compile", "failure", "[no-verdict] A newer head of this pull request or branch superseded this one; its compile check stopped"),
+            status("cmux-next/compile", "pending", "The Release compile (-Onone) of this head is running"),
+        ]), "none")
+
+    def test_a_real_compile_failure_is_still_a_failure(self) -> None:
+        self.assertEqual(self.verdict([
+            status("nightly-golden/compile", "failure", "FileTreePageProvider.swift:64:62: error", "https://ci/red"),
+            status("nightly-golden/compile", "pending", "Release compile running"),
+        ]), "failure https://ci/red")
+
+    def test_a_superseded_check_beside_a_green_one_is_green(self) -> None:
+        self.assertEqual(self.verdict([
+            status("cmux-next/compile", "failure", "[no-verdict] superseded"),
+            status("nightly-golden/compile", "success", "Release compile passed"),
+        ]), "success")
 
 
 if __name__ == "__main__":

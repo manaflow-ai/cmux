@@ -1021,7 +1021,7 @@ class WorkflowStructureTests(unittest.TestCase):
         # The job holds App keys for its read token, so no variable may route it.
         self.assertIn(
             "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' "
-            "|| 'cmux-gcp-secret-jit-x64' }}",
+            "|| 'cmux-need-secret' }}",
             self.text,
         )
 

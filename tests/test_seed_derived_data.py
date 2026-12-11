@@ -922,7 +922,7 @@ def github_context(event_name, ref="refs/heads/main", **variables):
 # Each pool's own runner, except the trusted pool under the flagged step route
 # (CI_SEED_DERIVED_DATA_STEP=1), whose job is a thin Linux waiter.
 SEED_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || needs.decide.outputs.step_pool != ''"
-                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-gcp-secret-jit-x64' || matrix.pool || 'cmux-gcp-secret-jit-x64' }}")
+                " && matrix.pool == needs.decide.outputs.step_pool && 'cmux-need-secret' || matrix.pool || 'cmux-need-secret' }}")
 SEED_STEP_POOL = "${{ vars.CI_SEED_DERIVED_DATA_STEP == '1' && vars.CI_SEED_TRUSTED_POOL || '' }}"
 
 SEED_SAVE_KEY = ("${{ steps.fleet.outputs.save == 'true' && steps.fleet.outputs.key"
@@ -1419,7 +1419,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(evaluate(admission["runs-on"], pull_request), "pool-pr")
         merge_group = github_context("merge_group", ref="refs/heads/gh-readonly-queue/main/x", CI_PAID_MACOS_OVERFLOW="1")
         self.assertEqual(evaluate(admission["runs-on"], merge_group), "pool-15-paid")
-        self.assertEqual(evaluate(admission["env"]["CMUX_CI_XCODE_APP"], merge_group), "/Applications/Xcode-15.app")
+        # No fixed Xcode on the default route: MACOS_RUNNER_15 may name a pool on
+        # any macOS, so select-ci-xcode.sh picks by the booted macOS.
+        self.assertEqual(evaluate(admission["env"]["CMUX_CI_XCODE_APP"], merge_group), "")
         branch_dispatch = github_context("workflow_dispatch", ref="refs/heads/topic")
         self.assertEqual(evaluate(admission["runs-on"], branch_dispatch), "pool-pr")
 

@@ -4,8 +4,7 @@ import { PostHogProvider as PHProvider } from "posthog-js/react";
 import type { CaptureResult } from "posthog-js";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, Suspense } from "react";
-import { markAnalyticsCaptureBuffered, posthog } from "../lib/posthog-client";
-import { AnalyticsConsentBanner, useAnalyticsConsent } from "./components/analytics-consent-banner";
+import { analyticsDisabled, markAnalyticsCaptureBuffered, posthog } from "../lib/posthog-client";
 import {
   STACK_AUTH_CHANGED_EVENT,
   STACK_IDENTITY_STORAGE_KEY,
@@ -19,11 +18,13 @@ function PageviewTracker() {
   const searchParams = useSearchParams();
   const lastCapturedUrl = useRef<string | null>(null);
   const pendingCaptures = useRef<CaptureResult[]>([]);
-  // Off by default: nothing is identified or captured until the visitor accepts.
-  const enabled = useAnalyticsConsent() === "granted";
 
   useLayoutEffect(() => {
-    if (!enabled || !pathname || !posthog) return;
+    if (!pathname || !posthog) return;
+    // A browser with analytics disabled (an earlier refusal, Global Privacy
+    // Control or Do Not Track; see posthog-client) gets no identity lookup,
+    // identify or stored account id either.
+    if (analyticsDisabled) return;
 
     let activeController: AbortController | null = null;
     let generation = 0;
@@ -217,7 +218,7 @@ function PageviewTracker() {
       window.removeEventListener(STACK_AUTH_CHANGED_EVENT, revalidateStackAuthIdentity);
       document.removeEventListener("visibilitychange", revalidateVisibleIdentity);
     };
-  }, [enabled, pathname, searchParams]);
+  }, [pathname, searchParams]);
 
   return null;
 }
@@ -229,7 +230,6 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
         <PageviewTracker />
       </Suspense>
       {children}
-      <AnalyticsConsentBanner />
     </PHProvider>
   );
 }
