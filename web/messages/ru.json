@@ -239,7 +239,8 @@
     "community": "Сообщество",
     "jobs": "Вакансии",
     "github": "GitHub",
-    "classicDocs": "классическая документация"
+    "classicDocs": "классическая документация",
+    "tryV2": "Попробуйте cmux NEXT<description>, новое поколение cmux</description>"
   },
   "footer": {
     "product": "Продукт",
@@ -382,7 +383,8 @@
     "typingCodingAgents": "код-агентов",
     "typingMultitasking": "многозадачности",
     "subtitle": "Бесплатный нативный терминал для macOS с открытым исходным кодом на базе Ghostty. Вертикальные вкладки, кольца уведомлений когда агентам нужно внимание, разделённые панели и <cliLink>CLI</cliLink> для программируемости.",
-    "nextCallout": "Новое: попробуйте <link>cmux NEXT</link>, предварительную версию следующего cmux.",
+    "nextCallout": "Новое: попробуйте <link>cmux NEXT</link>, новое поколение cmux.",
+    "tryV2Callout": "Попробуйте <link>cmux v2</link>",
     "features": "Возможности",
     "faq": "FAQ",
     "communitySection": "Сообщество",
@@ -3560,7 +3562,7 @@
     "download": "Скачать NEXT NIGHTLY для Mac",
     "warning": "Сборки NEXT NIGHTLY могут содержать ошибки или незавершённые функции. Если что-то сломалось, сообщите об этом на <githubLink>GitHub</githubLink> или в <discordLink>#nightly-bugs в Discord</discordLink> и вернитесь к стабильной версии.",
     "landing": {
-      "classicCallout": "Попробуйте <link>cmux classic</link>",
+      "classicCallout": "Прежняя версия: <link>cmux classic</link>",
       "tagline": "Открытый мультиплексор для работы с агентами.",
       "subtitle": "Терминалы Ghostty, чаты с агентами и браузеры Chromium в одном приложении, а Chief координирует всё. Вертикальные вкладки, кольца уведомлений когда агентам нужно внимание, разделённые панели и CLI для программируемости.",
       "requirements": "Apple silicon · macOS 14 или новее",
